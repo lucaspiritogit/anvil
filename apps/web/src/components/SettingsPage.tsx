@@ -569,6 +569,7 @@ export function SettingsPage(): JSX.Element {
   const [keybindings, setKeybindings] = useState<Keybindings>(
     settings?.keybindings ?? DEFAULT_KEYBINDINGS
   )
+  const [titleSelection, setTitleSelection] = useState({ agentId: settings?.titleAgentId ?? '', model: settings?.titleModel ?? '' })
   const edits = useSettingsAutosave((s) => s.edits)
   const workspaceKey = `workspace:${workspaceId}`
   const relevantEdits = Object.entries(edits).filter(([key]) => key === workspaceKey || projects.some((p) => key === `project:${workspaceId}:${p.id}`))
@@ -599,6 +600,7 @@ export function SettingsPage(): JSX.Element {
     setAutoCompactContext(hydrated.autoCompactContext ?? true)
     setContextCompactionThreshold(hydrated.contextCompactionThreshold ?? 75)
     setKeybindings(hydrated.keybindings)
+    setTitleSelection({ agentId: hydrated.titleAgentId, model: hydrated.titleModel })
   }, [settings, workspaceId])
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0]
@@ -647,6 +649,18 @@ export function SettingsPage(): JSX.Element {
                     selectedModels={composer.modelsByAgent}
                     value={composer.modelsByAgent[composer.agentId] ?? ''}
                     onChange={composer.setSelection}
+                  />
+                </SettingRow>
+                <SettingRow title="Session names" description="Provider and model that name each new session. It receives the first prompt and, when that is too vague, the agent's first messages.">
+                  <ComposerModelPicker
+                    agents={agents}
+                    agentId={titleSelection.agentId}
+                    selectedModels={{ [titleSelection.agentId]: titleSelection.model }}
+                    value={titleSelection.model}
+                    onChange={(agentId, model) => {
+                      setTitleSelection({ agentId, model })
+                      persist({ titleAgentId: agentId, titleModel: model })
+                    }}
                   />
                 </SettingRow>
                 {composer.saveError && <p role="alert" className="px-4 py-2 text-xs text-danger">{composer.saveError}</p>}

@@ -478,6 +478,7 @@ export interface Task {
   model?: string
   prompt: string
   title: string
+  titlePending?: boolean
   cwd: string
   status: TaskStatus
   startedAt: number
@@ -677,6 +678,8 @@ export interface Settings {
   overviewWallpaperId: string | null
   defaultAgentId: string
   defaultModel: string
+  titleAgentId: string
+  titleModel: string
   /** Keep the system and display awake while tasks are running. */
   caffeineMode: boolean
   /** Allow authenticated HTTP clients on other devices to reach the server. */

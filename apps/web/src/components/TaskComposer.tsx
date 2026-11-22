@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { hasTaskContent } from '@anvil/protocol/task-images'
 import { useStore } from '../state/store'
+import { taskName } from '../task-name'
 import { useAgentModels } from '../state/agent-models'
 import { useComposerPreferences } from '../state/composer-preferences'
 import { ComposerFilePicker } from './ComposerFilePicker'
@@ -133,7 +134,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
       if (mounted.current) {
         attachments.reset()
         const project = useStore.getState().projects.find((entry) => entry.id === task?.projectId)?.name ?? 'no project'
-        const stamp = task ? { id: task.id, title: task.title, project } : null
+        const stamp = task ? { id: task.id, title: taskName(task), project } : null
         setCreated(stamp)
         setShowSuccess(true)
         if (stamp) {

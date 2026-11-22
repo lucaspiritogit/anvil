@@ -2,6 +2,7 @@ import type { JSX, MouseEvent } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
+import { taskName } from '../task-name'
 import { btn, cn, modal } from '../ui'
 
 export function openTaskContextMenu(event: MouseEvent<HTMLElement>, taskId: string): void {
@@ -98,7 +99,7 @@ export function TaskContextMenu(): JSX.Element | null {
       >
         <h2 id="delete-task-title" className={modal.title}>Delete task?</h2>
         <p id="delete-task-description" className={cn(modal.copy, 'break-words')}>
-          Permanently delete &quot;{task.title}&quot;, its output and review comments
+          Permanently delete &quot;{taskName(task)}&quot;, its output and review comments
           from Anvil? This cannot be undone.
         </p>
         {task.status === 'running' && (

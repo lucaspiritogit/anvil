@@ -242,7 +242,7 @@ window.outputTest = {
   release: (fail = false) => { releaseOutput?.(fail); releaseOutput = null }
 }
 
-let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES }
+let settings: Settings = { titleAgentId: 'claude', titleModel: 'claude-sonnet-5-5', memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES }
 
 declare global {
   interface Window {

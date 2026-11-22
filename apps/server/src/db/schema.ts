@@ -113,6 +113,7 @@ export const tasks = sqliteTable(
     model: text('model'),
     prompt: text('prompt').notNull(),
     title: text('title').notNull(),
+    titlePending: integer('title_pending', { mode: 'boolean' }),
     cwd: text('cwd').notNull(),
     status: text('status').$type<TaskStatus>().notNull(),
     startedAt: integer('started_at').notNull(),
@@ -210,6 +211,14 @@ export const taskResultNotices = sqliteTable(
     check('task_result_notices_kind_valid', oneOf(table.kind, TASK_RESULT_NOTICE_KINDS))
   ]
 )
+
+export const taskReports = sqliteTable('task_reports', {
+  taskId: text('task_id').primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  afterSequence: integer('after_sequence').notNull().default(0),
+  summary: text('summary'),
+  reportedAt: integer('reported_at')
+})
 
 export const taskComments = sqliteTable(
   'task_comments',

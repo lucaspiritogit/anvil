@@ -6,11 +6,12 @@ import { resolveWorkspaceDirectory } from '@anvil/app-data'
 import { normalizeWorkspaceName, readRootConfig, writeRootConfig, type RootConfig } from './root-config'
 import { TaskImageStorage } from './task-image-storage'
 import type { PullRequestMerged } from '@anvil/protocol/github-pull-request-state'
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { formatTaskReport } from './tasks/task-report'
 import { DEFAULT_WORKSPACE_ID, DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
 import type { AnalyticsBreakdown, AnalyticsDailyPoint, AnalyticsFavorite, AnalyticsRange, TaskEventsRequest, TaskEventsPage, TaskEventCursor, TaskStatus, WorkspaceAnalytics } from '@anvil/protocol/types'
 import * as schema from './db/schema'
@@ -36,6 +37,8 @@ const DEFAULT_SETTINGS: Settings = {
   overviewWallpaperId: null,
   defaultAgentId: 'opencode',
   defaultModel: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+  titleAgentId: 'claude',
+  titleModel: 'claude-sonnet-5-5',
   caffeineMode: false,
   allowOtherDevices: false,
   tailscaleHttps: false,
@@ -78,6 +81,8 @@ const SETTING_KEYS = [
   'fontSize',
   'defaultAgentId',
   'defaultModel',
+  'titleAgentId',
+  'titleModel',
   'caffeineMode',
   'allowOtherDevices',
   'tailscaleHttps',
@@ -112,7 +117,7 @@ function decodeDiffThemes(value: string): Settings['diffThemes'] {
   }
 }
 
-const { projects, taskComments, taskEvents, taskResultNotices, tasks, workspaceSettings: settings, workspacePreferences } = schema
+const { projects, taskComments, taskEvents, taskReports, taskResultNotices, tasks, workspaceSettings: settings, workspacePreferences } = schema
 
 type ProjectRow = typeof projects.$inferSelect
 type TaskRow = typeof tasks.$inferSelect
@@ -154,6 +159,7 @@ function toTask(row: TaskRow): Task {
     ...(row.model === null ? {} : { model: row.model }),
     prompt: row.prompt,
     title: row.title,
+    ...(row.titlePending ? { titlePending: true } : {}),
     cwd: row.cwd,
     status: row.status,
     startedAt: row.startedAt,
@@ -280,6 +286,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     restackState: task.restackState ?? null,
     restackTarget: task.restackTarget ?? null,
     stackSuggestion: task.stackSuggestion ?? null,
+    titlePending: task.titlePending ?? null,
     model: task.model ?? null,
     endedAt: task.endedAt ?? null,
     workingTimeMs: task.workingTimeMs ?? 0,
@@ -610,7 +617,7 @@ export class Store {
           else if (row.key === 'fontSize') current.fontSize = normalizeFontSize(Number(row.value))
           else if (row.key === 'keybindings') current.keybindings = decodeKeybindings(row.value)
           else if (row.key === 'diffThemes') current.diffThemes = decodeDiffThemes(row.value)
-          else if (row.key === 'defaultAgentId' || row.key === 'defaultModel') {
+          else if (row.key === 'defaultAgentId' || row.key === 'defaultModel' || row.key === 'titleAgentId' || row.key === 'titleModel') {
             current[row.key] = row.value
           }
           return current
@@ -957,6 +964,10 @@ export class Store {
     Object.assign(next, advanceTaskWorkingTime(restoreTiming ?? current, isTaskWorking(next, this.getTaskExecution(id)), Date.now()))
     const noticeChanges = sqliteTransaction(db.$client, () => {
       db.update(tasks).set(toTaskRow(next)).where(eq(tasks.id, id)).run()
+      if (!restoreTiming && current.status !== next.status) {
+        if (next.status === 'running') this.beginTaskReport(db, id)
+        else if (current.status === 'running') this.saveTaskReport(db, id)
+      }
       const changes: TaskResultNoticeChange[] = []
       const previousResult = taskResult(current)
       const result = taskResult(next)
@@ -1152,19 +1163,54 @@ export class Store {
     }
   }
 
-  /** Select messages before applying the bound so tool traffic cannot crowd out the final summary. */
-  readMessageTail(taskId: string): TaskEvent[] {
-    if (!this.getTask(taskId)) return []
-    const db = this.taskConnection(taskId).db
-    return db
-      .select()
-      .from(taskEvents)
-      .where(and(eq(taskEvents.taskId, taskId), eq(taskEvents.category, 'message'), sql`length(trim(${taskEvents.text})) > 0`))
-      .orderBy(desc(taskEvents.sequence))
-      .limit(DEFAULT_TASK_EVENT_PAGE_SIZE)
-      .all()
-      .reverse()
-      .map(toTaskEvent)
+  private beginTaskReport(db: AnvilDatabase, taskId: string): void {
+    const latest = db.select({ sequence: taskEvents.sequence }).from(taskEvents)
+      .where(eq(taskEvents.taskId, taskId)).orderBy(desc(taskEvents.sequence)).limit(1).get()
+    const afterSequence = latest?.sequence ?? 0
+    db.insert(taskReports).values({ taskId, afterSequence })
+      .onConflictDoUpdate({ target: taskReports.taskId, set: { afterSequence } }).run()
+  }
+
+  private saveTaskReport(db: AnvilDatabase, taskId: string): void {
+    const run = db.select().from(taskReports).where(eq(taskReports.taskId, taskId)).get()
+    const report = { summary: this.lastAgentMessage(db, taskId, { after: run?.afterSequence }), reportedAt: Date.now() }
+    db.insert(taskReports).values({ taskId, ...report })
+      .onConflictDoUpdate({ target: taskReports.taskId, set: report }).run()
+  }
+
+  private lastAgentMessage(db: AnvilDatabase, taskId: string, range: { after?: number; until?: number }): string | null {
+    const scope = and(
+      eq(taskEvents.taskId, taskId),
+      range.after === undefined ? undefined : gt(taskEvents.sequence, range.after),
+      range.until === undefined ? undefined : lte(taskEvents.ts, range.until)
+    )
+    const last = db.select({ sequence: taskEvents.sequence }).from(taskEvents).where(and(
+      scope, eq(taskEvents.category, 'message'), sql`length(trim(${taskEvents.text}, char(9, 10, 13, 32))) > 0`
+    )).orderBy(desc(taskEvents.sequence)).limit(1).get()
+    if (!last) return null
+    const preceding = db.select({ sequence: taskEvents.sequence }).from(taskEvents).where(and(
+      scope, ne(taskEvents.category, 'message'), lt(taskEvents.sequence, last.sequence)
+    )).orderBy(desc(taskEvents.sequence)).limit(1).get()
+    return db.select({ text: taskEvents.text }).from(taskEvents).where(and(
+      scope, eq(taskEvents.category, 'message'), lte(taskEvents.sequence, last.sequence),
+      preceding ? gt(taskEvents.sequence, preceding.sequence) : undefined
+    )).orderBy(desc(taskEvents.sequence)).limit(DEFAULT_TASK_EVENT_PAGE_SIZE).all()
+      .reverse().map((event) => event.text).join('\n')
+  }
+
+  getTaskReport(taskId: string): string | undefined {
+    const task = this.getTask(taskId)
+    if (!task || task.status === 'running') return undefined
+    const { db } = this.workspaceConnection(task.workspaceId)
+    const saved = db.select().from(taskReports).where(eq(taskReports.taskId, taskId)).get()
+    const summary = saved && saved.reportedAt !== null
+      ? saved.summary
+      : this.lastAgentMessage(db, taskId, { until: task.endedAt })
+    const execution = this.getTaskExecution(taskId)
+    const issues = task.projectId !== undefined && execution && hasIssuePlan(execution)
+      ? this.issueTracker(task.projectId, task.workspaceId).list(execution.parentIssueId)
+      : []
+    return formatTaskReport(task, summary, issues)
   }
 
   /** The tracker borrows Store's migrated connection and cannot close it. */

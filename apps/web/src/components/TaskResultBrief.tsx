@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Project, Task, TaskResultNotice, TaskResultNoticeKind } from '@anvil/protocol/types'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
+import { taskName } from '../task-name'
 import { btn, cn } from '../ui'
 
 interface Props {
@@ -130,7 +131,7 @@ function createPreviewNotices(
       kind: result.noticeKind,
       createdAt: createdAt - (index + 1) * 60_000,
       ...(seenIds.has(id) ? { seenAt: createdAt } : {}),
-      previewResult: task ? { ...result, title: task.title } : result
+      previewResult: task ? { ...result, title: taskName(task) } : result
     }
   })
 }
@@ -181,7 +182,7 @@ function ResultRow({ notice, preview }: { notice: TaskResultNotice; preview?: Pr
   const markSeen = useStore((state) => state.markTaskResultNoticeSeen)
   const dismiss = useStore((state) => state.dismissTaskResultNotice)
   const [dismissing, setDismissing] = useState(false)
-  const title = task?.title ?? preview?.result.title ?? 'Deleted task'
+  const title = (task && taskName(task)) ?? preview?.result.title ?? 'Deleted task'
   const detail = preview?.result.detail ?? taskDetail(notice, task)
   const rowTone = preview?.result.rowTone ?? (notice.kind === 'no_changes' ? 'muted' : 'success')
   const actionTone = preview?.result.actionTone ?? (notice.kind === 'reviewable' ? 'accent' : 'muted')
@@ -318,7 +319,7 @@ export function TaskResultBrief({ project }: Props): JSX.Element {
     ? 'Yesterday, 10:42 PM'
     : briefTimestamp(active[active.length - 1]?.createdAt ?? Date.now())
   const runningCount = showPreview ? 1 : runningTasks.length
-  const runningTitle = showPreview ? 'Search indexing' : runningTasks[0]?.title
+  const runningTitle = showPreview ? 'Search indexing' : runningTasks[0] && taskName(runningTasks[0])
 
   return (
     <section aria-label="Morning task results" className="mb-7 min-w-0">

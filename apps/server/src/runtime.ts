@@ -46,6 +46,7 @@ import { registerTaskExecution } from './tasks/task-execution'
 import { Store } from './store'
 import type { TailscaleConnection } from './tailscale'
 import { TaskBranches } from './tasks/task-branch'
+import { createSessionNaming } from './tasks/session-naming'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
@@ -278,6 +279,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     ...execution,
     promptWithProjectMemory: taskMemory.promptWithProjectMemory
   })
+  const sessionNaming = createSessionNaming(context, taskEvents.recordSystemEvent)
   const reviewContext = {
     ...context,
     ...execution,
@@ -366,6 +368,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   let closing: Promise<void> | undefined
   const close = (): Promise<void> => {
     closing ??= (async () => {
+      sessionNaming.close()
       stopCaffeineActivity()
       stopAuthWatcher()
       stopPollingUpdates()

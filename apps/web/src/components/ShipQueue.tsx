@@ -4,6 +4,7 @@ import type { Task } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import { taskRiskFlags, type RiskFlag } from '@anvil/protocol/task-risk'
 import { useStore } from '../state/store'
+import { taskName } from '../task-name'
 import { btn, cn } from '../ui'
 import { ShipButton } from './ShipButton'
 import { ShipChecks, checksAreCurrent } from './ShipChecks'
@@ -27,8 +28,8 @@ function QueueRow({ task, flags }: { task: Task; flags?: RiskFlag[] }): JSX.Elem
   return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-b border-line px-5 py-3.5 @max-[760px]:grid-cols-1">
     <div className="min-w-0">
       <button type="button" className="block max-w-full truncate text-left font-mono text-[13.5px] font-semibold hover:text-ember-300 focus-visible:outline-2 focus-visible:outline-accent"
-        title={task.title} onClick={() => void openTask(task.id)}>
-        {task.title}
+        title={taskName(task)} onClick={() => void openTask(task.id)}>
+        {taskName(task)}
       </button>
       <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-dim">
         <span className="truncate">{project?.name ?? 'No project'}</span>
@@ -77,11 +78,11 @@ export function ShipQueue(): JSX.Element {
       try {
         const shipped = await shipTask(task.id)
         if (shipped.deliveryStatus !== 'approved') {
-          setError(`${task.title} hit a merge conflict. Resolve it from the task, then ship the rest.`)
+          setError(`${taskName(task)} hit a merge conflict. Resolve it from the task, then ship the rest.`)
           break
         }
       } catch (failure) {
-        setError(`${task.title}: ${failure instanceof Error ? failure.message : String(failure)}`)
+        setError(`${taskName(task)}: ${failure instanceof Error ? failure.message : String(failure)}`)
         break
       }
       setShipping({ done: index + 1, total: targets.length })

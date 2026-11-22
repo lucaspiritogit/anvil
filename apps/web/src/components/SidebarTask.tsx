@@ -7,6 +7,8 @@ import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
 import { useStore } from '../state/store'
+import { taskName } from '../task-name'
+import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -182,8 +184,8 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
   }
 
   const title = [
-    parent ? `${task.prompt}\n${task.stackOrigin === 'auto' ? 'Anvil stacked this on' : 'Stacked on'} ${parent.title}` : task.prompt,
-    ...(blocked && parent ? [`Merge ${parent.title} first.`] : []),
+    parent ? `${task.prompt}\n${task.stackOrigin === 'auto' ? 'Anvil stacked this on' : 'Stacked on'} ${taskName(parent)}` : task.prompt,
+    ...(blocked && parent ? [`Merge ${taskName(parent)} first.`] : []),
     ...(task.pullRequest ? [task.pullRequest.url, `${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`] : [])
   ].join('\n')
 
@@ -212,7 +214,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
         )}
       >
         <button
-          aria-label={`Open task: ${task.title}`}
+          aria-label={`Open task: ${taskName(task)}`}
           aria-current={active ? 'page' : undefined}
           className={cn('grid w-full min-w-0 gap-x-2.5 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', depth === 0 && 'grid-cols-[16px_minmax(0,1fr)_auto]', compact || queuedStack ? 'items-center px-4 py-2' : 'items-center px-4 py-2.5')}
           style={depth > 0 ? { gridTemplateColumns: `${leadWidth}px 16px minmax(0, 1fr) auto` } : undefined}
@@ -224,7 +226,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           {queuedStack ? (
             <>
               {tree?.stem ? <StackStem origin={tree.stem} tight={compact || queuedStack}>{statusIcon}</StackStem> : statusIcon}
-              <span className="min-w-0 truncate text-xs text-soft">{task.title}</span>
+              <span className="min-w-0 truncate text-xs text-soft"><SessionTitle task={task} /></span>
               <span className={cn('shrink-0 font-mono text-[10px]', indicator?.tone ?? 'text-dim')}>
                 Queued
               </span>
@@ -232,7 +234,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           ) : compact ? (
             <>
               {tree?.stem ? <StackStem origin={tree.stem} tight={compact || queuedStack}>{statusIcon}</StackStem> : statusIcon}
-              <span className="min-w-0 truncate text-xs text-dim">{task.title}</span>
+              <span className="min-w-0 truncate text-xs text-dim"><SessionTitle task={task} /></span>
               <span className="shrink-0 font-mono text-[10px] text-faint">{relativeAge(task.settledAt ?? task.startedAt, now)}</span>
             </>
           ) : (
@@ -240,7 +242,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
               {tree?.stem ? <StackStem origin={tree.stem} tight={compact || queuedStack}>{statusIcon}</StackStem> : statusIcon}
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className={cn('truncate text-[13px] font-medium', active || task.status === 'running' ? 'text-fg' : 'text-soft')}>
-                  {task.title}
+                  <SessionTitle task={task} />
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4">
                   {tree?.origin === 'auto' && <span className="shrink-0 text-ember-400" title="Anvil stacked this task because it touches the same files">⠿ anvil ·</span>}
@@ -265,7 +267,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
         {stackRoot && !queuedStack && !compact && (
           <button
             type="button"
-            aria-label={`${tree.collapsed ? 'Expand' : 'Collapse'} stack: ${task.title}`}
+            aria-label={`${tree.collapsed ? 'Expand' : 'Collapse'} stack: ${taskName(task)}`}
             aria-expanded={!tree.collapsed}
             title={tree.collapsed ? `Show ${tree.size - 1} stacked ${tree.size === 2 ? 'task' : 'tasks'}` : 'Collapse stack'}
             className="absolute top-1/2 right-2.5 grid h-7 min-w-7 -translate-y-1/2 place-items-center px-1.5 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
@@ -276,7 +278,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
         )}
         {!queuedStack && !compact && eligible && (
           <button
-            aria-label={`Archive task: ${task.title}`}
+            aria-label={`Archive task: ${taskName(task)}`}
             title={deadline === undefined ? 'Archive task' : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
             className="absolute top-1/2 right-2.5 grid size-7 -translate-y-1/2 place-items-center text-dim bg-overlay opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent disabled:opacity-50"
             disabled={settling}
@@ -291,7 +293,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
             type="button"
             aria-expanded={expanded}
             aria-controls={`subtasks-${task.id}`}
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} subtasks: ${task.title}`}
+            aria-label={`${expanded ? 'Collapse' : 'Expand'} subtasks: ${taskName(task)}`}
             className="flex w-full items-center justify-between gap-2 py-1 pr-4 font-mono text-[11px] text-faint hover:bg-white/5 hover:text-fg focus-visible:outline focus-visible:outline-accent"
             style={{ paddingLeft: indent }}
             onClick={toggleExpanded}
@@ -301,7 +303,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           </button>
         )}
       </article>
-      {!queuedStack && hasChildren && showChildren && <ol id={`subtasks-${task.id}`} aria-label={`Subtasks of ${task.title}`} className="mr-4 mt-0.5 mb-2 border-l border-line pl-2 space-y-0.5" style={{ marginLeft: indent }}>
+      {!queuedStack && hasChildren && showChildren && <ol id={`subtasks-${task.id}`} aria-label={`Subtasks of ${taskName(task)}`} className="mr-4 mt-0.5 mb-2 border-l border-line pl-2 space-y-0.5" style={{ marginLeft: indent }}>
         {snapshot?.children.map((issue) => <li key={issue.id}>
           <div
             className="flex w-full min-w-0 items-center gap-2 min-h-7 px-2 py-1 text-left font-mono text-[11px] text-dim"

@@ -246,6 +246,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         model,
         prompt: taskPrompt,
         title: titleFor(input.prompt),
+        titlePending: true,
         cwd,
         status: 'running',
         startedAt: Date.now(),

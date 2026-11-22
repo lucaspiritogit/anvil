@@ -26,6 +26,7 @@ export function registerSettingsHandlers(ipc: HandlerRegistry, store: Store, wal
   ipc.handle('settings:get', (workspaceId) => availableSettings(store.getSettings(workspaceId)))
   ipc.handle('settings:set', ({ workspaceId, patch }) => {
     if (patch.defaultAgentId !== undefined && !getAgent(patch.defaultAgentId)) throw new Error('Unknown agent')
+    if (patch.titleAgentId !== undefined && !getAgent(patch.titleAgentId)) throw new Error('Unknown agent')
     const settings = availableSettings(store.setSettings(patch, workspaceId))
     changed({ workspaceId, settings })
     return settings

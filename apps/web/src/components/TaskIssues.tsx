@@ -12,7 +12,7 @@ const ISSUE_GLYPH: Record<Issue['status'], StatusGlyphName> = {
   complete: 'done'
 }
 
-export function TaskIssues({ taskId, active }: { taskId: string; active: boolean }): React.JSX.Element {
+export function TaskIssues({ taskId, title, active }: { taskId: string; title: string; active: boolean }): React.JSX.Element {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const { snapshot, loading, error, refresh } = useTaskIssues(taskId, active, selectedId)
   const card = (issue: Pick<TaskIssueSnapshot['parent'], 'id' | 'title' | 'description'>, step?: { index: number; status: Issue['status'] }): React.JSX.Element => {
@@ -52,7 +52,7 @@ export function TaskIssues({ taskId, active }: { taskId: string; active: boolean
     {snapshot && <>
       <section aria-label="Parent issue">
         <h2 className="mb-2 font-mono text-[11px] font-medium tracking-[0.12em] text-dim uppercase">Parent issue</h2>
-        {card(snapshot.parent)}
+        {card({ ...snapshot.parent, title })}
       </section>
       <section aria-label="Child issues" className="mt-6 border-l border-line pl-4">
         <h2 className="mb-2 font-mono text-[11px] font-medium tracking-[0.12em] text-dim uppercase">Child issues · {snapshot.children.length}</h2>

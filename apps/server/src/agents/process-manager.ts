@@ -219,7 +219,7 @@ export class AgentProcessManager extends EventEmitter {
     this.completions.add(completion)
     try {
       const result = await execution
-      if (result.status !== 'succeeded') throw new Error(result.error ?? 'PR drafting was cancelled or timed out.')
+      if (result.status !== 'succeeded') throw new Error(result.error ?? 'Text generation was cancelled or timed out.')
       const text = result.output.trim()
       if (!text) throw new Error('The agent returned an empty draft.')
       return text

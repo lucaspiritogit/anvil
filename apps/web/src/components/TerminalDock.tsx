@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
 import { Icon } from '../icons'
 import { cn } from '../ui'
+import { taskName } from '../task-name'
 import { GhosttyTerminal } from './GhosttyTerminal'
 import { TerminalCommandInput } from './TerminalCommandInput'
 
@@ -92,7 +93,7 @@ export function TerminalDock({ projectId, projectName, task, open, onCollapse, o
   useEffect(() => {
     if (!task || !taskTabId || !open) return
     setTabs((current) => current.some((tab) => tab.id === taskTabId) ? current
-      : [...current, { id: taskTabId, taskId: task.id, label: task.branchName ?? task.title }])
+      : [...current, { id: taskTabId, taskId: task.id, label: task.branchName ?? taskName(task) }])
     setActiveId(taskTabId)
   }, [task?.id, taskTabId, open])
 
