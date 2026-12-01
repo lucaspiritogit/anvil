@@ -2,12 +2,12 @@
 
 ## Project structure
 
-Anvil is an Electron desktop app and standalone Node server built with TypeScript, React, Zustand, and Tailwind CSS.
+Anvil is a full-stack open source product platform for design and code, built as an Electron desktop app and standalone Node server with TypeScript, React, Zustand, and Tailwind CSS.
 
-- `apps/server/src/` owns agent processes, the issue tracker, Git worktrees, SQLite storage, and HTTP handlers.
+- `apps/server/src/` owns design canvas files, agent processes, the issue tracker, Git worktrees, SQLite storage, and HTTP handlers.
 - `apps/server/src/db/` contains the Drizzle SQLite schema and generated migrations. `apps/server/src/memory/` contains the separate PGlite/PostgreSQL project-memory adapters and migrations.
 - `apps/desktop/src/` owns Electron main and preload code.
-- `apps/web/src/` contains the browser UI used by the standalone server and Electron.
+- `apps/web/src/` contains the browser UI used by the standalone server and Electron, including design mode.
 - `packages/protocol/`, `packages/client-api/`, and `packages/app-data/` contain shared contracts and host-neutral helpers.
 - `tests/` contains issue tracker tests and test doubles. `scripts/` contains maintenance and test runners. `public/` holds static assets.
 

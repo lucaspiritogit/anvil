@@ -1,5 +1,9 @@
 # Contributing
 
+Anvil is a full-stack open source product platform for design and code.
+Contributions run across the design canvas, the agent and server core, and the
+web and desktop clients.
+
 ## Requirements
 
 - Node 24.15+

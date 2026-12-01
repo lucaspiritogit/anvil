@@ -6,7 +6,7 @@
     "apps/*",
     "packages/*"
   ],
-  "description": "Desktop control plane for running coding agents in parallel Git worktrees and reviewing their diffs.",
+  "description": "Full-stack open source product platform for design and code: sketch on a canvas, build with coding agents, and self-host the result.",
   "main": "./out/main/index.js",
   "author": "lucasignaciopirito@gmail.com",
   "license": "Apache-2.0",

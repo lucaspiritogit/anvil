@@ -1,13 +1,27 @@
 # Anvil
 
-**A local-first control plane that runs coding agents in parallel Git worktrees and lets you review their diffs from your desktop or browser.**
+**The full-stack open source product platform for design and code.** Sketch pages on a canvas, hand the build to coding agents, and ship from a server you own. Self-host first, open source end to end.
 
 ![Anvil demo showing the sidebar, a live task session with inline edits and a queued follow-up, hold-to-ship, and the analytics dashboard](./public/showcase/anvil-demo.gif)
 
-Run Anvil as a desktop app or a standalone server. Use the same interface on the host machine, over a trusted LAN, or through Tailscale HTTPS.
+Anvil is where a product goes from an idea to running software. Entrepreneurs,
+designers, and developers use one surface to sketch pages on a live canvas, turn
+those pages into work for coding agents in isolated Git worktrees, and ship the
+result from an Anvil server they control. Run it as a desktop app or a standalone
+server, on your machine, over a trusted LAN, or through Tailscale HTTPS.
+
+Built for entrepreneurs shipping their own product, designers who want their work
+to become code, and developers who want parallel agents without giving up the
+diff.
 
 ## What it does
 
+- **Designs and builds in one place.** Sketch responsive pages in plain HTML and
+  CSS on a live canvas, with reusable components, design tokens, and an agent
+  that can review its own work.
+- **Hands the build to agents.** Send frames to a coding task with their
+  screenshots, HTML, and design tokens attached, or let a task read the design
+  directly.
 - **Runs tasks, not conversations.** Give an agent a job, follow the run when you
   want, and return when there is code or a decision waiting.
 - **Keeps parallel work isolated.** Every task gets its own Git branch and
@@ -18,8 +32,11 @@ Run Anvil as a desktop app or a standalone server. Use the same interface on the
   elapsed time, context usage, tokens, and cost.
 - **Puts the diff first.** Review one cumulative diff, comment on exact lines,
   request changes, merge the branch, or open a pull request.
-- **Separates your workspaces.** Each workspace keeps its own projects, agent
-  accounts, credentials, task history, settings, and project memory.
+- **Ships from a server you own.** Anvil runs the design canvas, agents, Git
+  worktrees, and storage on your host, so the whole product stack stays open
+  source and self-hosted.
+- **Separates your workspaces.** Each workspace keeps its own projects, designs,
+  agent accounts, credentials, task history, settings, and project memory.
 - **Runs locally, opens anywhere.** Agents, repositories, and data stay on the
   host machine. Use Anvil from its desktop app or connect through a browser over
   your LAN or Tailscale.
@@ -58,9 +75,12 @@ Anvil drives agent CLIs already on your PATH, with no hosted backend.
 ## Usage
 
 1. Add a project folder from the sidebar.
-2. Start a new task, pick an agent, describe the work, and dispatch.
-3. Follow execution in Output. Issues advance automatically after validation.
-4. When the task finishes, open Changes to review the cumulative diff, leave
+2. Open Design mode to sketch frames on the canvas, or start directly from a
+   task.
+3. Hand off selected frames or start a new task, pick an agent, describe the
+   work, and dispatch.
+4. Follow execution in Output. Issues advance automatically after validation.
+5. When the task finishes, open Changes to review the cumulative diff, leave
    comments, or approve.
 
 Each task creates its own branch and worktree from the project's current commit,
@@ -155,7 +175,11 @@ backend and embedding settings.
 
 ## Philosophy
 
-**Local-first by design: your tasks, diffs, and project memory live on hardware you control, and because Anvil is a client and a server, you can self-host the entire stack and never get vendor-locked.**
+**Open source and self-hosted by design: your designs, tasks, diffs, and project memory live on hardware you control, and because Anvil is a client and a server, you can run and extend the entire product stack without vendor lock-in.**
+
+Anvil is a product platform, not a hosted service. The canvas, the agents, the
+review loop, and the server are all part of the same open source stack, so the
+tool you design in is the tool you build and ship with.
 
 Coding agents have changed programming, but an agent is still a tool.
 In Anvil, it is an instrument you point at a problem, like a compiler or a test
