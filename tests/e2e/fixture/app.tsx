@@ -621,6 +621,7 @@ window.anvil = {
     reveal: async () => '',
     gitStatus: async (id) => ({ isRepository: true, repoRoot: projects.find((project) => project.id === id)!.path, gitAvailable: true, pathExists: true }),
     gitInit: async (id) => window.anvil.projects.gitStatus(id),
+    githubOwner: async () => null,
     branches: async (projectId) => ({ currentBranch: projectBranches[projectId] ?? 'main', branches: [
       { name: 'main', checkedOut: (projectBranches[projectId] ?? 'main') === 'main' },
       { name: 'feature/composer', checkedOut: projectBranches[projectId] === 'feature/composer' },

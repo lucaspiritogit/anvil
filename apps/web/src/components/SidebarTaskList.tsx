@@ -8,6 +8,7 @@ import { Icon } from '../icons'
 import { cn } from '../ui'
 import type { SidebarTaskEntry } from './sidebar-task-projects'
 import { SidebarTask } from './SidebarTask'
+import { ProjectAvatar } from './ProjectAvatar'
 import { ProjectContextMenu, type ProjectMenuState } from './ProjectContextMenu'
 
 interface Props {
@@ -34,7 +35,7 @@ export function SidebarTaskList({ entries, snapshots, now, view, activeProjectId
       const entry = entries[index]
       if (entry.kind !== 'task') return entry.kind === 'empty' ? 44 : 36
       const { task, compact } = entry
-      return compact ? 36 + (snapshots.get(task.id)?.children.length ?? 0) * 32 : 96
+      return compact ? 36 + (snapshots.get(task.id)?.children.length ?? 0) * 32 : 64
     },
     overscan: 3,
     gap: 0
@@ -79,6 +80,7 @@ export function SidebarTaskList({ entries, snapshots, now, view, activeProjectId
                   aria-current={activeProjectId === project.id && view.kind === 'home' ? 'page' : undefined}
                   onClick={() => onSelectProject(project.id)} title={project.path}
                   className="flex min-w-0 flex-1 items-center gap-2 self-stretch px-1 pr-2 text-left hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent">
+                  <ProjectAvatar project={project} />
                   <span className="min-w-0 flex-1 truncate font-medium uppercase">{project.name}</span>
                   <span className="shrink-0 text-[11px] text-dim tabular-nums">{taskCount}</span>
                 </button>

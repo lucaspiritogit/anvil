@@ -40,6 +40,7 @@ export function DesignCanvas(): JSX.Element {
   const [pointing, setPointing] = useState(false)
   const selection = useStore((state) => state.designSelection)
   const setDesignSelection = useStore((state) => state.setDesignSelection)
+  const setDesignHtml = useStore((state) => state.setDesignHtml)
   const receivePointer = useCallback((frame: DesignFrame, report: FramePointerReport): void => {
     const current = useStore.getState().designSelection
     const next = [
@@ -97,6 +98,8 @@ export function DesignCanvas(): JSX.Element {
     })().catch((cause: Error) => { if (current) setError(cause.message) })
     return () => { current = false }
   }, [workspaceId, designId, loadCanvas, setDesignCanvas, setActivity])
+
+  useEffect(() => { setDesignHtml(html) }, [html, setDesignHtml])
 
   useEffect(() => {
     if (!frames || !pageId || fitted.current === pageId) return

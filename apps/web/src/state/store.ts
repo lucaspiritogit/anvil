@@ -179,6 +179,8 @@ interface AnvilState {
   setDesignActivity: (activity: DesignActivity | null) => void
   designFocus: { frameId: string; nonce: number } | null
   focusDesignFrame: (frameId: string) => void
+  designHtml: Record<string, string>
+  setDesignHtml: (html: Record<string, string>) => void
   taskMenu: { taskId: string; x: number; y: number } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
@@ -442,7 +444,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     if (mode === 'code' && view.kind === 'task' && get().tasks.find((task) => task.id === view.taskId)?.designId) get().showHome()
   },
   activeDesignId: null,
-  setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designCanvas: null, designPageId: null, designActivity: null, designFocus: null }),
+  setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designCanvas: null, designPageId: null, designActivity: null, designFocus: null, designHtml: {} }),
   designSelection: [],
   setDesignSelection: (designSelection) => {
     const { activeWorkspaceId, activeDesignId } = get()
@@ -467,6 +469,8 @@ export const useStore = create<AnvilState>((set, get) => ({
   setDesignActivity: (designActivity) => set({ designActivity }),
   designFocus: null,
   focusDesignFrame: (frameId) => set((state) => ({ designFocus: { frameId, nonce: (state.designFocus?.nonce ?? 0) + 1 } })),
+  designHtml: {},
+  setDesignHtml: (designHtml) => set({ designHtml }),
   taskMenu: null,
   setTaskMenu: (taskMenu) => set({ taskMenu }),
 

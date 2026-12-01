@@ -11,6 +11,8 @@ import { listProjectFiles, projectFileError } from '../project-files'
 import { usesManagedWorktree, usesProjectCheckout } from '../tasks/checkout'
 import { taskOperationKind } from '../tasks/operations'
 import { githubRemoteGit } from '../github-cli'
+import { git } from '../git/command'
+import { githubRepository } from '@anvil/protocol/github-repository'
 import { createProjectImporter } from './project-import'
 
 interface ProjectHandlerDependencies extends Pick<TaskContext, 'store' | 'gitDelivery' | 'agentProcesses'> {
@@ -235,6 +237,17 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
     const project = store.getProjects().find((item) => item.id === id)
     if (!project) throw new Error('Project not found')
     return gitDelivery.branches(project.path)
+  })
+
+  ipc.handle('projects:github-owner', async (id) => {
+    const project = store.getProjects().find((item) => item.id === id)
+    if (!project) throw new Error('Project not found')
+    try {
+      const remote = (await git(project.path, ['remote', 'get-url', 'origin'])).stdout.trim()
+      return githubRepository(remote).split('/')[0]
+    } catch {
+      return null
+    }
   })
 
   ipc.handle('projects:checkout', async ({ projectId, branchName }) => {

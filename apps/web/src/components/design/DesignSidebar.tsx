@@ -6,6 +6,7 @@ import { useStore } from '../../state/store'
 import { cn } from '../../ui'
 import { DeleteConfirmationDialog } from '../DeleteConfirmationDialog'
 import { DesignLibraryPanel } from './DesignLibraryPanel'
+import { DesignLayerTree } from './DesignLayerTree'
 import { AnvilBrand, ModeSwitch, WindowTitlebar } from '../WindowTitlebar'
 
 const ROW_ACTION = 'grid size-6 shrink-0 place-items-center text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline focus-visible:outline-accent'
@@ -49,9 +50,6 @@ export function DesignSidebar(): JSX.Element {
   const setDesignCanvas = useStore((state) => state.setDesignCanvas)
   const pageId = useStore((state) => state.designPageId)
   const setDesignPage = useStore((state) => state.setDesignPage)
-  const focusDesignFrame = useStore((state) => state.focusDesignFrame)
-  const focusedFrameId = useStore((state) => state.designFocus?.frameId)
-  const streamingFrameId = useStore((state) => state.designActivity?.streamingFrameId)
   const [designs, setDesigns] = useState<Design[]>([])
   const [tab, setTab] = useState<'layers' | 'library'>('layers')
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -200,19 +198,9 @@ export function DesignSidebar(): JSX.Element {
           </section>
           <section aria-label="Layers" className="flex min-h-0 flex-1 flex-col">
             <SectionHeader label="Layers" />
-            <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
-              {canvas && layers.length === 0 && <li className="px-4 py-1 text-xs text-faint">No frames on this page</li>}
-              {layers.map((frame) => <li key={frame.id}>
-                <button type="button" title={`${frame.name} · ${frame.width}×${frame.height}`}
-                  className={cn('flex h-7 w-full items-center gap-2 px-4 text-left text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent',
-                    frame.id === focusedFrameId ? 'bg-overlay text-fg' : 'text-dim hover:bg-hover hover:text-fg')}
-                  onClick={() => focusDesignFrame(frame.id)}>
-                  <span aria-hidden="true" className={cn('shrink-0 font-mono text-xs', frame.id === streamingFrameId ? 'text-accent motion-safe:animate-pulse' : 'text-faint')}>#</span>
-                  <span className="min-w-0 flex-1 truncate">{frame.name}</span>
-                  {frame.locked && <span className="shrink-0 font-mono text-[10px] text-faint">locked</span>}
-                </button>
-              </li>)}
-            </ul>
+            {canvas && layers.length === 0
+              ? <p className="px-4 py-1 text-xs text-faint">No frames on this page</p>
+              : <DesignLayerTree frames={layers} />}
           </section>
         </div> : <div role="tabpanel" className="flex min-h-0 flex-1 flex-col"><DesignLibraryPanel /></div>}
       </>}

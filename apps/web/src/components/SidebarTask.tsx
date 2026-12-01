@@ -13,6 +13,9 @@ import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { StatusGlyph, type StatusGlyphName } from './StatusGlyph'
+import { AgentIcon } from './AgentIcon'
+import { ProviderIcon } from './ProviderIcon'
+import { describeModel } from '../model-options'
 
 const TASK_INDICATORS = {
   queued: { glyph: 'queued', label: 'Queued', tone: 'text-idle', meta: 'text-dim' },
@@ -123,6 +126,9 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
     </span>
   )
 
+  const modelCompany = task.model ? describeModel(task.model, task.agentId).company : ''
+  const modelIcon = modelCompany ? <ProviderIcon company={modelCompany} size={14} /> : <AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />
+
   useEffect(() => {
     if (active && finishedUnseen) markTaskSeen(task.id)
   }, [active, finishedUnseen, markTaskSeen, task.id])
@@ -171,7 +177,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
         <button
           aria-label={`Open task: ${taskName(task)}`}
           aria-current={active ? 'page' : undefined}
-          className={cn('grid w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2.5 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', compact ? 'items-center px-4 py-2' : 'items-center px-4 py-2.5')}
+          className={cn('grid w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2.5 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', compact ? 'items-center px-4 py-2' : 'items-start px-4 py-3')}
           onClick={open}
           onContextMenu={(event) => openTaskContextMenu(event, task.id)}
           title={title}
@@ -185,17 +191,22 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           ) : (
             <>
               {statusIcon}
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className={cn('truncate text-[13px] font-medium', active || task.status === 'running' ? 'text-fg' : 'text-soft')}>
+              <span className="flex min-w-0 flex-col gap-1">
+                <span className={cn('truncate text-sm font-medium', active || task.status === 'running' ? 'text-fg' : 'text-soft')}>
                   <SessionTitle task={task} />
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4">
-                  <span className={cn('shrink-0 lowercase', indicator?.meta ?? 'text-dim')}>
-                    {indicator?.label ?? (task.status === 'pending' ? 'Pending' : task.status === 'cancelled' ? 'Cancelled' : relativeAge(task.endedAt ?? task.startedAt, now))}
-                  </span>
-                  <span aria-hidden="true" className="shrink-0 text-faint">·</span>
-                  <span className="min-w-0 truncate text-faint">{task.branchName ?? task.agentLabel}</span>
+                  <Icon icon="git-branch" size={12} className="shrink-0 text-faint" aria-hidden="true" />
+                  <span className="min-w-0 truncate text-dim">{task.branchName ?? 'no branch'}</span>
+                  {indicator && <>
+                    <span aria-hidden="true" className="shrink-0 text-faint">·</span>
+                    <span className={cn('shrink-0 lowercase', indicator.meta)}>{indicator.label}</span>
+                  </>}
                 </span>
+              </span>
+              <span className="flex flex-col items-end gap-1.5 self-stretch justify-between transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+                <span className="font-mono text-[11px] text-faint">{relativeAge(task.endedAt ?? task.startedAt, now)}</span>
+                <span title={task.model ? `${task.agentLabel} · ${describeModel(task.model, task.agentId).name}` : task.agentLabel}>{modelIcon}</span>
               </span>
             </>
           )}

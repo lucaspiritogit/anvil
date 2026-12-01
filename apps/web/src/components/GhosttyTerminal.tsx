@@ -150,6 +150,6 @@ export function GhosttyTerminal({ sessionId, className, visible = true, onExit }
     if (event.key === 'Escape') { (document.activeElement as HTMLElement)?.blur(); event.stopPropagation() }
   }}>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-    <div ref={host} className="relative h-full w-full overflow-hidden bg-canvas" />
+    <div ref={host} className="relative h-full w-full overflow-hidden bg-canvas caret-transparent" />
   </div>
 }

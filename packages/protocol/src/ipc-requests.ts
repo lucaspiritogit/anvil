@@ -75,6 +75,7 @@ export interface IpcRequests {
   'projects:git-status': string
   'projects:git-init': string
   'projects:branches': string
+  'projects:github-owner': string
   'projects:files': { projectId: string }
   'projects:checkout': { projectId: string; branchName: string }
   'projects:create-branch': { projectId: string; branchName: string }
