@@ -194,7 +194,7 @@ function AddProjectDialog({ anchorRef, onImport, onAddFolder, onClone, onBack, o
   )
 }
 
-export function ProjectPicker({ anchorRef, projects, value, onChange, onImport, onAddFolder, onClone, onRemove, onClose, onBusyChange }: {
+export function ProjectPicker({ anchorRef, projects, value, onChange, onImport, onAddFolder, onClone, onRemove, onClose, onBusyChange, noneDescription = 'Start a task in this workspace' }: {
   anchorRef: RefObject<HTMLButtonElement | null>
   projects: Project[]
   value: string | null
@@ -205,6 +205,7 @@ export function ProjectPicker({ anchorRef, projects, value, onChange, onImport, 
   onRemove: (id: string) => Promise<void>
   onClose: () => void
   onBusyChange: (busy: boolean) => void
+  noneDescription?: string
 }): JSX.Element {
   const [view, setView] = useState<'projects' | 'add'>('projects')
   const [deleting, setDeleting] = useState<Project | null>(null)
@@ -219,7 +220,7 @@ export function ProjectPicker({ anchorRef, projects, value, onChange, onImport, 
   return <ChoicePickerDialog
     anchorRef={anchorRef} label="Choose project" noun="projects" value={value ?? ''}
     choices={[
-      { id: '', label: 'No project', description: 'Start a task in this workspace',
+      { id: '', label: 'No project', description: noneDescription,
         icon: <Icon icon="pencil" size={16} className="shrink-0 text-dim" /> },
       ...projects.map((project) => ({ id: project.id, label: project.name, description: project.path,
         icon: <Icon icon="folder" size={16} className="shrink-0 text-dim" />, onDelete: () => setDeleting(project) }))

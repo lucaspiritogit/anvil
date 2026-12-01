@@ -6,7 +6,7 @@ import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
 import { queueApi } from './queue-api'
 import type { SettingsSectionId } from '../settings-sections'
-import type { AppMode, DesignActivity, DesignCanvas, DesignSelection } from '@anvil/protocol/design'
+import type { AppMode, Design, DesignActivity, DesignCanvas, DesignSelection } from '@anvil/protocol/design'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -88,7 +88,22 @@ const sortTaskResultNotices = (notices: TaskResultNotice[]): TaskResultNotice[] 
 )
 
 const TASK_SEEN_STORAGE_KEY = 'anvil-task-seen-at'
+const DESIGN_PROJECT_DISMISSED_STORAGE_KEY = 'anvil-design-project-dismissed'
 const MODE_STORAGE_KEY = 'anvil-mode'
+
+const loadDesignProjectDismissals = (): Record<string, true> => {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(DESIGN_PROJECT_DISMISSED_STORAGE_KEY) ?? '{}')
+    if (typeof stored !== 'object' || stored === null) return {}
+    return Object.fromEntries(Object.entries(stored).filter((entry): entry is [string, true] => entry[1] === true))
+  } catch {
+    return {}
+  }
+}
+
+const saveDesignProjectDismissals = (dismissed: Record<string, true>): void => {
+  try { window.localStorage.setItem(DESIGN_PROJECT_DISMISSED_STORAGE_KEY, JSON.stringify(dismissed)) } catch {}
+}
 
 const loadMode = (): AppMode => {
   try { return window.localStorage.getItem(MODE_STORAGE_KEY) === 'design' ? 'design' : 'code' } catch { return 'code' }
@@ -169,6 +184,13 @@ interface AnvilState {
   setMode: (mode: AppMode) => void
   activeDesignId: string | null
   setActiveDesign: (designId: string | null) => void
+  designs: Design[]
+  setDesigns: (designs: Design[] | ((current: Design[]) => Design[])) => void
+  linkDesign: (designId: string, projectId: string | null) => Promise<Design>
+  designProjectPromptsDismissed: Record<string, true>
+  dismissDesignProjectPrompt: (designId: string) => void
+  designProjectFocusRequest: number
+  focusDesignProject: () => void
   designSelection: DesignSelection[]
   setDesignSelection: (selection: DesignSelection[]) => void
   designCanvas: DesignCanvas | null
@@ -269,7 +291,8 @@ export const useStore = create<AnvilState>((set, get) => ({
         modelsByAgent: get().modelsByWorkspace[snapshot.workspace.id] ?? {}, loadingModelsAgentId: null,
         eventsByTask: {}, diffsByTask: {}, diffErrorsByTask: {},
         commentsByTask: {}, sendingComments: null, commentError: null,
-        gitStatusByProject: {}, gitInitPending: null, gitInitError: null
+        gitStatusByProject: {}, gitInitPending: null, gitInitError: null,
+        designs: []
       } : {})
     })
   },
@@ -445,6 +468,30 @@ export const useStore = create<AnvilState>((set, get) => ({
   },
   activeDesignId: null,
   setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designCanvas: null, designPageId: null, designActivity: null, designFocus: null, designHtml: {} }),
+  designs: [],
+  setDesigns: (update) => set((state) => ({ designs: typeof update === 'function' ? update(state.designs) : update })),
+  linkDesign: async (designId, projectId) => {
+    const workspaceId = get().activeWorkspaceId
+    if (!workspaceId) throw new Error('Workspace is still loading')
+    const design = await window.anvil.designs.link(workspaceId, designId, projectId)
+    set((state) => {
+      const designProjectPromptsDismissed: Record<string, true> = { ...state.designProjectPromptsDismissed, [designId]: true }
+      saveDesignProjectDismissals(designProjectPromptsDismissed)
+      return {
+        designs: state.designs.map((entry) => entry.id === design.id ? design : entry),
+        designProjectPromptsDismissed
+      }
+    })
+    return design
+  },
+  designProjectPromptsDismissed: loadDesignProjectDismissals(),
+  dismissDesignProjectPrompt: (designId) => set((state) => {
+    const designProjectPromptsDismissed: Record<string, true> = { ...state.designProjectPromptsDismissed, [designId]: true }
+    saveDesignProjectDismissals(designProjectPromptsDismissed)
+    return { designProjectPromptsDismissed }
+  }),
+  designProjectFocusRequest: 0,
+  focusDesignProject: () => set((state) => ({ designProjectFocusRequest: state.designProjectFocusRequest + 1 })),
   designSelection: [],
   setDesignSelection: (designSelection) => {
     const { activeWorkspaceId, activeDesignId } = get()

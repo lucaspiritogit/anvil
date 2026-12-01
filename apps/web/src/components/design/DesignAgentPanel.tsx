@@ -14,6 +14,7 @@ import { MessageMarkdown } from '../MessageMarkdown'
 import { ProviderIcon } from '../ProviderIcon'
 import { StatusGlyph, type StatusGlyphName } from '../StatusGlyph'
 import { DesignHandoffDialog } from './DesignHandoffDialog'
+import { DesignProjectPicker } from './DesignProjectPicker'
 
 const RECENT_LIMIT = 3
 const SELECTION_PREAMBLE = 'Selected on the canvas (call design_selection for the HTML):'
@@ -178,14 +179,25 @@ export function DesignAgentPanel(): JSX.Element {
     : ''
   const selection = useStore((state) => state.designSelection)
   const setDesignSelection = useStore((state) => state.setDesignSelection)
+  const linkedProjectId = useStore((state) => designId
+    ? state.designs.find((entry) => entry.id === designId)?.projectId ?? null
+    : null)
+  const designLoaded = useStore((state) => Boolean(designId && state.designs.some((entry) => entry.id === designId)))
+  const projectPromptDismissed = useStore((state) => Boolean(designId && state.designProjectPromptsDismissed[designId]))
+  const dismissDesignProjectPrompt = useStore((state) => state.dismissDesignProjectPrompt)
+  const projectFocusRequest = useStore((state) => state.designProjectFocusRequest)
   const [showAll, setShowAll] = useState(false)
   const [handingOff, setHandingOff] = useState(false)
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false)
+  const [projectError, setProjectError] = useState<string | null>(null)
   const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [effort, setEffort] = useState<string | null>(null)
   const attachments = useComposerImages()
   const input = useRef<HTMLTextAreaElement>(null)
+  const projectChip = useRef<HTMLButtonElement>(null)
+  const handledProjectFocus = useRef(projectFocusRequest)
   const picker = useRef<HTMLInputElement>(null)
   const effortOptions = (model && catalogue?.reasoningByModel?.[model]?.options) || []
   const currentEffort = effort ?? (task ? task.reasoningEffort : preferredEffort) ?? ''
@@ -195,11 +207,20 @@ export function DesignAgentPanel(): JSX.Element {
   const unavailable = !!task && !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
   const hasContent = Boolean(prompt.trim() || selection.length || attachments.ready.length)
   const status = activity && activity.taskId === task?.id ? activity.status : null
+  const needsProjectPrompt = Boolean(designId) && designLoaded && !task && !linkedProjectId && !projectPromptDismissed
 
   useEffect(() => {
     setChosenId(null)
     setShowAll(false)
+    setProjectPickerOpen(false)
+    setProjectError(null)
   }, [designId])
+
+  useEffect(() => {
+    if (projectFocusRequest === handledProjectFocus.current) return
+    handledProjectFocus.current = projectFocusRequest
+    window.requestAnimationFrame(() => projectChip.current?.focus())
+  }, [projectFocusRequest])
 
   useEffect(() => { setEffort(null) }, [task?.id, agentId, model])
 
@@ -235,6 +256,7 @@ export function DesignAgentPanel(): JSX.Element {
           workspaceId, designId, checkoutMode: 'local', agentId: agent!.id, prompt: message,
           ...(model ? { model } : {}), ...(currentEffort ? { reasoningEffort: currentEffort } : {})
         })
+        if (!linkedProjectId && !projectPromptDismissed) dismissDesignProjectPrompt(designId)
         setChosenId(started.id)
       }
       setPrompt('')
@@ -261,18 +283,26 @@ export function DesignAgentPanel(): JSX.Element {
   const stopMode = running && !hasContent
   return (
     <aside aria-label="Design agent" className="flex min-h-0 min-w-0 flex-col border-l border-line bg-canvas max-[900px]:hidden">
-      <header className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
-        <span className="flex h-7 items-center gap-1.5 bg-overlay px-2.5 text-xs text-fg">
-          <Icon icon="sparkles" size={13} aria-hidden="true" />
-          Agent
-        </span>
-        {designId && workspaceId && <>
-          <button type="button" className="ml-auto h-7 px-2 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
-            title="Start a coding task that builds these frames in a project" onClick={() => setHandingOff(true)}>Hand off to code</button>
-          <button type="button" aria-label="New chat" title="New chat" disabled={!task}
-            className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg disabled:opacity-40 focus-visible:outline focus-visible:outline-accent"
-            onClick={() => setChosenId('new')}><Icon icon="pencil" size={13} aria-hidden="true" /></button>
-        </>}
+      <header className="flex shrink-0 flex-col border-b border-line">
+        <div className="flex h-10 items-center gap-1 px-2">
+          <span className="flex h-7 items-center gap-1.5 bg-overlay px-2.5 text-xs text-fg">
+            <Icon icon="sparkles" size={13} aria-hidden="true" />
+            Agent
+          </span>
+          {designId && workspaceId && <>
+            <button type="button" className="ml-auto h-7 px-2 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
+              title="Start a coding task that builds these frames in a project" onClick={() => setHandingOff(true)}>Hand off to code</button>
+            <button type="button" aria-label="New chat" title="New chat" disabled={!task}
+              className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg disabled:opacity-40 focus-visible:outline focus-visible:outline-accent"
+              onClick={() => setChosenId('new')}><Icon icon="pencil" size={13} aria-hidden="true" /></button>
+          </>}
+        </div>
+        {designId && workspaceId && <div className="flex h-8 items-center border-t border-line px-2">
+          <DesignProjectPicker designId={designId} projectId={linkedProjectId}
+            open={projectPickerOpen} onOpenChange={setProjectPickerOpen} onError={setProjectError}
+            buttonRef={projectChip} className="min-w-0 flex-1" />
+        </div>}
+        {projectError && <p role="alert" className="border-t border-danger/40 bg-danger-tint px-2 py-1 text-[11px] text-danger-text">{projectError}</p>}
       </header>
       {handingOff && workspaceId && designId && <DesignHandoffDialog workspaceId={workspaceId} designId={designId} onClose={() => setHandingOff(false)} />}
       {tasks.length > 0 && <nav aria-label="Recent chats" className="shrink-0 border-b border-line py-1.5">
@@ -302,6 +332,15 @@ export function DesignAgentPanel(): JSX.Element {
         <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-4 text-xs text-dim">
           {agent && <ProviderIcon company={agent.label} size={20} />}
           <p>Describe what to design. The agent works on this canvas while you watch. Paste images here or on the canvas as references.</p>
+        </div>
+      )}
+      {designId && needsProjectPrompt && (
+        <div role="status" className="mx-2 mb-1.5 shrink-0 border border-warn/40 bg-warn-tint px-2.5 py-2 text-[11px] leading-4 text-warn-text">
+          <p>This design isn't linked to a project. The agent will design from scratch.</p>
+          <div className="mt-1.5 flex items-center gap-3">
+            <button type="button" className="font-medium underline underline-offset-2 hover:text-warn" onClick={() => setProjectPickerOpen(true)}>Link project</button>
+            <button type="button" className="text-dim hover:text-fg" onClick={() => dismissDesignProjectPrompt(designId)}>Continue without</button>
+          </div>
         </div>
       )}
       {designId && <form className="shrink-0 p-2" onSubmit={(event) => { void send(event) }}>

@@ -7,6 +7,7 @@ import { cn } from '../../ui'
 import { DeleteConfirmationDialog } from '../DeleteConfirmationDialog'
 import { DesignLibraryPanel } from './DesignLibraryPanel'
 import { DesignLayerTree } from './DesignLayerTree'
+import { DesignProjectPicker } from './DesignProjectPicker'
 import { AnvilBrand, ModeSwitch, WindowTitlebar } from '../WindowTitlebar'
 
 const ROW_ACTION = 'grid size-6 shrink-0 place-items-center text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline focus-visible:outline-accent'
@@ -46,15 +47,20 @@ export function DesignSidebar(): JSX.Element {
   const setActiveDesign = useStore((state) => state.setActiveDesign)
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
   const projects = useStore((state) => state.projects)
+  const designs = useStore((state) => state.designs)
+  const setDesigns = useStore((state) => state.setDesigns)
+  const activeProjectId = useStore((state) => state.activeProjectId)
+  const linkDesign = useStore((state) => state.linkDesign)
+  const focusDesignProject = useStore((state) => state.focusDesignProject)
   const canvas = useStore((state) => state.designCanvas)
   const setDesignCanvas = useStore((state) => state.setDesignCanvas)
   const pageId = useStore((state) => state.designPageId)
   const setDesignPage = useStore((state) => state.setDesignPage)
-  const [designs, setDesigns] = useState<Design[]>([])
   const [tab, setTab] = useState<'layers' | 'library'>('layers')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [deleting, setDeleting] = useState<Deleting | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false)
   const active = designs.find((design) => design.id === activeDesignId)
   const drafts = useStore((state) => state.designActivity?.drafts)
   const layers = canvas?.frames.filter((frame) => frame.page === pageId && !drafts?.includes(frame.id)) ?? []
@@ -69,7 +75,7 @@ export function DesignSidebar(): JSX.Element {
       if (!list.some((design) => design.id === activeDesignId)) setActiveDesign(list[0]?.id ?? null)
     }, (cause: Error) => { if (current) setError(cause.message) })
     return () => { current = false }
-  }, [workspaceId, setActiveDesign])
+  }, [workspaceId, setActiveDesign, setDesigns])
 
   const run = async (action: () => Promise<void>): Promise<void> => {
     setError(null)
@@ -82,10 +88,14 @@ export function DesignSidebar(): JSX.Element {
 
   const createDesign = (): Promise<void> => run(async () => {
     if (!workspaceId) return
-    const design = await window.anvil.designs.create(workspaceId, 'Untitled design')
+    const created = await window.anvil.designs.create(workspaceId, 'Untitled design')
+    const design = activeProjectId && projects.some((project) => project.id === activeProjectId)
+      ? await linkDesign(created.id, activeProjectId).catch(() => created)
+      : created
     setDesigns((list) => [...list, design])
     setActiveDesign(design.id)
     setEditing({ kind: 'design', id: design.id, name: design.name })
+    focusDesignProject()
   })
 
   const createPage = (): Promise<void> => run(async () => {
@@ -207,19 +217,11 @@ export function DesignSidebar(): JSX.Element {
       </>}
       {!active && <div className="flex-1" />}
       {error && <p role="alert" className="shrink-0 px-4 py-2 text-xs text-danger">{error}</p>}
-      {active && workspaceId && <label className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2 text-[11px] text-faint"
-        title="A linked project lets the design agent read its code and capture screens of the running app for a redesign.">
-        Project
-        <select value={active.projectId ?? ''} aria-label="Linked project"
-          className="h-6 min-w-0 flex-1 border border-line-strong bg-void px-1 text-xs text-fg"
-          onChange={(event) => void run(async () => {
-            const linked = await window.anvil.designs.link(workspaceId, active.id, event.target.value || null)
-            setDesigns((list) => list.map((design) => design.id === linked.id ? linked : design))
-          })}>
-          <option value="">none</option>
-          {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-        </select>
-      </label>}
+      {active && workspaceId && <div className="flex shrink-0 items-center border-t border-line px-2 py-1.5">
+        <DesignProjectPicker designId={active.id} projectId={active.projectId}
+          open={projectPickerOpen} onOpenChange={setProjectPickerOpen} onError={setError}
+          className="min-w-0 flex-1" />
+      </div>}
       <div className="mx-2.5 mb-2 flex shrink-0 gap-1 border-t border-line pt-2">
         <button className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
           onClick={() => setSettingsOpen(true)}>
