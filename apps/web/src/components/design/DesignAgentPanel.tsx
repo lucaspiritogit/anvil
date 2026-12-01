@@ -8,19 +8,17 @@ import { useAgentModels } from '../../state/agent-models'
 import { Icon } from '../../icons'
 import { cn } from '../../ui'
 import { useComposerImages } from '../../state/composer-images'
+import { ComposerModelPicker } from '../ComposerModelPicker'
 import { MenuSelect } from '../MenuSelect'
 import { MessageMarkdown } from '../MessageMarkdown'
 import { ProviderIcon } from '../ProviderIcon'
 import { StatusGlyph, type StatusGlyphName } from '../StatusGlyph'
 import { DesignHandoffDialog } from './DesignHandoffDialog'
 
-const DESIGN_AGENT_ID = 'claude'
-const DESIGN_REASONING = 'medium'
 const RECENT_LIMIT = 3
 const SELECTION_PREAMBLE = 'Selected on the canvas (call design_selection for the HTML):'
 const REFERENCE_PREAMBLE = 'Reference images (call design_reference to see each):'
 const USER_EVENT = /^You(?: \([^)]*\))?:\n/
-const isDesignModel = (text: string): boolean => /opus/i.test(text) && /5[.\-\s]?5/.test(text)
 
 function withSelection(message: string, selection: DesignSelection[]): string {
   if (!selection.length) return message
@@ -163,20 +161,21 @@ export function DesignAgentPanel(): JSX.Element {
   const activity = useStore((state) => state.designActivity)
   const agents = useStore((state) => state.agents)
   const preferences = useComposerPreferences()
-  const agent = agents.find((entry) => entry.id === DESIGN_AGENT_ID) ?? agents.find((entry) => entry.id === preferences.agentId) ?? agents[0]
-  const catalogue = useAgentModels(agent?.id ?? '')
-  const taskCatalogue = useAgentModels(task?.agentId ?? '')
-  const designDefault = agent?.id === DESIGN_AGENT_ID
-  const model = designDefault
-    ? catalogue?.models.find((id) => isDesignModel([id, catalogue.displayByModel?.[id]?.name, catalogue.displayByModel?.[id]?.resolvedModel].join(' ')))
-    : agent && preferences.modelsByAgent[agent.id]
-  const reasoningEffort = designDefault && model
-    ? catalogue?.reasoningByModel?.[model]?.options.find((option) => option.level === DESIGN_REASONING)?.id
-    : undefined
-  const loadingModels = designDefault && !catalogue
+  const taskAgent = task ? agents.find((entry) => entry.id === task.agentId) : undefined
+  const agent = taskAgent ?? agents.find((entry) => entry.id === preferences.agentId) ?? agents.find((entry) => entry.id === 'claude') ?? agents[0]
+  const agentId = agent?.id ?? ''
+  const catalogue = useAgentModels(task?.agentId ?? agentId)
+  const model = task ? task.model ?? '' : preferences.modelsByAgent[agentId] ?? ''
+  const capabilities = model ? catalogue?.reasoningByModel?.[model] : undefined
+  const reasoningOptions = capabilities?.options ?? []
+  const savedEffort = preferences.reasoningByAgentModel[JSON.stringify([agentId, model])]
+  const preferredEffort = reasoningOptions.find((option) => option.id === savedEffort)?.id
+    ?? reasoningOptions.find((option) => option.id === capabilities?.default)?.id
+    ?? reasoningOptions[0]?.id
+  const loadingModels = Boolean(agentId) && !catalogue
   const modelLabel = task
-    ? task.model ? taskCatalogue?.displayByModel?.[task.model]?.name ?? task.model : task.agentLabel
-    : !agent ? 'No agent available' : loadingModels ? 'Loading models…' : model ? catalogue?.displayByModel?.[model]?.name ?? model : agent.label
+    ? task.model ? catalogue?.displayByModel?.[task.model]?.name ?? task.model : task.agentLabel
+    : ''
   const selection = useStore((state) => state.designSelection)
   const setDesignSelection = useStore((state) => state.setDesignSelection)
   const [showAll, setShowAll] = useState(false)
@@ -188,8 +187,8 @@ export function DesignAgentPanel(): JSX.Element {
   const attachments = useComposerImages()
   const input = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const effortOptions = (task ? task.model && taskCatalogue?.reasoningByModel?.[task.model]?.options : model && catalogue?.reasoningByModel?.[model]?.options) || []
-  const currentEffort = effort ?? (task ? task.reasoningEffort : reasoningEffort) ?? ''
+  const effortOptions = (model && catalogue?.reasoningByModel?.[model]?.options) || []
+  const currentEffort = effort ?? (task ? task.reasoningEffort : preferredEffort) ?? ''
 
   const running = task?.status === 'running'
   const canSteer = running && Boolean(agents.find((entry) => entry.id === task?.agentId)?.supportsSteering)
@@ -202,7 +201,7 @@ export function DesignAgentPanel(): JSX.Element {
     setShowAll(false)
   }, [designId])
 
-  useEffect(() => { setEffort(null) }, [task?.id])
+  useEffect(() => { setEffort(null) }, [task?.id, agentId, model])
 
   useEffect(() => {
     if (task && !viewingTask) void openTask(task.id)
@@ -220,7 +219,7 @@ export function DesignAgentPanel(): JSX.Element {
 
   const send = async (event?: FormEvent): Promise<void> => {
     event?.preventDefault()
-    if (!workspaceId || !designId || !hasContent || busy || unavailable || attachments.pending || (!task && (!agent || loadingModels))) return
+    if (!workspaceId || !designId || !hasContent || busy || unavailable || attachments.pending || (!task && (!agent || !model.trim() || loadingModels))) return
     setBusy(true)
     setError(null)
     try {
@@ -343,21 +342,32 @@ export function DesignAgentPanel(): JSX.Element {
               className="grid size-6 shrink-0 place-items-center text-faint hover:text-fg focus-visible:outline focus-visible:outline-accent">
               <Icon icon="paperclip" size={13} aria-hidden="true" />
             </button>
-            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-faint">
-              <ProviderIcon company={task?.agentLabel ?? agent?.label ?? ''} size={12} />
-              <span className="truncate">{modelLabel}</span>
-            </span>
+            {task
+              ? <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-faint">
+                  <ProviderIcon company={task.agentLabel} size={12} />
+                  <span className="truncate">{modelLabel}</span>
+                </span>
+              : <span className="flex min-w-0 flex-1">
+                  <ComposerModelPicker
+                    agentId={agentId}
+                    agents={agents}
+                    selectedModels={preferences.modelsByAgent}
+                    value={model}
+                    onChange={preferences.setSelection}
+                    ghost
+                  />
+                </span>}
             {effortOptions.length > 0 && <span className="flex shrink-0 text-[11px]" title={task ? 'Applies from the next message' : undefined}>
               <MenuSelect label="Thinking level" title="Thinking" icon="brain" ghost value={currentEffort}
                 options={effortOptions.map((option, index) => ({ value: option.id, label: option.level, meter: { level: index + 1, max: effortOptions.length } }))}
-                onChange={setEffort} />
+                onChange={(value) => { setEffort(value); if (!task && model) preferences.setReasoningEffort(agentId, model, value) }} />
             </span>}
             {stopMode
               ? <button type="button" aria-label="Stop the agent" title="Stop"
                 className="grid size-7 place-items-center bg-overlay text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent"
                 onClick={() => void stop()}><span aria-hidden="true" className="size-2.5 bg-current" /></button>
               : <button type="submit" aria-label={running ? (canSteer ? 'Steer' : 'Queue') : 'Send'} title={running ? (canSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'}
-                disabled={!hasContent || busy || unavailable || attachments.pending || (!task && (!agent || loadingModels))}
+                disabled={!hasContent || busy || unavailable || attachments.pending || (!task && (!agent || !model.trim() || loadingModels))}
                 className="grid size-7 place-items-center bg-accent text-canvas enabled:hover:brightness-110 disabled:bg-overlay disabled:text-faint focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-accent">
                 {busy ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↑</span>}
               </button>}
