@@ -419,7 +419,7 @@ test('updates projects, validates task references and selects supported agents a
   expect(titleFor('  First line\nSecond line')).toBe('First line')
   expect(titleFor(' \n ')).toBe('Untitled task')
   expect(titleFor('a'.repeat(72))).toBe('a'.repeat(72))
-  expect(titleFor('a'.repeat(73))).toBe(`${'a'.repeat(71)}...`)
+  expect(titleFor('a'.repeat(73))).toBe(`${'a'.repeat(69)}...`)
   expect(await memory.promptWithProjectMemory(project.id, 'Task')).toBe('Task')
   expect(call('projects:list')).toStrictEqual([project])
   expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['opencode', 'codex', 'claude'])

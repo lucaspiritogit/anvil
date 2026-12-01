@@ -37,8 +37,6 @@ const DEFAULT_SETTINGS: Settings = {
   overviewWallpaperId: null,
   defaultAgentId: 'opencode',
   defaultModel: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
-  titleAgentId: 'claude',
-  titleModel: 'claude-sonnet-5-5',
   caffeineMode: false,
   allowOtherDevices: false,
   tailscaleHttps: false,
@@ -81,8 +79,6 @@ const SETTING_KEYS = [
   'fontSize',
   'defaultAgentId',
   'defaultModel',
-  'titleAgentId',
-  'titleModel',
   'caffeineMode',
   'allowOtherDevices',
   'tailscaleHttps',
@@ -160,7 +156,6 @@ function toTask(row: TaskRow): Task {
     ...(row.model === null ? {} : { model: row.model }),
     prompt: row.prompt,
     title: row.title,
-    ...(row.titlePending ? { titlePending: true } : {}),
     cwd: row.cwd,
     status: row.status,
     startedAt: row.startedAt,
@@ -283,7 +278,6 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     startBase: task.startBase ?? null,
     expectedFiles: task.expectedFiles ?? null,
     reviewPaths: task.reviewPaths ?? null,
-    titlePending: task.titlePending ?? null,
     model: task.model ?? null,
     endedAt: task.endedAt ?? null,
     workingTimeMs: task.workingTimeMs ?? 0,
@@ -613,7 +607,7 @@ export class Store {
           else if (row.key === 'fontSize') current.fontSize = normalizeFontSize(Number(row.value))
           else if (row.key === 'keybindings') current.keybindings = decodeKeybindings(row.value)
           else if (row.key === 'diffThemes') current.diffThemes = decodeDiffThemes(row.value)
-          else if (row.key === 'defaultAgentId' || row.key === 'defaultModel' || row.key === 'titleAgentId' || row.key === 'titleModel') {
+          else if (row.key === 'defaultAgentId' || row.key === 'defaultModel') {
             current[row.key] = row.value
           }
           return current

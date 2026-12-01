@@ -7,7 +7,6 @@ import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settleme
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
 import { useStore } from '../state/store'
 import { taskName } from '../task-name'
-import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -185,7 +184,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           {compact ? (
             <>
               {statusIcon}
-              <span className="min-w-0 truncate text-xs text-dim"><SessionTitle task={task} /></span>
+              <span className="min-w-0 truncate text-xs text-dim">{taskName(task)}</span>
               <span className="shrink-0 font-mono text-[11px] text-dim">{relativeAge(task.settledAt ?? task.startedAt, now)}</span>
             </>
           ) : (
@@ -193,7 +192,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
               {statusIcon}
               <span className="flex min-w-0 flex-col gap-1">
                 <span className={cn('truncate text-sm font-medium', active || task.status === 'running' ? 'text-fg' : 'text-soft')}>
-                  <SessionTitle task={task} />
+                  {taskName(task)}
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4">
                   <Icon icon="git-branch" size={12} className="shrink-0 text-faint" aria-hidden="true" />

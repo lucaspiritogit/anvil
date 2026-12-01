@@ -114,7 +114,7 @@ export async function resumeTaskTurn(
             else store.saveTaskExecution(previousState)
           }
           return store.updateTask(task.id, {
-            ...current, ...location, model: current.model, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: latest.sessionId,
+            ...current, ...location, model: current.model, title: latest.title, branchName: latest.branchName, sessionId: latest.sessionId,
             contextUsed: latest.contextUsed, contextSize: latest.contextSize, contextCompactionError: latest.contextCompactionError,
             inputTokens: latest.inputTokens, outputTokens: latest.outputTokens, cachedTokens: latest.cachedTokens,
             totalTokens: latest.totalTokens, costUsd: latest.costUsd

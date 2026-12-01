@@ -12,7 +12,6 @@ import { CopyableText } from './CopyableText'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskIssues } from './TaskIssues'
 import { taskName } from '../task-name'
-import { SessionTitle } from './SessionTitle'
 import { useTaskIssues } from '../hooks/use-task-issues'
 import { TaskOutput } from './TaskOutput'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
@@ -544,7 +543,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
       <header className="shrink-0 px-5 pt-3 pb-2 @max-[760px]:px-4 @max-[760px]:pt-2">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 @max-[760px]:flex-col">
           <div className="flex min-w-0 flex-1 items-center gap-2 @max-[760px]:w-full @max-[760px]:flex-none">
-            <h1 className="min-w-0 truncate font-mono text-[15px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}><SessionTitle key={task.id} task={task} /></h1>
+            <h1 className="min-w-0 truncate font-mono text-[15px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}>{taskName(task)}</h1>
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs @max-[760px]:w-full @max-[760px]:min-w-0 @max-[760px]:justify-start">
             <span aria-label="Task status" className="flex min-w-0 flex-wrap items-center gap-2">

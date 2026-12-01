@@ -207,7 +207,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         prompt: taskPrompt,
         title: titleFor(input.prompt),
-        titlePending: true,
         cwd,
         status: 'running',
         startedAt: Date.now(),
