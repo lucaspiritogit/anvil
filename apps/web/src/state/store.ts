@@ -6,7 +6,7 @@ import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
 import { queueApi } from './queue-api'
 import type { SettingsSectionId } from '../settings-sections'
-import type { AppMode } from '@anvil/protocol/design'
+import type { AppMode, DesignActivity, DesignCanvas, DesignSelection } from '@anvil/protocol/design'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -169,6 +169,16 @@ interface AnvilState {
   setMode: (mode: AppMode) => void
   activeDesignId: string | null
   setActiveDesign: (designId: string | null) => void
+  designSelection: DesignSelection[]
+  setDesignSelection: (selection: DesignSelection[]) => void
+  designCanvas: DesignCanvas | null
+  setDesignCanvas: (canvas: DesignCanvas | null) => void
+  designPageId: string | null
+  setDesignPage: (pageId: string) => void
+  designActivity: DesignActivity | null
+  setDesignActivity: (activity: DesignActivity | null) => void
+  designFocus: { frameId: string; nonce: number } | null
+  focusDesignFrame: (frameId: string) => void
   taskMenu: { taskId: string; x: number; y: number } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
@@ -432,7 +442,31 @@ export const useStore = create<AnvilState>((set, get) => ({
     if (mode === 'code' && view.kind === 'task' && get().tasks.find((task) => task.id === view.taskId)?.designId) get().showHome()
   },
   activeDesignId: null,
-  setActiveDesign: (activeDesignId) => set({ activeDesignId }),
+  setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designCanvas: null, designPageId: null, designActivity: null, designFocus: null }),
+  designSelection: [],
+  setDesignSelection: (designSelection) => {
+    const { activeWorkspaceId, activeDesignId } = get()
+    set({ designSelection })
+    if (activeWorkspaceId && activeDesignId) void window.anvil.designs.select(activeWorkspaceId, activeDesignId, designSelection).catch(() => {})
+  },
+  designCanvas: null,
+  setDesignCanvas: (designCanvas) => {
+    const { designPageId } = get()
+    const pageId = !designCanvas || designCanvas.pages.some((page) => page.id === designPageId) ? designPageId : designCanvas.pages[0]?.id ?? null
+    set({ designCanvas })
+    if (pageId !== designPageId && pageId) get().setDesignPage(pageId)
+  },
+  designPageId: null,
+  setDesignPage: (designPageId) => {
+    const { activeWorkspaceId, activeDesignId } = get()
+    if (get().designPageId === designPageId) return
+    set({ designPageId })
+    if (activeWorkspaceId && activeDesignId) void window.anvil.designs.viewPage(activeWorkspaceId, activeDesignId, designPageId).catch(() => {})
+  },
+  designActivity: null,
+  setDesignActivity: (designActivity) => set({ designActivity }),
+  designFocus: null,
+  focusDesignFrame: (frameId) => set((state) => ({ designFocus: { frameId, nonce: (state.designFocus?.nonce ?? 0) + 1 } })),
   taskMenu: null,
   setTaskMenu: (taskMenu) => set({ taskMenu }),
 

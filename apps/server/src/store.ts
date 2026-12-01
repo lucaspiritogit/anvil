@@ -694,6 +694,12 @@ export class Store {
       .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).returning().get()
   }
 
+  setDesignProject(workspaceId: string, id: string, projectId: string | null): Design | undefined {
+    const db = this.workspaceConnection(workspaceId).db
+    return db.update(schema.designs).set({ projectId })
+      .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).returning().get()
+  }
+
   removeDesign(workspaceId: string, id: string): void {
     this.workspaceConnection(workspaceId).db.delete(schema.designs)
       .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).run()

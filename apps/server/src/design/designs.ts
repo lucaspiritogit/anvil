@@ -1,26 +1,19 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
-import type { Design, DesignCanvas, DesignFrame } from '@anvil/protocol/design'
+import type { Design, DesignCanvas, DesignComponentSummary, DesignFrame, DesignLibrary, DesignPage, DesignSelection, DesignTokens } from '@anvil/protocol/design'
 import type { Store } from '../store'
+import type { DesignRenderRequest } from '@anvil/protocol/browser-host'
+import { FRAME_BOOTSTRAP_PATH } from './frame-runtime'
 import { createFrameWrites } from './frame-writes'
+import { composeFrame, emptyTokens, exportTokens, mergeTokens, NAME, parseComponent, parseTokens, type Library } from './library'
 
-const STARTER_CANVAS: DesignCanvas = { frames: [{ id: 'home', name: 'Home', file: 'frames/home.html', width: 1280, height: 800, x: 0, y: 0 }] }
-const STARTER_HTML = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Untitled</title>
-</head>
-<body>
-  <h1>Untitled design</h1>
-</body>
-</html>
-`
+const FIRST_PAGE: DesignPage = { id: 'page-1', name: 'Page 1' }
+const STARTER_CANVAS: DesignCanvas = { pages: [FIRST_PAGE], frames: [] }
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
-export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getDesigns' | 'addDesign' | 'renameDesign' | 'removeDesign' | 'getTasks'>, send: (channel: string, payload: unknown) => void) {
+export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getDesigns' | 'addDesign' | 'renameDesign' | 'removeDesign' | 'getTasks' | 'setDesignProject' | 'getProjects'>, send: (channel: string, payload: unknown) => void) {
   const tokens = new Map<string, { workspaceId: string; designId: string }>()
   const ownWrites = new Map<string, string | undefined>()
   const watchers = new Map<string, FSWatcher>()
@@ -39,33 +32,89 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       return undefined
     }
   }
-  const readCanvas = async (workspaceId: string, designId: string): Promise<DesignFrame[]> => {
+  const readCanvas = async (workspaceId: string, designId: string): Promise<DesignCanvas> => {
     const file = await inside(workspaceId, designId, 'canvas.json')
     if (!file) throw new Error('canvas.json is missing')
-    let canvas: { frames?: unknown }
+    let canvas: { pages?: unknown; frames?: unknown }
     try {
-      canvas = JSON.parse(await readFile(file, 'utf8')) as { frames?: unknown }
+      canvas = JSON.parse(await readFile(file, 'utf8')) as { pages?: unknown; frames?: unknown }
     } catch {
       throw new Error('canvas.json is not valid JSON')
     }
     if (!Array.isArray(canvas.frames)) throw new Error('canvas.json has no frames list')
+    const pageIds = new Set<string>()
+    const listed = (Array.isArray(canvas.pages) ? canvas.pages : []).flatMap((entry: Partial<DesignPage> | null): DesignPage[] => {
+      if (typeof entry?.id !== 'string' || !ID.test(entry.id) || pageIds.has(entry.id)) return []
+      pageIds.add(entry.id)
+      return [{ id: entry.id, name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : entry.id }]
+    })
+    const pages = listed.length ? listed : [FIRST_PAGE]
     const seen = new Set<string>()
-    return canvas.frames.flatMap((entry: Partial<DesignFrame> | null): DesignFrame[] => {
+    const frames = canvas.frames.flatMap((entry: Partial<DesignFrame> | null): DesignFrame[] => {
       if (typeof entry?.file !== 'string' || ![entry.width, entry.height, entry.x, entry.y].every((value) => typeof value === 'number' && Number.isFinite(value))) return []
       const stem = entry.file.split('/').pop()!.replace(/\.[^.]*$/, '')
-      let id = typeof entry.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(entry.id)
+      let id = typeof entry.id === 'string' && ID.test(entry.id)
         ? entry.id
         : entry.file.replace(/\.[^./]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 120) || 'frame'
       for (let suffix = 2; seen.has(id); suffix++) id = `${id.replace(/-\d+$/, '')}-${suffix}`
       seen.add(id)
       const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : stem
-      return [{ id, name, file: entry.file, width: entry.width!, height: entry.height!, x: entry.x!, y: entry.y! }]
+      const page = pages.some((candidate) => candidate.id === entry.page) ? entry.page! : pages[0].id
+      return [{ id, name, page, file: entry.file, width: entry.width!, height: entry.height!, x: entry.x!, y: entry.y!, ...(entry.locked === true ? { locked: true } : {}) }]
     })
+    return { pages, frames }
   }
   const readFrame = async (workspaceId: string, designId: string, frame: DesignFrame): Promise<string> => {
     const file = await inside(workspaceId, designId, frame.file)
     if (!file) throw new Error(`${frame.file} is missing`)
     return readFile(file, 'utf8')
+  }
+  const libraries = new Map<string, Library>()
+  const selections = new Map<string, DesignSelection[]>()
+  const loadLibrary = async (workspaceId: string, designId: string): Promise<Library> => {
+    const tokensFile = await inside(workspaceId, designId, 'tokens.json')
+    let tokens: DesignTokens = emptyTokens()
+    if (tokensFile) {
+      try { tokens = parseTokens(JSON.parse(await readFile(tokensFile, 'utf8'))) } catch { /* An unreadable tokens file composes as empty. */ }
+    }
+    const components = new Map<string, ReturnType<typeof parseComponent>>()
+    for (const entry of (await readdir(join(directory(workspaceId, designId), 'components')).catch(() => [])).sort()) {
+      const name = /^(.+)\.html$/.exec(entry)?.[1]
+      const file = name && NAME.test(name) ? await inside(workspaceId, designId, `components/${entry}`) : undefined
+      if (name && file) components.set(name, parseComponent(name, await readFile(file, 'utf8')))
+    }
+    return { tokens, components }
+  }
+  const ensureLibrary = async (workspaceId: string, designId: string): Promise<Library> => {
+    let library = libraries.get(designId)
+    if (!library) {
+      library = await loadLibrary(workspaceId, designId)
+      libraries.set(designId, library)
+    }
+    return library
+  }
+  const compose = (designId: string, html: string): string => {
+    const library = libraries.get(designId)
+    return library ? composeFrame(html, library) : html
+  }
+  const isLibraryPath = (path: string): boolean => path === 'tokens.json' || path.startsWith('components/')
+  const writeOwned = async (workspaceId: string, designId: string, path: string, content: string | undefined): Promise<void> => {
+    const file = join(directory(workspaceId, designId), path)
+    ownWrites.set(`${designId}:${path}`, content)
+    if (content === undefined) await rm(file, { force: true })
+    else {
+      await mkdir(join(file, '..'), { recursive: true, mode: 0o700 })
+      await writeFile(file, content)
+    }
+  }
+  const libraryChanged = async (workspaceId: string, designId: string, paths: string[]): Promise<void> => {
+    libraries.set(designId, await loadLibrary(workspaceId, designId))
+    for (const frame of (await readCanvas(workspaceId, designId).catch(() => null))?.frames ?? []) {
+      if (frames.busy(designId, frame.id)) continue
+      const html = await readFrame(workspaceId, designId, frame).catch(() => undefined)
+      if (html !== undefined) send('design:frame', { designId, frameId: frame.id, html: compose(designId, html), phase: 'final' })
+    }
+    send('design:changed', { designId, paths })
   }
   const unwatch = (designId: string): void => {
     watchers.get(designId)?.close()
@@ -91,12 +140,15 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
             ownWrites.delete(own)
             changed.push(path)
           }
-          const frames = await readCanvas(workspaceId, designId).catch(() => [])
+          const library = changed.filter(isLibraryPath)
+          if (library.length) await libraryChanged(workspaceId, designId, library)
+          await ensureLibrary(workspaceId, designId)
+          const list = (await readCanvas(workspaceId, designId).catch(() => null))?.frames ?? []
           const others: string[] = []
-          for (const path of changed) {
-            const frame = changed.includes('canvas.json') ? undefined : frames.find((entry) => entry.file === path)
+          for (const path of changed.filter((entry) => !isLibraryPath(entry))) {
+            const frame = changed.includes('canvas.json') ? undefined : list.find((entry) => entry.file === path)
             const html = frame ? await readFrame(workspaceId, designId, frame).catch(() => undefined) : undefined
-            if (frame && html !== undefined) send('design:frame', { designId, frameId: frame.id, html })
+            if (frame && html !== undefined) send('design:frame', { designId, frameId: frame.id, html: compose(designId, html) })
             else others.push(path)
           }
           if (others.length) send('design:changed', { designId, paths: others })
@@ -108,10 +160,14 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
     watchers.set(designId, watcher)
   }
 
+  const viewing = new Map<string, string>()
   const frames = createFrameWrites({
-    directory, readCanvas, send,
+    directory, readCanvas, send, compose, viewedPage: (designId) => viewing.get(designId),
+    ensureLibrary: async (workspaceId, designId) => { await ensureLibrary(workspaceId, designId) },
     remember: (designId, path, content) => { ownWrites.set(`${designId}:${path}`, content) }
   })
+  const summaries = (library: Library): DesignComponentSummary[] =>
+    [...library.components.values()].map(({ name, description, slots }) => ({ name, description, slots }))
 
   return {
     frames,
@@ -127,7 +183,6 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
         await mkdir(path, { recursive: true, mode: 0o700 })
         await mkdir(join(path, 'frames'), { mode: 0o700 })
         await writeFile(join(path, 'canvas.json'), `${JSON.stringify(STARTER_CANVAS, null, 2)}\n`)
-        await writeFile(join(path, STARTER_CANVAS.frames[0].file), STARTER_HTML)
         return store.addDesign(design)
       } catch (error) {
         await rm(path, { recursive: true, force: true })
@@ -139,12 +194,27 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       if (!design) throw new Error('Design not found')
       return design
     },
+    link(workspaceId: string, designId: string, projectId: string | null): Design {
+      requireDesign(workspaceId, designId)
+      if (projectId !== null && !store.getProjects(workspaceId).some((project) => project.id === projectId)) throw new Error('Project not found')
+      const design = store.setDesignProject(workspaceId, designId, projectId)
+      if (!design) throw new Error('Design not found')
+      return design
+    },
+    linkedProject(workspaceId: string, designId: string): { name: string; path: string } | null {
+      const projectId = requireDesign(workspaceId, designId).projectId
+      const project = projectId ? store.getProjects(workspaceId).find((entry) => entry.id === projectId) : undefined
+      return project ? { name: project.name, path: project.path } : null
+    },
     async remove(workspaceId: string, designId: string): Promise<void> {
       requireDesign(workspaceId, designId)
       if (store.getTasks(workspaceId).some((task) => task.designId === designId && task.status === 'running')) {
         throw new Error('Stop the design agent before deleting this design')
       }
       unwatch(designId)
+      libraries.delete(designId)
+      selections.delete(designId)
+      viewing.delete(designId)
       for (const [token, entry] of tokens) if (entry.designId === designId) tokens.delete(token)
       await rm(directory(workspaceId, designId), { recursive: true, force: true })
       store.removeDesign(workspaceId, designId)
@@ -157,15 +227,91 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       tokens.set(token, { workspaceId, designId })
       return token
     },
-    canvas(workspaceId: string, designId: string): Promise<DesignFrame[]> {
+    canvas(workspaceId: string, designId: string): Promise<DesignCanvas> {
       requireDesign(workspaceId, designId)
       return readCanvas(workspaceId, designId)
     },
-    async frameHtml(workspaceId: string, designId: string, frameId: string): Promise<string> {
+    addPage(workspaceId: string, designId: string, name: string): Promise<DesignCanvas> {
       requireDesign(workspaceId, designId)
-      const frame = (await readCanvas(workspaceId, designId)).find((entry) => entry.id === frameId)
+      return frames.addPage(workspaceId, designId, name)
+    },
+    renamePage(workspaceId: string, designId: string, pageId: string, name: string): Promise<DesignCanvas> {
+      requireDesign(workspaceId, designId)
+      return frames.renamePage(workspaceId, designId, pageId, name)
+    },
+    deletePage(workspaceId: string, designId: string, pageId: string): Promise<DesignCanvas> {
+      requireDesign(workspaceId, designId)
+      return frames.deletePage(workspaceId, designId, pageId)
+    },
+    viewPage(workspaceId: string, designId: string, pageId: string): void {
+      requireDesign(workspaceId, designId)
+      viewing.set(designId, pageId)
+    },
+    viewedPage: (designId: string): string | undefined => viewing.get(designId),
+    async frameHtml(workspaceId: string, designId: string, frameId: string, composed = true): Promise<string> {
+      requireDesign(workspaceId, designId)
+      const frame = (await readCanvas(workspaceId, designId)).frames.find((entry) => entry.id === frameId)
       if (!frame) throw new Error('Frame not found')
-      return readFrame(workspaceId, designId, frame)
+      const html = await readFrame(workspaceId, designId, frame)
+      return composed ? composeFrame(html, await ensureLibrary(workspaceId, designId)) : html
+    },
+    async renderRequest(workspaceId: string, designId: string, frameId: string, options: { capture: boolean; script?: string; scale?: 1 | 2 }): Promise<DesignRenderRequest> {
+      const frame = (await this.canvas(workspaceId, designId)).frames.find((entry) => entry.id === frameId)
+      if (!frame) throw new Error('Frame not found')
+      const html = await this.frameHtml(workspaceId, designId, frameId)
+      const size = (value: number): number => Math.min(8_000, Math.max(1, Math.round(value)))
+      return {
+        path: `/design-files/${this.open(workspaceId, designId)}/${designId}/${FRAME_BOOTSTRAP_PATH}`, html,
+        base: frame.file.includes('/') ? frame.file.slice(0, frame.file.lastIndexOf('/') + 1) : './',
+        width: size(frame.width), height: size(frame.height), scale: options.scale ?? 1, capture: options.capture,
+        ...(options.script === undefined ? {} : { script: options.script })
+      }
+    },
+    select(workspaceId: string, designId: string, selection: DesignSelection[]): void {
+      requireDesign(workspaceId, designId)
+      selections.set(designId, selection)
+    },
+    selection(workspaceId: string, designId: string): DesignSelection[] {
+      requireDesign(workspaceId, designId)
+      return selections.get(designId) ?? []
+    },
+    async library(workspaceId: string, designId: string): Promise<DesignLibrary> {
+      requireDesign(workspaceId, designId)
+      const library = await ensureLibrary(workspaceId, designId)
+      return { tokens: library.tokens, components: summaries(library) }
+    },
+    async exportTokens(workspaceId: string, designId: string, format: 'json' | 'css' | 'tailwind' | 'markdown'): Promise<unknown> {
+      requireDesign(workspaceId, designId)
+      return exportTokens((await ensureLibrary(workspaceId, designId)).tokens, format)
+    },
+    async setTokens(workspaceId: string, designId: string, changes: { tokens?: unknown; themes?: unknown }): Promise<DesignTokens> {
+      requireDesign(workspaceId, designId)
+      const next = mergeTokens((await ensureLibrary(workspaceId, designId)).tokens, changes)
+      await writeOwned(workspaceId, designId, 'tokens.json', `${JSON.stringify(next, null, 2)}\n`)
+      await libraryChanged(workspaceId, designId, ['tokens.json'])
+      return next
+    },
+    async component(workspaceId: string, designId: string, name: string): Promise<{ name: string; html: string; slots: string[] }> {
+      requireDesign(workspaceId, designId)
+      const component = (await ensureLibrary(workspaceId, designId)).components.get(name)
+      if (!component) throw new Error(`Component ${name} not found. Call design_components for the list.`)
+      return { name, html: component.source, slots: component.slots }
+    },
+    async setComponent(workspaceId: string, designId: string, name: string, html: string): Promise<DesignComponentSummary> {
+      requireDesign(workspaceId, designId)
+      if (!NAME.test(name)) throw new Error('Component names are lowercase words joined by dashes, like pricing-card')
+      const parsed = parseComponent(name, html)
+      if (!/^<[a-zA-Z]/.test(parsed.markup)) throw new Error('A component needs one root element after its optional <!-- description --> and <style>')
+      if (new RegExp(`<anvil-use\\b[^>]*component=["']?${name}["'\\s>/]`, 'i').test(parsed.markup)) throw new Error('A component cannot use itself')
+      await writeOwned(workspaceId, designId, `components/${name}.html`, html)
+      await libraryChanged(workspaceId, designId, [`components/${name}.html`])
+      return { name, description: parsed.description, slots: parsed.slots }
+    },
+    async deleteComponent(workspaceId: string, designId: string, name: string): Promise<void> {
+      requireDesign(workspaceId, designId)
+      if (!(await ensureLibrary(workspaceId, designId)).components.has(name)) throw new Error(`Component ${name} not found`)
+      await writeOwned(workspaceId, designId, `components/${name}.html`, undefined)
+      await libraryChanged(workspaceId, designId, [`components/${name}.html`])
     },
     activity(workspaceId: string, designId: string) {
       requireDesign(workspaceId, designId)

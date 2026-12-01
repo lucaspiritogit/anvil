@@ -10,7 +10,7 @@ import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
-import type { Design, DesignActivity, DesignActivityChanged, DesignChanged, DesignFrame, DesignFrameHtml } from '@anvil/protocol/design'
+import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignFrameHtml, DesignLibrary, DesignSelection } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -231,8 +231,16 @@ export function createAnvilApi(url: string, host: ClientHost) {
         const token: string = await invoke('designs:open', { workspaceId, designId })
         return `${url}/design-files/${token}/${designId}/`
       },
-      canvas: (workspaceId: string, designId: string): Promise<DesignFrame[]> => invoke('designs:canvas', { workspaceId, designId }),
+      canvas: (workspaceId: string, designId: string): Promise<DesignCanvas> => invoke('designs:canvas', { workspaceId, designId }),
+      addPage: (workspaceId: string, designId: string, name: string): Promise<DesignCanvas> => invoke('designs:addPage', { workspaceId, designId, name }),
+      renamePage: (workspaceId: string, designId: string, pageId: string, name: string): Promise<DesignCanvas> => invoke('designs:renamePage', { workspaceId, designId, pageId, name }),
+      deletePage: (workspaceId: string, designId: string, pageId: string): Promise<DesignCanvas> => invoke('designs:deletePage', { workspaceId, designId, pageId }),
+      viewPage: (workspaceId: string, designId: string, pageId: string): Promise<void> => invoke('designs:viewPage', { workspaceId, designId, pageId }),
       frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<string> => invoke('designs:frame', { workspaceId, designId, frameId }),
+      select: (workspaceId: string, designId: string, selection: DesignSelection[]): Promise<void> => invoke('designs:select', { workspaceId, designId, selection }),
+      handoff: (input: IpcRequests['designs:handoff']): Promise<Task> => invoke('designs:handoff', input),
+      link: (workspaceId: string, designId: string, projectId: string | null): Promise<Design> => invoke('designs:link', { workspaceId, designId, projectId }),
+      library: (workspaceId: string, designId: string): Promise<DesignLibrary> => invoke('designs:library', { workspaceId, designId }),
       activity: (workspaceId: string, designId: string): Promise<DesignActivity | null> => invoke('designs:activity', { workspaceId, designId }),
       onFrame: (handler: (frame: DesignFrameHtml) => void): (() => void) => subscribe('design:frame', handler),
       onActivity: (handler: (change: DesignActivityChanged) => void): (() => void) => subscribe('design:activity', handler),

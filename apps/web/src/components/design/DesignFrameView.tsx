@@ -1,16 +1,23 @@
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import type { DesignActivity, DesignFrame } from '@anvil/protocol/design'
+import type { DesignActivity, DesignFrame, DesignSelection } from '@anvil/protocol/design'
 import { cn } from '../../ui'
 
 const SEND_INTERVAL_MS = 150
+
+type Box = DesignSelection['box']
+export interface FramePointerReport {
+  additive: boolean
+  hover: Box | null
+  selected: Array<Omit<DesignSelection, 'frameId' | 'frameName'>>
+}
 
 const isEmptyDocument = (html: string): boolean => {
   const body = new DOMParser().parseFromString(html, 'text/html').body
   return !body.children.length && !body.textContent?.trim()
 }
 
-export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom, selected, streaming, flash, onSelect, onRetry }: {
+export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom, selected, streaming, flash, pointing, picked, onPointer, onSelect, onRetry }: {
   base: string
   frame: DesignFrame
   html: string | undefined
@@ -20,6 +27,9 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
   selected: boolean
   streaming: string | undefined
   flash: number
+  pointing: boolean
+  picked: DesignSelection[]
+  onPointer: (report: FramePointerReport) => void
   onSelect: () => void
   onRetry: () => void
 }): JSX.Element {
@@ -27,6 +37,32 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
   const [loaded, setLoaded] = useState(false)
   const [hovered, setHovered] = useState(false)
   const lastSent = useRef(0)
+  const [hoverBox, setHoverBox] = useState<Box | null>(null)
+  const reported = useRef('[]')
+  const pickedSelectors = JSON.stringify(picked.map((entry) => entry.selector))
+
+  useEffect(() => {
+    const receive = (event: MessageEvent): void => {
+      if (event.source !== iframe.current?.contentWindow || event.data?.type !== 'anvil:pointer') return
+      const report = event.data as FramePointerReport
+      setHoverBox(report.hover)
+      reported.current = JSON.stringify(report.selected.map((entry) => entry.selector))
+      onPointer(report)
+    }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [onPointer])
+
+  useEffect(() => {
+    if (loaded) iframe.current?.contentWindow?.postMessage({ type: 'anvil:mode', pointing }, '*')
+    if (!pointing) setHoverBox(null)
+  }, [loaded, pointing])
+
+  useEffect(() => {
+    if (!loaded || pickedSelectors === reported.current) return
+    reported.current = pickedSelectors
+    iframe.current?.contentWindow?.postMessage({ type: 'anvil:select', selectors: JSON.parse(pickedSelectors) as string[] }, '*')
+  }, [loaded, pickedSelectors])
   const directory = frame.file.includes('/') ? frame.file.slice(0, frame.file.lastIndexOf('/') + 1) : './'
 
   useEffect(() => { setLoaded(false) }, [assetRevision])
@@ -55,6 +91,7 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
         className={cn('absolute bottom-full left-0 flex max-w-full items-baseline gap-[0.6em] truncate pb-[0.4em] font-mono whitespace-pre select-none', selected ? 'text-accent' : 'text-dim hover:text-fg')}
         style={{ fontSize: 11 * pixel, maxWidth: frame.width }} aria-pressed={selected}>
         <span className="truncate">{frame.name}</span>
+        {frame.locked && <span className="shrink-0 text-faint" title="Locked baseline captured from the running app">locked</span>}
         {streaming
           ? <span className="design-chip-in shrink-0 text-accent">{streaming} is designing<span className="design-ellipsis">...</span></span>
           : <span className="text-faint">{frame.width}×{frame.height}</span>}
@@ -86,6 +123,16 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
         <div key={flash} aria-hidden="true" className="design-flash pointer-events-none absolute inset-0"
           style={{ outline: `${2 * pixel}px solid var(--color-accent)` }} />
       )}
+      {pointing && hoverBox && (
+        <div aria-hidden="true" className="pointer-events-none absolute"
+          style={{ left: hoverBox.x, top: hoverBox.y, width: hoverBox.width, height: hoverBox.height, outline: `${pixel}px solid color-mix(in srgb, var(--color-accent) 70%, transparent)`, background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)' }} />
+      )}
+      {picked.map((entry) => (
+        <div key={entry.selector} aria-hidden="true" className="pointer-events-none absolute"
+          style={{ left: entry.box.x, top: entry.box.y, width: entry.box.width, height: entry.box.height, outline: `${2 * pixel}px solid var(--color-accent)` }}>
+          <span className="absolute bottom-full left-0 bg-accent px-[0.4em] font-mono whitespace-nowrap text-canvas" style={{ fontSize: 10 * pixel }}>{entry.tag}</span>
+        </div>
+      ))}
       {!streaming && (selected || hovered) && (
         <div aria-hidden="true" className="pointer-events-none absolute"
           style={selected

@@ -42,6 +42,7 @@ async function main(): Promise<void> {
       return runtime.invoke(channel, input, context)
     },
     designFile: async (token, designId, path) => runtime?.designFile(token, designId, path),
+    designAuthorized: (token, designId) => runtime?.designAuthorized(token, designId) ?? false,
     subscribeAll: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

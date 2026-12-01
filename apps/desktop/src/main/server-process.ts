@@ -1,12 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
-import { isBrowserHostRequest, type BrowserHostResponse } from '@anvil/protocol/browser-host'
+import { isBrowserHostRequest, type BrowserHostResponse, type DesignCaptureRequest, type DesignRenderRequest, type DesignRenderResult } from '@anvil/protocol/browser-host'
 import { resolveServerTarget } from './server-connection-settings'
 
 export interface BrowserHost {
   open(taskId: string, title: string): Promise<{ url: string; headers: Record<string, string> }>
   release(taskId: string): void
+  render?(serverUrl: string, request: DesignRenderRequest): Promise<DesignRenderResult>
+  capture?(request: DesignCaptureRequest): Promise<DesignRenderResult>
   setRemoteHost?(host: string | undefined): void
 }
 
@@ -89,6 +91,16 @@ export async function connectToServer(options: {
       browserTasks.delete(message.taskId)
       options.browserHost.release(message.taskId)
       respond({ type: 'anvil-browser-host-response', requestId: message.requestId, ok: true })
+      return
+    }
+    if (message.operation === 'render' || message.operation === 'capture') {
+      const render = message.operation === 'render'
+        ? options.browserHost.render?.(url, message.render) ?? Promise.reject(new Error('Rendering is unavailable'))
+        : options.browserHost.capture?.(message.capture) ?? Promise.reject(new Error('Capturing is unavailable'))
+      void render.then(
+        (result) => respond({ type: 'anvil-browser-host-response', requestId: message.requestId, ok: true, render: result }),
+        (error) => respond({ type: 'anvil-browser-host-response', requestId: message.requestId, ok: false, error: error instanceof Error ? error.message : String(error) })
+      )
       return
     }
     void options.browserHost.open(message.taskId, message.title).then(

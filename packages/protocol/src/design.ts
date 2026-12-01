@@ -8,17 +8,25 @@ export interface Design {
   createdAt: number
 }
 
+export interface DesignPage {
+  id: string
+  name: string
+}
+
 export interface DesignFrame {
   id: string
   name: string
+  page: string
   file: string
   width: number
   height: number
   x: number
   y: number
+  locked?: boolean
 }
 
 export interface DesignCanvas {
+  pages: DesignPage[]
   frames: DesignFrame[]
 }
 
@@ -37,7 +45,7 @@ export interface DesignActivity {
   agentLabel: string
   status: string | null
   streamingFrameId: string | null
-  ghost: { x: number; y: number; width: number; height: number } | null
+  ghost: { page: string; x: number; y: number; width: number; height: number } | null
 }
 
 export interface DesignActivityChanged {
@@ -48,4 +56,39 @@ export interface DesignActivityChanged {
 export interface DesignChanged {
   designId: string
   paths: string[]
+}
+
+export const DESIGN_TOKEN_TYPES = ['color', 'font', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'spacing', 'size', 'radius', 'shadow', 'duration', 'other'] as const
+export type DesignTokenType = typeof DESIGN_TOKEN_TYPES[number]
+
+export interface DesignToken {
+  type: DesignTokenType
+  value: string
+  description?: string
+}
+
+export interface DesignTokens {
+  tokens: Record<string, DesignToken>
+  themes: Record<string, Record<string, string>>
+}
+
+export interface DesignComponentSummary {
+  name: string
+  description: string
+  slots: string[]
+}
+
+export interface DesignLibrary {
+  tokens: DesignTokens
+  components: DesignComponentSummary[]
+}
+
+export interface DesignSelection {
+  frameId: string
+  frameName: string
+  selector: string
+  tag: string
+  text: string
+  html: string
+  box: { x: number; y: number; width: number; height: number }
 }

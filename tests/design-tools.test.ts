@@ -8,8 +8,11 @@ import { createDesigns } from '../apps/server/src/design/designs'
 import { healPartialHtml, planReveal } from '../apps/server/src/design/html'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { callDesignTool, DESIGN_TOOLS, DesignToolServer } from '../apps/server/src/design-tools/server'
+import { callDesignTool, CODE_DESIGN_TOOLS, DESIGN_TOOLS, DesignToolServer } from '../apps/server/src/design-tools/server'
+import { createHandlerRegistry } from '../apps/server/src/handler-registry'
+import { registerDesignHandlers } from '../apps/server/src/handlers/designs'
 import { onTestCleanup } from './test-cleanup'
+import { seedHomeFrame } from './design-fixtures'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -23,7 +26,13 @@ async function fixture(tasks: Partial<Task>[] = []) {
     addDesign: (design: Design) => { designs.push(design); return design },
     renameDesign: () => undefined,
     removeDesign: () => {},
-    getTasks: () => tasks as Task[]
+    getTasks: () => tasks as Task[],
+    getProjects: () => [{ id: 'project', name: 'Anvil', path: '/work/anvil' }] as never,
+    setDesignProject: (_workspaceId: string, id: string, projectId: string | null) => {
+      const design = designs.find((entry) => entry.id === id)
+      if (design) design.projectId = projectId
+      return design
+    }
   }
   const service = createDesigns(store, (channel, payload) => { sent.push({ channel, payload }) })
   onTestCleanup(() => {
@@ -31,6 +40,7 @@ async function fixture(tasks: Partial<Task>[] = []) {
     rmSync(home, { recursive: true, force: true })
   })
   const design = await service.create('default', 'Landing')
+  seedHomeFrame(join(home, 'designs', design.id))
   const owner = { workspaceId: 'default', designId: design.id, taskId: 'task-a' }
   const call = (name: string, input: unknown = {}, as = owner) => callDesignTool(service, as, name, input)
   const frames = (phase?: string) => sent.filter((entry) => entry.channel === 'design:frame' && (!phase || entry.payload.phase === phase))
@@ -73,7 +83,7 @@ test('creating a frame places it right of the others and reveals its HTML', asyn
   const { call, read, frames, sent } = await fixture()
   const html = `<!doctype html><html><body>${'<section>Plans</section>'.repeat(20)}</body></html>`
   const frame = await call('design_frame_create', { name: 'Pricing page', html, width: 390, height: 844 })
-  expect(frame).toEqual({ id: 'pricing-page', name: 'Pricing page', file: 'frames/pricing-page.html', width: 390, height: 844, x: 1400, y: 0 })
+  expect(frame).toEqual({ id: 'pricing-page', name: 'Pricing page', page: 'page-1', file: 'frames/pricing-page.html', width: 390, height: 844, x: 1400, y: 0, review: expect.stringContaining('design_screenshot') })
   expect(read('frames/pricing-page.html')).toBe(html)
   expect(JSON.parse(read('canvas.json')).frames.map((entry: { id: string }) => entry.id)).toEqual(['home', 'pricing-page'])
   expect(sent.some((entry) => entry.channel === 'design:changed' && entry.payload.paths[0] === 'canvas.json')).toBe(true)
@@ -118,6 +128,24 @@ test('an idle stream and a stream left open at turn end are both saved', async (
   expect(read('frames/home.html')).toBe('<p>open</p>')
 })
 
+test('pages group frames, follow the page the user views and take their frames when deleted', async () => {
+  const { call, read, service, design, activity } = await fixture()
+  const phone = await call('design_frame_create', { name: 'Phone', page: 'Mobile', width: 390, height: 844 })
+  expect(phone).toMatchObject({ id: 'phone', page: 'mobile', x: 0, y: 0 })
+  expect(await call('design_canvas')).toMatchObject({ pages: [{ id: 'page-1', name: 'Page 1' }, { id: 'mobile', name: 'Mobile' }], viewing: 'page-1' })
+  service.viewPage('default', design.id, 'mobile')
+  expect(await call('design_frame_create', { name: 'Tablet' })).toMatchObject({ page: 'mobile', x: 510 })
+  await service.frames.turnStarted('default', design.id, 'task-a', 'Claude')
+  expect(activity().ghost).toMatchObject({ page: 'mobile', x: 510 + 1280 + 120 })
+  expect(await call('design_frame_update', { frame_id: 'home', page: 'mobile' })).toMatchObject({ page: 'mobile', x: 510 + 1280 + 120 })
+  expect((await service.renamePage('default', design.id, 'mobile', 'Phones')).pages[1]).toEqual({ id: 'mobile', name: 'Phones' })
+  const left = await service.deletePage('default', design.id, 'mobile')
+  expect(left).toEqual({ pages: [{ id: 'page-1', name: 'Page 1' }], frames: [] })
+  expect(JSON.parse(read('canvas.json')).pages).toEqual([{ id: 'page-1', name: 'Page 1' }])
+  expect(() => read('frames/phone.html')).toThrow()
+  await expect(service.deletePage('default', design.id, 'page-1')).rejects.toThrow('at least one page')
+})
+
 test('edits must match once, small changes flash, and frames can move, resize and go away', async () => {
   const { call, read, frames, home, design } = await fixture()
   const before = read('frames/home.html')
@@ -130,7 +158,7 @@ test('edits must match once, small changes flash, and frames can move, resize an
     .toMatchObject({ id: 'home', name: 'Landing', width: 390, height: 800, x: -50 })
   expect(await call('design_frame_get', { frame_id: 'home' })).toMatchObject({ html: read('frames/home.html') })
   await call('design_frame_delete', { frame_id: 'home' })
-  expect(await call('design_canvas')).toEqual({ frames: [] })
+  expect(await call('design_canvas')).toEqual({ pages: [{ id: 'page-1', name: 'Page 1' }], frames: [], viewing: 'page-1' })
   expect(existsSync(join(home, 'designs', design.id, 'frames', 'home.html'))).toBe(false)
 })
 
@@ -160,7 +188,7 @@ test('design tasks reach the tools over MCP only during their turn', async () =>
   const tasks: Partial<Task>[] = [{ id: 'task-a', workspaceId: 'default', designId: design.id, agentLabel: 'Claude' }, { id: 'plain', workspaceId: 'default' }]
   const server = new DesignToolServer({ getTask: (id: string) => tasks.find((task) => task.id === id) } as never, service)
   onTestCleanup(() => server.close())
-  await expect(server.open('plain')).rejects.toThrow('Task has no design')
+  await (await server.open('plain')).close()
   const connection = await server.open('task-a')
   await expect(server.open('task-a')).rejects.toThrow('already active')
   expect(activity()).toMatchObject({ taskId: 'task-a', agentLabel: 'Claude' })
@@ -177,4 +205,143 @@ test('design tasks reach the tools over MCP only during their turn', async () =>
   const response = await fetch(connection.url, { method: 'POST', headers: { ...connection.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
   expect(response.status).toBe(403)
+})
+
+test('writes ask for a review, and screenshots and inspection render the frame through the desktop host', async () => {
+  const { service, design, owner, call } = await fixture()
+  const created = await call('design_frame_create', { name: 'Card', html: '<p>Card</p>', width: 480.4, height: 360 }) as { review: string }
+  expect(created.review).toContain('design_screenshot')
+  expect(await call('design_frame_append', { frame_id: 'card', html_chunk: '<p>a</p>', start: true })).not.toHaveProperty('review')
+  expect(await call('design_frame_append', { frame_id: 'card', html_chunk: '<p>b</p>', done: true })).toHaveProperty('review')
+  expect(await call('design_status', { text: 'x' })).not.toHaveProperty('review')
+  await expect(call('design_screenshot', { frame_id: 'card' })).rejects.toThrow('Rendering needs the Anvil desktop app')
+
+  const requests: unknown[] = []
+  const render = async (taskId: string, request: Record<string, unknown>) => {
+    requests.push({ taskId, ...request })
+    return request.capture ? { png: 'UE5H' } : { result: JSON.stringify({ problems: [{ kind: 'overlap' }] }) }
+  }
+  const image = await callDesignTool(service, owner, 'design_screenshot', { frame_id: 'card', scale: 2 }, render as never)
+  expect(image).toMatchObject({ data: 'UE5H', note: 'Screenshot of frame card at 2x.' })
+  const token = service.open('default', design.id)
+  expect(requests[0]).toEqual({
+    taskId: 'task-a', path: `/design-files/${token}/${design.id}/__frame`, html: '<p>a</p><p>b</p>', base: 'frames/',
+    width: 480, height: 360, scale: 2, capture: true
+  })
+  expect(await callDesignTool(service, owner, 'design_inspect', { frame_id: 'card', selectors: ['h1'] }, render as never))
+    .toEqual({ problems: [{ kind: 'overlap' }] })
+  expect(requests[1]).toMatchObject({ capture: false, script: expect.stringContaining('["h1"]') })
+  await expect(callDesignTool(service, owner, 'design_screenshot', { frame_id: 'card', scale: 3 }, render as never)).rejects.toThrow('scale must be 1 or 2')
+  await expect(callDesignTool(service, owner, 'design_inspect', { frame_id: 'card', selectors: [''] }, render as never)).rejects.toThrow('selectors')
+  const failing = async () => { throw new Error('The desktop browser host is unavailable') }
+  await expect(callDesignTool(service, owner, 'design_screenshot', { frame_id: 'card' }, failing)).rejects.toThrow('Rendering is unavailable: The desktop browser host is unavailable')
+
+  const tasks: Partial<Task>[] = [{ id: 'task-a', workspaceId: 'default', designId: design.id, agentLabel: 'Claude' }]
+  const server = new DesignToolServer({ getTask: (id: string) => tasks.find((task) => task.id === id) } as never, service, render as never)
+  onTestCleanup(() => server.close())
+  const connection = await server.open('task-a')
+  const client = new Client({ name: 'design-render', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }))
+  expect((await client.callTool({ name: 'design_screenshot', arguments: { frame_id: 'card' } })).content).toEqual([
+    { type: 'image', data: 'UE5H', mimeType: 'image/png' }, { type: 'text', text: 'Screenshot of frame card at 1x.' }
+  ])
+  await client.close()
+  await connection.close()
+})
+
+test('render requests and responses are validated at the browser host boundary', async () => {
+  const { isBrowserHostRequest } = await import('@anvil/protocol/browser-host')
+  const render = { path: '/design-files/t/d/__frame', html: '<p>', base: './', width: 400, height: 300, scale: 1, capture: true }
+  const request = (patch: Record<string, unknown>) => ({ type: 'anvil-browser-host-request', requestId: 'r', operation: 'render', taskId: 't', render: { ...render, ...patch } })
+  expect(isBrowserHostRequest(request({}))).toBe(true)
+  expect(isBrowserHostRequest(request({ script: '1' }))).toBe(true)
+  for (const patch of [{ path: '/rpc' }, { scale: 3 }, { width: 0 }, { height: 9_000 }, { width: 1.5 }, { capture: 'yes' }, { script: 1 }]) {
+    expect(isBrowserHostRequest(request(patch)), JSON.stringify(patch)).toBe(false)
+  }
+})
+
+test('design_selection returns what the user picked', async () => {
+  const { service, design, call } = await fixture()
+  expect(await call('design_selection')).toEqual({ selection: [], note: 'Nothing is selected on the canvas.' })
+  const entry = { frameId: 'home', frameName: 'Home', selector: '#title', tag: 'h1', text: 'Pricing', html: '<h1 id="title">Pricing</h1>', box: { x: 0, y: 0, width: 300, height: 40 } }
+  service.select('default', design.id, [entry])
+  expect(await call('design_selection')).toEqual({ selection: [entry] })
+})
+
+test('coding tasks read designs by id and cannot change them', async () => {
+  const { service, design, call } = await fixture()
+  await call('design_frame_append', { frame_id: 'home', html_chunk: '<p>Ready</p>', start: true, done: true })
+  const coding = { workspaceId: 'default', taskId: 'coding' }
+  const read = (name: string, input: unknown = {}) => callDesignTool(service, coding, name, input)
+  expect(await read('design_list')).toEqual([{ id: design.id, name: 'Landing', projectId: null, frames: [{ id: 'home', name: 'Home', page: 'page-1', width: 1280, height: 800 }] }])
+  expect(await read('design_frame_get', { design_id: design.id, frame_id: 'home' })).toEqual({ frame_id: 'home', html: '<p>Ready</p>' })
+  await expect(read('design_frame_get', { frame_id: 'home' })).rejects.toThrow('design_id must be a design')
+  await expect(read('design_frame_get', { design_id: 'other', frame_id: 'home' })).rejects.toThrow('design_id must be a design')
+  await expect(read('design_frame_set', { design_id: design.id, frame_id: 'home', html: 'x' })).rejects.toThrow('Only reading designs')
+  await expect(read('design_status', { design_id: design.id, text: 'x' })).rejects.toThrow('Only reading designs')
+  expect(CODE_DESIGN_TOOLS.map((tool) => tool.name)).toEqual(['design_list', 'design_canvas', 'design_frame_get', 'design_screenshot', 'design_inspect', 'design_selection', 'design_tokens', 'design_components'])
+  expect(CODE_DESIGN_TOOLS.find((tool) => tool.name === 'design_frame_get')!.inputSchema.required).toEqual(['design_id', 'frame_id'])
+
+  const tasks: Partial<Task>[] = [{ id: 'coding', workspaceId: 'default', agentLabel: 'Codex' }]
+  const server = new DesignToolServer({ getTask: (id: string) => tasks.find((task) => task.id === id) } as never, service)
+  onTestCleanup(() => server.close())
+  const connection = await server.open('coding')
+  const client = new Client({ name: 'design-read', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }))
+  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(CODE_DESIGN_TOOLS.map((tool) => tool.name))
+  await client.close()
+  await connection.close()
+})
+
+test('handing off renders the chosen frames and starts a coding task that reads them', async () => {
+  const { service, design, call } = await fixture()
+  await call('design_frame_create', { name: 'Pricing' })
+  const registry = createHandlerRegistry()
+  const started: unknown[] = []
+  registerDesignHandlers(registry, service, {
+    render: async () => ({ png: Buffer.from('png').toString('base64') }),
+    startTask: async (input) => { started.push(input); return { id: 'task' } as Task }
+  })
+  const input = { workspaceId: 'default', designId: design.id, projectId: 'project', agentId: 'claude', frameIds: ['pricing'], instructions: ' Keep checkout ' }
+  expect(await registry.invoke('designs:handoff', input)).toEqual({ id: 'task' })
+  const task = started[0] as { prompt: string; images: Array<{ filename: string; bytes: Uint8Array }> }
+  expect(task).toMatchObject({ workspaceId: 'default', projectId: 'project', agentId: 'claude' })
+  expect(task.prompt).toContain('- Pricing (frame_id pricing, 1280x800)')
+  expect(task.prompt).not.toContain('frame_id home')
+  expect(task.prompt).toContain(`design_id ${JSON.stringify(design.id)}`)
+  expect(task.prompt).toContain('Screenshots of the frames are attached.')
+  expect(task.prompt).toContain('Notes from the user: Keep checkout')
+  expect(task.images.map((image) => [image.filename, Buffer.from(image.bytes).toString()])).toEqual([['pricing.png', 'png']])
+  await expect(registry.invoke('designs:handoff', { ...input, frameIds: ['missing'] })).rejects.toThrow('Choose at least one frame')
+  await expect(registry.invoke('designs:handoff', { ...input, agentId: 'nope' })).rejects.toThrow('Unknown agent')
+  await registry.invoke('designs:handoff', { ...input, frameIds: undefined, agentId: 'opencode' })
+  expect((started[1] as { prompt: string; images?: unknown }).prompt).toContain('frame_id home')
+})
+
+test('a linked design captures locked baselines from the running app and redesigns beside them', async () => {
+  const { service, design, call, owner } = await fixture()
+  expect(await call('design_guide')).not.toContain('Linked project')
+  expect(() => service.link('default', design.id, 'missing')).toThrow('Project not found')
+  expect(service.link('default', design.id, 'project')).toMatchObject({ projectId: 'project' })
+  expect(await call('design_guide')).toContain('linked to the project "Anvil" at /work/anvil')
+  await expect(call('design_capture', { url: 'http://localhost:3000' })).rejects.toThrow('Capturing needs the Anvil desktop app')
+  const requests: unknown[] = []
+  const capture = async (_taskId: string, request: Record<string, unknown>) => {
+    requests.push(request)
+    return { result: JSON.stringify('<!doctype html><html><body><h1>Tasks</h1></body></html>') }
+  }
+  const baseline = await callDesignTool(service, owner, 'design_capture', { url: 'http://localhost:3000/tasks', width: 1440 }, undefined, capture as never) as Record<string, unknown>
+  expect(baseline).toMatchObject({ id: 'baseline-localhost-3000-tasks', name: 'Baseline · localhost:3000/tasks', width: 1440, height: 800, locked: true, review: expect.any(String) })
+  expect(requests[0]).toMatchObject({ url: 'http://localhost:3000/tasks', width: 1440, height: 800, script: expect.stringContaining('serializePage') })
+  await expect(call('design_frame_set', { frame_id: baseline.id, html: '<p>x</p>' })).rejects.toThrow('locked baseline')
+  await expect(call('design_frame_append', { frame_id: baseline.id, html_chunk: 'x', start: true })).rejects.toThrow('locked baseline')
+  await expect(call('design_frame_delete', { frame_id: baseline.id })).rejects.toThrow('locked baseline')
+  expect(await call('design_frame_update', { frame_id: baseline.id, x: 0 })).toMatchObject({ locked: true, x: 0 })
+  await expect(callDesignTool(service, owner, 'design_capture', { url: 'file:///etc/passwd' }, undefined, capture as never)).rejects.toThrow('http or https')
+  const failing = async () => { throw new Error('net::ERR_CONNECTION_REFUSED') }
+  await expect(callDesignTool(service, owner, 'design_capture', { url: 'http://localhost:9' }, undefined, failing)).rejects.toThrow('Could not capture http://localhost:9/: net::ERR_CONNECTION_REFUSED')
+  const { isBrowserHostRequest } = await import('@anvil/protocol/browser-host')
+  const request = (patch: Record<string, unknown>) => ({ type: 'anvil-browser-host-request', requestId: 'r', operation: 'capture', taskId: 't', capture: { url: 'http://localhost:3000', width: 1280, height: 800, script: '1', ...patch } })
+  expect(isBrowserHostRequest(request({}))).toBe(true)
+  for (const patch of [{ url: 'file:///x' }, { url: 'nope' }, { width: 0 }, { script: 1 }]) expect(isBrowserHostRequest(request(patch)), JSON.stringify(patch)).toBe(false)
 })

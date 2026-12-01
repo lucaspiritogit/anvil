@@ -143,7 +143,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     const response = value as Record<string, unknown>
     const base = { type: oneOf('anvil-browser-host-response'), requestId: id, ok: boolean }
     return response.ok === true
-      ? object({ ...base, connection: optional(object({ url: text(2048), headers: stringRecord })) })(value, field) as IpcRequests['browser-host:response']
+      ? object({ ...base, connection: optional(object({ url: text(2048), headers: stringRecord })),
+        render: optional(object({ png: optional(text(30_000_000, true)), result: optional(text(2_000_000, true)) })) })(value, field) as IpcRequests['browser-host:response']
       : object({ ...base, error: text(4096) })(value, field) as IpcRequests['browser-host:response']
   },
   'wallpapers:directory': optional(workspaceId),
@@ -172,7 +173,19 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:open': object({ workspaceId, designId: id }),
   'designs:canvas': object({ workspaceId, designId: id }),
   'designs:activity': object({ workspaceId, designId: id }),
+  'designs:library': object({ workspaceId, designId: id }),
+  'designs:link': object({ workspaceId, designId: id, projectId: nullable(id) }),
+  'designs:handoff': object({ workspaceId, designId: id, projectId: id, frameIds: optional(array(id, 200)), instructions: optional(text(20_000, false)),
+    agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier) }),
+  'designs:select': object({ workspaceId, designId: id, selection: array(object({
+    frameId: id, frameName: text(200), selector: text(2_000), tag: text(64), text: text(500, false), html: text(4_000, false),
+    box: object({ x: number(-1e6, 1e6, false), y: number(-1e6, 1e6, false), width: number(0, 1e6, false), height: number(0, 1e6, false) })
+  }), 50) }),
   'designs:frame': object({ workspaceId, designId: id, frameId: id }),
+  'designs:addPage': object({ workspaceId, designId: id, name: workspaceName }),
+  'designs:renamePage': object({ workspaceId, designId: id, pageId: id, name: workspaceName }),
+  'designs:deletePage': object({ workspaceId, designId: id, pageId: id }),
+  'designs:viewPage': object({ workspaceId, designId: id, pageId: id }),
   'workspaces:preferences:set': object({ workspaceId, patch: object({ composer: optional(composer), lastProjectId: optional(nullable(id)) }) }),
   'settings:get': optional(workspaceId),
   'settings:set': object({ workspaceId, patch: settingsPatch }),

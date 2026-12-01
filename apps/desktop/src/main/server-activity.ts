@@ -105,6 +105,12 @@ async function handleBrowserRequest(url: string, browserHost: BrowserHost | unde
     if (request.operation === 'release') {
       browserHost.release(request.taskId)
       response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true }
+    } else if (request.operation === 'capture') {
+      if (!browserHost.capture) throw new Error('Capturing is unavailable')
+      response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true, render: await browserHost.capture(request.capture) }
+    } else if (request.operation === 'render') {
+      if (!browserHost.render) throw new Error('Rendering is unavailable')
+      response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true, render: await browserHost.render(url, request.render) }
     } else {
       const connection = await browserHost.open(request.taskId, request.title)
       response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true, connection }

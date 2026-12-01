@@ -122,12 +122,14 @@ function QueuedPrompts({ task, running, onError }: {
   )
 }
 
-export function TaskSteeringComposer({ task, contextControl, notes = [], onRemoveNote, onSent }: {
+export function TaskSteeringComposer({ task, contextControl, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false }: {
   task: Task
   contextControl?: TaskContextControlProps
   notes?: TaskComment[]
   onRemoveNote?: (id: string) => void
   onSent?: () => void
+  decorate?: (message: string) => string
+  hasExtraContent?: boolean
 }): JSX.Element {
   const agent = useStore((state) => state.agents.find((agent) => agent.id === task.agentId))
   const supported = agent?.supportsSteering
@@ -152,7 +154,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const running = task.status === 'running'
   const canSteer = running && Boolean(supported)
   const unavailable = !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
-  const hasContent = Boolean(message.trim() || notes.length)
+  const hasContent = Boolean(message.trim() || notes.length || hasExtraContent)
   const stopMode = running && !hasContent
   const send = async (queue = false): Promise<void> => {
     if (pending.current || unavailable || !hasContent) return
@@ -162,7 +164,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     const mode: TaskSteerMode | undefined = running ? (queue || !canSteer ? 'queue' : 'steer') : undefined
     try {
       const changed = chosenModel !== undefined || chosenEffort !== undefined
-      await steerTask(task.id, message.trim() || NOTES_ONLY_MESSAGE, mode, {
+      await steerTask(task.id, decorate ? decorate(message.trim()) : message.trim() || NOTES_ONLY_MESSAGE, mode, {
         ...(changed && model && model !== task.model ? { model } : {}),
         ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {})
       })

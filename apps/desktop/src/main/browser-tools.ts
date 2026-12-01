@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import type { BrowserToolConnectionData } from '@anvil/protocol/browser-host'
+import type { BrowserToolConnectionData, DesignCaptureRequest, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
+import { captureDesignUrl, renderDesignFrame } from './design-renderer'
 import type { BrowserSessionManager } from './browser-sessions'
 
 interface BrowserToolOwner {
@@ -179,6 +180,14 @@ export class BrowserToolServer {
     owner.active = true
     owner.turn++
     return { url, headers: { Authorization: authorization } }
+  }
+
+  render(serverUrl: string, request: DesignRenderRequest): Promise<DesignRenderResult> {
+    return renderDesignFrame(serverUrl, request)
+  }
+
+  capture(request: DesignCaptureRequest): Promise<DesignRenderResult> {
+    return captureDesignUrl(request)
   }
 
   release(taskId: string): void {

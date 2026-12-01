@@ -213,9 +213,12 @@ card 480×360. `fit` measures rendered content and resizes the frame.
 
 ### Screenshots and inspection
 
-Both need a real renderer. In Electron they run in an offscreen `WebContents`
-that loads the frame bootstrap, receives composed HTML and either captures a
-PNG or runs the inspection script. The standalone server asks the desktop host
+Both need a real renderer. In Electron they run in an offscreen window whose
+blank host page holds the frame bootstrap in a sandboxed iframe, exactly like
+the canvas (a top-level window cannot load a document with a CSP `sandbox`
+directive). The host posts the composed HTML, waits for fonts and images, then
+captures a PNG resized to the requested scale or runs the inspection script
+inside the frame. The standalone server asks the desktop host
 through the existing browser host connection; with no desktop host the tools
 answer that rendering is unavailable.
 
@@ -270,22 +273,22 @@ Each phase ends in something you can use.
    tools, streaming with healing, reveal, ghost frames, status line.
    *Done when:* "design a pricing page" fills a frame section by section with
    the streaming border and chip, and a later small edit lands without a reveal.
-4. **Self-review.** Offscreen renderer, `design_screenshot`, `design_inspect`,
+4. **Self-review.** Built; needs a run with a real agent. Offscreen renderer, `design_screenshot`, `design_inspect`,
    review nudges and guide.
    *Done when:* the agent screenshots its frame, `design_inspect` reports a
    deliberately overflowing element, and the agent fixes it unprompted.
-5. **Tokens and components.** `tokens.json`, composition, exports, Tokens panel;
+5. **Tokens and components.** Built. `tokens.json`, composition, exports, Tokens panel;
    components, `anvil-use` expansion, Components panel.
    *Done when:* changing a color token or a component updates every frame that
    uses it.
-6. **Point and steer.** Frame bridge, selection outline, composer chips,
+6. **Point and steer.** Built. Frame bridge, selection outline, composer chips,
    `design_selection`.
    *Done when:* selecting a heading and typing "tighter" changes only that
    heading.
-7. **Design → code.** Read-only tools for coding tasks, Hand off to code.
+7. **Design → code.** Built. Read-only tools for coding tasks, Hand off to code.
    *Done when:* a handed-off coding task's first turn reads the frames and
    Tailwind tokens through `anvil_design` and starts in the linked project.
-8. **Redesign.** Linked designs, read-only project access, baseline capture.
+8. **Redesign.** Built; capture tool is `design_capture`, linked-project access is by instruction, not enforced. Linked designs, read-only project access, baseline capture.
 
 ## Risks
 

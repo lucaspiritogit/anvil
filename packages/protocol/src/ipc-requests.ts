@@ -34,7 +34,15 @@ export interface IpcRequests {
   'designs:open': { workspaceId: string; designId: string }
   'designs:canvas': { workspaceId: string; designId: string }
   'designs:activity': { workspaceId: string; designId: string }
+  'designs:library': { workspaceId: string; designId: string }
+  'designs:link': { workspaceId: string; designId: string; projectId: string | null }
+  'designs:handoff': { workspaceId: string; designId: string; projectId: string; frameIds?: string[]; instructions?: string; agentId: string; model?: string; reasoningEffort?: string }
+  'designs:select': { workspaceId: string; designId: string; selection: import('./design').DesignSelection[] }
   'designs:frame': { workspaceId: string; designId: string; frameId: string }
+  'designs:addPage': { workspaceId: string; designId: string; name: string }
+  'designs:renamePage': { workspaceId: string; designId: string; pageId: string; name: string }
+  'designs:deletePage': { workspaceId: string; designId: string; pageId: string }
+  'designs:viewPage': { workspaceId: string; designId: string; pageId: string }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget
   'accounts:connect': AgentAccountConnect

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { BrowserHostRequest, BrowserHostResponse, BrowserToolConnectionData } from '@anvil/protocol/browser-host'
+import type { BrowserHostRequest, BrowserHostResponse, BrowserToolConnectionData, DesignCaptureRequest, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
 import { isBrowserHostResponse } from '@anvil/protocol/browser-host'
 
 export interface BrowserHostTransport {
@@ -22,6 +22,8 @@ interface PendingRequest {
 type BrowserHostRequestInput =
   | { operation: 'open'; taskId: string; title: string }
   | { operation: 'release'; taskId: string }
+  | { operation: 'render'; taskId: string; render: DesignRenderRequest }
+  | { operation: 'capture'; taskId: string; capture: DesignCaptureRequest }
 
 export class BrowserHostClient {
   private readonly pending = new Map<string, PendingRequest>()
@@ -41,7 +43,7 @@ export class BrowserHostClient {
     else pending.reject(new Error(message.error))
   }
 
-  private request(request: BrowserHostRequestInput): Promise<BrowserHostResponse> {
+  private request(request: BrowserHostRequestInput, timeoutMs = 10_000): Promise<BrowserHostResponse> {
     if (this.closed || !this.transport.send || this.transport.connected === false) return Promise.reject(new Error('The desktop browser host is unavailable'))
     const requestId = randomUUID()
     const message = { ...request, type: 'anvil-browser-host-request', requestId } as BrowserHostRequest
@@ -49,7 +51,7 @@ export class BrowserHostClient {
       const timeout = setTimeout(() => {
         this.pending.delete(requestId)
         reject(new Error('The desktop browser host did not respond'))
-      }, 10_000)
+      }, timeoutMs)
       this.pending.set(requestId, { resolve, reject, timeout })
       try {
         this.transport.send?.(message, (error) => {
@@ -80,6 +82,18 @@ export class BrowserHostClient {
         await this.request({ operation: 'release', taskId }).then(() => {}, () => {})
       }
     }
+  }
+
+  async render(taskId: string, render: DesignRenderRequest): Promise<DesignRenderResult> {
+    const response = await this.request({ operation: 'render', taskId, render }, 30_000)
+    if (!response.ok || !response.render) throw new Error('The desktop browser host returned no render')
+    return response.render
+  }
+
+  async capture(taskId: string, capture: DesignCaptureRequest): Promise<DesignRenderResult> {
+    const response = await this.request({ operation: 'capture', taskId, capture }, 45_000)
+    if (!response.ok || !response.render) throw new Error('The desktop browser host returned no capture')
+    return response.render
   }
 
   close(): void {

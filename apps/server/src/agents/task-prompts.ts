@@ -44,6 +44,17 @@ export function designTaskPrompt(request: string): string {
   ].join('\n')
 }
 
+export function designHandoffPrompt(design: { id: string; name: string }, frames: Array<{ id: string; name: string; width: number; height: number }>, screenshots: boolean, instructions?: string): string {
+  return [
+    `Implement the design ${JSON.stringify(design.name)} from Anvil design mode in this project.`,
+    'Frames to implement:',
+    ...frames.map((frame) => `- ${frame.name} (frame_id ${frame.id}, ${frame.width}x${frame.height})`),
+    `Read each frame with the anvil_design tool design_frame_get (design_id ${JSON.stringify(design.id)}, composed: true), the design tokens with design_tokens (format tailwind or css) and reusable pieces with design_components.${screenshots ? ' Screenshots of the frames are attached.' : ''}`,
+    'Build it with the project\'s existing stack, components and conventions rather than pasting the HTML. Map the design tokens onto the project\'s theme. Use design_screenshot to compare against the design where it helps.',
+    ...(instructions?.trim() ? ['', `Notes from the user: ${instructions.trim()}`] : [])
+  ].join('\n')
+}
+
 export function taskFollowupPrompt(state: TaskExecutionState, message: string): string {
   if (!hasIssuePlan(state)) return localTaskPrompt(message)
   if (state.phase === 'complete') return message

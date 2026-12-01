@@ -51,6 +51,7 @@ import { createSessionNaming } from './tasks/session-naming'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
 import { DesignToolServer, type DesignToolConnection } from './design-tools/server'
+import type { DesignCaptureRequest, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
 import { RemoteBrowserHostTransport } from './remote-browser-host'
 import { createServerUpdates, type ServerInstaller } from './server-update'
@@ -58,6 +59,8 @@ import { version } from '../package.json'
 
 export interface BrowserCapabilityProvider {
   open(taskId: string, title: string): Promise<BrowserCapabilityConnection>
+  render?(taskId: string, request: DesignRenderRequest): Promise<DesignRenderResult>
+  capture?(taskId: string, request: DesignCaptureRequest): Promise<DesignRenderResult>
   close(): void
 }
 
@@ -118,12 +121,20 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   }, { set: (...args) => taskBranches.set(...args) })
   const openTaskTools = async (taskId: string, selection: { issueTracker: boolean } = { issueTracker: true }) => {
     const issueConnection = selection.issueTracker ? await issueTools.open(taskId) : undefined
+    const designTask = store.getTask(taskId)
     let designConnection: DesignToolConnection | undefined
     try {
-      designConnection = store.getTask(taskId)?.designId ? await designTools.open(taskId) : undefined
+      designConnection = designTask?.designId ? await designTools.open(taskId) : undefined
     } catch (error) {
       issueConnection?.close()
       throw error
+    }
+    if (designTask && !designTask.designId && designs.list(designTask.workspaceId).length) {
+      try {
+        designConnection = await designTools.open(taskId)
+      } catch (error) {
+        console.warn('Could not open design tools for the agent turn:', error)
+      }
     }
     let browserConnection: BrowserCapabilityConnection | undefined
     const browserTools = options.browserTools ?? remoteBrowserTools
@@ -138,7 +149,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     return {
       mcpServers: [
         ...(issueConnection ? [{ name: 'anvil_issue_tracker', url: issueConnection.url, headers: issueConnection.headers, required: true }] : []),
-        ...(designConnection ? [{ name: 'anvil_design', url: designConnection.url, headers: designConnection.headers, required: true }] : []),
+        ...(designConnection ? [{ name: 'anvil_design', url: designConnection.url, headers: designConnection.headers, required: Boolean(designTask?.designId) }] : []),
         ...(browserConnection ? [{ name: 'anvil_browser', url: browserConnection.url, headers: browserConnection.headers, required: false }] : [])
       ],
       close: async () => {
@@ -264,8 +275,13 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   registerAgentHandlers(ipc, store, agentUpdates)
   registerAnalyticsHandlers(ipc, store)
   const designs = createDesigns(store, broadcast)
-  const designTools = new DesignToolServer(store, designs)
-  registerDesignHandlers(ipc, designs)
+  const renderer = options.browserTools ?? remoteBrowserTools
+  const designTools = new DesignToolServer(store, designs, renderer.render ? (taskId, request) => renderer.render!(taskId, request) : undefined,
+    renderer.capture ? (taskId, request) => renderer.capture!(taskId, request) : undefined)
+  registerDesignHandlers(ipc, designs, {
+    ...(renderer.render ? { render: (taskId, request) => renderer.render!(taskId, request) } : {}),
+    startTask: async (input, context) => await ipc.invoke('tasks:start', input, context) as Task
+  })
   const accounts = new WorkspaceAccounts(store, {
     acquire: (workspaceId) => agentProcesses.acquireAccountChange(workspaceId),
     busy: (workspaceId) => agentProcesses.isWorkspaceBusy(workspaceId),

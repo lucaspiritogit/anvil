@@ -178,7 +178,8 @@ test('HTTP keeps exact routes, JSON errors and empty RPC results', async () => {
       if (channel === 'agents:list') throw 'Non-Error rejection'
       return undefined
     },
-    subscribeAll: () => () => {}
+    subscribeAll: () => () => {},
+    designFile: async () => undefined, designAuthorized: () => false
   }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
@@ -224,7 +225,8 @@ test('HTTP shutdown closes active event streams and unsubscribes from runtime ev
   let unsubscribed = false
   const http = createAnvilHttpServer({
     invoke: () => undefined,
-    subscribeAll: () => () => { unsubscribed = true }
+    subscribeAll: () => () => { unsubscribed = true },
+    designFile: async () => undefined, designAuthorized: () => false
   }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
@@ -245,7 +247,7 @@ test('HTTP decodes base64 before validation, including the complete 20 MiB image
   const http = createAnvilHttpServer({ invoke: registry.invoke, subscribeAll: (listener) => {
     events.on('event', listener)
     return () => { events.off('event', listener) }
-  } }, { version: 'test' })
+  }, designFile: async () => undefined, designAuthorized: () => false }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
   const bytes = new Uint8Array(TASK_IMAGE_LIMITS.perImageBytes).fill(253)

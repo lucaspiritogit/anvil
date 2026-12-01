@@ -1,39 +1,220 @@
 import type { FormEvent, JSX } from 'react'
-import { useEffect, useState } from 'react'
+import type { DesignSelection } from '@anvil/protocol/design'
+import type { Task, TaskEvent } from '@anvil/protocol/types'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../../state/store'
 import { useComposerPreferences } from '../../state/composer-preferences'
-import { btn, cn } from '../../ui'
-import { TaskOutput } from '../TaskOutput'
-import { TaskSteeringComposer } from '../TaskSteeringComposer'
+import { useAgentModels } from '../../state/agent-models'
+import { Icon } from '../../icons'
+import { cn } from '../../ui'
+import { MessageMarkdown } from '../MessageMarkdown'
+import { StatusGlyph, type StatusGlyphName } from '../StatusGlyph'
+import { DesignHandoffDialog } from './DesignHandoffDialog'
+
+const DESIGN_AGENT_ID = 'claude'
+const DESIGN_REASONING = 'medium'
+const RECENT_LIMIT = 3
+const SELECTION_PREAMBLE = 'Selected on the canvas (call design_selection for the HTML):'
+const USER_EVENT = /^You(?: \([^)]*\))?:\n/
+const isDesignModel = (text: string): boolean => /opus/i.test(text) && /5[.\-\s]?5/.test(text)
+
+function withSelection(message: string, selection: DesignSelection[]): string {
+  if (!selection.length) return message
+  const lines = selection.map((entry) => `- Frame ${entry.frameName} (${entry.frameId}): \`${entry.selector}\`${entry.text ? ` "${entry.text.slice(0, 60)}"` : ''}`)
+  return [SELECTION_PREAMBLE, ...lines, '', message || 'Improve the selected elements.'].join('\n')
+}
+
+function withoutSelection(message: string): { text: string; selected: number } {
+  if (!message.startsWith(SELECTION_PREAMBLE)) return { text: message, selected: 0 }
+  const end = message.indexOf('\n\n')
+  const head = end < 0 ? message : message.slice(0, end)
+  return { text: end < 0 ? '' : message.slice(end + 2), selected: head.split('\n').length - 1 }
+}
+
+function ago(timestamp: number): string {
+  const minutes = Math.floor((Date.now() - timestamp) / 60_000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`
+}
+
+function taskGlyph(task: Task): StatusGlyphName {
+  if (task.status === 'running') return 'running'
+  if (task.status === 'failed') return 'failed'
+  if (task.status === 'cancelled') return 'cancelled'
+  return task.status === 'pending' ? 'queued' : 'done'
+}
+
+type Entry = { kind: 'user'; id: string; text: string; selected: number; queued?: boolean } | { kind: 'agent'; id: string; texts: string[] } | { kind: 'error'; id: string; text: string }
+
+function conversation(task: Task, events: TaskEvent[] | undefined): Entry[] {
+  const entries: Entry[] = [{ kind: 'user', id: 'prompt', ...withoutSelection(task.prompt) }]
+  for (const event of events ?? []) {
+    const last = entries.at(-1)!
+    if (event.category === 'message' && event.text.trim()) {
+      if (last.kind === 'agent') entries[entries.length - 1] = { ...last, texts: [...last.texts, event.text] }
+      else entries.push({ kind: 'agent', id: event.id, texts: [event.text] })
+    } else if (event.category === 'system' && USER_EVENT.test(event.text)) {
+      entries.push({ kind: 'user', id: event.id, ...withoutSelection(event.text.replace(USER_EVENT, '')) })
+    } else if (event.category === 'error' && event.kind === 'delivery') {
+      entries.push({ kind: 'error', id: event.id, text: event.text })
+    }
+  }
+  for (const queued of task.promptQueue ?? []) entries.push({ kind: 'user', id: queued.id, queued: true, ...withoutSelection(queued.message) })
+  return entries
+}
+
+function SelectionChips({ selection, onRemove }: { selection: DesignSelection[]; onRemove: (entry: DesignSelection) => void }): JSX.Element | null {
+  if (!selection.length) return null
+  return (
+    <ul aria-label="Selected elements" className="flex flex-wrap gap-1 px-2 pt-2">
+      {selection.map((entry) => (
+        <li key={`${entry.frameId}:${entry.selector}`} title={`${entry.frameName} › ${entry.selector}${entry.text ? `\n${entry.text}` : ''}`}
+          className="flex max-w-full min-w-0 items-center gap-1 bg-overlay py-0.5 pr-0.5 pl-2 text-[11px]">
+          <span className="min-w-0 truncate text-soft">{entry.tag}{entry.text ? ` · ${entry.text}` : ''}</span>
+          <button type="button" aria-label={`Remove ${entry.tag} from the selection`} className="grid size-4 shrink-0 place-items-center text-dim hover:text-fg"
+            onClick={() => onRemove(entry)}><Icon icon="x" size={10} aria-hidden="true" /></button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Conversation({ task, status }: { task: Task; status: string | null }): JSX.Element {
+  const events = useStore((state) => state.eventsByTask[task.id])
+  const history = useStore((state) => state.taskEventHistory?.taskId === task.id ? state.taskEventHistory : null)
+  const loadTaskEvents = useStore((state) => state.loadTaskEvents)
+  const entries = useMemo(() => conversation(task, events), [task, events])
+  const log = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+
+  useLayoutEffect(() => {
+    const element = log.current
+    if (element && pinned.current) element.scrollTop = element.scrollHeight
+  }, [entries, status])
+
+  return (
+    <div ref={log} role="log" aria-label="Design chat" aria-busy={!history?.loaded}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 text-[13px] leading-relaxed"
+      onScroll={(event) => {
+        const element = event.currentTarget
+        pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40
+      }}>
+      {history?.hasOlder && <button type="button" className="mb-3 w-full text-center text-[11px] text-faint hover:text-fg" disabled={!!history.loading}
+        onClick={() => void loadTaskEvents(task.id, 'older')}>{history.loading === 'older' ? 'Loading…' : 'Load earlier messages'}</button>}
+      <div className="flex flex-col gap-4">
+        {entries.map((entry) => entry.kind === 'user' ? (
+          <div key={entry.id} className={cn('ml-8 self-end bg-overlay px-3 py-2 whitespace-pre-wrap text-fg', entry.queued && 'opacity-60')}>
+            {entry.selected > 0 && <p className="mb-1 text-[11px] text-accent">{entry.selected} selected {entry.selected === 1 ? 'element' : 'elements'}</p>}
+            {entry.text}
+            {entry.queued && <p className="mt-1 text-[11px] text-faint">queued</p>}
+          </div>
+        ) : entry.kind === 'agent' ? (
+          <div key={entry.id} className="min-w-0 text-soft">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-fg">
+              <Icon icon="sparkles" size={12} className="text-accent" aria-hidden="true" />
+              {task.agentLabel}
+            </p>
+            <div className="flex min-w-0 flex-col gap-2 break-words [&_pre]:overflow-x-auto">
+              {entry.texts.map((text, index) => <div key={index}><MessageMarkdown text={text} /></div>)}
+            </div>
+          </div>
+        ) : (
+          <p key={entry.id} role="alert" className="line-clamp-3 text-xs text-danger">{entry.text}</p>
+        ))}
+        {!history?.loaded && <p role="status" className="text-xs text-faint"><StatusGlyph glyph="running" /> Loading chat</p>}
+        {task.status === 'running' && <p role="status" className="flex min-w-0 items-center gap-2 text-xs text-dim">
+          <StatusGlyph glyph="running" className="text-accent" />
+          <span className="truncate">{status ?? 'Working'}…</span>
+        </p>}
+      </div>
+    </div>
+  )
+}
 
 export function DesignAgentPanel(): JSX.Element {
   const workspaceId = useStore((state) => state.activeWorkspaceId)
   const designId = useStore((state) => state.activeDesignId)
-  const task = useStore((state) => state.tasks
-    .filter((entry) => entry.designId !== undefined && entry.designId === designId)
-    .reduce<typeof state.tasks[number] | undefined>((latest, entry) => !latest || entry.startedAt > latest.startedAt ? entry : latest, undefined))
+  const allTasks = useStore((state) => state.tasks)
+  const tasks = useMemo(() => allTasks.filter((entry) => entry.designId !== undefined && entry.designId === designId)
+    .sort((a, b) => b.startedAt - a.startedAt), [allTasks, designId])
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  const task = chosenId === 'new' ? undefined : tasks.find((entry) => entry.id === chosenId) ?? tasks[0]
   const viewingTask = useStore((state) => state.view.kind === 'task' && state.view.taskId === task?.id)
   const openTask = useStore((state) => state.openTask)
+  const steerTask = useStore((state) => state.steerTask)
+  const cancelTask = useStore((state) => state.cancelTask)
+  const activity = useStore((state) => state.designActivity)
   const agents = useStore((state) => state.agents)
   const preferences = useComposerPreferences()
-  const agent = agents.find((entry) => entry.id === preferences.agentId) ?? agents[0]
+  const agent = agents.find((entry) => entry.id === DESIGN_AGENT_ID) ?? agents.find((entry) => entry.id === preferences.agentId) ?? agents[0]
+  const catalogue = useAgentModels(agent?.id ?? '')
+  const taskCatalogue = useAgentModels(task?.agentId ?? '')
+  const designDefault = agent?.id === DESIGN_AGENT_ID
+  const model = designDefault
+    ? catalogue?.models.find((id) => isDesignModel([id, catalogue.displayByModel?.[id]?.name, catalogue.displayByModel?.[id]?.resolvedModel].join(' ')))
+    : agent && preferences.modelsByAgent[agent.id]
+  const reasoningEffort = designDefault && model
+    ? catalogue?.reasoningByModel?.[model]?.options.find((option) => option.level === DESIGN_REASONING)?.id
+    : undefined
+  const loadingModels = designDefault && !catalogue
+  const modelLabel = task
+    ? [task.model ? taskCatalogue?.displayByModel?.[task.model]?.name ?? task.model : task.agentLabel, task.reasoningEffort].filter(Boolean).join(' · ')
+    : !agent ? 'No agent available' : loadingModels ? 'Loading models…'
+      : [model ? catalogue?.displayByModel?.[model]?.name ?? model : agent.label, reasoningEffort ? DESIGN_REASONING : undefined].filter(Boolean).join(' · ')
+  const selection = useStore((state) => state.designSelection)
+  const setDesignSelection = useStore((state) => state.setDesignSelection)
+  const [showAll, setShowAll] = useState(false)
+  const [handingOff, setHandingOff] = useState(false)
   const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+
+  const running = task?.status === 'running'
+  const canSteer = running && Boolean(agents.find((entry) => entry.id === task?.agentId)?.supportsSteering)
+  const unavailable = !!task && !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
+  const hasContent = Boolean(prompt.trim() || selection.length)
+  const status = activity && activity.taskId === task?.id ? activity.status : null
+
+  useEffect(() => {
+    setChosenId(null)
+    setShowAll(false)
+  }, [designId])
 
   useEffect(() => {
     if (task && !viewingTask) void openTask(task.id)
   }, [task, viewingTask, openTask])
 
-  const start = async (event: FormEvent): Promise<void> => {
-    event.preventDefault()
-    if (!workspaceId || !designId || !agent || !prompt.trim() || busy) return
+  useLayoutEffect(() => {
+    const element = input.current
+    if (!element) return
+    element.style.height = 'auto'
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`
+  }, [prompt])
+
+  const removeSelected = (entry: DesignSelection): void =>
+    setDesignSelection(selection.filter((item) => item.frameId !== entry.frameId || item.selector !== entry.selector))
+
+  const send = async (event?: FormEvent): Promise<void> => {
+    event?.preventDefault()
+    if (!workspaceId || !designId || !hasContent || busy || unavailable || (!task && (!agent || loadingModels))) return
     setBusy(true)
     setError(null)
+    const message = withSelection(prompt.trim(), selection)
     try {
-      const model = preferences.modelsByAgent[agent.id]
-      await window.anvil.tasks.start({ workspaceId, designId, checkoutMode: 'local', agentId: agent.id, prompt: prompt.trim(), ...(model ? { model } : {}) })
+      if (task) {
+        await steerTask(task.id, message, running ? (canSteer ? 'steer' : 'queue') : undefined)
+      } else {
+        const started = await window.anvil.tasks.start({
+          workspaceId, designId, checkoutMode: 'local', agentId: agent!.id, prompt: message,
+          ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {})
+        })
+        setChosenId(started.id)
+      }
       setPrompt('')
+      setDesignSelection([])
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -41,35 +222,90 @@ export function DesignAgentPanel(): JSX.Element {
     }
   }
 
+  const stop = async (): Promise<void> => {
+    if (!task) return
+    setError(null)
+    try {
+      await cancelTask(task.id)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  const recent = showAll ? tasks : tasks.slice(0, RECENT_LIMIT)
+  const stopMode = running && !hasContent
   return (
     <aside aria-label="Design agent" className="flex min-h-0 min-w-0 flex-col border-l border-line bg-canvas max-[900px]:hidden">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 font-mono text-[11px] text-dim">
-        <span className="text-fg">agent</span>
-        {task && <span className="truncate">· {task.agentLabel}</span>}
+      <header className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
+        <span className="flex h-7 items-center gap-1.5 bg-overlay px-2.5 text-xs text-fg">
+          <Icon icon="sparkles" size={13} aria-hidden="true" />
+          Agent
+        </span>
+        {designId && workspaceId && <>
+          <button type="button" className="ml-auto h-7 px-2 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
+            title="Start a coding task that builds these frames in a project" onClick={() => setHandingOff(true)}>Hand off to code</button>
+          <button type="button" aria-label="New chat" title="New chat" disabled={!task}
+            className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg disabled:opacity-40 focus-visible:outline focus-visible:outline-accent"
+            onClick={() => setChosenId('new')}><Icon icon="pencil" size={13} aria-hidden="true" /></button>
+        </>}
       </header>
+      {handingOff && workspaceId && designId && <DesignHandoffDialog workspaceId={workspaceId} designId={designId} onClose={() => setHandingOff(false)} />}
+      {tasks.length > 0 && <nav aria-label="Recent chats" className="shrink-0 border-b border-line py-1.5">
+        <p className="px-4 pb-1 text-[11px] text-faint">Recent chats</p>
+        <ul className={cn(showAll && 'max-h-56 overflow-y-auto')}>
+          {recent.map((entry) => (
+            <li key={entry.id}>
+              <button type="button" aria-current={entry.id === task?.id ? 'true' : undefined}
+                className={cn('flex h-7 w-full min-w-0 items-center gap-2 px-4 text-left text-xs focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent',
+                  entry.id === task?.id ? 'bg-overlay text-fg' : 'text-dim hover:bg-hover hover:text-fg')}
+                onClick={() => setChosenId(entry.id)}>
+                <StatusGlyph glyph={taskGlyph(entry)} className={entry.status === 'running' ? 'text-accent' : 'text-faint'} />
+                <span className="min-w-0 flex-1 truncate">{entry.title || entry.prompt}</span>
+                <span className="shrink-0 text-[11px] text-faint">{ago(entry.startedAt)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {tasks.length > RECENT_LIMIT && <button type="button" className="px-4 pt-1 text-[11px] text-faint hover:text-fg"
+          onClick={() => setShowAll((value) => !value)}>{showAll ? 'Show less' : `Show all ${tasks.length}`}</button>}
+      </nav>}
       {!designId ? (
-        <p className="p-4 font-mono text-xs text-faint">select a design to start</p>
+        <p className="p-4 text-xs text-faint">Select a design to start</p>
       ) : task ? (
-        <>
-          <div className="flex min-h-0 flex-1 flex-col">
-            {viewingTask && <TaskOutput key={task.id} task={task} visible presentation={null} />}
-          </div>
-          <TaskSteeringComposer key={task.id} task={task} />
-        </>
+        viewingTask ? <Conversation key={task.id} task={task} status={status} /> : <div className="flex-1" />
       ) : (
-        <form className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-3" onSubmit={(event) => { void start(event) }}>
-          <p className="font-mono text-xs text-dim">Describe what to design. The agent works on this canvas while you watch.</p>
-          <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} aria-label="Design request"
-            placeholder="A pricing page with three plans and a FAQ"
-            onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void start(event) }}
-            className="resize-none border border-line-strong bg-void p-2 text-sm text-fg placeholder:text-faint focus:outline focus:outline-accent" />
-          {error && <p role="alert" className="font-mono text-xs text-danger">✕ {error}</p>}
-          <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-faint">
-            <span className="truncate">{agent ? agent.label : 'no agent available'}</span>
-            <button type="submit" className={cn(btn.primary)} disabled={!agent || !prompt.trim() || busy}>design</button>
-          </div>
-        </form>
+        <div className="flex min-h-0 flex-1 flex-col justify-end p-4 text-xs text-dim">
+          <p>Describe what to design. The agent works on this canvas while you watch.</p>
+        </div>
       )}
+      {designId && <form className="shrink-0 p-2" onSubmit={(event) => { void send(event) }}>
+        <div className="border border-line-strong bg-void focus-within:border-accent">
+          <SelectionChips selection={selection} onRemove={removeSelected} />
+          <textarea ref={input} value={prompt} rows={2} aria-label="Message the design agent"
+            placeholder={selection.length ? 'What should change here?' : task ? (running ? 'Steer the agent…' : 'Ask for a change…') : 'Ask Anvil to design something…'}
+            onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                void send()
+              }
+            }}
+            className="block w-full resize-none bg-transparent px-3 py-2 text-[13px] text-fg outline-none placeholder:text-faint" />
+          <div className="flex items-center gap-2 px-2 pb-1.5">
+            <span className="min-w-0 flex-1 truncate text-[11px] text-faint">{modelLabel}</span>
+            {stopMode
+              ? <button type="button" aria-label="Stop the agent" title="Stop"
+                className="grid size-7 place-items-center bg-overlay text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent"
+                onClick={() => void stop()}><span aria-hidden="true" className="size-2.5 bg-current" /></button>
+              : <button type="submit" aria-label={running ? (canSteer ? 'Steer' : 'Queue') : 'Send'} title={running ? (canSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'}
+                disabled={!hasContent || busy || unavailable || (!task && (!agent || loadingModels))}
+                className="grid size-7 place-items-center bg-accent text-canvas enabled:hover:brightness-110 disabled:bg-overlay disabled:text-faint focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-accent">
+                {busy ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↑</span>}
+              </button>}
+          </div>
+        </div>
+        {error && <p role="alert" className="px-1 pt-1.5 text-xs text-danger">{error}</p>}
+      </form>}
     </aside>
   )
 }
