@@ -86,131 +86,97 @@ function WorkspaceNameDialog({ workspace, onClose, onCreated }: {
 
 export function WorkspacePicker(): JSX.Element {
   const id = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  const restoringFocus = useRef(false)
+  const activeRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const selecting = useRef(false)
   const workspaces = useStore((state) => state.workspaces)
   const value = useStore((state) => state.activeWorkspaceId)
   const switching = useStore((state) => state.workspaceSwitching)
   const collapsed = useStore((state) => state.sidebarCollapsed)
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const [highlight, setHighlight] = useState(0)
   const [editing, setEditing] = useState<Workspace | 'create' | null>(null)
   const [deleting, setDeleting] = useState<Workspace | null>(null)
   const selected = workspaces.find((workspace) => workspace.id === value)
-  const options = workspaces.filter((workspace) => workspace.name.toLowerCase().includes(query.trim().toLowerCase()))
-  const activeIndex = Math.min(highlight, options.length - 1)
 
+  useEffect(() => { setOpen(false); setEditing(null) }, [collapsed])
+  useEffect(() => { setOpen(false) }, [value])
   useEffect(() => {
-    if (open) listRef.current?.querySelectorAll('[role="option"]')[activeIndex]?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, open, query])
-  useEffect(() => { setOpen(false); setQuery(''); setEditing(null) }, [collapsed])
-  useEffect(() => { setOpen(false); setQuery('') }, [value])
+    if (!open) return
+    menuRef.current?.querySelector('button')?.focus()
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node
+      if (!menuRef.current?.contains(target) && !activeRef.current?.contains(target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
 
-  const close = (): void => { setOpen(false); setQuery('') }
-  const restoreFocus = (): void => {
-    restoringFocus.current = true
-    inputRef.current?.focus()
-    restoringFocus.current = false
-  }
-  const show = (): void => {
-    if (open || restoringFocus.current || switching || editing) return
-    setQuery('')
-    setHighlight(Math.max(0, workspaces.findIndex((workspace) => workspace.id === value)))
-    setOpen(true)
-  }
+  const restoreFocus = (): void => activeRef.current?.focus()
   const choose = async (workspaceId: string): Promise<void> => {
     if (selecting.current || switching) return
     selecting.current = true
-    close()
     try {
-      if (workspaceId !== value) await useStore.getState().selectWorkspace(workspaceId)
+      await useStore.getState().selectWorkspace(workspaceId)
     } finally {
       selecting.current = false
       // Commit the new composer and remove inert before returning keyboard focus.
-      flushSync(close)
+      flushSync(() => setOpen(false))
       restoreFocus()
     }
   }
-  const edit = (mode: 'create' | 'rename'): void => { close(); setEditing(mode === 'create' ? 'create' : selected ?? null) }
-  const closeDialog = (): void => { flushSync(() => setEditing(null)); restoreFocus() }
+  const closeDialog = (): void => { flushSync(() => { setEditing(null); setDeleting(null) }); restoreFocus() }
+  const tile = 'grid size-[30px] shrink-0 place-items-center font-mono text-xs font-semibold'
+  const space = 'flex h-8 shrink-0 items-center border border-line-strong text-dim hover:border-dim hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent'
+  const item = 'block w-full px-3 py-1.5 text-left text-xs hover:bg-hover focus:bg-hover focus:outline-none disabled:cursor-not-allowed disabled:opacity-35'
 
-  if (deleting) return <DeleteConfirmationDialog title="Delete workspace?" name={deleting.name}
-    description={'Remove "{name}" and its projects and tasks from Anvil? This cannot be undone.'}
-    fileNotice="The workspace folder on disk will not be deleted." confirmLabel="Delete workspace"
-    onConfirm={() => useStore.getState().removeWorkspace(deleting.id)}
-    onClose={() => { flushSync(() => setDeleting(null)); restoreFocus() }} />
-
-  return <div className="no-drag ml-2.5 min-w-[104px] flex-1 @max-[225px]/titlebar:ml-0" onBlur={(event) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) close()
-  }} onKeyDown={(event) => {
-    if (open && event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-      restoreFocus()
-    }
-  }}>
-    <label htmlFor={id} className="sr-only">Workspace</label>
-    <div className="flex h-7 min-w-0 items-center gap-1.5 border border-line-strong bg-overlay pl-2 pr-1.5 text-fg transition-colors duration-[120ms] hover:border-dim hover:bg-hover focus-within:border-accent">
-      <input id={id} ref={inputRef} role="combobox" aria-autocomplete="list" aria-expanded={open}
-        aria-controls={open ? `${id}-list` : undefined}
-        aria-activedescendant={open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
-        aria-description={`Selected workspace: ${selected?.name ?? 'Loading'}`}
-        autoComplete="off" placeholder={selected?.name} title={selected?.name}
-        value={open ? query : selected?.name ?? ''}
-        onFocus={show} onClick={show}
-        onChange={(event) => { setQuery(event.target.value); setHighlight(0); setOpen(true) }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            if (!open) show()
-            else setHighlight(Math.max(0, Math.min(options.length - 1, activeIndex + (event.key === 'ArrowDown' ? 1 : -1))))
-          } else if (open && (event.key === 'Home' || event.key === 'End')) {
-            event.preventDefault()
-            setHighlight(event.key === 'Home' ? 0 : Math.max(0, options.length - 1))
-          } else if (event.key === 'Enter') {
-            event.preventDefault()
-            if (!open) show()
-            else if (options[activeIndex]) void choose(options[activeIndex].id)
-          } else if (open && event.key === 'Escape') {
-            event.preventDefault()
-            event.stopPropagation()
-            close()
-          }
-        }}
-        className="min-w-0 flex-1 cursor-pointer truncate bg-transparent font-mono text-xs text-inherit placeholder:text-faint outline-none focus:cursor-text"
-      />
-      <Icon icon="chevron-down" size={12} className="pointer-events-none shrink-0 text-dim" aria-hidden="true" />
-    </div>
-    {open && <div className="absolute inset-x-2.5 top-full z-30 max-h-[65vh] overflow-y-auto border border-line-strong bg-overlay shadow-[0_0_0_1px_var(--color-void)]">
-      <div ref={listRef} id={`${id}-list`} role="listbox" aria-label="Workspaces" className="max-h-[min(320px,40vh)] overflow-y-auto overscroll-contain p-1">
-        {options.map((workspace, index) => <div key={workspace.id} className={cn('flex min-w-0 items-stretch', index === activeIndex && 'bg-hover')}>
-          <button id={`${id}-option-${index}`} role="option" aria-selected={workspace.id === value} title={workspace.name}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => void choose(workspace.id)}
-            onMouseMove={() => setHighlight(index)}
-            className={cn('min-w-0 flex-1 px-2 py-2 text-left text-xs', workspace.id === value ? 'text-ember-400' : 'text-fg')}>
-            <span className="block truncate font-medium">{workspace.name}</span>
-            {workspace.id === value && <span className="mt-0.5 block text-[10px] text-dim">Selected workspace</span>}
-          </button>
-          <button type="button" aria-label={`Delete ${workspace.name}`} title={workspaces.length === 1 ? 'Anvil must have at least one workspace' : `Delete ${workspace.name}`}
-            disabled={workspaces.length === 1} onMouseDown={(event) => event.preventDefault()}
-            className="shrink-0 px-2 text-dim hover:bg-hover hover:text-danger focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-35"
-            onClick={() => { close(); setDeleting(workspace) }}>
-            <Icon icon="trash" size={16} aria-hidden="true" />
-          </button>
-        </div>)}
-      </div>
-      {!options.length && <p role="status" className="px-3 py-2 text-xs text-dim">No workspaces match your search.</p>}
-      <div className="border-t border-line p-1">
-        <button className="block w-full px-2 py-2 text-left text-xs hover:bg-hover focus-visible:outline focus-visible:outline-accent" onClick={() => edit('create')}>Create workspace</button>
-        <button className="block w-full px-2 py-2 text-left text-xs hover:bg-hover focus-visible:outline focus-visible:outline-accent" onClick={() => edit('rename')}>Rename workspace</button>
-      </div>
+  return <div role="group" aria-label="Workspaces" className="relative flex shrink-0 items-center gap-1.5 border-t border-line bg-void px-2.5 py-2">
+    <button ref={activeRef} type="button" aria-pressed="true" aria-haspopup="menu" aria-expanded={open}
+      aria-controls={open ? `${id}-menu` : undefined} title={selected?.name} disabled={!selected}
+      className="flex h-8 min-w-24 flex-1 items-center gap-2 border border-accent bg-overlay pr-2 text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      onClick={() => setOpen(!open)}
+      onKeyDown={(event) => { if (!open && event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) } }}>
+      <span aria-hidden="true" className={cn(tile, 'bg-accent text-canvas')}>{[...(selected?.name ?? '')][0]?.toUpperCase()}</span>
+      <span className="min-w-0 flex-1 truncate text-left text-[12.5px] font-semibold">{selected?.name}</span>
+      <Icon icon="chevrons-up-down" size={14} className="shrink-0 text-dim" aria-hidden="true" />
+    </button>
+    {workspaces.length > 1 && <div className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none]">
+      {workspaces.filter((workspace) => workspace.id !== value).map((workspace) => <button key={workspace.id} type="button"
+        aria-pressed="false" aria-label={workspace.name} title={workspace.name} className={space}
+        onClick={() => void choose(workspace.id)}>
+        <span aria-hidden="true" className={tile}>{[...workspace.name][0]?.toUpperCase()}</span>
+      </button>)}
+    </div>}
+    <button type="button" aria-label="New workspace" title="New workspace" className={cn(space, 'w-8 justify-center border-dashed')}
+      onClick={() => { setOpen(false); setEditing('create') }}>
+      <Icon icon="plus" size={14} aria-hidden="true" />
+    </button>
+    {open && selected && <div ref={menuRef} id={`${id}-menu`} role="menu" aria-label={`Workspace actions: ${selected.name}`}
+      className="absolute inset-x-2.5 bottom-full z-30 border border-line-strong bg-overlay p-1 shadow-[0_0_0_1px_var(--color-void)]"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' || event.key === 'Tab') {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
+          restoreFocus()
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+          const next = items.indexOf(document.activeElement as HTMLElement) + (event.key === 'ArrowDown' ? 1 : -1)
+          items[(next + items.length) % items.length]?.focus()
+        }
+      }}>
+      <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); setEditing(selected) }}>Rename workspace</button>
+      <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); setEditing('create') }}>Create workspace</button>
+      <button type="button" role="menuitem" className={cn(item, 'text-danger')} disabled={workspaces.length === 1}
+        title={workspaces.length === 1 ? 'Anvil must have at least one workspace' : undefined}
+        onClick={() => { setOpen(false); setDeleting(selected) }}>Delete workspace</button>
     </div>}
     {editing && <WorkspaceNameDialog workspace={editing === 'create' ? null : editing} onClose={closeDialog}
       onCreated={() => useStore.setState({ settingsOpen: true, settingsSection: 'providers' })} />}
+    {deleting && <DeleteConfirmationDialog title="Delete workspace?" name={deleting.name}
+      description={'Remove "{name}" and its projects and tasks from Anvil? This cannot be undone.'}
+      fileNotice="The workspace folder on disk will not be deleted." confirmLabel="Delete workspace"
+      onConfirm={() => useStore.getState().removeWorkspace(deleting.id)}
+      onClose={closeDialog} />}
   </div>
 }

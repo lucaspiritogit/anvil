@@ -12,12 +12,15 @@ import brain from './icons/brain.svg?raw'
 import check from './icons/check.svg?raw'
 import chevronDown from './icons/chevron-down.svg?raw'
 import chevronUp from './icons/chevron-up.svg?raw'
+import chevronsUpDown from './icons/chevrons-up-down.svg?raw'
+import code from './icons/code.svg?raw'
 import coffee from './icons/coffee.svg?raw'
 import command from './icons/command.svg?raw'
 import copy from './icons/copy.svg?raw'
 import folderGit2 from './icons/folder-git-2.svg?raw'
 import folderPlus from './icons/folder-plus.svg?raw'
 import folder from './icons/folder.svg?raw'
+import frame from './icons/frame.svg?raw'
 import gitBranch from './icons/git-branch.svg?raw'
 import keyboard from './icons/keyboard.svg?raw'
 import layers from './icons/layers.svg?raw'
@@ -27,6 +30,7 @@ import monitor from './icons/monitor.svg?raw'
 import moonStar from './icons/moon-star.svg?raw'
 import paperclip from './icons/paperclip.svg?raw'
 import pencil from './icons/pencil.svg?raw'
+import plus from './icons/plus.svg?raw'
 import rabbit from './icons/rabbit.svg?raw'
 import search from './icons/search.svg?raw'
 import settings from './icons/settings.svg?raw'
@@ -64,12 +68,15 @@ const artwork = {
   'chevron-up': body(chevronUp),
   'chevron-left': `<g transform="rotate(90 12 12)">${body(chevronDown)}</g>`,
   'chevron-right': `<g transform="rotate(-90 12 12)">${body(chevronDown)}</g>`,
+  'chevrons-up-down': body(chevronsUpDown),
+  code: body(code),
   coffee: body(coffee),
   command: body(command),
   copy: body(copy),
   'folder-git-2': body(folderGit2),
   'folder-plus': body(folderPlus),
   folder: body(folder),
+  frame: body(frame),
   'git-branch': body(gitBranch),
   keyboard: body(keyboard),
   layers: body(layers),
@@ -79,6 +86,7 @@ const artwork = {
   'moon-star': body(moonStar),
   paperclip: body(paperclip),
   pencil: body(pencil),
+  plus: body(plus),
   rabbit: body(rabbit),
   search: body(search),
   settings: body(settings),

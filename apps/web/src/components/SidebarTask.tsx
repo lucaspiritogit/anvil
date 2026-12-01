@@ -186,7 +186,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
             <>
               {statusIcon}
               <span className="min-w-0 truncate text-xs text-dim"><SessionTitle task={task} /></span>
-              <span className="shrink-0 font-mono text-[10px] text-faint">{relativeAge(task.settledAt ?? task.startedAt, now)}</span>
+              <span className="shrink-0 font-mono text-[11px] text-dim">{relativeAge(task.settledAt ?? task.startedAt, now)}</span>
             </>
           ) : (
             <>
@@ -205,7 +205,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
                 </span>
               </span>
               <span className="flex flex-col items-end gap-1.5 self-stretch justify-between transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
-                <span className="font-mono text-[11px] text-faint">{relativeAge(task.endedAt ?? task.startedAt, now)}</span>
+                <span className="font-mono text-[11px] text-dim">{relativeAge(task.endedAt ?? task.startedAt, now)}</span>
                 <span title={task.model ? `${task.agentLabel} · ${describeModel(task.model, task.agentId).name}` : task.agentLabel}>{modelIcon}</span>
               </span>
             </>

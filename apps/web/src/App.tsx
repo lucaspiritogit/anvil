@@ -260,6 +260,15 @@ export function App(): JSX.Element {
         return
       }
       if (settingsOpen || design) return
+      if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey
+        && !(event.target as HTMLElement)?.closest('input, textarea, [contenteditable]')) {
+        const search = document.querySelector<HTMLInputElement>('input[aria-label="Search tasks"]')
+        if (search) {
+          event.preventDefault()
+          search.focus()
+        }
+        return
+      }
       for (const shortcut of SHORTCUTS) {
         if (!matchesAccelerator(event, keybindings[shortcut.id])) continue
         event.preventDefault()
@@ -317,10 +326,7 @@ export function App(): JSX.Element {
             mobileNavigationCloseRef={mobileNavigationCloseRef}
             onCloseMobileNavigation={() => closeMobileNavigation(true)}
             onNavigate={() => closeMobileNavigation(false)}
-            onOpenTerminal={() => {
-            openTerminal()
-            if (mobileNavigation) closeMobileNavigation(false)
-          }} />
+          />
         </div>
         <div ref={workspaceRef} tabIndex={-1} aria-hidden={mobileNavigation && mobileNavigationOpen || undefined}
           className={cn('relative flex min-w-0 min-h-0 flex-col outline-none', workspaceHidden && 'hidden')}

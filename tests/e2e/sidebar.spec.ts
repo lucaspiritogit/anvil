@@ -253,3 +253,19 @@ test('large project collections do not add controls or overflow to the sidebar',
   expect(await sidebar.evaluate((element) => element.scrollWidth === element.clientWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('sidebar-workspace-wide.png') })
 })
+
+test('New Task shows its shortcut and / focuses search without stealing typing', async ({ page }) => {
+  await page.goto(fixture)
+  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
+  const search = sidebar.getByRole('searchbox', { name: 'Search tasks' })
+  await expect(sidebar.getByRole('button', { name: 'New task' }).locator('kbd')).toHaveText(/N$/)
+  await expect(sidebar.getByRole('button', { name: 'Open terminal', exact: true })).toHaveCount(0)
+
+  await page.locator('body').click({ position: { x: 600, y: 20 } })
+  await page.keyboard.press('/')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await page.keyboard.type('a/b')
+  await expect(search).toHaveValue('a/b')
+  await expect(sidebar.getByRole('button', { name: 'Clear search' })).toBeVisible()
+})

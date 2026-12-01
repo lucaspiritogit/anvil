@@ -126,8 +126,8 @@ export function DesignSidebar(): JSX.Element {
     <aside aria-label="Design sidebar" className="flex min-h-0 flex-col border-r border-line bg-canvas max-[700px]:border-b max-[700px]:border-r-0">
       <WindowTitlebar>
         <AnvilBrand />
-        <ModeSwitch className="ml-1.5" />
       </WindowTitlebar>
+      <ModeSwitch className="mb-1.5" />
       <nav aria-label="Designs" className="flex max-h-[30%] shrink-0 flex-col border-b border-line pb-1.5">
         <SectionHeader label="Designs">
           <button type="button" className={ADD} aria-label="New design" title="New design" disabled={!workspaceId} onClick={() => void createDesign()}>

@@ -1,6 +1,7 @@
 import type { JSX } from 'react'
 import { Icon } from '../icons'
 import { cn } from '../ui'
+import { CaffeineToggle } from './CaffeineToggle'
 import type { TerminalDockSummary } from './TerminalDock'
 
 export function StatusBar({ projectName, terminalOpen, terminal, onToggleTerminal }: {
@@ -18,6 +19,7 @@ export function StatusBar({ projectName, terminalOpen, terminal, onToggleTermina
         <span className="truncate">{projectName}</span>
       </span>
       <span className="flex-1" />
+      <CaffeineToggle />
       <button type="button" aria-label={terminalOpen ? 'Hide project terminal' : 'Open project terminal'} aria-pressed={terminalOpen}
         title={terminalOpen ? 'Hide terminal (Ctrl+`)' : 'Open terminal (Ctrl+`)'} onClick={onToggleTerminal}
         className={cn('flex h-5 shrink-0 items-center gap-1.5 px-2 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent',

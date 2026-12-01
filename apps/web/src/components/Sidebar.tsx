@@ -1,6 +1,8 @@
 import type { JSX, RefObject } from 'react'
 import { useEffect, useMemo, useState } from 'react'
+import { DEFAULT_KEYBINDINGS, formatAccelerator, parseAccelerator } from '@anvil/protocol/keybindings'
 import { Icon } from '../icons'
+import { IS_MAC } from '../keys'
 import { SETTINGS_SECTIONS } from '../settings-sections'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
@@ -8,7 +10,6 @@ import { isShipQueueTask } from './ShipQueue'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
 import { SidebarTaskList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
-import { CaffeineToggle } from './CaffeineToggle'
 import { sidebarTaskProjects } from './sidebar-task-projects'
 import { AnvilBrand, ModeSwitch, WindowTitlebar } from './WindowTitlebar'
 import { DesignSidebar } from './design/DesignSidebar'
@@ -27,9 +28,8 @@ function loadCollapsedProjects(): Record<string, string[]> {
   }
 }
 
-export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen,
+export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   mobileNavigationCloseRef, onCloseMobileNavigation, onNavigate }: {
-  onOpenTerminal: () => void
   mobileNavigation: boolean
   mobileNavigationOpen: boolean
   mobileNavigationCloseRef: RefObject<HTMLButtonElement | null>
@@ -53,6 +53,7 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
   const focusTaskComposer = useStore((state) => state.focusTaskComposer)
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useStore((state) => state.toggleSidebar)
+  const newTaskShortcut = useStore((state) => state.settings?.keybindings.focusTaskComposer) ?? DEFAULT_KEYBINDINGS.focusTaskComposer
   const [search, setSearch] = useState('')
   const [collapsedProjectsByWorkspace, setCollapsedProjectsByWorkspace] = useState(loadCollapsedProjects)
   const [expandedSettledGroups, setExpandedSettledGroups] = useState<Set<string>>(() => new Set())
@@ -147,14 +148,12 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
     >
       <WindowTitlebar className="relative">
         <AnvilBrand />
-        <ModeSwitch className="ml-1.5" />
-        <WorkspacePicker />
         {reviewCount > 0 && (
           <button
             type="button"
             aria-label={`${reviewCount} ${reviewCount === 1 ? 'task' : 'tasks'} ready to ship`}
             title={`${reviewCount} ${reviewCount === 1 ? 'task' : 'tasks'} ready to ship. Open the ship queue.`}
-            className="no-drag ml-2 inline-flex h-[18px] shrink-0 items-center gap-1 bg-review px-1.5 font-mono text-[10px] font-semibold text-canvas hover:brightness-110 focus-visible:outline-2 focus-visible:outline-accent"
+            className="no-drag ml-auto inline-flex h-[18px] shrink-0 items-center gap-1 bg-review px-1.5 font-mono text-[11px] font-semibold text-canvas hover:brightness-110 focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => { showShipQueue(); if (mobileNavigation) onNavigate() }}
           >
             <span aria-hidden="true">◆</span>
@@ -173,8 +172,9 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
           <Icon icon={mobileNavigation ? 'x' : 'arrow-left-to-line'} size={18} aria-hidden="true" />
         </button>
       </WindowTitlebar>
+      <ModeSwitch />
 
-      <div className="flex shrink-0 flex-col gap-2 px-2.5 pb-3">
+      <div className="flex shrink-0 flex-col gap-2 px-2.5 pt-2.5 pb-3">
         <button
           className="flex h-9 shrink-0 items-center gap-2 bg-accent px-2.5 text-xs font-semibold text-canvas enabled:hover:brightness-110 disabled:bg-overlay disabled:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           aria-label="New task"
@@ -184,15 +184,11 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
         >
           <Icon icon="pencil" size={16} aria-hidden="true" />
           New Task
-        </button>
-        <button
-          className="flex h-9 shrink-0 items-center gap-2 border border-line-strong bg-overlay px-2.5 text-xs text-fg enabled:hover:bg-hover disabled:text-faint focus-visible:outline focus-visible:outline-accent"
-          aria-label="Open terminal"
-          title="Open terminal"
-          onClick={onOpenTerminal}
-        >
-          <Icon icon="terminal" size={16} aria-hidden="true" />
-          Terminal
+          {parseAccelerator(newTaskShortcut) && (
+            <kbd aria-hidden="true" className="ml-auto border border-b-2 border-canvas/35 px-[5px] font-mono text-[11px] leading-[15px] font-medium">
+              {formatAccelerator(newTaskShortcut, IS_MAC)}
+            </kbd>
+          )}
         </button>
         <div className="flex items-center gap-2 h-9 px-2.5 border border-line-strong bg-void focus-within:border-accent">
           <Icon icon="search" size={16} className="shrink-0 text-dim" aria-hidden="true" />
@@ -204,10 +200,12 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
             onChange={(event) => setSearch(event.target.value)}
             className="w-full min-w-0 bg-transparent text-xs text-fg placeholder:text-faint outline-none [&::-webkit-search-cancel-button]:appearance-none"
           />
-          {search && (
+          {search ? (
             <button className="text-dim hover:text-fg" aria-label="Clear search" onClick={() => setSearch('')}>
               <Icon icon="x" size={14} aria-hidden="true" />
             </button>
+          ) : (
+            <kbd aria-hidden="true" className="border border-b-2 border-line-strong px-[5px] font-mono text-[11px] leading-[15px] font-medium text-dim">/</kbd>
           )}
         </div>
       </div>
@@ -220,7 +218,7 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
       </nav>
 
 
-      <div className="mx-2.5 mt-2 mb-2 flex shrink-0 gap-1 border-t border-line pt-2">
+      <div className="mx-2.5 mt-2 mb-1.5 flex shrink-0 gap-1 border-t border-line pt-2">
         <button
           aria-current={view.kind === 'analytics' ? 'page' : undefined}
           className={cn('flex h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs hover:bg-hover focus-visible:outline focus-visible:outline-accent',
@@ -237,8 +235,8 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
           <Icon icon="settings" size={16} className="shrink-0" aria-hidden="true" />
           <span className="truncate">Settings</span>
         </button>
-        <CaffeineToggle />
       </div>
+      <WorkspacePicker />
     </aside>
   )
 }

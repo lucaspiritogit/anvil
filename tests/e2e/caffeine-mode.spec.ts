@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 const fixture = '/tests/e2e/fixture/'
 const toggle = (page: Page) => page.getByRole('checkbox', { name: 'Caffeine mode', exact: true })
 
-test('caffeine mode is off by default and saves through the sidebar', async ({ page }) => {
+test('caffeine mode is off by default and saves through the status bar', async ({ page }) => {
   await page.goto(fixture)
   const caffeine = toggle(page)
   await expect(caffeine).not.toBeChecked()
