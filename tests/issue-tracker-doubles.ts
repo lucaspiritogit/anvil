@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BatchIssue, Completion, Issue } from '@anvil/protocol/anvil-issue-tracker'
+import type { BatchIssue, Issue } from '@anvil/protocol/anvil-issue-tracker'
 import { openTaskTracker as openIssueTracker } from './task-state'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -85,14 +85,7 @@ export class AgentProcessManager extends EventEmitter {
     this.createPlan(taskId, inputs)
     this.finishTurn(taskId, 'Plan created in the Anvil issue tracker.')
   }
-  completeIssue(taskId: string, issueId: string, completion: Completion): void {
-    const tracker = openIssueTracker(this.starts.findLast((start) => start.taskId === taskId).projectPath, this.starts.findLast((start) => start.taskId === taskId).workspace ? join(this.starts.findLast((start) => start.taskId === taskId).workspace.directory, 'anvil.db') : this.databasePath)
-    try {
-      tracker.submitForReview(issueId, completion)
-      tracker.approve(issueId)
-    } finally {
-      tracker.close()
-    }
+  completeIssue(taskId: string): void {
     this.finishTurn(taskId, 'Completed through the issue tool.')
   }
   finishTurn(taskId: string, text = 'Done.', code = 0, changedFiles: string[] = []): void {

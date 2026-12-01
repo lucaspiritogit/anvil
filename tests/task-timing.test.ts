@@ -39,30 +39,30 @@ function fixture() {
   return { store, add, execution, databasePath, at: (value: number) => { now = value } }
 }
 
-test.each(['working', 'unavailable'] as const)('measures repeated work and review intervals with %s delivery', (deliveryStatus) => {
+test.each(['working', 'unavailable'] as const)('measures repeated work and paused intervals with %s delivery', (deliveryStatus) => {
   const { store, add, execution, at } = fixture()
   expect(add({ deliveryStatus })).toMatchObject({ workingTimeMs: 0, workingStartedAt: 1_000, startedAt: 1 })
   execution()
   at(4_000)
-  execution({ phase: 'reviewing' })
+  execution({ phase: 'blocked' })
   expect(store.getTask('task')).toMatchObject({ status: 'running', deliveryStatus, workingTimeMs: 3_000 })
   expect(store.getTask('task')?.workingStartedAt).toBeUndefined()
   at(100_000)
-  execution({ phase: 'reviewing' })
-  store.updateTask('task', { title: 'Still reviewing' })
+  execution({ phase: 'blocked' })
+  store.updateTask('task', { title: 'Still paused' })
   expect(taskWorkingTimeMs(store.getTask('task')!, 100_000)).toBe(3_000)
-  // Approval may queue the next issue before the scheduler claims it.
+  // Completion may queue the next issue before the scheduler claims it.
   execution({ currentIssueId: null })
   at(110_000)
   expect(store.getTask('task')?.workingStartedAt).toBeUndefined()
   execution({ currentIssueId: 'second' })
   at(112_000)
-  execution({ phase: 'reviewing', currentIssueId: 'second' })
+  execution({ phase: 'blocked', currentIssueId: 'second' })
   expect(store.getTask('task')?.workingTimeMs).toBe(5_000)
   at(200_000)
   execution({ phase: 'recovering', currentIssueId: 'second' })
   at(201_000)
-  execution({ phase: 'reviewing', currentIssueId: 'second' })
+  execution({ phase: 'blocked', currentIssueId: 'second' })
   expect(store.getTask('task')?.workingTimeMs).toBe(6_000)
   at(300_000)
   store.transaction(() => {
@@ -89,7 +89,7 @@ test('task and execution writes publish committed timing together and roll back 
   const unsubscribe = store.subscribeActivity(() => snapshots.push(store.getTask('task')!))
   onTestCleanup(unsubscribe)
   at(2_000)
-  execution({ phase: 'reviewing' })
+  execution({ phase: 'blocked' })
   expect(snapshots).toHaveLength(1)
   expect(snapshots[0].workingTimeMs).toBe(1_000)
   expect(snapshots[0].workingStartedAt).toBeUndefined()
@@ -99,16 +99,16 @@ test('task and execution writes publish committed timing together and roll back 
     throw new Error('rollback')
   })).toThrow('rollback')
   expect(snapshots).toHaveLength(1)
-  expect(store.getTaskExecution('task')?.phase).toBe('reviewing')
+  expect(store.getTaskExecution('task')?.phase).toBe('blocked')
   expect(store.getTask('task')?.workingTimeMs).toBe(1_000)
   expect(store.getTask('task')?.workingStartedAt).toBeUndefined()
 })
 
-test('duplicate exit notifications leave review and completed measurements unchanged', async () => {
+test('duplicate exit notifications leave paused and completed measurements unchanged', async () => {
   const { store, add, execution, at } = fixture()
   add({ deliveryStatus: 'unavailable' })
   at(2_000)
-  execution({ phase: 'reviewing' })
+  execution({ phase: 'blocked' })
   const agentProcesses = new AgentProcessManager()
   onTestCleanup(() => agentProcesses.close())
   const context: TaskContext = {
@@ -217,7 +217,7 @@ test.each([true, false])('failed resumed dispatch restores totals and emitted sn
   const { store, add, execution, at } = fixture()
   add({ deliveryStatus: managed ? 'working' : 'unavailable', ...(managed ? { branchName: 'task-branch' } : {}) })
   at(2_000)
-  execution({ phase: 'reviewing' })
+  execution({ phase: 'blocked' })
   at(100_000)
   const agentProcesses = new AgentProcessManager()
   onTestCleanup(() => agentProcesses.close())
@@ -237,7 +237,7 @@ test.each([true, false])('failed resumed dispatch restores totals and emitted sn
     check: () => store.getTask('task')!, validate: () => {}, prompt: () => 'Rework',
     resumeExecution: () => execution({ phase: 'recovering' })
   })).rejects.toThrow('Dispatch failed')
-  expect(store.getTaskExecution('task')?.phase).toBe('reviewing')
+  expect(store.getTaskExecution('task')?.phase).toBe('blocked')
   expect(store.getTask('task')).toMatchObject({ workingTimeMs: 1_000, totalTokens: 25 })
   expect(store.getTask('task')?.workingStartedAt).toBeUndefined()
   expect(snapshots.at(-1)).toEqual(store.getTask('task'))
@@ -265,14 +265,14 @@ test('clean shutdown saves active work and restart excludes all app downtime', (
   recovered.saveTaskExecution({ ...recovered.getTaskExecution('task')!, phase: 'recovering' })
   recovered.updateTask('task', { status: 'running', deliveryStatus: 'working', endedAt: undefined })
   at(101_000)
-  recovered.saveTaskExecution({ ...recovered.getTaskExecution('task')!, phase: 'reviewing' })
+  recovered.saveTaskExecution({ ...recovered.getTaskExecution('task')!, phase: 'blocked' })
   recovered.close()
   at(500_000)
   const reviewed = new Store(databasePath, { migrationsFolder })
   onTestCleanup(() => reviewed.close())
   expect(reviewed.getTask('task')?.workingTimeMs).toBe(3_000)
   expect(reviewed.getTask('task')?.workingStartedAt).toBeUndefined()
-  expect(reviewed.getTaskExecution('task')?.phase).toBe('reviewing')
+  expect(reviewed.getTaskExecution('task')?.phase).toBe('blocked')
 })
 
 test('crash recovery keeps persisted checkpoints and discards the interval with an unknown end', () => {

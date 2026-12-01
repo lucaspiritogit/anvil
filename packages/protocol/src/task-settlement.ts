@@ -13,7 +13,7 @@ export function canSettleTask(task: Task): boolean {
   if (isLocalTask(task)) {
     return task.status === 'succeeded' && task.settledAt === undefined
   }
-  return !task.restackState && !task.parentTaskId && task.status === 'succeeded' &&
+  return task.status === 'succeeded' &&
     (task.deliveryStatus === 'approved' || task.deliveryStatus === 'no_changes') &&
     task.settledAt === undefined
 }

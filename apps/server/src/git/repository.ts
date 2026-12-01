@@ -119,16 +119,6 @@ export async function createProjectBranch(
   })
 }
 
-export async function stackBase(projectPath: string, branch?: string): Promise<{ commit: string; branch: string }> {
-  const ref = branch ? `refs/heads/${branch}` : 'HEAD'
-  const commit = (await git(projectPath, ['rev-parse', '--verify', `${ref}^{commit}`])).stdout.trim()
-  return { commit, branch: branch ?? ((await git(projectPath, ['branch', '--show-current'])).stdout.trim() || commit) }
-}
-
-export async function commonBase(projectPath: string, first: string, second: string): Promise<string> {
-  return (await git(projectPath, ['merge-base', first, second])).stdout.trim()
-}
-
 export async function withRepoLock<T>(context: GitContext, repoRoot: string, action: () => Promise<T>): Promise<T> {
   // Linked worktrees, subdirectories and symlink aliases share the common Git directory.
   const lockKey = await commonGitDirectory(repoRoot)

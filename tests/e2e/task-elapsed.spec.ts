@@ -3,16 +3,15 @@ import type { Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 
 const start = new Date('2026-09-11T12:00:00Z').getTime()
 
-async function publish(page: Page, taskId: string, patch: Partial<Task>, phase?: 'working' | 'reviewing' | 'complete') {
+async function publish(page: Page, taskId: string, patch: Partial<Task>, phase?: 'working' | 'blocked' | 'complete') {
   const snapshot: TaskIssueSnapshot | null = phase ? {
     parent: { id: 'parent', title: 'Elapsed time plan', description: '' },
     children: [{
       id: 'child', parentId: 'parent', title: 'Measure working time', description: '',
-      status: phase === 'reviewing' ? 'review' : phase === 'complete' ? 'complete' : 'working',
+      status: phase === 'blocked' ? 'blocked' : phase === 'complete' ? 'complete' : 'working',
       checklist: [], validation: '', labels: [], priority: 'medium', dependencies: []
     }],
-    execution: { phase, currentIssueId: phase === 'complete' ? null : 'child', error: null },
-    reviewReady: true
+    execution: { phase, currentIssueId: phase === 'complete' ? null : 'child', error: null }
   } : null
   await page.evaluate(async ({ taskId, patch, snapshot }) => {
     const task = (await window.anvil.tasks.list()).find((task) => task.id === taskId)!
@@ -24,7 +23,7 @@ async function publish(page: Page, taskId: string, patch: Partial<Task>, phase?:
 const elapsed = (page: Page) => page.getByRole('group', { name: 'Task statistics' })
   .locator('div').filter({ has: page.getByText('Elapsed', { exact: true }) })
 
-test('elapsed counts working intervals across intermediate review, resume and final review', async ({ page }, testInfo) => {
+test('elapsed counts working intervals across a blocked pause, resume and final review', async ({ page }, testInfo) => {
   await page.clock.install({ time: start })
   await page.clock.pauseAt(start)
   await page.goto('/tests/e2e/fixture/?scenario=output&steering')
@@ -37,12 +36,11 @@ test('elapsed counts working intervals across intermediate review, resume and fi
   await expect(elapsed(page)).toHaveText('Elapsed25s')
   await page.screenshot({ path: testInfo.outputPath('working.png') })
 
-  // Intermediate review deliberately retains raw running/working status.
-  await publish(page, 'output', { workingTimeMs: 25000, workingStartedAt: undefined }, 'reviewing')
-  await expect(page.getByLabel('Task status', { exact: true })).toContainText('Review: Measure working time')
+  await publish(page, 'output', { workingTimeMs: 25000, workingStartedAt: undefined }, 'blocked')
+  await expect(page.getByLabel('Task status', { exact: true })).toContainText('Blocked: Measure working time')
   await page.clock.fastForward(3600000)
   await expect(elapsed(page)).toHaveText('Elapsed25s')
-  await page.screenshot({ path: testInfo.outputPath('intermediate-review.png') })
+  await page.screenshot({ path: testInfo.outputPath('blocked-pause.png') })
 
   await page.getByRole('button', { name: 'Open task: Build streaming support', exact: true }).click()
   await page.clock.fastForward(60000)
@@ -70,7 +68,7 @@ test('elapsed counts working intervals across intermediate review, resume and fi
   await page.getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
   await expect(elapsed(page)).toHaveText('Elapsed32s')
 
-  for (const stage of ['working', 'intermediate-review', 'resumed-working', 'final-review']) {
+  for (const stage of ['working', 'blocked-pause', 'resumed-working', 'final-review']) {
     await testInfo.attach(stage, { path: testInfo.outputPath(`${stage}.png`), contentType: 'image/png' })
   }
 })

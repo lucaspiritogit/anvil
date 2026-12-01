@@ -1,8 +1,7 @@
-import { isQueuedStackTask } from '@anvil/protocol/task-stacks'
-import type { ComponentPropsWithRef, CSSProperties, JSX, ReactNode } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ComponentPropsWithRef, JSX } from 'react'
+import { useEffect, useState } from 'react'
 import { Icon, type IconName } from '../icons'
-import type { Project, Task, TaskIssueSnapshot, TaskStackOrigin } from '@anvil/protocol/types'
+import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
@@ -14,13 +13,11 @@ import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { StatusGlyph, type StatusGlyphName } from './StatusGlyph'
-import type { SidebarStackTree } from './sidebar-task-stacks'
 
 const TASK_INDICATORS = {
   queued: { glyph: 'queued', label: 'Queued', tone: 'text-idle', meta: 'text-dim' },
   running: { glyph: 'running', label: 'Working', tone: 'text-run', meta: 'text-run-text' },
   done: { glyph: 'done', label: 'Done', tone: 'text-ok', meta: 'text-ok-text' },
-  reviewedIssue: { glyph: 'done', label: 'Approved', tone: 'text-ok', meta: 'text-ok-text' },
   merged: { glyph: 'done', icon: 'git-branch', label: 'Shipped', tone: 'text-ok', meta: 'text-ok-text' },
   openPullRequest: { glyph: 'done', icon: 'git-branch', label: 'Open PR', tone: 'text-ok', meta: 'text-ok-text' },
   resolving: { glyph: 'running', label: 'Resolving conflicts', tone: 'text-run', meta: 'text-run-text' },
@@ -55,15 +52,10 @@ function taskIssueIndicator(presentation: NonNullable<ReturnType<typeof taskIssu
       return { ...TASK_INDICATORS.queued, label: presentation.label }
     case 'working':
       return { ...TASK_INDICATORS.running, label: presentation.label }
-    case 'review':
-      return { ...TASK_INDICATORS.reviewable, label: presentation.label }
     case 'blocked':
       return { ...TASK_INDICATORS.failed, label: presentation.label }
     case 'complete':
-      return {
-        ...(presentation.issue.reviewedAt != null ? TASK_INDICATORS.reviewedIssue : TASK_INDICATORS.done),
-        label: presentation.label
-      }
+      return { ...TASK_INDICATORS.done, label: presentation.label }
   }
 }
 
@@ -79,22 +71,16 @@ function relativeAge(timestamp: number, now: number): string {
 
 const LANDING_MS = 2000
 
-export function SidebarTask({ task, snapshot, project, now, active, compact = false, tree = null, onToggleStack, rowProps, onNavigate }: {
+export function SidebarTask({ task, snapshot, project, now, active, compact = false, rowProps, onNavigate }: {
   task: Task
   snapshot?: TaskIssueSnapshot | null
   project?: Project
   now: number
   active: boolean
   compact?: boolean
-  tree?: SidebarStackTree | null
-  onToggleStack?: (rootId: string) => void
   onNavigate?: () => void
-  rowProps?: ComponentPropsWithRef<'li'> & { 'data-index'?: number; 'data-task-id'?: string; 'data-stack-moving'?: boolean; 'data-row-start'?: number }
+  rowProps?: ComponentPropsWithRef<'li'> & { 'data-index'?: number; 'data-task-id'?: string }
 }): JSX.Element {
-  const parent = useStore((state) => state.tasks.find((entry) => entry.id === (task.restackTarget?.parentTaskId ?? task.parentTaskId)))
-  const queuedStack = isQueuedStackTask(task)
-  const articleRef = useRef<HTMLElement>(null)
-  const queuedHeight = useRef<number | null>(null)
   const openTask = useStore((state) => state.openTask)
   const settleTask = useStore((state) => state.settleTask)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
@@ -113,15 +99,11 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
   const childCount = snapshot?.children.length ?? 0
   const hasChildren = childCount > 0
   const showChildren = compact || expanded
-  const stackRoot = tree !== null && tree.depth === 0 && tree.size > 1
-  const depth = Math.min(tree?.depth ?? 0, MAX_STACK_DEPTH)
-  const leadWidth = depth > 0 ? branchWidth(depth) : 0
-  const indent = 42 + (depth > 0 ? leadWidth + 10 : 0)
-  const eligible = canSettleTask(task) && !stackRoot
-  const blocked = Boolean(task.parentTaskId) && task.deliveryStatus === 'reviewable'
+  const indent = 42
+  const eligible = canSettleTask(task)
   const deadline = settlementDeadline(task)
   const presentation = taskIssuePresentation(task, snapshot)
-  const indicator = shipping ? TASK_INDICATORS.shipping : queuedStack ? TASK_INDICATORS.queued : presentation ? taskIssueIndicator(presentation) : taskIndicator(task, finishedUnseen)
+  const indicator = shipping ? TASK_INDICATORS.shipping : presentation ? taskIssueIndicator(presentation) : taskIndicator(task, finishedUnseen)
   const createdAt = useStore((state) => state.createdTask?.id === task.id ? state.createdTask.at : null)
   const [landing, setLanding] = useState(false)
   useEffect(() => {
@@ -141,31 +123,6 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
     </span>
   )
 
-  useLayoutEffect(() => {
-    const article = articleRef.current
-    if (!article) return
-    if (queuedStack) {
-      queuedHeight.current = article.offsetHeight
-      return
-    }
-    const previousHeight = queuedHeight.current
-    queuedHeight.current = null
-    if (previousHeight === null || previousHeight === article.offsetHeight ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-
-    // Animate real height so the virtual list makes room without stretching text.
-    article.dataset.expanding = 'true'
-    const animation = article.animate([
-      { height: `${previousHeight}px`, overflow: 'clip' },
-      { height: `${article.offsetHeight}px`, overflow: 'clip' }
-    ], { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
-    animation.onfinish = () => { delete article.dataset.expanding }
-    return () => {
-      animation.cancel()
-      delete article.dataset.expanding
-    }
-  }, [queuedStack, compact])
-
   useEffect(() => {
     if (active && finishedUnseen) markTaskSeen(task.id)
   }, [active, finishedUnseen, markTaskSeen, task.id])
@@ -184,8 +141,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
   }
 
   const title = [
-    parent ? `${task.prompt}\n${task.stackOrigin === 'auto' ? 'Anvil stacked this on' : 'Stacked on'} ${taskName(parent)}` : task.prompt,
-    ...(blocked && parent ? [`Merge ${taskName(parent)} first.`] : []),
+    task.prompt,
     ...(task.pullRequest ? [task.pullRequest.url, `${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`] : [])
   ].join('\n')
 
@@ -204,9 +160,8 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
   }
 
   return (
-    <li {...rowProps} className={cn(rowProps?.className, tree && (tree.stem || tree.next || tree.rails.some(Boolean)) && 'overflow-clip')}>
+    <li {...rowProps}>
       <article
-        ref={articleRef}
         className={cn(
           'group relative transition-colors duration-[120ms]',
           active ? 'row-selected' : 'hover:bg-hover',
@@ -216,67 +171,36 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
         <button
           aria-label={`Open task: ${taskName(task)}`}
           aria-current={active ? 'page' : undefined}
-          className={cn('grid w-full min-w-0 gap-x-2.5 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', depth === 0 && 'grid-cols-[16px_minmax(0,1fr)_auto]', compact || queuedStack ? 'items-center px-4 py-2' : 'items-center px-4 py-2.5')}
-          style={depth > 0 ? { gridTemplateColumns: `${leadWidth}px 16px minmax(0, 1fr) auto` } : undefined}
+          className={cn('grid w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2.5 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', compact ? 'items-center px-4 py-2' : 'items-center px-4 py-2.5')}
           onClick={open}
           onContextMenu={(event) => openTaskContextMenu(event, task.id)}
           title={title}
         >
-          {depth > 0 && tree && <StackBranch tree={tree} depth={depth} width={leadWidth} tight={compact || queuedStack} />}
-          {queuedStack ? (
+          {compact ? (
             <>
-              {tree?.stem ? <StackStem origin={tree.stem} tight={compact || queuedStack}>{statusIcon}</StackStem> : statusIcon}
-              <span className="min-w-0 truncate text-xs text-soft"><SessionTitle task={task} /></span>
-              <span className={cn('shrink-0 font-mono text-[10px]', indicator?.tone ?? 'text-dim')}>
-                Queued
-              </span>
-            </>
-          ) : compact ? (
-            <>
-              {tree?.stem ? <StackStem origin={tree.stem} tight={compact || queuedStack}>{statusIcon}</StackStem> : statusIcon}
+              {statusIcon}
               <span className="min-w-0 truncate text-xs text-dim"><SessionTitle task={task} /></span>
               <span className="shrink-0 font-mono text-[10px] text-faint">{relativeAge(task.settledAt ?? task.startedAt, now)}</span>
             </>
           ) : (
             <>
-              {tree?.stem ? <StackStem origin={tree.stem} tight={compact || queuedStack}>{statusIcon}</StackStem> : statusIcon}
+              {statusIcon}
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className={cn('truncate text-[13px] font-medium', active || task.status === 'running' ? 'text-fg' : 'text-soft')}>
                   <SessionTitle task={task} />
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4">
-                  {tree?.origin === 'auto' && <span className="shrink-0 text-ember-400" title="Anvil stacked this task because it touches the same files">⠿ anvil ·</span>}
                   <span className={cn('shrink-0 lowercase', indicator?.meta ?? 'text-dim')}>
                     {indicator?.label ?? (task.status === 'pending' ? 'Pending' : task.status === 'cancelled' ? 'Cancelled' : relativeAge(task.endedAt ?? task.startedAt, now))}
                   </span>
-                  {task.restackState && <span className="shrink-0 text-warn">· restack {task.restackState}</span>}
                   <span aria-hidden="true" className="shrink-0 text-faint">·</span>
-                  <span className="min-w-0 truncate text-faint">{tree?.collapsed ? `+${tree.size - 1} stacked${tree.hiddenWorking ? ` · ${tree.hiddenWorking} working` : ''}` : task.branchName ?? task.agentLabel}</span>
+                  <span className="min-w-0 truncate text-faint">{task.branchName ?? task.agentLabel}</span>
                 </span>
-              </span>
-              <span className={cn('flex shrink-0 items-center', eligible && 'group-hover:invisible group-focus-within:invisible')}>
-                {stackRoot
-                  ? <span aria-hidden="true" className="invisible font-mono text-[11px]">{tree.size} ▸</span>
-                  : blocked
-                  ? <span aria-hidden="true" className="font-mono text-[12px] text-warn">⊘</span>
-                  : null}
               </span>
             </>
           )}
         </button>
-        {stackRoot && !queuedStack && !compact && (
-          <button
-            type="button"
-            aria-label={`${tree.collapsed ? 'Expand' : 'Collapse'} stack: ${taskName(task)}`}
-            aria-expanded={!tree.collapsed}
-            title={tree.collapsed ? `Show ${tree.size - 1} stacked ${tree.size === 2 ? 'task' : 'tasks'}` : 'Collapse stack'}
-            className="absolute top-1/2 right-2.5 grid h-7 min-w-7 -translate-y-1/2 place-items-center px-1.5 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
-            onClick={() => onToggleStack?.(tree.rootId)}
-          >
-            {tree.size} {tree.collapsed ? '▸' : '▾'}
-          </button>
-        )}
-        {!queuedStack && !compact && eligible && (
+        {!compact && eligible && (
           <button
             aria-label={`Archive task: ${taskName(task)}`}
             title={deadline === undefined ? 'Archive task' : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
@@ -288,7 +212,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           </button>
         )}
         {error && <p role="alert" className="px-4 pb-2 text-xs text-danger" style={{ paddingLeft: indent }}>{error}</p>}
-        {!queuedStack && !compact && hasChildren && (
+        {!compact && hasChildren && (
           <button
             type="button"
             aria-expanded={expanded}
@@ -303,7 +227,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
           </button>
         )}
       </article>
-      {!queuedStack && hasChildren && showChildren && <ol id={`subtasks-${task.id}`} aria-label={`Subtasks of ${taskName(task)}`} className="mr-4 mt-0.5 mb-2 border-l border-line pl-2 space-y-0.5" style={{ marginLeft: indent }}>
+      {hasChildren && showChildren && <ol id={`subtasks-${task.id}`} aria-label={`Subtasks of ${taskName(task)}`} className="mr-4 mt-0.5 mb-2 border-l border-line pl-2 space-y-0.5" style={{ marginLeft: indent }}>
         {snapshot?.children.map((issue) => <li key={issue.id}>
           <div
             className="flex w-full min-w-0 items-center gap-2 min-h-7 px-2 py-1 text-left font-mono text-[11px] text-dim"
@@ -314,47 +238,5 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
         </li>)}
       </ol>}
     </li>
-  )
-}
-
-const MAX_STACK_DEPTH = 3
-const STACK_LEVEL = 32
-const AUTO_DASH = 'color-mix(in srgb, var(--color-ember-400) 60%, transparent) 0 3px, transparent 3px 6px'
-
-const branchWidth = (depth: number): number => 22 + (depth - 1) * STACK_LEVEL
-const railX = (level: number): number => 8 + (level - 1) * STACK_LEVEL
-
-function stackLine(origin: TaskStackOrigin, vertical: boolean): { className: string; style?: CSSProperties } {
-  if (origin === 'manual') return { className: 'bg-line-strong' }
-  return { className: '', style: { backgroundImage: `repeating-linear-gradient(${vertical ? 'to bottom' : 'to right'}, ${AUTO_DASH})` } }
-}
-
-function StackBranch({ tree, depth, width, tight }: { tree: SidebarStackTree; depth: number; width: number; tight: boolean }): JSX.Element {
-  const lines: { key: string; origin: TaskStackOrigin; vertical: boolean; style: CSSProperties }[] = []
-  tree.rails.slice(0, depth - 1).forEach((rail, index) => {
-    if (rail) lines.push({ key: `rail-${index}`, origin: rail, vertical: true, style: { left: railX(index + 1), top: 0, height: '100vh' } })
-  })
-  const x = railX(depth)
-  const origin = tree.origin ?? 'manual'
-  lines.push({ key: 'up', origin, vertical: true, style: { left: x, top: 0, height: '50%' } })
-  lines.push({ key: 'across', origin, vertical: false, style: { left: x, top: '50%', width: width + 4 - x, height: 1 } })
-  if (tree.next) lines.push({ key: 'down', origin: tree.next, vertical: true, style: { left: x, top: '50%', height: '100vh' } })
-  return (
-    <span aria-hidden="true" className={cn('relative self-stretch', tight ? '-my-2' : '-my-2.5')}>
-      {lines.map((line) => {
-        const look = stackLine(line.origin, line.vertical)
-        return <span key={line.key} className={cn('absolute', line.vertical && 'w-px', look.className)} style={{ ...line.style, ...look.style }} />
-      })}
-    </span>
-  )
-}
-
-function StackStem({ origin, tight, children }: { origin: TaskStackOrigin; tight: boolean; children: ReactNode }): JSX.Element {
-  const look = stackLine(origin, true)
-  return (
-    <span className={cn('relative grid place-items-center self-stretch', tight ? '-my-2' : '-my-2.5')}>
-      <span aria-hidden="true" className={cn('absolute top-[calc(50%+9px)] left-1/2 h-[100vh] w-px -translate-x-1/2', look.className)} style={look.style} />
-      {children}
-    </span>
   )
 }

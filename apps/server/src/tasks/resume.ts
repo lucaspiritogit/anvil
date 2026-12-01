@@ -1,4 +1,3 @@
-import { requireStackParent, stackParentIsReady } from './task-stacks'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -12,7 +11,6 @@ interface ResumeOptions {
   validate: (task: Task) => void
   prompt: (task: Task, state: TaskExecutionState | undefined) => string
   gitInstructions?: boolean
-  allowRestack?: boolean
   settings?: { model?: string; reasoningEffort?: string }
   resumeExecution?: (taskId: string) => TaskExecutionState
   acceptExecution?: (taskId: string) => void
@@ -23,18 +21,11 @@ interface ResumeOptions {
 export async function resumeTaskTurn(
   { store, agentProcesses, gitDelivery, send }: TaskContext,
   { check, validate, prompt, resumeExecution, acceptExecution, rollbackExecution,
-    gitInstructions = true, allowRestack = false, settings }: ResumeOptions
+    gitInstructions = true, settings }: ResumeOptions
 ): Promise<Task> {
   const task = check()
   const planned = !isLocalTask(task)
   validate(task)
-  const requireParentFinished = (current: Task): void => {
-    if (!stackParentIsReady({ store, agentProcesses, gitDelivery, send }, current)) {
-      throw new Error('Wait for the parent task to finish before resuming')
-    }
-  }
-  if (planned) requireParentFinished(task)
-  if (planned && task.restackState && !allowRestack) throw new Error('Finish restacking this task before resuming')
   const workspace = resolveTaskWorkspace(store, task.id)
   if (task.settledAt !== undefined) throw new Error('This task is archived and cannot be resumed')
   const agent = getAgent(task.agentId)
@@ -46,7 +37,6 @@ export async function resumeTaskTurn(
   const guard = (): Task => {
     const current = check()
     validate(current)
-    if (planned) requireParentFinished(current)
     if (agentProcesses.isRunning(task.id)) throw new Error('This task is already running')
     requireProjectCheckoutAvailable(store, current)
     return current
@@ -68,19 +58,9 @@ export async function resumeTaskTurn(
       location = { cwd: checkout.cwd }
     } else if (project && usesManagedWorktree(task) && git?.isRepository) {
       guard()
-      const parent = task.parentTaskId ? requireStackParent(store, task, task.parentTaskId) : undefined
-      const base = parent
-        ? await gitDelivery.stackBase(project.path, parent.branchName)
-        : task.startBase
-          ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase)
-          : undefined
-      const prepared = await gitDelivery.prepareBranch(project.path, task.id, () => {
-        guard()
-        if (task.parentTaskId) requireStackParent(store, task, task.parentTaskId)
-      }, base)
-      location = { cwd: prepared.cwd, baseCommit: prepared.baseCommit,
-        baseBranch: parent ? requireStackParent(store, task, parent.id).branchName : prepared.baseBranch,
-        branchName: prepared.branchName }
+      const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
+      const prepared = await gitDelivery.prepareBranch(project.path, task.id, () => { guard() }, base)
+      location = { cwd: prepared.cwd, baseCommit: prepared.baseCommit, baseBranch: prepared.baseBranch, branchName: prepared.branchName }
       // Retain the temporary checkout even if dispatch is interrupted. The
       // next attempt must reuse it instead of creating another branch.
       if (store.getTask(task.id)) store.updateTask(task.id, location)
@@ -108,7 +88,6 @@ export async function resumeTaskTurn(
         workspace,
         beforeDispatch: () => {
           const dispatching = check(running)
-          if (planned) requireParentFinished(dispatching)
           requireProjectCheckoutAvailable(store, dispatching)
         },
         taskId: task.id, issueId: state?.currentIssueId ?? undefined, agent, cwd: running.cwd,

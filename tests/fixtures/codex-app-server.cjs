@@ -33,8 +33,6 @@ async function exerciseIssueTools(config) {
     await issueClient.connect(new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.http_headers } }))
   }
   const { tools } = await issueClient.listTools()
-  const review = tools.find((tool) => tool.name === 'anvil_submit_review')
-  assert.deepEqual(review.inputSchema.required, ['id', 'checklist', 'evidence'])
   const call = async (name, args = {}) => {
     assert.ok(tools.some((tool) => tool.name === name))
     const result = await issueClient.callTool({ name, arguments: args })
@@ -46,20 +44,10 @@ async function exerciseIssueTools(config) {
   if (plan.phase === 'planning') return
   const issue = plan.issues.find((issue) => issue.id === plan.currentIssueId)
   assert.ok(issue)
-  const args = { id: issue.id, checklist: issue.checklist.map(() => true), evidence: 'node:assert/strict: discovered review schema and current issue passed in Codex transport fixture' }
   if (issue.status === 'blocked') {
-    const result = await issueClient.callTool({ name: review.name, arguments: args })
-    assert.equal(result.isError, true)
-    assert.match(result.content[0].text, /Only working/)
     await call('anvil_requeue_issue', { id: issue.id })
     await call('anvil_start_issue', { id: issue.id })
   }
-  for (const invalid of [{ ...args, checklist: [] }, { ...args, evidence: '' }]) {
-    const result = await issueClient.callTool({ name: review.name, arguments: invalid })
-    assert.equal(result.isError, true)
-    assert.match(result.content[0].text, /checklist|evidence/)
-  }
-  assert.equal((await call(review.name, args)).status, 'review')
 }
 let issueConfig
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n')
@@ -72,7 +60,7 @@ const usage = (total) => notify('thread/tokenUsage/updated', { tokenUsage: {
   last: { inputTokens: 2, cachedInputTokens: 1, outputTokens: 1, totalTokens: 3 }, modelContextWindow: 100000
 } })
 const delta = (text, extra = {}) => notify('item/agentMessage/delta', { itemId: 'message', delta: text, ...extra })
-const resultText = 'Done ✓\nCompleted issue-test through anvil_submit_review. Tests passed.'
+const resultText = 'Done ✓\nCompleted issue-test. Tests passed.'
 
 if (scenario === 'cancel-hang') process.on('SIGTERM', () => {})
 if (scenario === 'profile-startup-rejected') {

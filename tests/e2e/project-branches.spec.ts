@@ -316,7 +316,7 @@ test('a task can run in an isolated worktree without switching the local checkou
   await expect.poll(() => page.evaluate(() => window.composerTest.starts[0])).toEqual({
     workspaceId: 'default', projectId: 'project-0',
     checkoutMode: 'worktree', startBase: 'refs/remotes/origin/main', agentId: 'codex', model: 'gpt-5',
-    prompt: 'Focus on an isolated change', parentTaskId: undefined, reasoningEffort: 'high'
+    prompt: 'Focus on an isolated change', reasoningEffort: 'high'
   })
   await expect.poll(async () => (await page.evaluate(() => window.anvil.tasks.list())).find((task) => task.id.startsWith('started-')))
     .toMatchObject({ checkoutMode: 'worktree', branchName: expect.stringMatching(/^anvil\//), cwd: expect.stringMatching(/^\/tmp\/anvil-worktrees\//) })
@@ -342,7 +342,7 @@ test('new worktrees use the selected base without switching the local checkout',
   await expect.poll(() => page.evaluate(() => window.composerTest.starts[0])).toEqual({
     workspaceId: 'default', projectId: 'project-1', checkoutMode: 'worktree',
     startBase: 'refs/remotes/origin/main', agentId: 'codex', model: 'gpt-5',
-    prompt: 'Use an isolated checkout', parentTaskId: undefined, reasoningEffort: 'high'
+    prompt: 'Use an isolated checkout', reasoningEffort: 'high'
   })
   await expect(composer.getByRole('alert')).toHaveText('Task could not be started')
   await expect(prompt).toHaveValue('Use an isolated checkout')
@@ -356,7 +356,7 @@ test('new worktrees use the selected base without switching the local checkout',
   await expect.poll(() => page.evaluate(() => window.composerTest.starts[1])).toEqual({
     workspaceId: 'default', projectId: 'project-1', checkoutMode: 'worktree',
     startBase: 'refs/heads/main', agentId: 'codex', model: 'gpt-5',
-    prompt: 'Use an isolated checkout', parentTaskId: undefined, reasoningEffort: 'high'
+    prompt: 'Use an isolated checkout', reasoningEffort: 'high'
   })
   await expect.poll(async () => (await page.evaluate(() => window.anvil.tasks.list())).find((task) => task.id.startsWith('started-')))
     .toMatchObject({ checkoutMode: 'worktree', startBase: 'refs/heads/main', branchName: expect.stringMatching(/^anvil\//), baseBranch: 'main', cwd: expect.stringMatching(/^\/tmp\/anvil-worktrees\//) })

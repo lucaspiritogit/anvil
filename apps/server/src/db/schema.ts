@@ -4,7 +4,7 @@ import type { ComposerPreferences, TaskCheckoutMode } from '@anvil/protocol/type
 
 type TaskReviewPolicy = 'review_each_issue' | 'review_at_task_end'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
-import { type AnySQLiteColumn, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type {
   DeliveryStatus,
@@ -134,13 +134,8 @@ export const tasks = sqliteTable(
       .notNull()
       .default('unavailable'),
     mergeConflict: text('merge_conflict', { mode: 'json' }).$type<import('@anvil/protocol/types').TaskMergeConflict>(),
-    parentTaskId: text('parent_task_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
-    stackOrigin: text('stack_origin').$type<import('@anvil/protocol/types').TaskStackOrigin>(),
     expectedFiles: text('expected_files', { mode: 'json' }).$type<string[]>(),
     reviewPaths: text('review_paths', { mode: 'json' }).$type<string[]>(),
-    restackState: text('restack_state').$type<'pending' | 'conflict'>(),
-    restackTarget: text('restack_target', { mode: 'json' }).$type<import('@anvil/protocol/types').TaskStackTarget>(),
-    stackSuggestion: text('stack_suggestion', { mode: 'json' }).$type<{ parentTaskId: string; paths: string[] }>(),
     baseBranch: text('base_branch'),
     branchName: text('branch_name'),
     baseCommit: text('base_commit'),
@@ -166,10 +161,8 @@ export const tasks = sqliteTable(
     // this still serves `ORDER BY started_at DESC`.
     index('tasks_workspace_started_idx').on(table.workspaceId, table.startedAt),
     index('tasks_project_started_idx').on(table.projectId, table.startedAt),
-    index('tasks_parent_idx').on(table.parentTaskId),
     uniqueIndex('tasks_workspace_ownership_unique').on(table.workspaceId, table.id),
     uniqueIndex('tasks_ownership_unique').on(table.workspaceId, table.projectId, table.id),
-    check('tasks_restack_state_valid', oneOf(table.restackState, ['pending', 'conflict'])),
     check('tasks_review_policy_valid', oneOf(table.reviewPolicy, TASK_REVIEW_POLICIES)),
     check('tasks_checkout_mode_valid', oneOf(table.checkoutMode, TASK_CHECKOUT_MODES)),
     check('tasks_status_valid', oneOf(table.status, TASK_STATUSES)),
@@ -330,17 +323,15 @@ export const issues = sqliteTable('issues', {
   labels: text('labels', { mode: 'json' }).$type<string[]>().notNull(),
   priority: text('priority').$type<Issue['priority']>().notNull(),
   status: text('status').$type<Issue['status']>().notNull(),
-  evidence: text('evidence'),
   startedAt: integer('started_at'),
   completedAt: integer('completed_at'),
-  reviewedAt: integer('reviewed_at'),
-  // Task worktree commit range captured for the per-issue review diff.
+  // Task worktree commit range captured for the per-issue diff.
   baseCommit: text('base_commit'),
   headCommit: text('head_commit')
 }, (table) => [
   index('issues_parent_sequence_idx').on(table.parentId, table.sequence),
   check('issues_priority_valid', oneOf(table.priority, ['urgent', 'high', 'medium', 'low'])),
-  check('issues_status_valid', oneOf(table.status, ['queued', 'working', 'blocked', 'review', 'complete']))
+  check('issues_status_valid', oneOf(table.status, ['queued', 'working', 'blocked', 'complete']))
 ])
 
 // The Issue.dependencies array is read from these rows ORDER BY position.

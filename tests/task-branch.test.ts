@@ -35,12 +35,12 @@ test('rejects malformed, reserved, colliding, established, foreign and unavailab
   await expect(f.branches.set('missing-task', f.task.workspaceId, 'feat/name', () => {})).rejects.toThrow('not found')
   for (const patch of [
     { status: 'cancelled' as const }, { status: 'succeeded' as const }, { deliveryStatus: 'finalizing' as const },
-    { settledAt: 1 }, { restackState: 'pending' as const }, { branchName: undefined }, { baseCommit: undefined }
+    { settledAt: 1 }, { branchName: undefined }, { baseCommit: undefined }
   ]) {
     f.store.updateTask(f.task.id, patch)
     expect(taskBranchNaming(f.store.getTask(f.task.id)!).canNameBranch).toBe(false)
     await expect(f.set()).rejects.toThrow(/unavailable|established/)
-    f.store.updateTask(f.task.id, { ...f.task, settledAt: undefined, restackState: undefined })
+    f.store.updateTask(f.task.id, { ...f.task, settledAt: undefined })
   }
   git(f.task.cwd, 'branch', '-m', 'legacy-name')
   f.store.updateTask(f.task.id, { branchName: 'legacy-name' })

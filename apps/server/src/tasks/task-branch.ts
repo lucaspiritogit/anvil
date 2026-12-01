@@ -1,7 +1,6 @@
 import type { Task } from '@anvil/protocol/types'
 import type { TaskContext } from './context'
 import { withTaskOperation } from './operations'
-import { renameChildBranchReferences } from './task-stacks'
 import { temporaryTaskBranch, temporaryTaskBranchPrefix } from '@anvil/protocol/task-branch'
 import { taskCheckoutMode } from '@anvil/protocol/task-checkout'
 export { temporaryTaskBranch } from '@anvil/protocol/task-branch'
@@ -15,7 +14,7 @@ export function taskBranchNaming(task: Task): { branchName: string | null; canNa
 
 function available(task: Task): boolean {
   return taskCheckoutMode(task) === 'worktree' && task.status === 'running' && task.deliveryStatus === 'working' &&
-    task.settledAt === undefined && !task.restackState && !!task.baseCommit
+    task.settledAt === undefined && !!task.baseCommit
 }
 
 /** One name selected by the executing agent, using only its connection identity. */
@@ -45,24 +44,24 @@ export class TaskBranches {
         const original = check()
         const project = store.getProjects(workspaceId).find((item) => item.id === original.projectId)
         if (!project) throw new Error('Project not found in the owning workspace')
-        let updates: Task[] = []
+        let updated: Task | undefined
         await gitDelivery.renameTaskBranch(project.path, taskId, original.branchName!, proposedName, check, (branchName) => {
           // Git has already changed. Even an expired/cancelled turn must finish
           // reconciliation; never resurrect a deleted task or replace its status.
-          updates = store.transaction(() => {
+          updated = store.transaction(() => {
             const current = store.getTask(taskId)
             if (!current) throw new Error('Task was deleted')
             if (current.workspaceId !== workspaceId || current.projectId !== original.projectId ||
               current.branchName !== original.branchName && current.branchName !== branchName) throw new Error('Task branch ownership changed')
             const task = store.updateTask(taskId, { branchName })
             if (!task) throw new Error('Task was deleted')
-            return [task, ...renameChildBranchReferences(store, original, branchName)]
+            return task
           }, workspaceId)
         })
         // Notifications happen after commit and cannot turn a saved rename into
         // a rollback. A later plan read also exposes the persisted name.
-        for (const task of updates) {
-          try { send('task:updated', task) } catch (error) { console.warn('Could not publish task branch update:', error) }
+        if (updated) {
+          try { send('task:updated', updated) } catch (error) { console.warn('Could not publish task branch update:', error) }
         }
         return taskBranchNaming(store.getTask(taskId)!)
       })

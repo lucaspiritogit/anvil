@@ -35,7 +35,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
   const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
   const taskRevision = useStore((state) => state.tasks
     .filter((task) => task.projectId === projectId)
-    .map((task) => [task.id, task.branchName, task.status, task.deliveryStatus, task.settledAt, task.restackState].join(':'))
+    .map((task) => [task.id, task.branchName, task.status, task.deliveryStatus, task.settledAt].join(':'))
     .join('|'))
   const loadGitStatus = useStore((state) => state.loadGitStatus)
   const workspaceSwitching = useStore((state) => state.workspaceSwitching)

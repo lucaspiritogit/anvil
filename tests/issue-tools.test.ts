@@ -148,7 +148,7 @@ for (const protocol of ['codex', 'acp'] as const) {
   }
 }
 
-test('tools preserve ownership, dependency scheduling and developer review', () => {
+test('tools preserve ownership and dependency scheduling', () => {
   const { store, issues, addTask, call } = fixture()
   const first = call('task-a', 'anvil_create_issue', input) as Issue
   addTask('task-b')
@@ -168,20 +168,11 @@ test('tools preserve ownership, dependency scheduling and developer review', () 
   expect(call('task-a', 'anvil_delete_issue', { id: added.id })).toMatchObject({ id: added.id })
   expect(store.getTaskExecution('task-a')?.issueIds).not.toContain(added.id)
   expect(() => call('task-a', 'anvil_block_issue', { id: second.id })).toThrow(/current issue/)
-  expect(() => call('task-a', 'anvil_submit_review', { id: first.id, checklist: [false], evidence: 'Failed' })).toThrow(/checklist/)
-  expect(() => call('task-a', 'anvil_submit_review', { id: first.id, checklist: [true], evidence: '' })).toThrow(/evidence/)
-  for (const checklist of [[], [true, true], ['true']]) {
-    expect(() => call('task-a', 'anvil_submit_review', { id: first.id, checklist, evidence: 'Passed' })).toThrow(/checklist/)
-  }
   call('task-a', 'anvil_block_issue', { id: first.id })
-  expect(() => call('task-a', 'anvil_submit_review', { id: first.id, checklist: [true], evidence: 'Passed' })).toThrow(/Only working/)
   call('task-a', 'anvil_requeue_issue', { id: first.id })
   call('task-a', 'anvil_start_issue', { id: first.id })
-  expect(() => call('task-a', 'anvil_submit_review', { id: second.id, checklist: [true], evidence: 'Passed' })).toThrow(/current issue/)
-  expect(() => call('task-a', 'anvil_submit_review', { id: first.id, checklist: [true], evidence: 'Passed', noChanges: true })).toThrow(/Unsupported/)
-  expect(call('task-a', 'anvil_submit_review', { id: first.id, checklist: [true], evidence: 'Focused test passed' }))
-    .toMatchObject({ status: 'review', completion: 'pending_finalization', message: expect.stringContaining('End this turn') })
-  expect(store.issueTracker('project').get(first.id).status).toBe('review')
+  expect(store.issueTracker('project').get(first.id).status).toBe('working')
+  expect(() => call('task-a', 'anvil_submit_review', { id: first.id })).toThrow(/Unknown/)
   expect(() => call('task-a', 'anvil_approve_issue', { id: first.id })).toThrow(/Unknown/)
   expect(call('task-a', 'anvil_get_plan')).toMatchObject({ task: { id: 'task-a' }, issues: [expect.objectContaining({ id: first.id }), expect.objectContaining({ id: second.id })] })
 })
@@ -232,32 +223,23 @@ test('issues can be changed during work and deleted without leaving stale schedu
   expect(store.getTask('task-a')?.expectedFiles).toEqual([])
 })
 
-test('only matching internal finalization can complete the submitted current issue and recovery advances once', () => {
+test('finishing the current issue completes it, recovery advances once, and a blocked issue pauses', () => {
   const { store, issues, call } = fixture()
   const first = call('task-a', 'anvil_create_issue', input) as Issue
   const second = call('task-a', 'anvil_create_issue', { ...input, dependencies: [first.id] }) as Issue
   issues.finishPlanning('task-a')
   issues.claim('task-a', 'base')
-  call('task-a', 'anvil_submit_review', { id: first.id, checklist: [true], evidence: 'No changes needed; checks passed' })
-  const proof = { issueId: first.id, baseCommit: 'base', headCommit: 'head' }
-  for (const invalid of [{ ...proof, issueId: second.id }, { ...proof, baseCommit: 'stale' }, { ...proof, headCommit: 'stale' }]) {
-    expect(() => issues.finishIssue('task-a', 'head', invalid)).toThrow(/verification|range/)
-    expect(issues.list('task-a')[0]).toMatchObject({ status: 'review' })
-    expect(issues.list('task-a')[0].headCommit).toBeUndefined()
-    expect(store.getTaskExecution('task-a')).toMatchObject({ phase: 'working', currentIssueId: first.id })
-  }
-  expect(issues.finishIssue('task-a', 'head', proof)).toBe(false)
-  expect(issues.list('task-a')[0]).toMatchObject({ status: 'complete', evidence: 'No changes needed; checks passed' })
-  expect(issues.list('task-a')[0].reviewedAt).toBeUndefined()
+  issues.finishIssue('task-a', 'head')
+  expect(issues.list('task-a')[0]).toMatchObject({ status: 'complete', baseCommit: 'base', headCommit: 'head' })
+  expect(store.getTaskExecution('task-a')).toMatchObject({ phase: 'working', currentIssueId: null })
   const recovered = new TaskIssues(store)
   recovered.resume('task-a')
   recovered.finishRecovery('task-a')
   expect(recovered.claim('task-a', 'head')?.id).toBe(second.id)
   expect(() => recovered.claim('task-a', 'head')).toThrow(/not ready/)
-  call('task-a', 'anvil_submit_review', { id: second.id, checklist: [true], evidence: 'Checked without Git verification' })
-  // A missing verification result must never imply an empty diff, even with identical endpoints.
-  expect(recovered.finishIssue('task-a', 'head')).toBe(true)
-  expect(recovered.list('task-a')[1].status).toBe('review')
+  call('task-a', 'anvil_block_issue', { id: second.id })
+  expect(() => recovered.finishIssue('task-a', 'head')).toThrow(`Issue ${second.id} is blocked.`)
+  expect(recovered.list('task-a')[1].status).toBe('blocked')
 })
 
 test('MCP discovery and calls stay in the captured workspace and expire with the turn', async () => {
@@ -271,21 +253,7 @@ test('MCP discovery and calls stay in the captured workspace and expire with the
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }))
   const tools = await client.listTools()
   expect(tools.tools.map((tool) => tool.name)).toContain('anvil_get_plan')
-  const review = tools.tools.find((tool) => tool.name === 'anvil_submit_review')!
-  expect(review.description).toContain('current issue in working status')
-  expect(review.description).toContain('pending turn finalization')
-  expect(review.description).toContain('empty changes complete automatically')
-  expect(review.description).toContain('No empty commit is needed')
-  expect(review.inputSchema.required).toEqual(['id', 'checklist', 'evidence'])
-  expect(review.inputSchema.additionalProperties).toBe(false)
-  expect(review.inputSchema.properties).toMatchObject({
-    id: { type: 'string', description: expect.stringContaining('currentIssueId') },
-    checklist: { type: 'array', items: { type: 'boolean' }, description: expect.stringContaining('Exactly one true confirmation') },
-    evidence: { type: 'string', description: expect.stringContaining('commands run and their results') }
-  })
-  expect(review.inputSchema.properties?.checklist).toHaveProperty('description', expect.stringContaining('in the order'))
-
-  expect(tools.tools.some((tool) => /approve|claim/.test(tool.name))).toBe(false)
+  expect(tools.tools.some((tool) => /approve|claim|submit/.test(tool.name))).toBe(false)
   expect(tools.tools.some((tool) => tool.name === 'anvil_delete_issue')).toBe(true)
   const work = store.createWorkspace('Work')
   store.selectWorkspace(work.id)
@@ -302,7 +270,7 @@ test('MCP discovery and calls stay in the captured workspace and expire with the
   await otherClient.connect(new StreamableHTTPClientTransport(new URL(otherConnection.url), { requestInit: { headers: otherConnection.headers } }))
   const otherIssueResult = await otherClient.callTool({ name: 'anvil_create_issue', arguments: input })
   const otherIssue = JSON.parse((otherIssueResult.content as { text: string }[])[0].text) as Issue
-  const foreign = await client.callTool({ name: 'anvil_submit_review', arguments: { id: otherIssue.id, checklist: [true], evidence: 'Cannot submit another task' } })
+  const foreign = await client.callTool({ name: 'anvil_block_issue', arguments: { id: otherIssue.id } })
   expect(foreign.isError).toBe(true)
   expect((foreign.content as { text: string }[])[0].text).toMatch(/not found|another task/i)
 
@@ -336,7 +304,7 @@ test('MCP discovery and calls stay in the captured workspace and expire with the
   expect(deleted.isError).toBe(true)
 })
 
-// The provider is fake; discovery, HTTP authorization, mutations and review gate are real.
+// The provider is fake; discovery, HTTP authorization, mutations and finalization are real.
 for (const mode of ['fresh', 'resumed', 'planning-reuse', 'blocked-recovery', 'prose-only']) {
   test(`Codex app-server MCP review: ${mode}`, async () => {
     const { store, issues, call } = fixture()
@@ -373,22 +341,15 @@ for (const mode of ['fresh', 'resumed', 'planning-reuse', 'blocked-recovery', 'p
     if (mode === 'blocked-recovery') call(task.id, 'anvil_block_issue', { id: issue.id })
     const result = await execute(sessionId)
     expect(result.status, result.error).toBe('succeeded')
-    if (mode === 'prose-only') {
-      expect(() => issues.finishIssue(task.id)).toThrow(/must submit.*anvil_submit_review/)
-      expect(store.issueTracker('project').get(issue.id).status).toBe('working')
-    } else {
-      expect(store.issueTracker('project').get(issue.id)).toMatchObject({
-        status: 'review', evidence: expect.stringContaining('node:assert/strict')
-      })
-      expect(issues.finishIssue(task.id)).toBe(true)
-      expect(store.getTaskExecution(task.id)).toMatchObject({ phase: 'reviewing', currentIssueId: issue.id })
-      expect(new TaskIssues(store).initialize(task.id, task.cwd).phase).toBe('reviewing')
-    }
+    expect(store.issueTracker('project').get(issue.id).status).toBe('working')
+    issues.finishIssue(task.id)
+    expect(store.issueTracker('project').get(issue.id).status).toBe('complete')
+    expect(store.getTaskExecution(task.id)).toMatchObject({ phase: 'complete', currentIssueId: null })
   })
 }
 
 // Explicit opt-in: uses an authenticated Codex profile and performs a live model turn.
-test.skipIf(!process.env.ANVIL_LIVE_CODEX_HOME)('live Codex app-server commits and submits through MCP', async () => {
+test.skipIf(!process.env.ANVIL_LIVE_CODEX_HOME)('live Codex app-server commits through MCP and Anvil completes the issue', async () => {
   const { store, issues, call } = fixture()
   const task = store.getTask('task-a')!
   const repo = join(task.cwd, 'smoke-repo')
@@ -400,7 +361,7 @@ test.skipIf(!process.env.ANVIL_LIVE_CODEX_HOME)('live Codex app-server commits a
   git('commit', '--allow-empty', '-m', 'chore: initialize smoke repository')
   const base = git('rev-parse', 'HEAD')
   const issue = call(task.id, 'anvil_create_issue', { title: 'Smoke review',
-    description: 'Create smoke.txt containing ok, validate with node, commit and submit review.',
+    description: 'Create smoke.txt containing ok, validate with node and commit.',
     checklist: ['smoke.txt contains ok and validation passed', 'Change committed'],
     validation: 'Run node to assert smoke.txt contains ok' }) as Issue
   issues.finishPlanning(task.id)
@@ -423,14 +384,15 @@ test.skipIf(!process.env.ANVIL_LIVE_CODEX_HOME)('live Codex app-server commits a
   expect(account.account, 'Authenticated file-backed Codex profile required').toBeTruthy()
   const result = await executor.execute({ workspace, taskId: task.id, cwd: repo,
     mcpServers: [{ name: 'anvil_issue_tracker', url: connection.url, headers: connection.headers, required: true }],
-    prompt: 'Use the supplied anvil_issue_tracker MCP tools. Read anvil_get_plan for the current issue. Implement it in this disposable repository: write smoke.txt containing ok, run a node assertion to validate it, git add and git commit with a chore: subject. Then call anvil_submit_review with the current issue ID, ordered checklist confirmations and actual command/results evidence. Do not block or approve the issue. Stop after successful submission.'
+    prompt: 'Use the supplied anvil_issue_tracker MCP tools. Read anvil_get_plan for the current issue. Implement it in this disposable repository: write smoke.txt containing ok, run a node assertion to validate it, git add and git commit with a chore: subject. Do not block the issue. End your turn after committing.'
   }, (event) => { if (event.type === 'output') process.stdout.write(event.event.text) })
   expect(result.status, result.error).toBe('succeeded')
   const head = git('rev-parse', 'HEAD')
   expect(head).not.toBe(base)
   expect(git('status', '--porcelain')).toBe('')
-  expect(store.issueTracker('project').get(issue.id)).toMatchObject({ status: 'review', evidence: expect.stringContaining('node') })
-  expect(issues.finishIssue(task.id, head)).toBe(true)
-  expect(store.getTaskExecution(task.id)?.phase).toBe('reviewing')
-  console.log('Live Codex smoke verified: committed', head, 'and persisted developer-review pause')
+  expect(store.issueTracker('project').get(issue.id).status).toBe('working')
+  issues.finishIssue(task.id, head)
+  expect(store.issueTracker('project').get(issue.id)).toMatchObject({ status: 'complete', headCommit: head })
+  expect(store.getTaskExecution(task.id)?.phase).toBe('complete')
+  console.log('Live Codex smoke verified: committed', head, 'and completed the issue')
 }, 180000)

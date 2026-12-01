@@ -244,7 +244,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:diff': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), parentTaskId: optional(id), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), fileReferences: optional(array(text(4096), 1000)) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), fileReferences: optional(array(text(4096), 1000)) })(value, field)
     if (!hasTaskContent(input.prompt, input.images)) invalid(field, 'requires a prompt or an image')
     return input
   },
@@ -253,13 +253,9 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),
   'tasks:compact': id,
-  'tasks:stack': object({ taskId: id, parentTaskId: id }),
-  'tasks:stack-dismiss': id,
-  'tasks:restack': id,
   'tasks:cancel': id,
   'tasks:delete': id,
   'tasks:settle': id,
-  'tasks:rebase-agent': id,
   'tasks:merge-preview': id,
   'tasks:approve': object({ taskId: id, preview: object(mergePreview) }),
   'tasks:merge-and-push-preview': id,

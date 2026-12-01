@@ -203,7 +203,6 @@ test('rejects project-dependent settings before creating a projectless task', as
   const f = fixture()
   for (const input of [
     { checkoutMode: 'worktree' },
-    { parentTaskId: 'parent' },
     { startBase: 'main' },
     { fileReferences: ['src/main.ts'] }
   ]) {
@@ -214,7 +213,7 @@ test('rejects project-dependent settings before creating a projectless task', as
   expect(f.agentProcesses.starts).toEqual([])
 })
 
-test('preserves project tasks, executions, events, comments, stack references and notices when migrating', () => {
+test('preserves project tasks, executions, events, comments and notices when migrating', () => {
   const root = mkdtempSync(join(tmpdir(), 'anvil-projectless-migration-'))
   const olderMigrationsFolder = join(root, 'older-migrations')
   mkdirSync(olderMigrationsFolder)
@@ -225,7 +224,7 @@ test('preserves project tasks, executions, events, comments, stack references an
   }
   const rebuiltTables = [...readFileSync(join(migrationsFolder, migrationDirectories[projectlessMigration], 'migration.sql'), 'utf8')
     .matchAll(/CREATE TABLE `__new_(\w+)`/g)].map((match) => match[1])
-  for (const migrationDirectory of migrationDirectories.slice(projectlessMigration + 1).filter((name) => !name.endsWith('_drop_task_style'))) {
+  for (const migrationDirectory of migrationDirectories.slice(projectlessMigration + 1).filter((name) => !name.endsWith('_drop_task_style') && !name.endsWith('_remove_issue_review_and_task_stacks'))) {
     const migration = readFileSync(join(migrationsFolder, migrationDirectory, 'migration.sql'), 'utf8')
     const changedTables = migration.replace(/REFERENCES `\w+`/g, '')
     const rerun = rebuiltTables.some((table) => changedTables.includes(`\`${table}\``))
@@ -244,8 +243,6 @@ test('preserves project tasks, executions, events, comments, stack references an
     status: 'running', startedAt: 1, deliveryStatus: 'working', branchName: 'task/parent', baseCommit: 'base',
     inputTokens: 1, outputTokens: 2, cachedTokens: 0, totalTokens: 3, costUsd: null, filesChanged: 1, additions: 1, deletions: 0 })
   store.updateTask(parent.id, { status: 'succeeded', deliveryStatus: 'reviewable', headCommit: 'head' })
-  const child = store.addTask({ ...parent, id: randomUUID(), title: 'Child', parentTaskId: parent.id, status: 'pending',
-    deliveryStatus: 'reviewable', branchName: 'task/child', headCommit: 'child-head' })
   const state: TaskExecutionState = { taskId: parent.id, projectPath: parent.cwd, parentIssueId: '',
     phase: 'complete', issueIds: [], currentIssueId: null, error: null, reasoningEffort: 'high' }
   store.saveTaskExecution(state)
@@ -257,7 +254,6 @@ test('preserves project tasks, executions, events, comments, stack references an
   store = new Store(configFile, { migrationsFolder })
 
   expect(store.getTask(parent.id)).toMatchObject({ projectId: 'project', branchName: 'task/parent', baseCommit: 'base', headCommit: 'head' })
-  expect(store.getTask(child.id)).toMatchObject({ parentTaskId: parent.id, branchName: 'task/child' })
   expect(store.getTaskExecution(parent.id)).toEqual(state)
   expect(store.getComments(parent.id)).toMatchObject([{ id: 'comment', body: 'Keep this comment' }])
   expect(store.readEvents(parent.id)).toMatchObject([{ id: 'event', text: 'Keep this output' }])

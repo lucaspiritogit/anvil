@@ -56,7 +56,7 @@ function finish() {
   update({ sessionUpdate: 'tool_call', toolCallId: 'test', title: 'Run tests', kind: 'execute', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Tests passed' } }] })
   update({ sessionUpdate: 'plan', entries: [{ content: 'Implement issue', priority: 'high', status: 'completed' }] })
   update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Wrong session' } }, 'other-session')
-  const output = 'Done ✓\nCompleted issue-test through anvil_submit_review. Tests passed.'
+  const output = 'Done ✓\nCompleted issue-test. Tests passed.'
   // Model deltas can split anywhere in the final summary.
   for (const character of output) text(character)
   update({ sessionUpdate: 'usage_update', used: 9999, size: 100000, cost: { amount: 0.25, currency: 'USD' } })

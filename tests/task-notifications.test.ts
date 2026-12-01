@@ -116,51 +116,39 @@ function plan(f: ReturnType<typeof setup>) {
   tool('anvil_create_issue', { title: 'Repair notifications', description: 'Deliver alerts', checklist: ['Checked'], validation: 'Tests' })
   issues.finishPlanning(f.task.id)
   const issue = issues.claim(f.task.id)!
-  return { issues, issue, tool, review: () => tool('anvil_submit_review', { id: issue.id, checklist: [true], evidence: 'Tests passed' }) }
+  return { issues, issue, tool, block: () => tool('anvil_block_issue', { id: issue.id }) }
 }
 
-test('issue tools wait for finalized readiness in a background workspace and rework permits another review', () => {
+test('issue tools alert in a background workspace', () => {
   const f = setup()
   const p = plan(f)
   f.store.selectWorkspace(f.store.createWorkspace('Other').id)
-  p.review()
-  expect(f.notifications).toHaveLength(0)
-  p.issues.finishIssue(f.task.id)
+  p.block()
   expect(f.notifications.map((n) => n.options)).toEqual([{
-    title: 'Subtask ready for review: Repair notifications', body: `Back up files · ${p.issue.id}`
+    title: 'Subtask blocked: Repair notifications', body: `Back up files · ${p.issue.id}`
   }])
-  p.issues.rejectIssue(f.task.id)
-  p.review()
-  p.issues.finishIssue(f.task.id)
-  p.issues.stop(f.task.id, 'Interrupted')
-  expect(f.notifications.map((n) => n.options.title)).toEqual([
-    'Subtask ready for review: Repair notifications', 'Subtask ready for review: Repair notifications',
-    'Subtask blocked: Repair notifications'
-  ])
   f.store.setSettings({ caffeineMode: true })
   f.stop()
   const dispose = registerTaskNotifications(f.store, f.FakeNotification)
   onTestCleanup(dispose)
   f.store.setSettings({ caffeineMode: false })
-  expect(f.notifications).toHaveLength(3)
+  expect(f.notifications).toHaveLength(1)
 })
 
 test('rolled-back issue tools and nested task changes never alert or advance the baseline', () => {
   const f = setup()
   const p = plan(f)
   expect(() => f.store.transaction(() => {
-    p.review()
+    p.block()
     f.store.updateTask(f.task.id, { status: 'cancelled' })
     throw new Error('Rollback')
   })).toThrow('Rollback')
   expect(f.notifications).toHaveLength(0)
-  p.review()
-  expect(f.notifications).toHaveLength(0)
-  p.issues.finishIssue(f.task.id)
-  expect(f.notifications).toHaveLength(1)
   expect(() => f.store.transaction(() => {
-    try { f.store.transaction(() => { p.tool('anvil_block_issue', { id: p.issue.id }); throw new Error('Nested') }) } catch {}
+    try { f.store.transaction(() => { p.block(); throw new Error('Nested') }) } catch {}
   })).not.toThrow()
+  expect(f.notifications).toHaveLength(0)
+  p.block()
   expect(f.notifications).toHaveLength(1)
 })
 
@@ -180,15 +168,14 @@ test('first-use grant delivers a subtask event once; denial drops it without act
   const authorize = vi.fn(() => new Promise<NotificationAuthorization>((done) => { resolve = done }))
   const f = setup({ authorize, onUnavailable: () => {} })
   const p = plan(f)
-  p.review()
-  p.issues.finishIssue(f.task.id)
+  p.block()
   f.store.setSettings({ caffeineMode: true })
   expect(authorize).toHaveBeenCalledOnce()
   resolve('granted')
   await vi.waitFor(() => expect(f.notifications).toHaveLength(1))
-  p.issues.rejectIssue(f.task.id)
-  p.review()
-  p.issues.finishIssue(f.task.id)
+  p.tool('anvil_requeue_issue', { id: p.issue.id })
+  p.tool('anvil_start_issue', { id: p.issue.id })
+  p.block()
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
   onTestCleanup(() => warning.mockRestore())
   resolve('denied')
@@ -217,39 +204,19 @@ test('a failing Store observer cannot roll back committed issue work or prevent 
   onTestCleanup(f.store.subscribeActivity(() => { throw new Error('Broken listener') }))
   const observed = vi.fn()
   onTestCleanup(f.store.subscribeActivity(observed))
-  expect(() => p.review()).not.toThrow()
+  expect(() => p.block()).not.toThrow()
   expect(observed).toHaveBeenCalledOnce()
-  expect(p.issues.snapshot(f.task.id)?.children[0].status).toBe('review')
-  expect(f.notifications).toHaveLength(0)
-  p.issues.finishIssue(f.task.id)
+  expect(p.issues.snapshot(f.task.id)?.children[0].status).toBe('blocked')
   expect(f.notifications).toHaveLength(1)
 })
 
 
-test('review alerts wait for the stopping guard to clear, and no-op submissions never alert', () => {
+test('finishing an issue completes it without a subtask alert', () => {
   const f = setup()
-  f.stop()
-  let ready = false
-  onTestCleanup(registerTaskNotifications(f.store, f.FakeNotification, {}, () => ready))
   const p = plan(f)
-  p.review()
   p.issues.finishIssue(f.task.id)
+  expect(p.issues.snapshot(f.task.id)?.children[0].status).toBe('complete')
   expect(f.notifications).toHaveLength(0)
-  ready = true
-  f.store.activityChanged()
-  f.store.activityChanged()
-  expect(f.notifications).toHaveLength(1)
-  ready = false
-  p.issues.rejectIssue(f.task.id)
-  p.review()
-  // The verified completion transaction goes directly from submitted to complete.
-  const tracker = f.store.issueTracker(f.task.projectId, f.task.workspaceId)
-  try {
-    tracker.recordCommits(p.issue.id, { baseCommit: 'base', headCommit: 'base' })
-    tracker.completeNoChanges(p.issue.id, { baseCommit: 'base', headCommit: 'base' })
-  } finally { tracker.close() }
-  f.store.activityChanged()
-  expect(f.notifications).toHaveLength(1)
 })
 
 for (const deliveryStatus of ['reviewable', 'no_changes', 'failed'] as const) {

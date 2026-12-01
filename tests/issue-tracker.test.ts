@@ -1,4 +1,3 @@
-import { callIssueTool } from '../apps/server/src/issue-tools/server'
 import { rendererEvent } from './renderer-fixture'
 import { expect, test, vi } from 'vitest'
 import { existsSync } from 'node:fs'
@@ -27,13 +26,11 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
   }
   const submit = async (taskId: string): Promise<string> => {
     const issueId = store.getTaskExecution(taskId)!.currentIssueId!
-    callIssueTool(store, taskId, store.getTask(taskId)!.workspaceId, 'anvil_submit_review', { id: issueId, checklist: [true, true], evidence: 'Focused tests passed' })
     const pending = await call('tasks:issues', taskId)
     expect(pending.execution).toMatchObject({ currentIssueId: issueId })
-    expect(pending.children.find((child: { id: string }) => child.id === issueId).status).toBe('review')
-    expect(pending.reviewReady).toBe(false)
-    await expect(call('tasks:issue-diff', { taskId, issueId })).rejects.toThrow(/not finished preparing/)
-    agentProcesses.finishTurn(taskId, 'Submitted through the issue tool')
+    expect(pending.children.find((child: { id: string }) => child.id === issueId).status).toBe('working')
+    await expect(call('tasks:issue-diff', { taskId, issueId })).rejects.toThrow(/not finished yet/)
+    agentProcesses.finishTurn(taskId, 'Finished the issue')
     await tick()
     expect(store.issueTracker('project').get(issueId).status, 'A finished issue completes without developer review').toBe('complete')
     return issueId
@@ -102,7 +99,7 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
   expect(store.getTask(taskId)?.status).toBe('running')
   expect(GitDeliveryManager.head, 'The issue is finalized once').toBe(deliveriesBeforeCompletion + 1)
   expect((await call('tasks:issue-diff', { taskId, issueId: firstIssueId })).patch, 'The issue diff covers only that issue').toBe(`base..${issueHead}`)
-  await expect(call('tasks:issue-diff', { taskId, issueId: dependent.id })).rejects.toThrow(/not finished preparing/)
+  await expect(call('tasks:issue-diff', { taskId, issueId: dependent.id })).rejects.toThrow(/not finished yet/)
   await expect(call('tasks:issue-diff', { taskId, issueId: unrelated.id })).rejects.toThrow(/does not belong to this task plan/)
   agentProcesses.emit('usage', { taskId, inputTokens: 3, outputTokens: 1, cachedTokens: 0, totalTokens: 4, costUsd: null })
   expect(store.getTask(taskId)?.totalTokens).toBe(11)
@@ -152,37 +149,6 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
   await tick()
   expect(store.getTask(failedEmptyId)?.status, 'Failed empty planning is not no-work success').toBe('pending')
 
-  for (const completion of [
-    { checklist: [true, false], evidence: 'Failed' },
-    { checklist: [true], evidence: 'Missing item' },
-    { checklist: [true, true], evidence: '' }
-  ]) {
-    const failedId = await start('Validation failure')
-    agentProcesses.plan(failedId, [issue, { ...issue, key: 'second' }])
-    await tick()
-    const currentId = store.getTaskExecution(failedId)!.currentIssueId!
-    const before = agentProcesses.starts.length
-    expect(() => tracker.submitForReview(currentId, completion)).toThrow(/checklist|evidence/)
-    agentProcesses.finishTurn(failedId, 'Everything is complete!')
-    await tick()
-    expect(agentProcesses.starts.length).toBe(before)
-    expect(tracker.get(currentId).status).toBe('blocked')
-    expect(store.getTask(failedId)?.status, 'Text cannot substitute for persisted completion').toBe('pending')
-  }
-
-  const wrongIssueTaskId = await start('Wrong issue completion')
-  agentProcesses.plan(wrongIssueTaskId, [issue, { ...issue, key: 'other' }])
-  await tick()
-  const [assignedId, otherId] = store.getTaskExecution(wrongIssueTaskId)!.issueIds
-  tracker.start(otherId)
-  tracker.submitForReview(otherId, { checklist: [true, true], evidence: 'Completed the wrong issue' })
-  tracker.approve(otherId)
-  agentProcesses.finishTurn(wrongIssueTaskId, 'Done.')
-  await tick()
-  expect(store.getTask(wrongIssueTaskId)?.status).toBe('pending')
-  expect(tracker.get(assignedId).status, 'Only assigned issue completion can advance a turn').toBe('blocked')
-  expect(tracker.get(otherId).status, 'Do not undo other persisted work').toBe('complete')
-
   const blockedId = await start('Blocked validation')
   agentProcesses.plan(blockedId, [issue])
   await tick()
@@ -191,7 +157,7 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
   const blocker = 'git commit denied index.lock; Vite listen EPERM'
   agentProcesses.finishTurn(blockedId, blocker)
   await tick()
-  expect(store.getTask(blockedId)!.error!).toMatch(/blocked in the Anvil issue tracker/)
+  expect(store.getTask(blockedId)!.error).toBe(`Issue ${blockedIssueId} is blocked.`)
   expect(store.readEvents(blockedId).some((event) => event.text === blocker), 'Plain-text failure details remain visible').toBeTruthy()
   expect(tracker.get(blockedIssueId).status).toBe('blocked')
 
@@ -199,7 +165,7 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
   agentProcesses.plan(betweenId, [issue, { ...issue, key: 'second' }])
   await tick()
   const startsBeforeCancel = agentProcesses.starts.length
-  agentProcesses.completeIssue(betweenId, store.getTaskExecution(betweenId)!.currentIssueId!, { checklist: [true, true], evidence: 'Passed' })
+  agentProcesses.completeIssue(betweenId)
   expect(call('tasks:cancel', betweenId)).toBe(true)
   await tick()
   expect(agentProcesses.starts.length).toBe(startsBeforeCancel)
@@ -226,10 +192,9 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
     await serverExit('Plain text plan summary, not a structured result.')
     const currentId = store.getTaskExecution(serverId)!.currentIssueId!
     expect(agentProcesses.starts.at(-1).issueId).toBe(currentId)
-    tracker.submitForReview(currentId, { checklist: [true, true], evidence: 'Server validation passed' })
-    await serverExit('Submitted for review.')
+    await serverExit('Finished the issue.')
     expect(store.getTaskExecution(serverId)?.phase).toBe('complete')
-    expect(tracker.get(currentId).evidence).toBe('Server validation passed')
+    expect(tracker.get(currentId).status).toBe('complete')
     expect(store.getTask(serverId)?.status, 'Completion needs no assistant output').toBe('succeeded')
     expect(store.getTask(serverId)?.deliveryStatus).toBe('reviewable')
   }

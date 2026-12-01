@@ -25,7 +25,6 @@ import { WorkspaceGitIdentity } from './git-identity'
 import { GitHubPRPolling } from './github-pr-polling'
 import { GitHubClient } from './github-client'
 import { registerProjectHandlers } from './handlers/projects'
-import { registerRebaseHandlers } from './handlers/rebase'
 import { registerReviewHandlers } from './handlers/review'
 import { registerTaskHandlers } from './handlers/tasks'
 import { registerSteeringHandlers } from './handlers/steering'
@@ -295,7 +294,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   autoShip = (task) => {
     const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
     if (!project?.autoShip || task.checks?.status !== 'passed' || task.checks.headCommit !== task.headCommit) return
-    if (task.deliveryStatus !== 'reviewable' || task.parentTaskId || task.restackState || task.settledAt !== undefined) return
+    if (task.deliveryStatus !== 'reviewable' || task.settledAt !== undefined) return
     void (async () => {
       const diff = isLocalTask(task)
         ? await gitDelivery.getWorkingTreeDiff(project.path, task.reviewPaths ?? [])
@@ -312,7 +311,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       taskEvents.recordSystemEvent(task.id, `Automatic ship failed: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
     })
   }
-  void execution.acceptParkedIssueReviews()
   review.resumeMergeConflicts()
   const credentials = (workspaceId: string): GitHubCredentials => new GitHubCredentials(join(store.getWorkspaceDirectory(workspaceId), 'github-token.enc'), encryption, githubCliToken)
   const githubClient = new GitHubClient()
@@ -367,7 +365,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       void workspacePolling(workspaceId).credentialsChanged()
     }
   })
-  registerRebaseHandlers(ipc, reviewContext)
 
   let closing: Promise<void> | undefined
   const close = (): Promise<void> => {

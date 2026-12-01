@@ -6,7 +6,7 @@ import { parentIssues, issues, issueDependencies, projects, tasks } from '../db/
 import { requiredText, validateIssueInput, validateParentInput } from './validation'
 import type {
   ParentIssue, CreateParentIssue, UpdateParentIssue, Issue, CreateIssue, UpdateIssue,
-  BatchIssue, IssueSelection, Completion
+  BatchIssue, IssueSelection
 } from '@anvil/protocol/anvil-issue-tracker'
 import { sqliteTransaction } from '../sqlite-transaction'
 
@@ -237,20 +237,13 @@ export class IssueTracker {
     }, 'immediate')
   }
 
-  /** Confirm the checklist with evidence; Anvil finalizes the turn before deciding completion or review. */
-  submitForReview(id: string, completion: Completion): Issue {
+  complete(id: string): Issue {
     return sqliteTransaction(this.connection, () => {
       const issue = this.get(id)
       if (issue.status !== 'working')
-        throw new Error('Only working issues can be submitted for review')
-      if (!completion || !Array.isArray(completion.checklist) ||
-        completion.checklist.length !== issue.checklist.length || !Array.from(completion.checklist).every((entry) => entry === true)) {
-        throw new Error('Completion must confirm every checklist item with true')
-      }
-
-      const evidence = requiredText(completion.evidence, 'evidence')
+        throw new Error('Only working issues can be completed')
       this.database.update(issues).set({
-        status: 'review', evidence
+        status: 'complete', completedAt: Date.now()
       }).where(eq(issues.id, id)).run()
       return this.get(id)
     }, 'immediate')
@@ -269,55 +262,11 @@ export class IssueTracker {
     }, 'immediate')
   }
 
-  /** Internal completion after Anvil verifies a clean worktree and an empty finalized diff. */
-  completeNoChanges(id: string, range: { baseCommit: string; headCommit: string }): Issue {
-    return sqliteTransaction(this.connection, () => {
-      const issue = this.get(id)
-      if (issue.status !== 'review') throw new Error('Only submitted issues can complete without review')
-      requiredText(issue.evidence, 'evidence')
-      if (!issue.baseCommit || !issue.headCommit ||
-        issue.baseCommit !== range.baseCommit || issue.headCommit !== range.headCommit) {
-        throw new Error('No-change completion requires the verified finalized issue range')
-      }
-      this.database.update(issues).set({
-        status: 'complete', completedAt: Date.now(), reviewedAt: null
-      }).where(eq(issues.id, id)).run()
-      return this.get(id)
-    }, 'immediate')
-  }
-
-  /** Developer approval completes changed issues; dependencies gate on completion. */
-  approve(id: string): Issue {
-    return sqliteTransaction(this.connection, () => {
-      const issue = this.get(id)
-      if (issue.status !== 'review')
-        throw new Error('Only issues in review can be approved')
-      const now = Date.now()
-      this.database.update(issues).set({
-        status: 'complete', completedAt: now, reviewedAt: now
-      }).where(eq(issues.id, id)).run()
-      return this.get(id)
-    }, 'immediate')
-  }
-
-  /** Send a review issue back to work; submitted evidence is no longer valid. */
-  reject(id: string): Issue {
-    return sqliteTransaction(this.connection, () => {
-      const issue = this.get(id)
-      if (issue.status !== 'review')
-        throw new Error('Only issues in review can be rejected')
-      this.database.update(issues).set({
-        status: 'working', evidence: null
-      }).where(eq(issues.id, id)).run()
-      return this.get(id)
-    }, 'immediate')
-  }
-
   block(id: string): Issue {
     return sqliteTransaction(this.connection, () => {
       const issue = this.get(id)
-      if (issue.status !== 'queued' && issue.status !== 'working' && issue.status !== 'review')
-        throw new Error('Only queued, working, or review issues can be blocked')
+      if (issue.status !== 'queued' && issue.status !== 'working')
+        throw new Error('Only queued or working issues can be blocked')
       this.database.update(issues).set({ status: 'blocked' }).where(eq(issues.id, id)).run()
       return this.get(id)
     }, 'immediate')
@@ -326,8 +275,8 @@ export class IssueTracker {
   requeue(id: string): Issue {
     return sqliteTransaction(this.connection, () => {
       const issue = this.get(id)
-      if (issue.status !== 'working' && issue.status !== 'blocked' && issue.status !== 'review')
-        throw new Error('Only working, blocked, or review issues can be requeued')
+      if (issue.status !== 'working' && issue.status !== 'blocked')
+        throw new Error('Only working or blocked issues can be requeued')
       this.database.update(issues).set({ status: 'queued' }).where(eq(issues.id, id)).run()
       return this.get(id)
     }, 'immediate')
@@ -359,15 +308,13 @@ export class IssueTracker {
   }
 
   private toIssue(row: typeof issues.$inferSelect): Issue {
-    const { sequence, evidence, startedAt, completedAt, reviewedAt, baseCommit, headCommit, ...issue } = row
+    const { sequence, startedAt, completedAt, baseCommit, headCommit, ...issue } = row
     return {
       ...issue,
       expectedFiles: row.expectedFiles ?? undefined,
       dependencies: this.database.select().from(issueDependencies).where(eq(issueDependencies.issueId, row.id)).orderBy(issueDependencies.position).all().map((entry) => entry.dependencyId),
-      ...(evidence === null ? {} : { evidence }),
       ...(startedAt === null ? {} : { startedAt }),
       ...(completedAt === null ? {} : { completedAt }),
-      ...(reviewedAt === null ? {} : { reviewedAt }),
       ...(baseCommit === null ? {} : { baseCommit }),
       ...(headCommit === null ? {} : { headCommit })
     }

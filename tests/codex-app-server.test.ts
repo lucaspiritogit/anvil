@@ -264,7 +264,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
   const record = (event: TaskEvent): void => { events.push(event) }
   const requests = async (): Promise<any[]> => (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
   const outputEvents = () => events.filter((event) => event.type === 'output').map((event) => event.event)
-  const expected = 'Done ✓\nCompleted issue-test through anvil_submit_review. Tests passed.'
+  const expected = 'Done ✓\nCompleted issue-test. Tests passed.'
   try {
     const discoveryClient = client('models')
     expect(await discoveryClient.listModels(directory)).toStrictEqual({

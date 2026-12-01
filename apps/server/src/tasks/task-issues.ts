@@ -5,16 +5,8 @@ import type { TaskExecutionState, TaskIssueSnapshot } from '@anvil/protocol/type
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import type { Store } from '../store'
 
-/** Supplied only by the ended-turn finisher after verifying Git, never by the agent. */
-export interface VerifiedNoChanges {
-  issueId: string
-  baseCommit: string
-  headCommit: string
-}
-
 /** Runs task-owned Anvil issue tracker plans on the Store connection. */
 export class TaskIssues {
-  private readonly ownedClaims = new Map<string, string>()
   private readonly resumedBlockedClaims = new Map<string, string>()
 
   constructor(private readonly store: Store) {}
@@ -71,7 +63,6 @@ export class TaskIssues {
         return issue
       })
     }, this.store.getTask(taskId)?.workspaceId)
-    if (claimed) this.ownedClaims.set(taskId, claimed.id)
     return claimed
   }
 
@@ -94,31 +85,15 @@ export class TaskIssues {
     }))
   }
 
-  /**
-   * Close the claimed turn. The agent must have submitted the issue for review
-   * in the Anvil issue tracker; verified empty changes complete automatically, otherwise pause for review.
-   * A developer approval that landed before turn end advances directly.
-   */
-  finishIssue(taskId: string, headCommit?: string, noChanges?: VerifiedNoChanges): boolean {
+  /** Close the claimed turn by completing its issue unless the agent blocked it. */
+  finishIssue(taskId: string, headCommit?: string): void {
     const state = this.requireState(taskId)
     if (!state.currentIssueId) throw new Error('No issue is currently running')
-    const paused = this.withTracker(state, (tracker) => {
-      const issue = this.finalizeIssue(tracker, state.currentIssueId!, headCommit, noChanges)
-      if (issue.status === 'review') {
-        this.store.saveTaskExecution({ ...state, phase: 'reviewing', error: null })
-        return true
-      }
-      if (issue.status !== 'complete') {
-        throw new Error(issue.status === 'working'
-          ? `Issue ${issue.id} is still working in the Anvil issue tracker. The agent must submit it for review through anvil_submit_review.`
-          : `Issue ${issue.id} is ${issue.status} in the Anvil issue tracker, not submitted for review. The agent must submit it for review through anvil_submit_review.`)
-      }
+    this.withTracker(state, (tracker) => {
+      this.finalizeIssue(tracker, state.currentIssueId!, headCommit)
       const complete = state.issueIds.every((id) => tracker.get(id).status === 'complete')
       this.store.saveTaskExecution({ ...state, currentIssueId: null, phase: complete ? 'complete' : 'working', error: null })
-      return false
     })
-    this.ownedClaims.delete(taskId)
-    return paused
   }
 
   /** Commit range recorded for a planned issue; anchors its per-issue review diff. */
@@ -134,29 +109,6 @@ export class TaskIssues {
         taskBaseCommit: task.baseCommit ?? null,
         taskHeadCommit: task.headCommit ?? null
       }
-    })
-  }
-
-  /** Developer approval completes the reviewed issue and unpauses the loop. */
-  approveIssue(taskId: string): TaskExecutionState {
-    const state = this.requireState(taskId)
-    if (state.phase !== 'reviewing' || !state.currentIssueId) throw new Error('This task is not waiting for an issue review')
-    return this.withTracker(state, (tracker) => {
-      tracker.approve(state.currentIssueId!)
-      const complete = state.issueIds.every((id) => tracker.get(id).status === 'complete')
-      return this.store.saveTaskExecution({
-        ...state, currentIssueId: null, phase: complete ? 'complete' : 'working', error: null
-      })
-    })
-  }
-
-  /** Developer rework returns the reviewed issue to work on the same turn slot. */
-  rejectIssue(taskId: string): TaskExecutionState {
-    const state = this.requireState(taskId)
-    if (state.phase !== 'reviewing' || !state.currentIssueId) throw new Error('This task is not waiting for an issue review')
-    return this.withTracker(state, (tracker) => {
-      tracker.reject(state.currentIssueId!)
-      return this.store.saveTaskExecution({ ...state, phase: 'working', error: null })
     })
   }
 
@@ -202,26 +154,13 @@ export class TaskIssues {
     }
   }
 
-  finishRecovery(taskId: string, headCommit?: string, noChanges?: VerifiedNoChanges): void {
+  finishRecovery(taskId: string, headCommit?: string): void {
     const state = this.requireState(taskId)
     this.withTracker(state, (tracker) => {
-      // A user message must not bypass the original checklist or finish work
-      // based on an assistant's claim. The Anvil issue tracker remains authoritative.
-      const current = state.currentIssueId
-        ? this.finalizeIssue(tracker, state.currentIssueId, headCommit, noChanges)
-        : undefined
-      if (current && current.status === 'review') {
-        // Changed work still needs developer review after recovery.
-        this.store.saveTaskExecution({ ...state, phase: 'reviewing', error: null })
-        return
-      }
-      if (current && current.status !== 'complete') {
-        throw new Error(`Issue ${current.id} is ${current.status} in the Anvil issue tracker, not submitted for review. The agent must submit it for review through anvil_submit_review.`)
-      }
+      if (state.currentIssueId) this.finalizeIssue(tracker, state.currentIssueId, headCommit)
       const complete = state.issueIds.every((id) => tracker.get(id).status === 'complete')
       this.store.saveTaskExecution({ ...state, currentIssueId: null, phase: complete ? 'complete' : 'working', error: null })
     })
-    this.ownedClaims.delete(taskId)
     this.resumedBlockedClaims.delete(taskId)
   }
 
@@ -231,16 +170,13 @@ export class TaskIssues {
     try {
       if (state.currentIssueId) this.withTracker(state, (tracker) => {
         const status = tracker.get(state.currentIssueId!).status
-        // Submitted reviews also need blocking if finalization fails during
-        // recovery, when the original process's in-memory claim is gone.
-        if (status === 'review' || status === 'working' && this.ownedClaims.get(taskId) === state.currentIssueId) {
+        if (status === 'working') {
           tracker.block(state.currentIssueId!)
         }
       })
     } catch (storageError) {
       error += ` Could not block the issue in the Anvil issue tracker: ${storageError instanceof Error ? storageError.message : String(storageError)}`
     }
-    this.ownedClaims.delete(taskId)
     this.resumedBlockedClaims.delete(taskId)
     this.store.saveTaskExecution({ ...state, phase: 'blocked', error })
   }
@@ -252,23 +188,13 @@ export class TaskIssues {
     return state
   }
 
-  /** The finalized worktree commit anchors the per-issue review diff. */
-  private finalizeIssue(tracker: IssueTracker, issueId: string, headCommit: string | undefined, noChanges?: VerifiedNoChanges): Issue {
+  /** The finalized worktree commit anchors the per-issue diff. */
+  private finalizeIssue(tracker: IssueTracker, issueId: string, headCommit: string | undefined): void {
     const issue = tracker.get(issueId)
-    this.recordReviewCommit(tracker, issue, headCommit)
-    if (noChanges) {
-      if (noChanges.issueId !== issueId || noChanges.headCommit !== headCommit) {
-        throw new Error('No-change verification does not match the current issue turn')
-      }
-      return tracker.completeNoChanges(issueId, noChanges)
-    }
-    return issue
-  }
-
-  private recordReviewCommit(tracker: IssueTracker, issue: Issue, headCommit: string | undefined): void {
-    if (headCommit && (issue.status === 'review' || issue.status === 'complete') && issue.headCommit !== headCommit) {
-      tracker.recordCommits(issue.id, { headCommit })
-    }
+    if (issue.status === 'complete') return
+    if (issue.status !== 'working') throw new Error(`Issue ${issue.id} is ${issue.status}.`)
+    if (headCommit && issue.headCommit !== headCommit) tracker.recordCommits(issue.id, { headCommit })
+    tracker.complete(issue.id)
   }
 
   private withTracker<Result>(state: TaskExecutionState, operation: (tracker: IssueTracker) => Result): Result {

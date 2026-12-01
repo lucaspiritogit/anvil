@@ -10,7 +10,6 @@ export interface TaskIssueSnapshot {
   parent: ParentIssue
   children: Issue[]
   execution?: Pick<TaskExecutionState, 'phase' | 'currentIssueId' | 'error'>
-  reviewReady?: boolean
 }
 
 /** Anvil execution metadata only. Issue records belong to the Anvil issue tracker. */
@@ -18,7 +17,7 @@ export interface TaskExecutionState {
   taskId: string
   projectPath: string
   parentIssueId: string
-  phase: 'planning' | 'working' | 'reviewing' | 'recovering' | 'complete' | 'blocked'
+  phase: 'planning' | 'working' | 'recovering' | 'complete' | 'blocked'
   issueIds: string[]
   currentIssueId: string | null
   error: string | null
@@ -450,25 +449,11 @@ export interface WorkspacePreferences {
   lastProjectId: string | null
 }
 
-export type TaskStackOrigin = 'manual' | 'auto'
-
-export interface TaskStackTarget {
-  commit: string
-  branch: string
-  parentTaskId?: string
-  oldBase?: string
-}
-
 export interface Task {
   checkoutMode?: TaskCheckoutMode
   startBase?: string
-  parentTaskId?: string
-  stackOrigin?: TaskStackOrigin
   expectedFiles?: string[]
   reviewPaths?: string[]
-  restackState?: 'pending' | 'conflict'
-  restackTarget?: TaskStackTarget
-  stackSuggestion?: { parentTaskId: string; paths: string[] }
 
   id: string
   readonly workspaceId: string

@@ -44,23 +44,13 @@ test('parent presentation follows transitions and preserves final delivery seman
   const task = { status: 'running' } as import('@anvil/protocol/types').Task
   const state = snapshot('task')
   state.children = [{ id: 'child', title: 'Current work', description: '', validation: '', status: 'queued', checklist: [], dependencies: [], labels: [], priority: 'high', parentId: 'task' }]
-  for (const status of ['queued', 'working', 'review', 'queued', 'working', 'blocked', 'complete'] as const) {
+  for (const status of ['queued', 'working', 'queued', 'working', 'blocked', 'complete'] as const) {
     state.children[0].status = status
-    expect(taskIssuePresentation(task, state)).toMatchObject({ status: status === 'review' ? 'working' : status, issue: { title: 'Current work' } })
+    expect(taskIssuePresentation(task, state)).toMatchObject({ status, issue: { title: 'Current work' } })
   }
-  state.children[0].status = 'review'
-  state.reviewReady = true
-  expect(taskIssuePresentation(task, state)).toMatchObject({ status: 'working', label: 'Working', detail: 'Working' })
-  state.reviewReady = false
-  expect(taskIssuePresentation({ ...task, status: 'pending' }, state)?.label).toBe('Review')
-  expect(taskIssuePresentation({ ...task, status: 'failed' }, state)?.status).toBe('review')
   expect(taskIssuePresentation({ ...task, status: 'succeeded', deliveryStatus: 'reviewable' }, state)).toBeNull()
-  state.children[0].status = 'complete'
   expect(issuePresentation(state.children[0]).label).toBe('Done')
   expect(taskIssuePresentation(task, state)?.detail).toBe('Subtask complete')
-  state.children[0].reviewedAt = 1
-  expect(issuePresentation(state.children[0]).label).toBe('Approved')
-  expect(taskIssuePresentation(task, state)?.detail).toBe('Subtask approved')
   state.children[0].status = 'working'
   state.execution = { phase: 'blocked', currentIssueId: 'child', error: 'Interrupted' }
   expect(taskIssuePresentation(task, state)?.status).toBe('blocked')
@@ -98,15 +88,14 @@ test('polls stored issue changes without task events and derives current selecte
   expect(loader.getSnapshot().empty).toBe(true)
   const child = writer.create({ parentId: parent.id, title: 'External', description: 'Summary', checklist: ['Checked'], validation: 'Test' })
   writer.update(child.id, { title: 'Renamed' })
-  for (const status of ['queued', 'working', 'blocked', 'review', 'complete']) {
+  for (const status of ['queued', 'working', 'blocked', 'complete']) {
     if (status === 'working') writer.start(child.id)
     if (status === 'blocked') writer.block(child.id)
-    if (status === 'review') {
+    if (status === 'complete') {
       writer.requeue(child.id)
       writer.start(child.id)
-      writer.submitForReview(child.id, { checklist: [true], evidence: 'Test passed' })
+      writer.complete(child.id)
     }
-    if (status === 'complete') writer.approve(child.id)
     await vi.advanceTimersByTimeAsync(RECOVERY_INTERVAL_MS)
     const current = loader.getSnapshot()
     expect(current.snapshot?.children[0].status).toBe(status)

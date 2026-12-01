@@ -75,19 +75,15 @@ export interface IpcRequests {
   'tasks:events-page': TaskEventsRequest
   'tasks:diff': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; parentTaskId?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }
+  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }
   'tasks:queue:steer': { taskId: string; id: string }
   'tasks:compact': string
-  'tasks:stack': { taskId: string; parentTaskId: string }
-  'tasks:stack-dismiss': string
-  'tasks:restack': string
   'tasks:cancel': string
   'tasks:delete': string
   'tasks:settle': string
-  'tasks:rebase-agent': string
   'tasks:merge-preview': string
   'tasks:approve': { taskId: string; preview: TaskMergePreview }
   'tasks:merge-and-push-preview': string

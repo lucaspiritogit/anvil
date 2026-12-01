@@ -51,12 +51,11 @@ export function deliveryTone(status: DeliveryStatus): string {
   return DELIVERY_TONE[status] ?? 'text-dim'
 }
 
-/** Sub-task badges: an Anvil issue tracker review pauses the agent until the developer answers. */
+/** Sub-task badges. */
 export const ISSUE_STATUS: Record<Issue['status'], { label: string; tone: string }> = {
   queued: { label: 'Queued', tone: 'text-dim' },
   working: { label: 'Working', tone: 'text-run' },
   blocked: { label: 'Blocked', tone: 'text-danger' },
-  review: { label: 'Review', tone: 'text-review' },
   complete: { label: 'Finished', tone: 'text-ok' }
 }
 

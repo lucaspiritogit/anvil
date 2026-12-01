@@ -8,30 +8,19 @@ test('collapsed owner surfaces every issue transition without becoming final-del
   })
   const parent = page.getByRole('button', { name: 'Open task: Layout test task', exact: true })
   await parent.click()
-  for (const status of ['queued', 'working', 'review', 'queued', 'working', 'blocked', 'working', 'review', 'complete'] as const) {
+  for (const status of ['queued', 'working', 'queued', 'working', 'blocked', 'working', 'complete'] as const) {
     await page.evaluate((status) => window.dispatchEvent(new CustomEvent('fixture:issues', { detail: {
       taskId: 'output', snapshot: {
         parent: { id: 'plan', title: 'Plan', description: '' },
         children: [{ id: 'child', title: 'Implement navigation', description: '', status }],
-        execution: { phase: status === 'review' ? 'reviewing' : status === 'blocked' ? 'blocked' : 'working', currentIssueId: 'child', error: null },
-        reviewReady: false
+        execution: { phase: status === 'blocked' ? 'blocked' : 'working', currentIssueId: 'child', error: null }
       }
     } })), status)
-    const label = { queued: 'Queued', working: 'Working', review: 'Review', blocked: 'Blocked', complete: 'Done' }[status]
+    const label = { queued: 'Queued', working: 'Working', blocked: 'Blocked', complete: 'Done' }[status]
     await expect(parent).toContainText(`${label}: Implement navigation`)
     await expect(page.getByLabel('Task status', { exact: true })).toHaveText(`${label}: Implement navigation`)
     await expect(page.getByRole('list', { name: 'Subtasks of Layout test task' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Approve step', exact: true })).toHaveCount(0)
-    if (status === 'review') {
-      await expect(page.getByLabel('Agent activity')).toHaveCount(0)
-      await expect(parent.getByRole('img', { name: 'Review', exact: true })).toBeVisible()
-      await page.screenshot({ path: testInfo.outputPath('parent-stopping.png') })
-      await page.evaluate(async () => {
-        const snapshot = await window.anvil.tasks.issues('output')
-        window.dispatchEvent(new CustomEvent('fixture:issues', { detail: { taskId: 'output', snapshot: { ...snapshot, reviewReady: true } } }))
-      })
-      await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toHaveCount(0)
-    }
     await page.screenshot({ path: testInfo.outputPath(`parent-${status}.png`) })
   }
   await page.setViewportSize({ width: 900, height: 720 })

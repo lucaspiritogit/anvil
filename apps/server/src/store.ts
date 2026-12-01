@@ -17,7 +17,6 @@ import type { AnalyticsBreakdown, AnalyticsDailyPoint, AnalyticsFavorite, Analyt
 import * as schema from './db/schema'
 import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { advanceTaskWorkingTime, isTaskWorking, type TaskWorkingTime } from '@anvil/protocol/task-timing'
-import { isQueuedStackTask } from '@anvil/protocol/task-stacks'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import { DEFAULT_KEYBINDINGS, normalizeKeybindings } from '@anvil/protocol/keybindings'
 import type { Project, Task, TaskComment, TaskEvent, Settings, TaskExecutionState, Workspace, WorkspacePreferences, ComposerPreferences, TaskResultNotice, TaskResultNoticeChange, TaskResultNoticeKind } from '@anvil/protocol/types'
@@ -179,13 +178,8 @@ function toTask(row: TaskRow): Task {
     ...(row.contextUsed === null ? {} : { contextUsed: row.contextUsed }),
     ...(row.contextSize === null ? {} : { contextSize: row.contextSize }),
     ...(row.contextCompactionError === null ? {} : { contextCompactionError: row.contextCompactionError }),
-    ...(row.parentTaskId === null ? {} : { parentTaskId: row.parentTaskId }),
-    ...(row.stackOrigin === null ? {} : { stackOrigin: row.stackOrigin }),
     ...(row.expectedFiles === null ? {} : { expectedFiles: row.expectedFiles }),
     ...(row.reviewPaths === null ? {} : { reviewPaths: row.reviewPaths }),
-    ...(row.restackState === null ? {} : { restackState: row.restackState }),
-    ...(row.restackTarget === null ? {} : { restackTarget: row.restackTarget }),
-    ...(row.stackSuggestion === null ? {} : { stackSuggestion: row.stackSuggestion }),
     deliveryStatus: row.deliveryStatus,
     ...(row.mergeConflict === null ? {} : { mergeConflict: row.mergeConflict }),
     ...(row.baseBranch === null ? {} : { baseBranch: row.baseBranch }),
@@ -285,13 +279,8 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     projectId: task.projectId ?? null,
     checkoutMode: task.checkoutMode ?? 'worktree',
     startBase: task.startBase ?? null,
-    parentTaskId: task.parentTaskId ?? null,
-    stackOrigin: task.stackOrigin ?? null,
     expectedFiles: task.expectedFiles ?? null,
     reviewPaths: task.reviewPaths ?? null,
-    restackState: task.restackState ?? null,
-    restackTarget: task.restackTarget ?? null,
-    stackSuggestion: task.stackSuggestion ?? null,
     titlePending: task.titlePending ?? null,
     model: task.model ?? null,
     endedAt: task.endedAt ?? null,
@@ -551,7 +540,6 @@ export class Store {
   /** A task cannot outlive the app, so anything still 'running' died with it. */
   private recoverInterruptedTasks(workspaceId: string): void {
     for (const task of this.getTasks(workspaceId)) {
-      if (isQueuedStackTask(task)) continue
       const unfinishedDelivery = ['preparing', 'working', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
       if (task.status !== 'running' && !unfinishedDelivery) continue
       // Old versions used cancellation for shutdown too. An unfinished delivery
@@ -1290,8 +1278,6 @@ export class Store {
       )
       // Restart stops Anvil execution, not other clients sharing the Anvil issue tracker storage.
       for (const row of connection.db.select().from(schema.taskExecutions).all()) {
-        const task = this.getTask(row.state.taskId)
-        if (task && isQueuedStackTask(task)) continue
         if (row.state.phase === 'planning' || row.state.phase === 'working' || row.state.phase === 'recovering') {
           this.saveTaskExecution({
             ...row.state,

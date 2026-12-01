@@ -148,8 +148,7 @@ test('migrates interrupted tasks while retaining sessions, output and execution 
       expect(store.getTaskExecution(task.id)?.phase).toBe('blocked')
     }
     expect(store.getTask('review')?.status).toBe('failed')
-    expect(store.getTaskExecution('review')?.currentIssueId).toBe('saved-issue')
-    expect(store.getTaskExecution('review')?.phase, 'An issue awaiting review survives a restart without being blocked').toBe('reviewing')
+    expect(store.getTaskExecution('review'), 'A legacy issue review loses its current issue and pauses like other unfinished work').toMatchObject({ phase: 'blocked', currentIssueId: null })
   } finally {
     store.close()
   }

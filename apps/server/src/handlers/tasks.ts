@@ -1,4 +1,3 @@
-import { TaskStacks, requireStackParent } from '../tasks/task-stacks'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
 import { promptWithFileReferences, validateTaskFileReferences } from '../task-file-references'
 import { validateTaskImages } from '../task-images'
@@ -44,40 +43,10 @@ export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: Ta
 
 export function registerTaskHandlers(ipc: HandlerRegistry, {
   store, agentProcesses, gitDelivery, send, recordSystemEvent, forgetUsage,
-  issueReviewReady, initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory
+  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory
 }: TaskHandlerDependencies): void {
   registerTaskResultNoticeHandlers(ipc, store)
-  const stacks = new TaskStacks({ store, agentProcesses, gitDelivery, send })
   const startTask = registerTaskStarts({ store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask, promptWithProjectMemory })
-  ipc.handle('tasks:stack', (input) => stacks.stack(input.taskId, input.parentTaskId))
-  ipc.handle('tasks:stack-dismiss', (taskId) => {
-    const task = store.updateTask(taskId, { stackSuggestion: undefined })
-    if (!task) throw new Error('Task not found')
-    send('task:updated', task)
-    return task
-  })
-  ipc.handle('tasks:restack', async (taskId) => {
-    await stacks.apply(taskId)
-    const task = store.getTask(taskId)
-    if (!task) throw new Error('Task not found')
-    return task
-  })
-  for (const task of store.getTasks()) {
-    if (task.deliveryStatus === 'approved' || task.deliveryStatus === 'no_changes' || task.status === 'cancelled') void stacks.restackChildren(task.id, task.deliveryStatus !== 'approved').catch(console.warn)
-    else if (task.restackState === 'pending') void stacks.apply(task.id).catch(console.warn)
-  }
-  const detachingChildren = new Set<string>()
-  store.subscribeActivity(() => {
-    for (const task of store.getTasks()) {
-      if (task.restackState === 'pending') void stacks.apply(task.id).catch(console.warn)
-      if ((task.deliveryStatus === 'approved' || task.deliveryStatus === 'no_changes') && !detachingChildren.has(task.id) &&
-        store.getTasks(task.workspaceId).some((child) => (child.restackTarget?.parentTaskId ?? child.parentTaskId) === task.id)) {
-        detachingChildren.add(task.id)
-        void stacks.restackChildren(task.id, task.deliveryStatus !== 'approved')
-          .catch(console.warn).finally(() => { detachingChildren.delete(task.id) })
-      }
-    }
-  })
   // Retry cleanup for tasks that settled before the app last closed.
   for (const task of store.getTasks()) {
     const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
@@ -101,7 +70,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('tasks:compact', (taskId) => withTaskOperation(store, taskId, 'compact', async (check) => {
     const task = check()
-    if ((task.status === 'running' && !issueReviewReady(taskId)) || task.settledAt !== undefined || task.deliveryStatus === 'finalizing') {
+    if (task.status === 'running' || task.settledAt !== undefined || task.deliveryStatus === 'finalizing') {
       throw new Error('Wait for the task to stop before compacting')
     }
     const agent = getAgent(task.agentId)
@@ -140,12 +109,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     cancelTaskOperation(store, taskId)
     const deletedTask = store.getTask(taskId)
     const project = deletedTask && store.getProjects(deletedTask.workspaceId).find((entry) => entry.id === deletedTask.projectId)
-    if (store.getTasks().some((task) => task.parentTaskId === taskId || task.restackTarget?.parentTaskId === taskId)) {
-      stopTask(taskId, 'Anvil task deleted.')
-      store.updateTask(taskId, { status: 'cancelled' })
-      if (agentProcesses.isRunning(taskId)) agentProcesses.cancel(taskId)
-      await stacks.restackChildren(taskId, true)
-    }
     // Release only this process's claim; the independent Anvil issue tracker records survive deletion.
     const running = agentProcesses.isRunning(taskId)
     if (running && project && deletedTask?.branchName && usesManagedWorktree(deletedTask)) deferTaskCleanup(taskId, project.path, deletedTask.branchName)
@@ -165,8 +128,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
   })
   const issues = new TaskIssues(store)
   ipc.handle('tasks:issues', (taskId: string): TaskIssueSnapshot | null => {
-    const snapshot = issues.snapshot(taskId)
-    return snapshot && { ...snapshot, reviewReady: issueReviewReady(taskId) }
+    return issues.snapshot(taskId)
   })
   ipc.handle('tasks:events', (taskId: string): TaskEvent[] => store.readEvents(taskId))
   ipc.handle('tasks:events-page', (input): TaskEventsPage => store.readEventsPage(input))
@@ -190,12 +152,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
     if (!project) throw new Error('Project not found')
     const source = issues.issueDiffSource(input.taskId, input.issueId)
-    const state = store.getTaskExecution(input.taskId)
     const issue = issues.list(input.taskId).find((entry) => entry.id === input.issueId)!
-    if (!['review', 'complete'].includes(issue.status) ||
-      state?.currentIssueId === input.issueId && !issueReviewReady(input.taskId)) {
-      throw new Error('This sub-task has not finished preparing its review changes')
-    }
+    if (issue.status !== 'complete') throw new Error('This sub-task has not finished yet')
     const diff = await gitDelivery.getIssueDiff(project.path, source)
     if (!diff) throw new Error('This sub-task has no recorded code changes yet')
     return diff
@@ -212,7 +170,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       if (input.projectId !== undefined && !project) throw new Error('Project not found')
       if (!project) {
         if (input.checkoutMode === 'worktree') throw new Error('Worktree tasks require a project')
-        if (input.parentTaskId !== undefined) throw new Error('Stacked tasks require a project')
         if (input.startBase !== undefined) throw new Error('Task start bases require a project')
         if (input.fileReferences?.length) throw new Error('File references require a project')
       }
@@ -230,9 +187,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       }
       const model = input.model || agent.defaultModel
       const checkoutMode = input.checkoutMode ?? (project ? 'worktree' : 'local')
-      if (checkoutMode === 'local' && input.parentTaskId) throw new Error('Only worktree tasks can be stacked')
       if (checkoutMode === 'local' && input.startBase !== undefined) throw new Error('Local checkout tasks cannot choose a worktree start base')
-      if (input.parentTaskId && input.startBase !== undefined) throw new Error('Stacked tasks start from their parent task')
       const taskId = randomUUID()
       const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, { id: taskId, workspaceId })
       const task: Task = {
@@ -262,9 +217,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         additions: 0,
         deletions: 0
       }
-      if (input.parentTaskId) requireStackParent(store, task, input.parentTaskId)
-      task.parentTaskId = input.parentTaskId
-      if (input.parentTaskId) task.stackOrigin = 'manual'
       requireProjectCheckoutAvailable(store, task)
       store.addTask(task)
       try {
@@ -282,9 +234,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         send('task:updated', failed)
         return failed
       }
-      if (task.parentTaskId) recordSystemEvent(task.id, 'Queued behind the parent task. Work starts after its Git delivery finishes.')
       // Creation is acknowledged independently of memory lookup and checkout.
-      // Every client must see preparing tasks, including tasks queued on a parent.
+      // Every client must see preparing tasks.
       send('task:updated', task)
       void startTask(task.id).catch((error) => console.warn('Could not start created task:', error))
       return task
@@ -292,9 +243,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
   )
 
   ipc.handle('tasks:cancel', (taskId: string) => {
-    const detachChildren = (): void => {
-      void stacks.restackChildren(taskId, true).catch((error) => recordSystemEvent(taskId, String(error), 'delivery', 'error'))
-    }
     const operation = taskOperationKind(store, taskId)
     const cancelledOperation = cancelTaskOperation(store, taskId)
     if (operation === 'merge-repair') {
@@ -303,7 +251,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     if (agentProcesses.isRunning(taskId)) {
       store.taskImages.remove(taskId)
       recordSystemEvent(taskId, 'Stop requested by user.')
-      detachChildren()
       return agentProcesses.cancel(taskId)
     }
     // Cancellation must also cover the gap between sequential agent processes.
@@ -311,7 +258,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     if (!state || state.phase === 'complete' || store.getTask(taskId)?.status !== 'running') return cancelledOperation
     store.taskImages.remove(taskId)
     recordSystemEvent(taskId, 'Stop requested by user.')
-    detachChildren()
     void finishTaskTurn({ taskId, code: null, cancelled: true })
     return true
   })

@@ -4,7 +4,7 @@ import type { GitContext, FinalizeOptions, FinalizedCheckout } from './types'
 import { git } from './command'
 import { withRepoLock, repositoryRoot, commonGitDirectory } from './repository'
 import { taskWorktree, verifyTaskWorktree } from './worktrees'
-import { commitCheckout, parseNumstat } from './commits'
+import { commitCheckout } from './commits'
 
 /** Rename only an existing task checkout, accepting retries of an applied rename. */
 export async function renameTaskBranch(
@@ -68,38 +68,6 @@ export async function renameTaskBranch(
       throw error
     }
     return proposedName
-  })
-}
-
-export async function restackBranch(
-  context: GitContext,
-  projectPath: string,
-  taskId: string,
-  branch: string,
-  oldBase: string,
-  target: { commit: string; branch: string },
-  check: () => void,
-  save?: (result: FinalizedCheckout) => void
-): Promise<FinalizedCheckout> {
-  return withRepoLock(context, projectPath, async () => {
-    check()
-    const worktree = taskWorktree(context, taskId)
-    await verifyTaskWorktree(projectPath, worktree, branch)
-    if ((await git(worktree, ['status', '--porcelain', '--untracked-files=all'])).stdout.trim()) {
-      throw new Error('Commit or stash worktree changes before restacking')
-    }
-    check()
-    const alreadyBased = await git(worktree, ['merge-base', '--is-ancestor', target.commit, 'HEAD'], [0, 1])
-    const result = alreadyBased.exitCode === 0 ? alreadyBased : await git(worktree, ['rebase', '--onto', target.commit, oldBase, branch], [0, 1])
-    if (result.exitCode !== 0) {
-      await git(worktree, ['rebase', '--abort'])
-      throw new Error(`Restack conflict. Resolve the changes and retry.\n${result.stderr || result.stdout}`)
-    }
-    const headCommit = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim()
-    const stats = parseNumstat((await git(worktree, ['diff', '--numstat', target.commit, headCommit])).stdout)
-    const finalized = { headCommit, ...stats, hasChanges: stats.filesChanged > 0, finisherCommitted: false }
-    save?.(finalized)
-    return finalized
   })
 }
 

@@ -18,13 +18,13 @@ import type {
   TaskPushPreview,
   BranchSyncStatus
 } from '@anvil/protocol/types'
-import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, stackBase, commonBase, withRepoLock } from './repository'
+import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, withRepoLock } from './repository'
 import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead } from './worktrees'
-import { renameTaskBranch, restackBranch, finalizeBranch } from './task-branches'
+import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
 import { getSyncStatus, pull, type BranchSyncTarget } from './sync'
-import { changedFiles, getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeState } from './diff'
+import { getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeState } from './diff'
 
 export type { PreparedCheckout, FinalizeOptions, FinalizedCheckout, IssueDiffSource, MergeResult } from './types'
 
@@ -86,10 +86,6 @@ export class GitDeliveryManager {
     return checkoutBranch(this.context, projectPath, taskId, branchName, baseBranch, check)
   }
 
-  stackBase(projectPath: string, branch?: string): Promise<{ commit: string; branch: string }> {
-    return stackBase(projectPath, branch)
-  }
-
   renameTaskBranch(
     projectPath: string,
     taskId: string,
@@ -99,26 +95,6 @@ export class GitDeliveryManager {
     save?: (name: string) => void
   ): Promise<string> {
     return renameTaskBranch(this.context, projectPath, taskId, branchName, proposedName, check, save)
-  }
-
-  commonBase(projectPath: string, first: string, second: string): Promise<string> {
-    return commonBase(projectPath, first, second)
-  }
-
-  changedFiles(projectPath: string, base: string, branch: string): Promise<string[]> {
-    return changedFiles(projectPath, base, branch)
-  }
-
-  restackBranch(
-    projectPath: string,
-    taskId: string,
-    branch: string,
-    oldBase: string,
-    target: { commit: string; branch: string },
-    check: () => void,
-    save?: (result: FinalizedCheckout) => void
-  ): Promise<FinalizedCheckout> {
-    return restackBranch(this.context, projectPath, taskId, branch, oldBase, target, check, save)
   }
 
   finalizeBranch(

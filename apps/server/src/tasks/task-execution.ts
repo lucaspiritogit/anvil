@@ -1,4 +1,3 @@
-import { TaskStacks, stackParentIsReady } from './task-stacks'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -7,7 +6,7 @@ import { hasIssuePlan, isLocalTask } from '@anvil/protocol/task-checkout'
 import type { ExitInfo } from '../agents/process-manager'
 import type { TaskContext } from './context'
 import type { RecordSystemEvent } from './context'
-import { TaskIssues, type VerifiedNoChanges } from './task-issues'
+import { TaskIssues } from './task-issues'
 import type { TaskCompletion } from './completion'
 import type { TaskExecutionState } from '@anvil/protocol/types'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
@@ -36,8 +35,6 @@ export interface TaskExecution {
     beforeDispatch: () => void
   }): Promise<ExitInfo>
   requireFinishedTask(taskId: string): void
-  issueReviewReady(taskId: string): boolean
-  acceptParkedIssueReviews(): Promise<void>
   turnStopped(taskId: string): boolean
   onTurnSettled(listener: (taskId: string) => void): void
 }
@@ -62,7 +59,6 @@ export function registerTaskExecution(
       turnSettled(info.taskId)
     }
   }
-  const stacks = new TaskStacks({ store, agentProcesses, gitDelivery, send })
   const issues = new TaskIssues(store)
   // Retries belong to this running scheduler. App restarts retain the existing
   // interrupted-task recovery policy instead of silently relaunching work.
@@ -118,23 +114,11 @@ export function registerTaskExecution(
 
   // Each task runs one agent process at a time.
   const starting = new Set<string>()
-  const waitingForParent = new Set<string>()
-  const parentIsReady = (taskId: string): boolean => {
-    const task = store.getTask(taskId)
-    return Boolean(task && stackParentIsReady({ store, agentProcesses, gitDelivery, send }, task))
-  }
 
   const startNextTurn = async (taskId: string): Promise<void> => {
     if (closing || starting.has(taskId) || agentProcesses.isRunning(taskId)) return
     starting.add(taskId)
     try {
-      if (!parentIsReady(taskId)) {
-        waitingForParent.add(taskId)
-        return
-      }
-      waitingForParent.delete(taskId)
-      await stacks.apply(taskId, true)
-      if (store.getTask(taskId)?.restackState) throw new Error('Resolve the task restack before continuing')
       const task = store.getTask(taskId)
       const state = store.getTaskExecution(taskId)
       if (!task || isLocalTask(task) || task.status !== 'running' || state?.phase !== 'working') return
@@ -148,7 +132,6 @@ export function registerTaskExecution(
       let baseCommit: string | undefined
       const checkout = await gitDelivery.checkoutBranch(project.path, taskId, task.branchName, task.baseBranch, () => {
         if (store.getTask(taskId)?.status !== 'running') throw new Error('Task stopped before the next issue')
-        if (!parentIsReady(taskId)) throw new Error('Wait for the parent task to finish before continuing')
       })
       cwd = checkout.cwd
       baseCommit = checkout.baseCommit
@@ -159,10 +142,6 @@ export function registerTaskExecution(
             else void gitDelivery.releaseWorktree(taskId)
           }
         }
-        return
-      }
-      if (!parentIsReady(taskId)) {
-        waitingForParent.add(taskId)
         return
       }
       requireProjectCheckoutAvailable(store, task)
@@ -182,9 +161,7 @@ export function registerTaskExecution(
         images,
         beforeDispatch: () => {
           const current = store.getTask(taskId)
-          if (current?.status !== 'running' || !parentIsReady(taskId)) {
-            throw new Error('Task stopped or parent changed before dispatch')
-          }
+          if (current?.status !== 'running') throw new Error('Task stopped before dispatch')
           requireProjectCheckoutAvailable(store, current)
         },
         prompt: `${GIT_SYSTEM_PROMPT}\n\n${implementationPrompt(task.prompt, issue, project.path)}`
@@ -197,20 +174,6 @@ export function registerTaskExecution(
       starting.delete(taskId)
     }
   }
-
-  let parentCheckScheduled = false
-  store.subscribeActivity(() => {
-    if (closing || parentCheckScheduled || !waitingForParent.size) return
-    parentCheckScheduled = true
-    setImmediate(() => {
-      parentCheckScheduled = false
-      if (closing) return
-      for (const taskId of waitingForParent) {
-        if (store.getTask(taskId)?.status !== 'running') waitingForParent.delete(taskId)
-        else if (parentIsReady(taskId)) void startNextTurn(taskId)
-      }
-    })
-  })
 
   const scheduleRetry = (info: ExitInfo): boolean => {
     const retry = info.result?.retry
@@ -252,10 +215,6 @@ export function registerTaskExecution(
           if (agentProcesses.isRunning(task.id)) return
           const local = !hasIssuePlan(state)
           const issue = !local && state.currentIssueId ? issues.list(task.id).find((item) => item.id === state.currentIssueId) : undefined
-          if (issue?.status === 'review' || issue?.status === 'complete') {
-            await finishTaskTurn({ ...info, code: 0, error: undefined })
-            return
-          }
           if (issue && issue.status !== 'working') throw new Error(`Issue ${issue.id} is ${issue.status}; recovery stopped.`)
           const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
           const agent = getAgent(task.agentId)
@@ -294,28 +253,6 @@ export function registerTaskExecution(
 
   const finishing = new Set<string>()
   const cancelledFinishes = new Set<string>()
-  const acceptIssueReview = async (taskId: string, startFollowingIssue: 'now' | 'defer'): Promise<TaskExecutionState> => {
-    const issueId = store.getTaskExecution(taskId)?.currentIssueId
-    const state = issues.approveIssue(taskId)
-    notify(taskId)
-    recordSystemEvent(taskId, `Completed issue ${issueId}.`)
-    if (state.phase === 'complete') {
-      const task = store.getTask(taskId)
-      const completedDeliveryStatus = task && usesManagedWorktree(task) && task.baseCommit && task.branchName
-        ? task.filesChanged > 0 ? 'reviewable' as const : 'no_changes' as const
-        : undefined
-      await finishTask({ taskId, code: 0, cancelled: false }, {
-        finalize: false,
-        waitForMemory: false,
-        ...(completedDeliveryStatus ? { completedDeliveryStatus } : {})
-      })
-    } else if (startFollowingIssue === 'now') {
-      await startNextTurn(taskId)
-    } else {
-      setImmediate(() => { void startNextTurn(taskId) })
-    }
-    return store.getTaskExecution(taskId) ?? state
-  }
   const finishTaskTurn = async (info: ExitInfo): Promise<void> => {
     const state = store.getTaskExecution(info.taskId)
     const initialTask = store.getTask(info.taskId)
@@ -325,13 +262,6 @@ export function registerTaskExecution(
       if (info.cancelled) cancelledFinishes.add(info.taskId)
       return
     }
-    if (!local && store.getTask(info.taskId)?.restackState === 'conflict' && !agentProcesses.isRunning(info.taskId)) {
-      store.updateTask(info.taskId, { status: info.code === 0 && state.phase === 'complete' ? 'succeeded' : 'pending', endedAt: Date.now() })
-      await stacks.apply(info.taskId, true)
-      notify(info.taskId)
-      return
-    }
-    if (state.phase === 'reviewing' && !info.cancelled) return
     if (agentProcesses.isRunning(info.taskId)) return
     if (!local && state.phase === 'working' && !state.currentIssueId && !info.cancelled) {
       if (info.result?.issueId) {
@@ -367,13 +297,8 @@ export function registerTaskExecution(
       if (info.code !== 0) {
         const currentIssue = !local && info.result?.retry && state.currentIssueId
           ? issues.list(info.taskId).find((issue) => issue.id === state.currentIssueId) : undefined
-        if (currentIssue?.status === 'review' || currentIssue?.status === 'complete') {
-          recordSystemEvent(info.taskId, 'The issue was submitted before the connection failed. Preserving its review state.')
-          info = { ...info, code: 0, error: undefined }
-        } else {
-          if ((!currentIssue || currentIssue.status === 'working') && scheduleRetry(info)) return
-          throw new Error(info.error ?? 'Agent failed.')
-        }
+        if ((!currentIssue || currentIssue.status === 'working') && scheduleRetry(info)) return
+        throw new Error(info.error ?? 'Agent failed.')
       }
       clearRetry(info.taskId)
       if (local) {
@@ -383,48 +308,31 @@ export function registerTaskExecution(
       }
       if (state.phase === 'planning') {
         issues.finishPlanning(info.taskId)
-        await stacks.autoStack(info.taskId)
       } else {
         const task = store.getTask(info.taskId)!
         let delivery: Awaited<ReturnType<typeof gitDelivery.finalizeBranch>> | undefined
-        let noChanges: VerifiedNoChanges | undefined
         if (usesManagedWorktree(task) && task.branchName) {
           finalizing = true
           if (!task.baseCommit) throw new Error('The task has no base commit for finalization.')
           const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
           if (!project || project.path !== state.projectPath) throw new Error('Task project is unavailable')
-          // This only prepares one issue's review output. Whole-task delivery
-          // does not begin until every issue has passed developer review.
           delivery = await gitDelivery.finalizeBranch(project.path, task.id, task.branchName, task.baseBranch, task.baseCommit, task.title, {
             check,
             onFinisherCommand: (command) => recordSystemEvent(task.id, command, 'did_not_commit')
           })
           check()
-          const issue = issues.list(task.id).find((entry) => entry.id === state.currentIssueId)
-          if (issue && !issue.baseCommit) throw new Error('The issue has no base commit for review.')
-          if (issue?.baseCommit) {
-            const diff = await gitDelivery.getDiff(project.path, issue.baseCommit, delivery.headCommit)
-            if (issue.status === 'review' && diff.patch === '') {
-              noChanges = { issueId: issue.id, baseCommit: issue.baseCommit, headCommit: delivery.headCommit }
-            }
-          }
-          check()
         }
-        // Save the finalized range, aggregate metadata and review phase together.
         store.transaction(() => {
           if (delivery) store.updateTask(task.id, {
             headCommit: delivery.headCommit, filesChanged: delivery.filesChanged,
             additions: delivery.additions, deletions: delivery.deletions, deliveryStatus: 'working'
           })
-          if (state.phase === 'recovering') issues.finishRecovery(task.id, delivery?.headCommit, noChanges)
-          else issues.finishIssue(task.id, delivery?.headCommit, noChanges)
+          if (state.phase === 'recovering') issues.finishRecovery(task.id, delivery?.headCommit)
+          else issues.finishIssue(task.id, delivery?.headCommit)
         }, task.workspaceId)
+        if (state.currentIssueId) recordSystemEvent(info.taskId, `Completed issue ${state.currentIssueId}.`)
       }
       const next = store.getTaskExecution(info.taskId)
-      if (next?.phase === 'reviewing') {
-        await acceptIssueReview(info.taskId, 'defer')
-        return
-      }
       if (next?.phase === 'complete') {
         await finishTask(info)
       } else {
@@ -443,17 +351,11 @@ export function registerTaskExecution(
       }, store.getTask(info.taskId)?.workspaceId)
       if (wasRunning) await finishTask({ ...info, code: 1, error: message }, { finalize: !finalizing })
     } finally {
-      const completed = store.getTask(info.taskId)
-      if (!local && completed && (completed.deliveryStatus === 'no_changes' || completed.status === 'cancelled')) await stacks.restackChildren(info.taskId, true).catch(console.warn)
-      if (!local) await stacks.apply(info.taskId, true).catch((error) => recordSystemEvent(info.taskId, String(error)))
       finishing.delete(info.taskId)
       cancelledFinishes.delete(info.taskId)
       // Observers must receive a snapshot after the readiness guard is released.
       store.activityChanged()
       notify(info.taskId)
-      if (issueReviewReady(info.taskId)) {
-        recordSystemEvent(info.taskId, `Issue ${store.getTaskExecution(info.taskId)!.currentIssueId} is awaiting developer review. Approve it or request changes to continue.`)
-      }
       turnSettled(info.taskId)
     }
   }
@@ -526,17 +428,6 @@ export function registerTaskExecution(
     }
   }
 
-  const acceptParkedIssueReviews: TaskExecution['acceptParkedIssueReviews'] = async () => {
-    for (const task of store.getTasks()) {
-      if (!issueReviewReady(task.id) || task.restackState) continue
-      try {
-        await acceptIssueReview(task.id, 'defer')
-      } catch (error) {
-        recordSystemEvent(task.id, `Could not continue after the finished issue: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
-      }
-    }
-  }
-
   const requireFinishedTask = (taskId: string): void => {
     const task = store.getTask(taskId)
     if (task?.status === 'running' || agentProcesses.isRunning(taskId) ||
@@ -569,26 +460,11 @@ export function registerTaskExecution(
     else issues.rollbackResume(taskId, previousState)
   }
 
-  const issueReviewReady = (taskId: string): boolean => {
-    try {
-      requireStoppedTurn(taskId)
-      const state = store.getTaskExecution(taskId)
-      if (state && !hasIssuePlan(state)) return false
-      if (state?.phase !== 'reviewing' || !state.currentIssueId) return false
-      const task = store.getTask(taskId)
-      if (!task || task.deliveryStatus === 'finalizing' || task.deliveryStatus === 'failed') return false
-      if (!usesManagedWorktree(task) || !task.branchName) return true
-      const source = issues.issueDiffSource(taskId, state.currentIssueId)
-      return Boolean(source.baseCommit && source.headCommit ||
-        !source.baseCommit && !source.headCommit && source.taskBaseCommit && source.taskHeadCommit)
-    } catch { return false }
-  }
-
   const turnStopped = (taskId: string): boolean =>
     !starting.has(taskId) && !finishing.has(taskId) && !agentProcesses.isRunning(taskId)
   const onTurnSettled = (listener: (taskId: string) => void): void => { settledListeners.push(listener) }
 
-  return { turnStopped, onTurnSettled, issueReviewReady, initializeTask, resumeTask, acceptTaskResume, rollbackTaskResume,
+  return { turnStopped, onTurnSettled, initializeTask, resumeTask, acceptTaskResume, rollbackTaskResume,
     stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, runSessionTurn,
-    requireFinishedTask, acceptParkedIssueReviews }
+    requireFinishedTask }
 }

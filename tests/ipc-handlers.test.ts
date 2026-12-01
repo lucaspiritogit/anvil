@@ -20,7 +20,6 @@ import { registerGitHubHandlers } from '../apps/server/src/handlers/github'
 import { GitHubClient } from '../apps/server/src/github-client'
 import { GitHubCredentials } from '../apps/server/src/github-credentials'
 import { registerProjectHandlers } from '../apps/server/src/handlers/projects'
-import { registerRebaseHandlers } from '../apps/server/src/handlers/rebase'
 import { registerReviewHandlers } from '../apps/server/src/handlers/review'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
 import { registerSteeringHandlers } from '../apps/server/src/handlers/steering'
@@ -31,8 +30,6 @@ import { createTaskCompletion } from '../apps/server/src/tasks/completion'
 import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
 import { titleFor } from '../apps/server/src/tasks/task-title'
-import { withTaskOperation } from '../apps/server/src/tasks/operations'
-import { callIssueTool } from '../apps/server/src/issue-tools/server'
 import { Store } from '../apps/server/src/store'
 import { TaskIssues } from '../apps/server/src/tasks/task-issues'
 import type { Project, ProjectFileList, Task, TaskComment, TaskEvent } from '@anvil/protocol/types'
@@ -174,7 +171,6 @@ function setupIpc(
     refreshPullRequests: () => { prRefreshes += 1 },
     githubCredentialsChanged: () => { credentialRefreshes += 1 }
   })
-  registerRebaseHandlers(rendererIpc, reviewContext)
   registerWorkspaceHandlers(rendererIpc, store, context.send)
   registerSettingsHandlers(rendererIpc, context.store, new WallpaperLibrary(testHome))
   registerAgentHandlers(rendererIpc, store, createAgentUpdates({ run: async () => null }))
@@ -210,11 +206,6 @@ test('runs every issue unattended and finishes ready to ship', async () => {
   await tick()
 
   const firstIssueId = store.getTaskExecution(task.id)!.currentIssueId!
-  callIssueTool(store, task.id, task.workspaceId, 'anvil_submit_review', {
-    id: firstIssueId,
-    checklist: [true],
-    evidence: 'Focused test passed'
-  })
   agentProcesses.finishTurn(task.id, 'First change ready for review')
   await tick()
 
@@ -224,11 +215,6 @@ test('runs every issue unattended and finishes ready to ship', async () => {
   expect(secondIssueId).not.toBe(firstIssueId)
   expect(agentProcesses.isRunning(task.id)).toBe(true)
 
-  callIssueTool(store, task.id, task.workspaceId, 'anvil_submit_review', {
-    id: secondIssueId,
-    checklist: [true],
-    evidence: 'Focused test passed'
-  })
   agentProcesses.finishTurn(task.id, 'Second change ready for review')
   await tick()
 
@@ -249,11 +235,6 @@ test('runs every issue unattended and finishes ready to ship', async () => {
   agentProcesses.plan(commentedTask.id, [issue])
   await tick()
   const commentedIssueId = store.getTaskExecution(commentedTask.id)!.currentIssueId!
-  callIssueTool(store, commentedTask.id, commentedTask.workspaceId, 'anvil_submit_review', {
-    id: commentedIssueId,
-    checklist: [true],
-    evidence: 'Focused test passed'
-  })
   store.addComment({
     id: randomUUID(),
     taskId: commentedTask.id,
@@ -313,10 +294,6 @@ test('requires isolated Work tasks and routes their selected base', async () => 
     .toThrow(/checkoutMode/)
   await expect(call('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Invalid', checkoutMode: 'local', startBase: 'origin/main' }))
     .rejects.toThrow(/Local checkout tasks cannot choose a worktree start base/)
-  await expect(call('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Invalid', checkoutMode: 'local', parentTaskId: 'parent' }))
-    .rejects.toThrow(/Only worktree tasks can be stacked/)
-  await expect(call('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Invalid', parentTaskId: 'parent', startBase: 'origin/main' }))
-    .rejects.toThrow(/start from their parent task/)
 
   GitDeliveryManager.repository = false
   const nonGit: Task = await call('tasks:start', {
@@ -556,9 +533,6 @@ test('runs local checkout tasks directly without issue plans', async () => {
   await tick()
   expect(store.getTask(parallelQuick.id)).toMatchObject({ cwd: project.path, checkoutMode: 'local', status: 'running' })
   await expect(call('projects:checkout', { projectId: project.id, branchName: 'main' })).rejects.toThrow('active task using this project checkout')
-  await expect(call('tasks:start', {
-    checkoutMode: 'local', parentTaskId: local.id, projectId: project.id, agentId: 'codex', prompt: 'Stack this'
-  })).rejects.toThrow('Only worktree tasks can be stacked')
   agentProcesses.finishTurn(local.id, 'Focused change complete', 0, ['src/local.ts'])
   await tick()
   expect(store.getTask(local.id)).toMatchObject({
@@ -602,7 +576,6 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   await expect(call('tasks:merge-preview', task.id)).rejects.toThrow(/not finished/)
   await expect(call('github:pr-preview', task.id)).rejects.toThrow(/not finished/)
   expect(() => call('github:open-pr-url', 'file:///etc/passwd')).toThrow(/Invalid GitHub PR URL/)
-  await expect(call('tasks:rebase-agent', task.id)).rejects.toThrow(/no restack to resolve/)
   const issue = { key: 'first', title: 'Change', description: 'One change', labels: [], priority: 'medium' as const, dependencies: [], checklist: ['Test'], validation: 'Run test' }
   agentProcesses.plan(task.id, [issue, { ...issue, key: 'second', dependencies: ['first'] }])
   await tick()
@@ -613,14 +586,14 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   agentProcesses.emit('session', { taskId: task.id, sessionId: 'session' })
   agentProcesses.emit('usage', { taskId: task.id, inputTokens: 5, outputTokens: 2, cachedTokens: 0, totalTokens: 7, costUsd: 0.1 })
   agentProcesses.emit('usage', { taskId: task.id, inputTokens: 6, outputTokens: 2, cachedTokens: 0, totalTokens: 8, costUsd: 0.2 })
-  agentProcesses.completeIssue(task.id, tracker.items[0].id, { checklist: [true], evidence: 'Test passed' })
+  agentProcesses.completeIssue(task.id)
   await tick()
   expect(agentProcesses.starts.length).toBe(3)
   expect(tasks.get(task.id)?.status).toBe('running')
   expect(tasks.get(task.id)?.totalTokens, 'Usage events are snapshots within one process').toBe(8)
   tracker = trackers.get(task.id)!
   agentProcesses.emit('usage', { taskId: task.id, inputTokens: 2, outputTokens: 1, cachedTokens: 0, totalTokens: 3, costUsd: null })
-  agentProcesses.completeIssue(task.id, tracker.items[1].id, { checklist: [true], evidence: 'Test passed' })
+  agentProcesses.completeIssue(task.id)
   await tick()
   expect(tasks.get(task.id)?.deliveryStatus).toBe('reviewable')
   expect(tasks.get(task.id)?.totalTokens, 'Usage accumulates across sequential processes').toBe(11)
@@ -873,7 +846,6 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   expect(approved.reviewedAt).toBeTruthy()
   await expect(call('tasks:merge-preview', task.id)).rejects.toThrow(/not awaiting review/)
 
-  await expect(call('tasks:rebase-agent', task.id)).rejects.toThrow(/no restack to resolve/)
   const startsBeforeFollowUp = agentProcesses.starts.length
   const pendingFollowUp = call('tasks:steer', { taskId: task.id, message: 'One more change' })
   call('tasks:delete', task.id)
@@ -907,7 +879,7 @@ test('blocks failed planning, cancels preparation and between issues, and forwar
   await tick()
   const currentIssue = trackers.get(cancelled.id)!.items[0]
   const startsBeforeCancel = agentProcesses.starts.length
-  agentProcesses.completeIssue(cancelled.id, currentIssue.id, { checklist: [true], evidence: 'Test passed' })
+  agentProcesses.completeIssue(cancelled.id)
   expect(call('tasks:cancel', cancelled.id)).toBe(true)
   await tick()
   expect(agentProcesses.starts.length).toBe(startsBeforeCancel)
@@ -1222,62 +1194,6 @@ test('partial project preferences target the captured workspace after switching'
   expect(store.getProjects(original.id)[0]).toMatchObject({ monthlyTokenLimit: 123, monthlyCostLimitUsd: null, finishOnPush: false })
   expect(store.getProjects(other.id)[0]).toMatchObject({ monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false })
 })
-
-
-test('stacked tasks wait in order for final delivery and an active push before preparing their branches', async () => {
-  const { store, call, gitDelivery, agentProcesses, tick } = setupIpc()
-  const parent = await call('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Parent' }) as Task
-  await tick()
-  const stackBase = vi.fn(async () => ({ commit: 'parent-tip', branch: parent.branchName! }))
-  Object.assign(gitDelivery, { stackBase })
-  const prepare = vi.spyOn(gitDelivery, 'prepareBranch')
-  const child = await call('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Child', parentTaskId: parent.id }) as Task
-  expect(child.parentTaskId).toBe(parent.id)
-  expect(store.getTask(child.id)?.parentTaskId).toBe(parent.id)
-  expect(store.getTask(child.id)?.stackOrigin).toBe('manual')
-  const grandchild = await call('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Grandchild', parentTaskId: child.id }) as Task
-  await tick()
-  expect(child.deliveryStatus).toBe('preparing')
-  expect(child.branchName).toBeUndefined()
-  expect(prepare).not.toHaveBeenCalled()
-  expect(agentProcesses.starts.map((start) => start.taskId)).toEqual([parent.id])
-
-  // Stopping the process, finishing an issue, and finalizing delivery all keep the child queued.
-  agentProcesses.active.delete(parent.id)
-  store.saveTaskExecution({ ...store.getTaskExecution(parent.id)!, phase: 'reviewing' })
-  store.activityChanged()
-  await tick()
-  expect(prepare).not.toHaveBeenCalled()
-  store.saveTaskExecution({ ...store.getTaskExecution(parent.id)!, phase: 'complete' })
-  store.updateTask(parent.id, { status: 'succeeded', deliveryStatus: 'finalizing' })
-  await tick()
-  expect(prepare).not.toHaveBeenCalled()
-  store.updateTask(parent.id, { deliveryStatus: 'failed' })
-  await tick()
-  expect(prepare).not.toHaveBeenCalled()
-
-  await withTaskOperation(store, parent.id, 'pull-request', async () => {
-    store.updateTask(parent.id, { deliveryStatus: 'reviewable', headCommit: 'parent-tip' })
-    await tick()
-    expect(prepare).not.toHaveBeenCalled()
-  })
-  await tick()
-  expect(prepare).toHaveBeenCalledWith(testHome, child.id, expect.any(Function), { commit: 'parent-tip', branch: parent.branchName })
-  expect(agentProcesses.starts.map((start) => start.taskId)).toEqual([parent.id, child.id])
-  expect(store.getTask(grandchild.id)?.branchName).toBeUndefined()
-
-  agentProcesses.active.delete(child.id)
-  store.saveTaskExecution({ ...store.getTaskExecution(child.id)!, phase: 'complete' })
-  stackBase.mockResolvedValue({ commit: 'child-tip', branch: store.getTask(child.id)!.branchName! })
-  store.updateTask(child.id, { status: 'succeeded', deliveryStatus: 'reviewable', headCommit: 'child-tip' })
-  await tick()
-  expect(prepare).toHaveBeenCalledWith(testHome, grandchild.id, expect.any(Function), { commit: 'child-tip', branch: store.getTask(child.id)!.branchName })
-  expect(agentProcesses.starts.map((start) => start.taskId)).toEqual([parent.id, child.id, grandchild.id])
-  const count = store.getTasks().length
-  await expect(call('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Invalid', parentTaskId: 'missing' })).rejects.toThrow('same project')
-  expect(store.getTasks()).toHaveLength(count)
-})
-
 
 test('terminal RPC handlers validate payloads without Electron events', () => {
   const write = vi.fn()

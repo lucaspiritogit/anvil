@@ -24,7 +24,6 @@ interface Snapshot {
   task: Task
   currentIssueId: string | null
   issues: Issue[]
-  reviewReady: boolean
   completed: boolean
 }
 
@@ -32,8 +31,7 @@ interface Snapshot {
 export function registerTaskNotifications(
   store: NotificationStore,
   NotificationClass: NotificationApi,
-  options: NotificationDeliveryOptions = {},
-  issueReviewReady: (taskId: string) => boolean = (taskId) => store.getTaskExecution(taskId)?.phase === 'reviewing'
+  options: NotificationDeliveryOptions = {}
 ): () => void {
   const snapshot = (): Map<string, Snapshot> => new Map(store.getTasks().map((task) => {
     const state = store.getTaskExecution(task.id)
@@ -45,8 +43,7 @@ export function registerTaskNotifications(
     const completed = task.status === 'succeeded' && (!(task.baseCommit && task.branchName) ||
       ['reviewable', 'no_changes', 'approved'].includes(task.deliveryStatus))
     return [JSON.stringify([task.workspaceId, task.id]), {
-      task, currentIssueId: state?.currentIssueId ?? null, issues,
-      reviewReady: issueReviewReady(task.id), completed
+      task, currentIssueId: state?.currentIssueId ?? null, issues, completed
     }]
   }))
   let previous = snapshot()
@@ -64,7 +61,7 @@ export function registerTaskNotifications(
       const oldIssues = new Map(before.issues.map((issue) => [issue.id, issue]))
       const active = oldIssues.get(before.currentIssueId ?? '')
       const cancelled = task.status === 'cancelled' && before.task.status !== 'cancelled' &&
-        active && (active.status === 'working' || active.status === 'review') ? active : undefined
+        active?.status === 'working' ? active : undefined
       const sendIssue = (issue: Issue, status: string): void => {
         delivery.send({ title: `Subtask ${status}: ${issue.title}`, body: `${task.title} · ${issue.id}` })
       }
@@ -72,10 +69,6 @@ export function registerTaskNotifications(
       for (const issue of issues) {
         const old = oldIssues.get(issue.id)
         if (!old || cancelled?.id === issue.id) continue
-        if (issue.status === 'review' && issue.id === current.currentIssueId && current.reviewReady &&
-          (!before.reviewReady || before.currentIssueId !== issue.id || old.status !== 'review' || old.headCommit !== issue.headCommit)) {
-          sendIssue(issue, 'ready for review')
-        }
         if (issue.status === 'blocked' && old.status !== 'blocked') sendIssue(issue, 'blocked')
       }
       // A failed turn pauses its parent after blocking the issue. Keep that one

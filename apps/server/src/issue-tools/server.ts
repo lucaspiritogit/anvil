@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import type { CreateIssue, UpdateIssue, Completion } from '@anvil/protocol/anvil-issue-tracker'
+import type { CreateIssue, UpdateIssue } from '@anvil/protocol/anvil-issue-tracker'
 import type { Store } from '../store'
 import { taskBranchNaming, type TaskBranches } from '../tasks/task-branch'
 
@@ -20,7 +20,7 @@ const fields = {
   priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
   dependencies: { type: 'array', items: { type: 'string' } }
 }
-const id = { type: 'string', description: 'Issue ID from anvil_get_plan or the supplied issue context; submission must use the currentIssueId.' }
+const id = { type: 'string', description: 'Issue ID from anvil_get_plan or the supplied issue context.' }
 const taskId = { type: 'string', description: 'Task ID in the current Anvil workspace.' }
 const cursor = { type: 'integer', minimum: 0, description: 'Exclusive event sequence returned by a previous page.' }
 const eventKinds = ['output', 'did_not_commit', 'delivery', 'message', 'thinking', 'tool_use', 'tool_result', 'system', 'error']
@@ -33,7 +33,6 @@ export const ISSUE_TOOLS: Tool[] = [
   { name: 'anvil_create_issue', description: 'Add a queued issue to the current task at any phase. Parent and workspace are supplied by Anvil. Dependencies must belong to this task.', inputSchema: { type: 'object', properties: fields, required: ['title', 'description', 'checklist', 'validation'], additionalProperties: false } },
   { name: 'anvil_update_issue', description: 'Update an issue in the current task at any phase. Ownership cannot change.', inputSchema: { type: 'object', properties: { id, patch: { type: 'object', properties: fields, additionalProperties: false } }, required: ['id', 'patch'], additionalProperties: false } },
   { name: 'anvil_delete_issue', description: 'Delete an issue from the current task at any phase. Deleting the current issue ends its work slot when this agent turn exits.', inputSchema: { type: 'object', properties: { id }, required: ['id'], additionalProperties: false } },
-  { name: 'anvil_submit_review', description: 'Request completion of only the current issue in working status after validating and committing any changes. No empty commit is needed. Blocked issues must be requeued and started first. Success records the submission in review status, pending turn finalization. After the agent stops, Anvil verifies a clean worktree and finalized issue diff: empty changes complete automatically; changed work pauses for developer approval. This does not approve the issue.', inputSchema: { type: 'object', properties: { id, checklist: { type: 'array', description: 'Exactly one true confirmation per issue checklist item, in the order returned by anvil_get_plan. All items must be satisfied.', items: { type: 'boolean' } }, evidence: { type: 'string', description: 'Non-empty actual validation evidence: commands run and their results, plus any required manual checks. Never claim unperformed checks passed.' } }, required: ['id', 'checklist', 'evidence'], additionalProperties: false } },
   { name: 'anvil_block_issue', description: 'Block an unfinished issue in the current task. Explain the blocker in your response.', inputSchema: { type: 'object', properties: { id }, required: ['id'], additionalProperties: false } },
   { name: 'anvil_requeue_issue', description: 'Requeue a blocked planning issue or the current interrupted issue. Never take over another task.', inputSchema: { type: 'object', properties: { id }, required: ['id'], additionalProperties: false } },
   { name: 'anvil_start_issue', description: 'Restart the current interrupted issue after requeueing it. Anvil schedules and claims new work.', inputSchema: { type: 'object', properties: { id }, required: ['id'], additionalProperties: false } }
@@ -75,7 +74,7 @@ export function callIssueTool(store: Store, taskId: string, workspaceId: string,
           execution: execution ? { phase: execution.phase, currentIssueId: execution.currentIssueId, error: execution.error } : null,
           issueSummary: {
             total: issues.length,
-            byStatus: Object.fromEntries(['queued', 'working', 'blocked', 'review', 'complete'].map((status) => [status, issues.filter((issue) => issue.status === status).length])),
+            byStatus: Object.fromEntries(['queued', 'working', 'blocked', 'complete'].map((status) => [status, issues.filter((issue) => issue.status === status).length])),
             issues: issues.map((issue) => ({ id: issue.id, title: issue.title, status: issue.status, baseCommit: issue.baseCommit, headCommit: issue.headCommit }))
           },
           commitReferences: { baseCommit: requested.baseCommit, headCommit: requested.headCommit }
@@ -147,13 +146,6 @@ export function callIssueTool(store: Store, taskId: string, workspaceId: string,
       case 'anvil_start_issue':
         if (planning || state.currentIssueId !== issueId) throw new Error('Anvil must claim an issue before it can start')
         return tracker.start(issueId)
-      case 'anvil_submit_review':
-        if (planning || state.currentIssueId !== issueId) throw new Error('Only the current working issue can be submitted')
-        return {
-          ...tracker.submitForReview(issueId, { checklist: args.checklist, evidence: args.evidence } as Completion),
-          completion: 'pending_finalization',
-          message: 'Submission recorded. End this turn so Anvil can finalize changes. Verified empty changes complete automatically; changed work requires developer review.'
-        }
       default: throw new Error('Unknown issue tool')
     }
   }, workspaceId)

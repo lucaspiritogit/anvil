@@ -1,4 +1,3 @@
-import { TaskStacks, requireStackMergeable } from '../tasks/task-stacks'
 import type { HandlerRegistry } from '../handler-registry'
 import { randomUUID } from 'node:crypto'
 import { getAgent } from '../agents/registry'
@@ -37,7 +36,6 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     requireFinishedTask(taskId)
     const task = store.getTask(taskId)
     if (!task) throw new Error('Task not found')
-    requireStackMergeable(store, task)
     if (task.deliveryStatus !== 'reviewable') throw new Error('This task is not awaiting review')
     if (!task.branchName || !task.headCommit) throw new Error('This task has no finalized branch to merge')
     const project = store.getProjects(task?.workspaceId).find((item) => item.id === task.projectId)
@@ -195,12 +193,6 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       }
     }
 
-    try {
-      await new TaskStacks({ store, agentProcesses, gitDelivery, send }).restackChildren(task.id)
-    } catch (error) {
-      if (!pushError) throw error
-      recordSystemEvent(task.id, `Child restacking also failed after the local merge: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
-    }
     if (pushError) throw pushError
     return approved
   }
@@ -798,9 +790,9 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
       if (!project) throw new Error('Project not found')
       const dependents = store.getTasks(task.workspaceId).filter((other) => other.id !== task.id &&
-        other.projectId === task.projectId && (other.baseCommit === task.shippedCommit || other.restackTarget?.commit === task.shippedCommit))
+        other.projectId === task.projectId && other.baseCommit === task.shippedCommit)
       if (dependents.length) {
-        throw new Error(`${dependents.length} task${dependents.length === 1 ? ' was' : 's were'} restacked onto this ship, so it cannot be undone.`)
+        throw new Error(`${dependents.length} task${dependents.length === 1 ? ' was' : 's were'} started from this ship, so it cannot be undone.`)
       }
       const local = isLocalTask(task)
       const { branch, restoredCommit } = await gitDelivery.undoShippedCommit(project.path, task.shippedCommit, local ? task.reviewPaths ?? [] : undefined, () => check())

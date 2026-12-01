@@ -35,9 +35,7 @@ test('deletes finished, active and queued tasks without resurrecting persisted s
     const task = await start()
     agentProcesses.plan(task.id, [issue])
     await tick()
-    agentProcesses.completeIssue(task.id, store.getTaskExecution(task.id)!.currentIssueId!, {
-      checklist: [true], evidence: 'Test passed'
-    })
+    agentProcesses.completeIssue(task.id)
     await tick()
     return store.getTask(task.id)!
   }
@@ -110,9 +108,7 @@ test('deletes finished, active and queued tasks without resurrecting persisted s
     await new Promise<void>((resolve) => { finishDelivery = resolve })
     throw new Error('Late delivery error')
   }
-  agentProcesses.completeIssue(finalizing.id, store.getTaskExecution(finalizing.id)!.currentIssueId!, {
-    checklist: [true], evidence: 'Passed'
-  })
+  agentProcesses.completeIssue(finalizing.id)
   call('tasks:delete', finalizing.id)
   finishDelivery!()
   await tick()

@@ -87,7 +87,7 @@ test('starts and completes tasks while preserving unrelated standalone files', a
   await tick()
   const state = store.getTaskExecution(task.id)!
   expect(state.currentIssueId).toBeTruthy()
-  agents.completeIssue(task.id, state.currentIssueId!, { checklist: [true], evidence: 'Validated in Anvil' })
+  agents.completeIssue(task.id)
   await tick()
   expect(store.getTaskExecution(task.id)?.phase).toBe('complete')
   expect(store.getTask(task.id)?.status).toBe('succeeded')

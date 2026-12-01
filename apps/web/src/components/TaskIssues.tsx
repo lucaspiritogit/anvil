@@ -8,7 +8,6 @@ const ISSUE_GLYPH: Record<Issue['status'], StatusGlyphName> = {
   queued: 'queued',
   working: 'running',
   blocked: 'failed',
-  review: 'review',
   complete: 'done'
 }
 

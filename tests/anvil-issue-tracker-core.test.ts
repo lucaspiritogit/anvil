@@ -35,47 +35,27 @@ function fixture() {
   return { directory, registryPath, path, store, db, a, b, pa, pb, input }
 }
 
-test('verified no-change completion preserves evidence without developer approval and unlocks dependencies', () => {
+test('complete finishes the working issue and unlocks dependencies', () => {
   const { a, b, pb, store, input } = fixture()
   const issue = a.create(input())
   const dependent = a.create(input({ dependencies: [issue.id] }))
-  const range = { baseCommit: 'base', headCommit: 'head' }
-  expect(() => a.completeNoChanges(issue.id, range)).toThrow(/submitted/)
+  expect(() => a.complete(issue.id)).toThrow(/working/)
   a.start(issue.id)
-  a.recordCommits(issue.id, range)
-  expect(() => a.completeNoChanges(issue.id, range)).toThrow(/submitted/)
-  expect(() => a.submitForReview(issue.id, { checklist: new Array(1), evidence: 'Checked' })).toThrow(/checklist/)
   a.block(issue.id)
-  expect(() => a.completeNoChanges(issue.id, range)).toThrow(/submitted/)
+  expect(() => a.complete(issue.id)).toThrow(/working/)
   a.requeue(issue.id)
   a.start(issue.id)
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'Verified no remaining diff; checks passed' })
-  expect(() => a.completeNoChanges(issue.id, { ...range, headCommit: 'stale' })).toThrow(/range/)
   const foreign = b.create(input({ parentId: pb.id }))
-  expect(() => a.completeNoChanges(foreign.id, range)).toThrow(/not found/)
-  const completed = a.completeNoChanges(issue.id, range)
-  expect(completed).toMatchObject({ status: 'complete', completedAt: expect.any(Number), evidence: 'Verified no remaining diff; checks passed', ...range })
-  expect(completed.reviewedAt).toBeUndefined()
+  expect(() => a.complete(foreign.id)).toThrow(/not found/)
+  const completed = a.complete(issue.id)
+  expect(completed).toMatchObject({ status: 'complete', completedAt: expect.any(Number) })
   expect(a.ready().map((entry) => entry.id)).toEqual([dependent.id])
-  expect(() => a.completeNoChanges(issue.id, range)).toThrow(/submitted/)
+  expect(() => a.complete(issue.id)).toThrow(/working/)
   const reopened = store.issueTracker('a')
   onTestCleanup(() => reopened.close())
   expect(reopened.get(issue.id)).toEqual(completed)
   expect(reopened.claim()?.id).toBe(dependent.id)
   expect(reopened.claim()).toBeUndefined()
-})
-
-test('no-change completion rejects a submitted issue without a saved range or evidence', () => {
-  const { a, db, input } = fixture()
-  const issue = a.create(input())
-  a.start(issue.id)
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'Checked' })
-  const range = { baseCommit: 'base', headCommit: 'head' }
-  expect(() => a.completeNoChanges(issue.id, range)).toThrow(/range/)
-  a.recordCommits(issue.id, range)
-  db.prepare('UPDATE issues SET evidence = NULL WHERE id = ?').run(issue.id)
-  expect(() => a.completeNoChanges(issue.id, range)).toThrow(/evidence/)
-  expect(a.get(issue.id).status).toBe('review')
 })
 
 test('validates malformed issue and parent input without writes', () => {
@@ -132,7 +112,7 @@ test('dependency write failures roll back batch rows and field replacements', ()
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
 })
 
-test('priority then creation ordering, completion evidence, transitions and array replacement', () => {
+test('priority then creation ordering, completion, transitions and array replacement', () => {
   const { a, input } = fixture()
   const [low, high1, high2, urgent, medium] = a.createMany(
     (['low', 'high', 'high', 'urgent', 'medium'] as const).map((priority, i) => ({ ...input({ priority }), key: `${i}` }))
@@ -142,13 +122,8 @@ test('priority then creation ordering, completion evidence, transitions and arra
   expect(a.claim({ ids: [], parentId: low.parentId })).toBeUndefined()
   expect(a.claim()?.id).toBe(urgent.id)
   expect(a.update(urgent.id, { title: 'Changed' })).toMatchObject({ title: 'Changed', status: 'working' })
-  expect(() => a.submitForReview(urgent.id, { checklist: [], evidence: 'Test' })).toThrow(/checklist/)
-  expect(() => a.submitForReview(urgent.id, { checklist: [false], evidence: 'Test' })).toThrow(/checklist/)
-  expect(() => a.submitForReview(urgent.id, { checklist: [true], evidence: ' ' })).toThrow(/evidence/)
-  expect(a.get(urgent.id).status).toBe('working')
-  expect(a.submitForReview(urgent.id, { checklist: [true], evidence: ' Tests passed ' })).toMatchObject({ status: 'review', evidence: 'Tests passed' })
-  expect(a.approve(urgent.id)).toMatchObject({ status: 'complete', evidence: 'Tests passed', completedAt: expect.any(Number), reviewedAt: expect.any(Number) })
-  for (const action of [() => a.start(urgent.id), () => a.block(urgent.id), () => a.requeue(urgent.id), () => a.approve(urgent.id), () => a.reject(urgent.id)]) expect(action).toThrow()
+  expect(a.complete(urgent.id)).toMatchObject({ status: 'complete', completedAt: expect.any(Number) })
+  for (const action of [() => a.start(urgent.id), () => a.block(urgent.id), () => a.requeue(urgent.id)]) expect(action).toThrow()
   a.block(low.id)
   a.update(low.id, { labels: ['label'], dependencies: [urgent.id], checklist: ['New check'] })
   expect(a.update(low.id, { labels: [], dependencies: [] })).toMatchObject({ labels: [], dependencies: [], checklist: ['New check'] })
@@ -162,7 +137,7 @@ test('priority then creation ordering, completion evidence, transitions and arra
   expect(() => a.update(low.id, { status: 'complete' } as UpdateIssue)).toThrow(/Unknown/)
 })
 
-test('records the first issue start in Unix milliseconds and preserves it through retries, review and restart', () => {
+test('records the first issue start in Unix milliseconds and preserves it through retries, completion and restart', () => {
   const { a, input, store, registryPath } = fixture()
   const firstStartedAt = 1_789_000_000_123
   const clock = vi.spyOn(Date, 'now').mockReturnValue(firstStartedAt)
@@ -178,14 +153,9 @@ test('records the first issue start in Unix milliseconds and preserves it throug
   a.block(issue.id)
   a.requeue(issue.id)
   expect(a.start(issue.id).startedAt).toBe(firstStartedAt)
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'First attempt' })
-  expect(a.get(issue.id)).toMatchObject({ status: 'review', startedAt: firstStartedAt })
-  expect(a.get(issue.id).completedAt).toBeUndefined()
-  expect(a.reject(issue.id).startedAt).toBe(firstStartedAt)
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'Rework passed' })
   const completedAt = firstStartedAt + 10_000
   clock.mockReturnValue(completedAt)
-  expect(a.approve(issue.id)).toMatchObject({ startedAt: firstStartedAt, completedAt, reviewedAt: completedAt })
+  expect(a.complete(issue.id)).toMatchObject({ startedAt: firstStartedAt, completedAt })
 
   clock.mockReturnValue(completedAt + 1_000)
   expect(a.start(dependent.id).startedAt).toBe(completedAt + 1_000)
@@ -197,55 +167,7 @@ test('records the first issue start in Unix milliseconds and preserves it throug
   expect(reopened.issueTracker('a').list().find((entry) => entry.id === dependent.id)?.startedAt).toBe(completedAt + 1_000)
 })
 
-test('review status gates completion behind developer approval', () => {
-  const { a, input } = fixture()
-  const [first, second] = a.createMany([
-    { ...input(), key: 'first' },
-    { ...input(), key: 'second', dependencies: ['first'] }
-  ])
-  expect(a.ready().map(({ id }) => id)).toEqual([first.id])
-  expect(() => a.submitForReview(first.id, { checklist: [true], evidence: 'Early' })).toThrow(/working/)
-  expect(() => a.approve(first.id)).toThrow(/review/)
-  expect(() => a.reject(first.id)).toThrow(/review/)
-  a.start(first.id)
-  expect(() => a.submitForReview(first.id, { checklist: [], evidence: 'Test' })).toThrow(/checklist/)
-  expect(() => a.submitForReview(first.id, { checklist: [false], evidence: 'Test' })).toThrow(/checklist/)
-  expect(() => a.submitForReview(first.id, { checklist: [true], evidence: ' ' })).toThrow(/evidence/)
-  expect(a.submitForReview(first.id, { checklist: [true], evidence: ' Tests passed ' }))
-    .toMatchObject({ status: 'review', evidence: 'Tests passed' })
-  expect(a.ready()).toEqual([])
-  expect(a.update(first.id, { title: 'Changed' })).toMatchObject({ title: 'Changed', status: 'review' })
-  expect(() => a.start(second.id)).toThrow(/incomplete/)
-  expect(() => a.submitForReview(first.id, { checklist: [true], evidence: 'Again' })).toThrow(/working/)
-  a.block(first.id)
-  expect(a.get(first.id).status).toBe('blocked')
-  expect(a.requeue(first.id).status).toBe('queued')
-  a.start(first.id)
-  a.submitForReview(first.id, { checklist: [true], evidence: 'Tests passed' })
-  expect(a.approve(first.id)).toMatchObject({
-    status: 'complete', evidence: 'Tests passed', completedAt: expect.any(Number), reviewedAt: expect.any(Number)
-  })
-  expect(a.ready().map(({ id }) => id)).toEqual([second.id])
-  expect(() => a.approve(first.id)).toThrow(/review/)
-  expect(() => a.reject(first.id)).toThrow(/review/)
-})
-
-test('reject returns review issues to working and clears evidence', () => {
-  const { a, input } = fixture()
-  const issue = a.create(input())
-  a.start(issue.id)
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'First attempt' })
-  expect(a.reject(issue.id)).toMatchObject({ status: 'working' })
-  const rejected = a.get(issue.id)
-  expect(rejected.evidence).toBeUndefined()
-  expect(rejected.completedAt).toBeUndefined()
-  expect(rejected.reviewedAt).toBeUndefined()
-  expect(a.ready()).toEqual([])
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'Second attempt' })
-  expect(a.approve(issue.id).evidence).toBe('Second attempt')
-})
-
-test('records per-issue commit ranges and re-captures the head after rework', () => {
+test('records per-issue commit ranges and re-captures the head', () => {
   const { a, input } = fixture()
   const issue = a.create(input())
   expect(() => a.recordCommits(issue.id, {})).toThrow(/commit range/)
@@ -254,16 +176,11 @@ test('records per-issue commit ranges and re-captures the head after rework', ()
   const base = 'a'.repeat(40)
   expect(a.recordCommits(issue.id, { baseCommit: base })).toMatchObject({ status: 'queued', baseCommit: base })
   a.start(issue.id)
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'First attempt' })
   const firstHead = 'b'.repeat(40)
-  expect(a.recordCommits(issue.id, { headCommit: firstHead })).toMatchObject({ status: 'review', headCommit: firstHead })
-  a.reject(issue.id)
-  // Rejection keeps the range so rework extends the same diff.
-  expect(a.get(issue.id)).toMatchObject({ status: 'working', baseCommit: base, headCommit: firstHead })
-  a.submitForReview(issue.id, { checklist: [true], evidence: 'Rework' })
+  expect(a.recordCommits(issue.id, { headCommit: firstHead })).toMatchObject({ status: 'working', baseCommit: base, headCommit: firstHead })
   const reworkHead = 'c'.repeat(40)
   expect(a.recordCommits(issue.id, { headCommit: reworkHead }).headCommit).toBe(reworkHead)
-  expect(a.approve(issue.id)).toMatchObject({ status: 'complete', baseCommit: base, headCommit: reworkHead })
+  expect(a.complete(issue.id)).toMatchObject({ status: 'complete', baseCommit: base, headCommit: reworkHead })
 })
 
 test('rejects foreign project IDs across CRUD, dependencies and selection', () => {
@@ -273,7 +190,7 @@ test('rejects foreign project IDs across CRUD, dependencies and selection', () =
   const operations = [
     () => a.get(foreign.id), () => a.update(foreign.id, { title: 'Changed' }),
     () => a.start(foreign.id), () => a.block(foreign.id), () => a.requeue(foreign.id),
-    () => a.submitForReview(foreign.id, { checklist: [true], evidence: 'Tests' }),
+    () => a.complete(foreign.id),
     () => a.getParent(pb.id), () => a.updateParent(pb.id, { title: 'Changed' }),
     () => a.list(pb.id), () => a.ready(pb.id), () => a.claim({ parentId: pb.id }),
     () => a.claim({ ids: [own.id, foreign.id] }),
@@ -301,8 +218,7 @@ test('supports dependencies across parents in the same project and preserves per
   const next = a.create(input({ parentId: secondParent.id, dependencies: [dependency.id] }))
   expect(a.ready(secondParent.id)).toEqual([])
   a.start(dependency.id)
-  a.submitForReview(dependency.id, { checklist: [true], evidence: 'Passed' })
-  a.approve(dependency.id)
+  a.complete(dependency.id)
   a.close()
   const reopened = store.issueTracker('a')
   expect(reopened.list().map(({ id }) => id)).toEqual([dependency.id, next.id])

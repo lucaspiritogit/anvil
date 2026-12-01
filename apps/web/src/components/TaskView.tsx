@@ -1,9 +1,8 @@
-import { issueIsReviewReady, taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
+import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { formatCost, formatDuration, formatTokens, tokenBreakdown } from '../format'
-import { TaskStackStatus } from './TaskStackStatus'
 import { useStore, type TaskPanel } from '../state/store'
 import { useModelLabel } from '../state/agent-models'
 import { btn, cn, deliveryTone, dot, field, ISSUE_STATUS, statusTone } from '../ui'
@@ -543,7 +542,6 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
       {pullRequestTaskId === task.id && (
         <OpenPullRequestModal key={task.id} task={task} onClose={() => setPullRequestTaskId(null)} />
       )}
-      <TaskStackStatus key={`stack-${task.id}`} task={task} />
       <header className="shrink-0 px-5 pt-3 pb-2 @max-[760px]:px-4 @max-[760px]:pt-2">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 @max-[760px]:flex-col">
           <div className="flex min-w-0 flex-1 items-center gap-2 @max-[760px]:w-full @max-[760px]:flex-none">
@@ -573,8 +571,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
               {!approved && <ShipChecks task={task} />}
               <ShipButton
                 task={task}
-                disabled={!diff || sending || compactBusy || Boolean(task.parentTaskId || task.restackState)}
-                disabledReason={task.restackState ? 'Finish restacking before shipping' : task.parentTaskId ? 'Ship the parent task first' : undefined}
+                disabled={!diff || sending || compactBusy}
                 onOpenPullRequest={worktree && !approved ? () => setPullRequestTaskId(task.id) : undefined}
               />
             </span>}
@@ -592,7 +589,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
         </details>
       </header>
 
-      {(task.error || (task.restackState !== 'conflict' && task.deliveryError)) && <Notice>{task.error || task.deliveryError}</Notice>}
+      {(task.error || task.deliveryError) && <Notice>{task.error || task.deliveryError}</Notice>}
       {task.contextCompactionError && <Notice>{task.contextCompactionError}</Notice>}
       {reviewable && commentError && <Notice>{commentError}</Notice>}
 
@@ -661,7 +658,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
         contextControl={{
           compactVisible: Boolean(supportsCompaction && task.sessionId),
           busy: compactBusy,
-          disabled: task.status === 'running' && !issueIsReviewReady(snapshot) || compactBusy || task.deliveryStatus === 'finalizing',
+          disabled: task.status === 'running' || compactBusy || task.deliveryStatus === 'finalizing',
           error: compactError,
           contextUsed: task.contextUsed,
           contextSize: task.contextSize,

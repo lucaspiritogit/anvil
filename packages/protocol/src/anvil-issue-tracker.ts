@@ -26,15 +26,12 @@ export interface Issue {
   labels: string[]
   priority: 'urgent' | 'high' | 'medium' | 'low'
   dependencies: string[]
-  status: 'queued' | 'working' | 'blocked' | 'review' | 'complete'
-  evidence?: string
+  status: 'queued' | 'working' | 'blocked' | 'complete'
   /** First recorded start in Unix milliseconds, preserved across retries. Absent for legacy or unstarted issues. */
   startedAt?: number
-  /** Completion time in Unix milliseconds, either verified no changes or developer approval. */
+  /** Completion time in Unix milliseconds. */
   completedAt?: number
-  /** Developer approval time only; absent for automatic no-change completion. */
-  reviewedAt?: number
-  /** Task worktree commit range captured for the per-issue review diff. */
+  /** Task worktree commit range captured for the per-issue diff. */
   baseCommit?: string
   headCommit?: string
 }
@@ -61,8 +58,3 @@ export interface BatchIssue extends CreateIssue {
 export type IssueSelection =
   | { ids: string[]; parentId?: string }
   | { parentId: string; ids?: string[] }
-
-export interface Completion {
-  checklist: boolean[]
-  evidence: string
-}

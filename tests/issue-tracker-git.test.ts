@@ -1,4 +1,3 @@
-import { callIssueTool } from '../apps/server/src/issue-tools/server'
 import { rendererEvent } from './renderer-fixture'
 import { expect, test, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
@@ -51,14 +50,8 @@ async function turnFixture(issueCount = 2) {
     inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null })
   const agents = new AgentProcessManager()
   onTestCleanup(() => agents.close())
-  const snapshots: { ready: boolean; phase?: string; head?: string; files: number }[] = []
   const context = { store, gitDelivery: git, agentProcesses: agents as unknown as RealAgentProcessManager,
-    send: (channel: string) => {
-      if (channel === 'task:updated' && store.getTask(task.id)) snapshots.push({
-        ready: execution.issueReviewReady(task.id), phase: store.getTaskExecution(task.id)?.phase,
-        head: store.getTask(task.id)?.headCommit, files: store.getTask(task.id)!.filesChanged
-      })
-    }, recordSystemEvent: () => {} }
+    send: () => {}, recordSystemEvent: () => {} }
   const finish = vi.fn(createTaskCompletion(context, () => {}, { rememberCompletedTask: async () => {} }))
   const execution = registerTaskExecution(context, finish)
   const state = execution.initializeTask(task.id, repo)
@@ -77,14 +70,11 @@ async function turnFixture(issueCount = 2) {
   issues.claim(task.id, checkout.baseCommit)
   // Simulate the already dispatched issue agent; the test controls its exit.
   agents.active.add(task.id)
-  const submit = () => callIssueTool(store, task.id, task.workspaceId, 'anvil_submit_review', {
-    id: store.getTaskExecution(task.id)!.currentIssueId, checklist: [true], evidence: 'Verified the intended file contents'
-  })
   const exit = () => {
     agents.active.delete(task.id)
     return execution.finishTaskTurn({ taskId: task.id, code: 0, cancelled: false })
   }
-  return { repo, store, git, task, agents, execution, tracker, issue, next, plan, submit, exit, snapshots, finish }
+  return { repo, store, git, task, agents, execution, tracker, issue, next, plan, exit, finish }
 }
 
 function nextAgent(f: Awaited<ReturnType<typeof turnFixture>>) {
@@ -97,7 +87,7 @@ function nextAgent(f: Awaited<ReturnType<typeof turnFixture>>) {
   return started.promise
 }
 
-test.each(['unchanged', 'empty commit', 'net-zero edits'] as const)('%s completes a submitted issue and advances its dependency exactly once', async (kind) => {
+test.each(['unchanged', 'empty commit', 'net-zero edits'] as const)('%s completes the current issue and advances its dependency exactly once', async (kind) => {
   const f = await turnFixture()
   if (kind === 'empty commit') runGit(f.task.cwd, 'commit', '--allow-empty', '-m', 'Checked existing behavior')
   if (kind === 'net-zero edits') {
@@ -106,21 +96,18 @@ test.each(['unchanged', 'empty commit', 'net-zero edits'] as const)('%s complete
     writeFileSync(join(f.task.cwd, 'tracked.txt'), 'base\n')
     runGit(f.task.cwd, 'commit', '-am', 'Restore original content')
   }
-  f.submit()
-  expect(f.tracker.get(f.issue.id).status).toBe('review')
+  expect(f.tracker.get(f.issue.id).status).toBe('working')
   expect(f.tracker.get(f.next.id).status).toBe('queued')
   const started = nextAgent(f)
   await Promise.all([f.exit(), f.execution.finishTaskTurn({ taskId: f.task.id, code: 0, cancelled: false })])
   await started
   const completed = f.tracker.get(f.issue.id)
-  expect(completed).toMatchObject({ status: 'complete', completedAt: expect.any(Number), evidence: 'Verified the intended file contents', baseCommit: f.task.baseCommit })
-  expect(completed.reviewedAt).toBeUndefined()
+  expect(completed).toMatchObject({ status: 'complete', completedAt: expect.any(Number), baseCommit: f.task.baseCommit })
   expect(runGit(f.task.cwd, 'status', '--porcelain')).toBe('')
   expect((await f.git.getIssueDiff(f.repo, completed))?.patch).toBe('')
   if (kind !== 'unchanged') expect(completed.headCommit).not.toBe(completed.baseCommit)
   expect(f.tracker.get(f.next.id)).toMatchObject({ status: 'working', baseCommit: completed.headCommit })
   expect(f.agents.starts).toHaveLength(1)
-  expect(f.snapshots.some((snapshot) => snapshot.ready)).toBe(false)
   const reopened = new Store(join(f.repo, '..', 'config.json'), { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') })
   onTestCleanup(() => reopened.close())
   expect(new TaskIssues(reopened).list(f.task.id)[0]).toEqual(completed)
@@ -138,11 +125,8 @@ test.each([
     const issue = f.plan[index]
     expect(f.store.getTaskExecution(f.task.id)?.currentIssueId).toBe(issue.id)
     if (kind === 'changed') writeFileSync(join(f.task.cwd, `change-${index}.txt`), `change ${index}\n`)
-    f.submit()
     const started = index < 2 ? nextAgent(f) : undefined
     await f.exit()
-    if (kind === 'changed') expect(f.tracker.get(issue.id).reviewedAt).toEqual(expect.any(Number))
-    else expect(f.tracker.get(issue.id).reviewedAt).toBeUndefined()
     await started
     expect(f.tracker.get(issue.id).status).toBe('complete')
   }
@@ -181,41 +165,31 @@ test.each(['binary', 'rename', 'mode'] as const)('%s changes complete the issue 
   }
   runGit(f.task.cwd, 'add', '--all')
   runGit(f.task.cwd, 'commit', '-m', `Change ${kind}`)
-  f.submit()
   const started = nextAgent(f)
   await f.exit()
   await started
   expect(f.tracker.get(f.issue.id).status).toBe('complete')
   expect(f.tracker.get(f.next.id).status).toBe('working')
-  expect(f.execution.issueReviewReady(f.task.id)).toBe(false)
   expect(f.store.getTask(f.task.id)).toMatchObject({ filesChanged: 1, additions: 0, deletions: 0 })
   expect((await f.git.getIssueDiff(f.repo, f.tracker.get(f.issue.id)))?.patch).not.toBe('')
   expect(f.agents.starts).toHaveLength(1)
 })
 
-test.each(['working', 'blocked', 'missing range', 'failed diff', 'unavailable Git'] as const)('%s never counts as verified empty work', async (condition) => {
+test.each(['blocked', 'unavailable Git'] as const)('%s pauses the task without completing the issue', async (condition) => {
   const f = await turnFixture()
-  if (condition !== 'working' && condition !== 'blocked') f.submit()
   if (condition === 'blocked') f.tracker.block(f.issue.id)
-  if (condition === 'missing range') {
-    const db = new DatabaseSync(f.store.getWorkspaceDatabasePath(f.task.workspaceId))
-    try { db.prepare('UPDATE issues SET base_commit = NULL WHERE id = ?').run(f.issue.id) } finally { db.close() }
-  }
-  if (condition === 'failed diff') vi.spyOn(f.git, 'getDiff').mockRejectedValue(new Error('Git diff failed'))
   if (condition === 'unavailable Git') vi.spyOn(f.git, 'finalizeBranch').mockRejectedValue(new Error('spawn git ENOENT'))
   await f.exit()
   expect(f.store.getTaskExecution(f.task.id)?.phase).toBe('blocked')
   expect(f.tracker.get(f.issue.id).status).not.toBe('complete')
   expect(f.tracker.get(f.next.id).status).toBe('queued')
-  expect(f.snapshots.some((snapshot) => snapshot.ready)).toBe(false)
   expect(f.agents.starts).toHaveLength(0)
 })
 
-for (const interruption of ['cancel', 'delete', 'commit failure', 'missing worktree', 'wrong branch', 'invalid range'] as const) {
-  test(`does not publish or advance a submitted issue after ${interruption} during finalization`, async () => {
+for (const interruption of ['cancel', 'delete', 'commit failure', 'missing worktree', 'wrong branch'] as const) {
+  test(`does not publish or advance an issue after ${interruption} during finalization`, async () => {
     const f = await turnFixture()
     writeFileSync(join(f.task.cwd, 'untracked.txt'), 'unfinished\n')
-    f.submit()
     const entered = barrier()
     const release = barrier()
     const original = f.git.finalizeBranch.bind(f.git)
@@ -239,12 +213,9 @@ for (const interruption of ['cancel', 'delete', 'commit failure', 'missing workt
     }
     if (interruption === 'missing worktree') runGit(f.repo, 'worktree', 'remove', '--force', f.task.cwd)
     if (interruption === 'wrong branch') runGit(f.task.cwd, 'checkout', '-b', 'unexpected')
-    if (interruption === 'invalid range') f.tracker.recordCommits(f.issue.id, { baseCommit: 'missing-commit' })
     release.release()
     await ending
     expect(finalize).toHaveBeenCalledTimes(1)
-    expect(f.execution.issueReviewReady(f.task.id)).toBe(false)
-    expect(f.snapshots.some((snapshot) => snapshot.ready)).toBe(false)
     expect(f.agents.starts).toHaveLength(0)
     if (interruption === 'delete') {
       expect(f.store.getTask(f.task.id)).toBeUndefined()
@@ -329,15 +300,12 @@ test('the working agent names its temporary branch and delivers sequential chang
   const item = { key: 'first', labels: ['files'], priority: 'medium' as const, dependencies: [], title: 'Add one file', description: 'One file per review', checklist: ['File exists'], validation: 'Read the file' }
   agentProcesses.plan(task.id, [item, { ...item, key: 'second', dependencies: ['first'] }])
   await waitFor(() => taskStarts().length === 2)
-  let board = taskState(seed, task.id)!
   const firstCwd = taskStarts()[1].cwd
   expect(firstCwd).toBe(task.cwd)
   writeFileSync(join(firstCwd, 'first.txt'), 'first change\n')
   git(firstCwd, 'add', 'first.txt')
   git(firstCwd, 'commit', '-m', 'feat: first file')
-  callIssueTool(seed, task.id, seed.getTask(task.id)!.workspaceId, 'anvil_submit_review', { id: board.items[0].id, checklist: [true], evidence: 'Read first.txt and verified its content' })
-  seed.issueTracker('project').approve(board.items[0].id)
-  agentProcesses.finishTurn(task.id, 'Submitted through the issue tool')
+  agentProcesses.finishTurn(task.id, 'Finished the issue')
   await waitFor(() => taskStarts().length === 3)
   expect(git(firstCwd, 'branch', '--show-current')).toBe(acceptedName)
   for (const start of taskStarts()) {
@@ -351,10 +319,7 @@ test('the working agent names its temporary branch and delivers sequential chang
   expect(existsSync(join(secondCwd, 'first.txt')), 'Next issue continues on the same task branch').toBeTruthy()
   writeFileSync(join(secondCwd, 'second.txt'), 'second change\n')
   // Exercise Anvil's fallback commit for an agent that leaves a dirty worktree.
-  board = taskState(seed, task.id)!
-  callIssueTool(seed, task.id, seed.getTask(task.id)!.workspaceId, 'anvil_submit_review', { id: board.items[1].id, checklist: [true], evidence: 'Read second.txt and verified its content' })
-  seed.issueTracker('project').approve(board.items[1].id)
-  agentProcesses.finishTurn(task.id, 'Submitted through the issue tool')
+  agentProcesses.finishTurn(task.id, 'Finished the issue')
   await waitFor(() => seed.getTask(task.id)?.deliveryStatus === 'reviewable')
   expect(existsSync(secondCwd), 'Finalization retains the task worktree').toBe(true)
   expect(existsSync(join(projectPath, 'local.txt'))).toBe(true)
@@ -403,7 +368,7 @@ test('the working agent names its temporary branch and delivers sequential chang
   seed.close()
 })
 
-test('captures a per-issue diff range at claim and submit, advances without review, and falls back for legacy issues', async () => {
+test('captures a per-issue diff range at claim and turn end, advances without review, and falls back for legacy issues', async () => {
   const projectPath = join(testHome, 'issue-ranges-project')
   mkdirSync(projectPath)
   const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -443,8 +408,7 @@ test('captures a per-issue diff range at claim and submit, advances without revi
   git(firstCwd, 'add', 'first.txt')
   git(firstCwd, 'commit', '-m', 'feat: first file')
   const firstHead = git(firstCwd, 'rev-parse', 'HEAD')
-  let board = taskState(store, task.id)!
-  callIssueTool(store, task.id, store.getTask(task.id)!.workspaceId, 'anvil_submit_review', { id: board.items[0].id, checklist: [true], evidence: 'Read first.txt and verified its content' })
+  const board = taskState(store, task.id)!
   agentProcesses.finishTurn(task.id, 'Completed the first issue')
   await waitFor(() => agentProcesses.starts.length === 3)
   const firstReview = await call('tasks:issue-diff', { taskId: task.id, issueId: board.items[0].id })
@@ -456,8 +420,6 @@ test('captures a per-issue diff range at claim and submit, advances without revi
   git(secondCwd, 'add', 'second.txt')
   git(secondCwd, 'commit', '-m', 'feat: second file')
   const secondHead = git(secondCwd, 'rev-parse', 'HEAD')
-  board = taskState(store, task.id)!
-  callIssueTool(store, task.id, store.getTask(task.id)!.workspaceId, 'anvil_submit_review', { id: board.items[1].id, checklist: [true], evidence: 'Read second.txt and verified its content' })
   agentProcesses.finishTurn(task.id, 'Completed the second issue')
   await waitFor(() => store.getTask(task.id)?.deliveryStatus === 'reviewable')
 

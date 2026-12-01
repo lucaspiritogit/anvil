@@ -915,13 +915,6 @@ window.anvil = {
       activeConflict = null
       return update({ ...tasks.find((task) => task.id === input.taskId)!, deliveryStatus: 'reviewable', mergeConflict: undefined, reviewedAt: undefined })
     },
-    stack: async ({ taskId, parentTaskId }) => {
-      const task = tasks.find((entry) => entry.id === taskId)!
-      const parent = tasks.find((entry) => entry.id === parentTaskId)!
-      return update({ ...task, parentTaskId, baseBranch: parent.branchName, stackSuggestion: undefined })
-    },
-    dismissStack: async (taskId) => update({ ...tasks.find((entry) => entry.id === taskId)!, stackSuggestion: undefined }),
-    restack: async (taskId) => tasks.find((entry) => entry.id === taskId)!,
     compact: async () => {},
     issues: async (taskId: string): Promise<TaskIssueSnapshot | null> => issueSnapshots[taskId] ?? null,
     list: async () => tasks.filter((task) => task.workspaceId === selectedWorkspace),
@@ -937,7 +930,6 @@ window.anvil = {
       }
       if (query.has('startFailure')) throw new Error('Task could not be started')
       const id = `started-${tasks.length}`
-      const parent = tasks.find((task) => task.id === input.parentTaskId)
       const project = projects.find((project) => project.id === input.projectId)
       const localBranch = input.projectId ? projectBranches[input.projectId] ?? 'main' : undefined
       const worktreeBase = input.projectId
@@ -952,7 +944,7 @@ window.anvil = {
         status: 'running', deliveryStatus: project ? 'working' : 'unavailable', endedAt: undefined, reviewedAt: undefined,
         startedAt: Date.now(), workingStartedAt: Date.now(), filesChanged: 0, additions: 0, deletions: 0,
         branchName: localCheckout ? localBranch : `anvil/${id}`,
-        baseBranch: localCheckout ? localBranch : parent?.branchName ?? worktreeBase,
+        baseBranch: localCheckout ? localBranch : worktreeBase,
         cwd: !project ? `/tmp/anvil-workspaces/${selectedWorkspace}/tasks/${id}` : localCheckout ? project.path : `/tmp/anvil-worktrees/${id}`
       }
       tasks = [task, ...tasks]
@@ -1137,7 +1129,6 @@ window.anvil = {
       update({ ...tasks.find((task) => task.id === taskId)!, status: 'cancelled' })
       return true
     },
-    rebaseWithAgent: async (taskId) => tasks.find((task) => task.id === taskId)!,
     settle: async (taskId: string) => {
       if (query.has('settleFailure')) throw new Error('Settlement failed for testing')
       const task = tasks.find((item) => item.id === taskId)!

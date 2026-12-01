@@ -66,7 +66,7 @@ test('handles ACP sessions, output, permissions, recovery and cancellation', asy
     expect(result.sessionId).toBe('session-test')
     expect(result.changedFiles).toStrictEqual(['/changed.ts'])
     expect(result.usage).toStrictEqual({ inputTokens: 20, outputTokens: 10, cachedTokens: 5, totalTokens: 35, costUsd: 0.25 })
-    const expected = 'Done ✓\nCompleted issue-test through anvil_submit_review. Tests passed.'
+    const expected = 'Done ✓\nCompleted issue-test. Tests passed.'
     expect(result.output).toBe(expected)
     const outputEvents = events.filter((event) => event.type === 'output').map((event) => event.event)
     expect(outputEvents.filter((event) => event.category === 'message').map((event) => event.text)).toStrictEqual([expected])

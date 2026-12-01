@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { NotificationConstructorOptions } from 'electron'
 import { registerTaskNotifications } from '../apps/desktop/src/main/task-notifications'
-import { callIssueTool } from '../apps/server/src/issue-tools/server'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
@@ -85,23 +84,12 @@ test('recovers the same claimed issue and session before finalization, then comp
   })
   expect(f.agents.starts[1].resumeFallbackPrompt).toBeUndefined()
   expect(f.store.readEvents(f.task.id).some((event) => event.text.includes('attempt 1/3'))).toBe(true)
-  f.tracker.submitForReview(f.issue.id, { checklist: [true], evidence: 'Done' })
   f.agents.finishTurn(f.task.id)
   await tick()
   expect(f.store.getTaskExecution(f.task.id)?.phase).toBe('complete')
   expect(f.finish).toHaveBeenCalledOnce()
   await vi.advanceTimersByTimeAsync(120_000)
   expect(f.agents.starts).toHaveLength(2)
-})
-
-test('does not repeat an issue submitted just before the failure', async () => {
-  const f = await setup()
-  f.tracker.submitForReview(f.issue.id, { checklist: [true], evidence: 'Already done' })
-  await f.fail()
-  await vi.advanceTimersByTimeAsync(120_000)
-  expect(f.agents.starts).toHaveLength(1)
-  expect(f.store.getTaskExecution(f.task.id)?.phase).toBe('complete')
-  expect(f.finish).toHaveBeenCalledOnce()
 })
 
 test('bounds repeated failures and leaves permanent failures paused', async () => {
@@ -127,17 +115,15 @@ test('does not retry an unclassified failure', async () => {
   expect(f.finish).toHaveBeenCalledOnce()
 })
 
-test('honors retry-after, ignores duplicate exits, and reconciles a late review submission', async () => {
+test('honors retry-after and ignores duplicate exits', async () => {
   const f = await setup()
   await f.fail(true, 45_000)
   await f.fail(true, 45_000)
   await vi.advanceTimersByTimeAsync(44_000)
   expect(f.agents.starts).toHaveLength(1)
-  f.tracker.submitForReview(f.issue.id, { checklist: [true], evidence: 'Submitted during disconnect' })
   await vi.advanceTimersByTimeAsync(1_000)
-  expect(f.agents.starts).toHaveLength(1)
-  expect(f.store.getTaskExecution(f.task.id)?.phase).toBe('complete')
-  expect(f.finish).toHaveBeenCalledOnce()
+  expect(f.agents.starts).toHaveLength(2)
+  expect(f.finish).not.toHaveBeenCalled()
 })
 
 test('pauses instead of ignoring a retry-after beyond the recovery window', async () => {
@@ -170,27 +156,19 @@ test.each(['cancel', 'delete', 'shutdown'] as const)('invalidates pending recove
   expect(f.agents.starts).toHaveLength(1)
 })
 
-for (const stage of ['working', 'submitted'] as const) {
-  test(`cancelling ${stage} work emits one cancelled subtask alert through orchestration`, async () => {
-    const f = await setup()
-    if (stage !== 'working') {
-      callIssueTool(f.store, f.task.id, f.task.workspaceId!, 'anvil_submit_review', {
-        id: f.issue.id, checklist: [true], evidence: 'Validated'
-      })
-      expect(f.notifications).toEqual([])
-    }
-    f.agents.active.delete(f.task.id)
-    f.notifications.length = 0
-    await f.execution.finishTaskTurn({ taskId: f.task.id, code: null, cancelled: true })
-    expect(f.notifications).toEqual([{ title: 'Subtask cancelled: Implement', body: `Task · ${f.issue.id}` }])
-    expect(f.tracker.get(f.issue.id).status).toBe('blocked')
-    expect(f.store.getTask(f.task.id)?.status).toBe('cancelled')
-    expect(f.finish).toHaveBeenCalledOnce()
-    await f.execution.finishTaskTurn({ taskId: f.task.id, code: null, cancelled: true })
-    f.store.setSettings({ caffeineMode: true })
-    expect(f.notifications).toHaveLength(1)
-  })
-}
+test('cancelling working work emits one cancelled subtask alert through orchestration', async () => {
+  const f = await setup()
+  f.agents.active.delete(f.task.id)
+  f.notifications.length = 0
+  await f.execution.finishTaskTurn({ taskId: f.task.id, code: null, cancelled: true })
+  expect(f.notifications).toEqual([{ title: 'Subtask cancelled: Implement', body: `Task · ${f.issue.id}` }])
+  expect(f.tracker.get(f.issue.id).status).toBe('blocked')
+  expect(f.store.getTask(f.task.id)?.status).toBe('cancelled')
+  expect(f.finish).toHaveBeenCalledOnce()
+  await f.execution.finishTaskTurn({ taskId: f.task.id, code: null, cancelled: true })
+  f.store.setSettings({ caffeineMode: true })
+  expect(f.notifications).toHaveLength(1)
+})
 
 test('permanent orchestration failure alerts blocked once without a duplicate parent pause', async () => {
   const f = await setup()

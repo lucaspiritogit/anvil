@@ -16,7 +16,7 @@ export function isShipQueueTask(task: Task): boolean {
 }
 
 function readyForBatch(task: Task, flags: RiskFlag[] | undefined): boolean {
-  if (!flags || task.parentTaskId || task.restackState) return false
+  if (!flags) return false
   if (flags.some((flag) => BLOCKING_RISKS.has(flag.kind))) return false
   return task.checks?.status === 'passed' && checksAreCurrent(task)
 }
@@ -45,8 +45,7 @@ function QueueRow({ task, flags }: { task: Task; flags?: RiskFlag[] }): JSX.Elem
       <ShipChecks task={task} />
       <ShipButton
         task={task}
-        disabled={!diffLoaded || Boolean(task.parentTaskId || task.restackState)}
-        disabledReason={task.restackState ? 'Finish restacking before shipping' : task.parentTaskId ? 'Ship the parent task first' : undefined}
+        disabled={!diffLoaded}
       />
     </div>
   </li>

@@ -37,10 +37,6 @@ function readNumstat(output: string): { filesChanged: number; additions: number;
   return { filesChanged, additions, deletions }
 }
 
-export async function changedFiles(projectPath: string, base: string, branch: string): Promise<string[]> {
-  return (await git(projectPath, ['diff', '--name-only', '-z', `${base}..refs/heads/${branch}`])).stdout.split('\0').filter(Boolean)
-}
-
 export async function getDiff(repoPath: string, baseCommit: string, headCommit: string): Promise<TaskDiff> {
   const [patch, log] = await Promise.all([
     git(repoPath, ['diff', '--find-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', baseCommit, headCommit, '--']),

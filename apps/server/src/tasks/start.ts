@@ -5,7 +5,6 @@ import { localTaskPrompt, planningPrompt } from '../agents/task-prompts'
 import type { TaskMemory } from '../memory/task-memory'
 import type { RecordSystemEvent, TaskContext } from './context'
 import type { TaskExecution } from './task-execution'
-import { requireStackParent, stackParentIsReady } from './task-stacks'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 
@@ -15,7 +14,6 @@ interface TaskStartContext extends TaskContext {
   promptWithProjectMemory: TaskMemory['promptWithProjectMemory']
 }
 
-/** Preparing tasks have no checkout yet, so a stack always starts at its parent's final head. */
 export function registerTaskStarts(context: TaskStartContext): (taskId: string) => Promise<Task> {
   const { store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask, promptWithProjectMemory } = context
   const starting = new Set<string>()
@@ -26,15 +24,13 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
   const startTask = async (taskId: string): Promise<Task> => {
     const task = store.getTask(taskId)
     if (!task) throw new Error('Task was deleted')
-    if (closing || starting.has(taskId) || task.status !== 'running' || task.deliveryStatus !== 'preparing' ||
-      !stackParentIsReady(context, task)) return task
+    if (closing || starting.has(taskId) || task.status !== 'running' || task.deliveryStatus !== 'preparing') return task
     starting.add(taskId)
     try {
       const requireRunningTask = (): void => {
         const current = store.getTask(task.id)
         if (!current) throw new Error('Task was deleted')
         if (closing || current.status !== 'running') throw new Error('Task stopped during preparation')
-        if (!stackParentIsReady(context, current)) throw new Error('Wait for the parent task to finish before starting')
         requireProjectCheckoutAvailable(store, current)
       }
       try {
@@ -100,21 +96,12 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           throw new Error('An isolated worktree requires a Git repository')
         }
 
-        const parentId = store.getTask(task.id)?.parentTaskId
-        const parent = parentId ? requireStackParent(store, task, parentId) : undefined
-        const base = parent
-          ? await gitDelivery.stackBase(project.path, parent.branchName)
-          : task.startBase
-            ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase)
-            : undefined
-        const prepared = await gitDelivery.prepareBranch(project.path, task.id, () => {
-          requireRunningTask()
-          if (parentId) requireStackParent(store, task, parentId)
-        }, base)
+        const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
+        const prepared = await gitDelivery.prepareBranch(project.path, task.id, requireRunningTask, base)
         const preparedTask = store.updateTask(task.id, {
           cwd: prepared.cwd,
           ...(store.getTask(task.id)?.status === 'running' ? { deliveryStatus: 'working' as const } : {}),
-          baseBranch: parent ? requireStackParent(store, task, parent.id).branchName : prepared.baseBranch,
+          baseBranch: prepared.baseBranch,
           branchName: prepared.branchName,
           baseCommit: prepared.baseCommit
         })!

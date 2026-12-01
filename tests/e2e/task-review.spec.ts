@@ -225,7 +225,6 @@ test('failed diff loads can be retried and an empty patch stays readable', async
 declare global {
   interface Window {
     finalizedReview: {
-      ready: (head: string) => void
       rework: () => void
       complete: (changed: boolean) => void
       resolveIssue: (index: number, file: string) => void
@@ -243,11 +242,11 @@ async function deferredReview(page: import('@playwright/test').Page) {
     let task = (await window.anvil.tasks.list()).find((task) => task.id === 'review')!
     const snapshot: TaskIssueSnapshot = {
       parent: { id: 'plan', title: 'Finalized plan', description: '' },
-      execution: { phase: 'working', currentIssueId: 'changed', error: null }, reviewReady: false,
+      execution: { phase: 'working', currentIssueId: 'changed', error: null },
       children: [
         { id: 'noop', parentId: 'plan', title: 'Verify configuration', description: '', status: 'complete', completedAt: 1,
           checklist: [], validation: '', labels: [], priority: 'medium', dependencies: [] },
-        { id: 'changed', parentId: 'plan', title: 'Save sidebar changes', description: '', status: 'review', baseCommit: 'base',
+        { id: 'changed', parentId: 'plan', title: 'Save sidebar changes', description: '', status: 'working', baseCommit: 'base',
           checklist: [], validation: '', labels: [], priority: 'medium', dependencies: [] }
       ]
     }
@@ -268,26 +267,15 @@ async function deferredReview(page: import('@playwright/test').Page) {
     })
     window.finalizedReview = {
       issueReads: 0, taskReads: 0,
-      ready(head) {
-        snapshot.children[1].status = 'review'
-        snapshot.children[1].headCommit = head
-        snapshot.execution!.phase = 'reviewing'
-        snapshot.reviewReady = true
-        task = { ...task, status: 'running', deliveryStatus: 'working', headCommit: head, filesChanged: 1, additions: 1, deletions: 0 }
-        publish()
-      },
       rework() {
-        snapshot.children[1].status = 'review'
+        snapshot.children[1].status = 'working'
         snapshot.execution!.phase = 'working'
-        snapshot.reviewReady = false
         task = { ...task, status: 'running', deliveryStatus: 'finalizing' }
         publish()
       },
       complete(changed) {
         snapshot.children[1].status = 'complete'
         snapshot.children[1].completedAt = 2
-        snapshot.children[1].reviewedAt = changed ? 2 : undefined
-        snapshot.reviewReady = false
         snapshot.execution = { phase: 'complete', currentIssueId: null, error: null }
         task = { ...task, status: 'succeeded', deliveryStatus: changed ? 'reviewable' : 'no_changes',
           headCommit: changed ? 'combined' : 'base', filesChanged: changed ? 1 : 0, additions: changed ? 1 : 0, deletions: 0 }
@@ -327,7 +315,7 @@ test('mixed-plan aggregate rejects obsolete heads, navigation and deletion respo
   await page.getByRole('button', { name: 'Expand subtasks: Review sidebar changes', exact: true }).click()
   const children = page.getByRole('list', { name: 'Subtasks of Review sidebar changes' })
   await expect(children).toContainText('Verify configurationDone')
-  await expect(children).toContainText('Save sidebar changesApproved')
+  await expect(children).toContainText('Save sidebar changesDone')
   for (const width of [900, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toBeInViewport({ ratio: 1 })
