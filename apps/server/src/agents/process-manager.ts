@@ -195,7 +195,7 @@ export class AgentProcessManager extends EventEmitter {
     const key = JSON.stringify([workspace.workspaceId, agent.id])
     let client = this.clients.get(key)
     if (!client) {
-      const injected = agent.executionProtocol === 'codex-app-server' ? this.codexClient : agent.executionProtocol === 'acp' ? this.openCodeClient : undefined
+      const injected = agent.executionProtocol === 'codex-app-server' ? this.codexClient : agent.id === 'opencode' ? this.openCodeClient : undefined
       client = injected ?? this.createExecutor(agent.id, workspace, () => listModels(agent, workspace))
       this.clients.set(key, client)
     }
@@ -493,15 +493,7 @@ export class AgentProcessManager extends EventEmitter {
     this.requireAccountReady(opts.workspace.workspaceId)
     opts.beforeDispatch?.()
     if (this.isRunning(opts.taskId)) throw new Error('This task is already running')
-    if (opts.agent.executionProtocol === 'acp') {
-      this.startServer(opts, this.executor(opts.agent, opts.workspace))
-      return
-    }
-    if (opts.agent.executionProtocol === 'codex-app-server') {
-      this.startServer(opts, this.executor(opts.agent, opts.workspace))
-      return
-    }
-    if (opts.agent.executionProtocol === 'claude-code') {
+    if (opts.agent.executionProtocol) {
       this.startServer(opts, this.executor(opts.agent, opts.workspace))
       return
     }

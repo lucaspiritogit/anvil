@@ -8,6 +8,10 @@ Anvil runs agent CLIs with full access to the task worktree and host machine.
   `--dangerously-skip-permissions`. It executes commands without asking for
   approval.
 - Opencode runs through its ACP server and follows its own permission settings.
+- Antigravity runs through its ACP server. Anvil allows the tool permission
+  requests it raises during a task. Its Google sign-in is stored in the
+  workspace profile, and Google credential variables from the host environment
+  are not passed to it.
 
 Only run tasks from prompts and repositories you trust. Every task gets its own
 Git worktree, but the agent process itself is not sandboxed by Anvil.

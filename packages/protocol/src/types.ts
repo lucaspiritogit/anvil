@@ -680,7 +680,7 @@ export interface Settings {
 
 export interface AgentAccountTarget {
   workspaceId: string
-  agentId: 'codex' | 'opencode' | 'claude'
+  agentId: 'codex' | 'opencode' | 'claude' | 'antigravity'
 }
 
 export interface AgentAccountConnect extends AgentAccountTarget {

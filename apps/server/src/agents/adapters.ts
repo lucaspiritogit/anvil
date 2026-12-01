@@ -6,8 +6,9 @@ import { OpenCodeAcpClient } from './opencode-acp'
 import { ClaudeCodeClient } from './claude-code'
 import { discoverOpenCodeModels } from './opencode-sdk'
 import { isWorkspaceOpenCodeModel } from './opencode-workspace'
+import { AntigravityAcpClient, discoverAntigravityModels } from './antigravity-acp'
 
-export type AgentModelCatalogue = Pick<ProviderModelList, 'models' | 'displayByModel' | 'reasoningByModel' | 'capabilitiesByModel'>
+export type AgentModelCatalogue = Pick<ProviderModelList, 'models' | 'displayByModel' | 'reasoningByModel' | 'capabilitiesByModel' | 'error'>
 
 /** Provider discovery and execution share one registration point. */
 export interface AgentAdapter {
@@ -85,9 +86,16 @@ export const claudeAdapter: AgentAdapter = {
   }
 }
 
+export const antigravityAdapter: AgentAdapter = {
+  id: 'antigravity',
+  createExecutor: (workspace) => new AntigravityAcpClient({ workspace }),
+  listModels: (agent, workspace, signal) => discoverAntigravityModels(agent, workspace, signal)
+}
+
 const registry = new AgentAdapterRegistry()
 registry.register(openCodeAdapter)
 registry.register(codexAdapter)
 registry.register(claudeAdapter)
+registry.register(antigravityAdapter)
 export const registerAgentAdapter = (adapter: AgentAdapter): void => registry.register(adapter)
 export const getAgentAdapter = (id: string): AgentAdapter => registry.get(id)

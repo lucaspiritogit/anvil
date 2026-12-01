@@ -129,6 +129,25 @@ test('Claude auth delegates subscription login and logout to its isolated native
   expect(() => f.manager.createClaudeAuth(workspace, false, exit)).toThrow('Claude Code requires a directly executable CLI')
 })
 
+test('Antigravity auth runs the documented login in the isolated workspace environment and opens the CLI for sign-out', () => {
+  const f = fixture()
+  const workspace = {
+    workspaceId: 'work', directory: '/work', home: '/work/home', codexHome: '/work/codex', claudeHome: '/profiles/work/claude',
+    environment: { HOME: '/work/home', PATH: '/bin', GEMINI_API_KEY: 'global-secret', GOOGLE_APPLICATION_CREDENTIALS: '/global.json' }
+  }
+  const exit = vi.fn()
+  f.manager.createAntigravityAuth(workspace, false, exit)
+  expect(native.spawn).toHaveBeenCalledWith('/bin/agy', ['acp', '--login'], expect.objectContaining({
+    cwd: '/work/home', env: { HOME: '/work/home', PATH: '/bin' }
+  }))
+  f.exit(0)
+  expect(exit).toHaveBeenCalledWith(0)
+  f.manager.createAntigravityAuth(workspace, true, exit)
+  expect(native.spawn).toHaveBeenLastCalledWith('/bin/agy', [], expect.objectContaining({ cwd: '/work/home', env: { HOME: '/work/home', PATH: '/bin' } }))
+  native.resolveCommand.mockReturnValue(null)
+  expect(() => f.manager.createAntigravityAuth(workspace, false, exit)).toThrow('Antigravity requires a directly executable CLI')
+})
+
 test('terminal IPC rejects paths, commands, environment and invalid dimensions, but accepts control bytes', () => {
   const input = { projectId: 'project', cols: 80, rows: 24 }
   for (const extra of [{ cwd: '/tmp' }, { command: 'sh' }, { env: {} }, { cols: 0 }, { rows: 301 }]) {

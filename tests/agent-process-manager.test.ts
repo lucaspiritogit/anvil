@@ -67,7 +67,7 @@ test('captures process output, cancels tasks and awaits shutdown', async () => {
         server.removeAllListeners()
       })
       const exited = once(server, 'exit')
-      server.start({ workspace: testWorkspace(), taskId: mode, agent: { ...agent, executionProtocol: 'acp' }, prompt: 'Wait', cwd: process.cwd() })
+      server.start({ workspace: testWorkspace(), taskId: mode, agent: { ...agent, id: 'opencode', executionProtocol: 'acp' }, prompt: 'Wait', cwd: process.cwd() })
       if (mode === 'stop') server.cancel(mode)
       if (mode === 'shutdown') await server.close()
       const [result] = await exited as [ExitInfo]
@@ -124,7 +124,7 @@ test('captures immutable issue ownership for sequential CLI and server turns', a
   manager.on('event', event => events.push(event))
   for (const executionProtocol of [undefined, 'acp', 'codex-app-server'] as const) {
     const agent: AgentDefinition = {
-      id: 'test', label: 'Test', description: '', command: process.execPath,
+      id: executionProtocol === 'acp' ? 'opencode' : 'test', label: 'Test', description: '', command: process.execPath,
       args: ['-e', 'process.stdout.write("message\\ntrailing"); process.stderr.write("error")'],
       executionProtocol
     }

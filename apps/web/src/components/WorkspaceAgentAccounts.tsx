@@ -18,7 +18,7 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
   const mounted = useRef(true)
   const accountRef = useRef(account)
   accountRef.current = account
-  const label = agentId === 'codex' ? 'Codex' : agentId === 'claude' ? 'Claude' : 'OpenCode'
+  const label = agentId === 'codex' ? 'Codex' : agentId === 'claude' ? 'Claude' : agentId === 'antigravity' ? 'Antigravity' : 'OpenCode'
   const target = { workspaceId, agentId }
   const refresh = async (): Promise<void> => {
     try {
@@ -118,10 +118,14 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
         {accountType === 'chatgpt' && chatgptSignInFlow === 'deviceCode' && <p className="mt-2 text-xs text-dim">Open the verification link from any device and enter the one-time code in the terminal panel. This signs Codex in with your ChatGPT subscription.</p>}
       </>}
       {agentId === 'opencode' && account?.status !== 'connected' && !pending && <p className="mt-2 text-xs text-dim">Choose an API key or subscription in OpenCode's provider prompts.</p>}
+      {agentId === 'antigravity' && account?.status !== 'connected' && !pending && <p className="mt-2 text-xs text-dim">Sign in with the personal Google account that holds your Antigravity plan. The login is stored in this workspace only.</p>}
+      {agentId === 'antigravity' && pending && account.authAction === 'sign-in' && <p className="mt-2 text-xs text-dim">Open the link from the terminal panel, sign in with the Google account that holds your Antigravity plan, then paste the code below and send it.</p>}
+      {agentId === 'antigravity' && pending && account.authAction === 'sign-out' && <p className="mt-2 text-xs text-dim">Antigravity signs out from inside its CLI. Type <code className="font-mono">/logout</code> in the terminal panel, then exit the CLI.</p>}
       {agentId === 'claude' && pending && account.authAction === 'sign-in' && <p className="mt-2 text-xs text-dim">Complete the browser sign-in, then paste, review, and send its code below when prompted.</p>}
-      {pending && (agentId === 'opencode' || agentId === 'claude') && <p className="mt-3 text-xs text-dim">Complete sign-in or sign-out in the terminal panel. Cancelling stops the command.</p>}
+      {pending && agentId !== 'codex' && <p className="mt-3 text-xs text-dim">Complete sign-in or sign-out in the terminal panel. Cancelling stops the command.</p>}
       {pending && account.terminalSessionId && <GhosttyTerminal key={`${account.terminalSessionId}:terminal`} sessionId={account.terminalSessionId} className="mt-3 h-[180px]" />}
       {pending && agentId === 'claude' && account.authAction === 'sign-in' && account.terminalSessionId && <TerminalAuthInput key={`${account.terminalSessionId}:input`} sessionId={account.terminalSessionId} />}
+      {pending && agentId === 'antigravity' && account.authAction === 'sign-in' && account.terminalSessionId && <TerminalAuthInput key={`${account.terminalSessionId}:input`} sessionId={account.terminalSessionId} provider="Antigravity" recipient="Antigravity" />}
     </section>
   )
 }
@@ -141,6 +145,6 @@ export function WorkspaceAgentAccounts(): JSX.Element {
   }, [])
   if (!workspaceId) return <p>Select a workspace to manage accounts.</p>
   return <SettingsPanel title={`Accounts · ${workspaceName}`} aside="Changes apply immediately. Credentials stay in each agent's workspace profile.">
-    {(['codex', 'claude', 'opencode'] as const).map((agentId) => <AccountRow key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} workspaceName={workspaceName} agentId={agentId} version={versions[agentId]} />)}
+    {(['codex', 'claude', 'antigravity', 'opencode'] as const).map((agentId) => <AccountRow key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} workspaceName={workspaceName} agentId={agentId} version={versions[agentId]} />)}
   </SettingsPanel>
 }

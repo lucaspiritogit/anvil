@@ -191,12 +191,12 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'settings:set': object({ workspaceId, patch: settingsPatch }),
   'connections:status': optional(workspaceId),
   'connections:configure': object({ workspaceId, allowOtherDevices: boolean, tailscaleHttps: optional(boolean), password: optional(text(1024)) }),
-  'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude') }),
+  'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
   'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude') }),
-  'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude') }),
-  'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude'), sessionId: id }),
+  'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
+  'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), sessionId: id }),
   'accounts:connect': (value, field) => {
-    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
+    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
     if (input.agentId === 'codex'
       ? !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method)
       : input.method !== 'native') invalid(field, 'has an unsupported agent login method')

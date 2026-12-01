@@ -71,6 +71,19 @@ Anvil drives agent CLIs already on your PATH, with no hosted backend.
 
 - Opencode (default): Through ACP server over stdio
 - Codex: Through the codex app-server implementation over stdio
+- Antigravity: Through the `agy` ACP server over stdio, using your Google
+  Antigravity subscription
+
+### Antigravity setup
+
+1. Install the Antigravity CLI:
+   `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+2. Open Settings, go to Providers, and press Connect on the Antigravity row.
+   Open the link shown in the terminal panel, sign in, and paste the code.
+
+The login is stored per workspace, so connect once in every workspace that
+should use it. It needs a personal Google account with an Antigravity plan.
+To sign out, press Disconnect and type `/logout` in the terminal panel.
 
 ## Usage
 

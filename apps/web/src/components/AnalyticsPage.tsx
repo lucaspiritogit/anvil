@@ -279,6 +279,7 @@ function rankingCompany(entry: Pick<AnalyticsBreakdown, 'key' | 'label' | 'agent
   if (entry.key === 'codex') return 'OpenAI'
   if (entry.key === 'opencode') return 'OpenCode Zen'
   if (entry.key === 'claude') return 'Anthropic'
+  if (entry.key === 'antigravity') return 'Antigravity'
   return entry.label
 }
 

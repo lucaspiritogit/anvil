@@ -3,6 +3,7 @@ import {
   catalogueModelOptions,
   describeModel,
   groupModelsByProvider,
+  groupModelsBySubscription,
   humanizeModelName,
   modelMatchesQuery,
   normalizeModelSearch
@@ -148,4 +149,16 @@ test('collapses aliases for the same resolved model while preserving selected ID
   }, 'opencode')
   expect(routes.map((option) => option.providerName)).toEqual(['OpenCode Zen', 'OpenRouter'])
   expect(catalogueModelOptions(undefined, 'codex', 'custom-model').map((option) => option.id)).toEqual(['custom-model'])
+})
+
+test('labels Antigravity models by their creator under one Antigravity provider', () => {
+  const options = catalogueModelOptions({
+    agentId: 'antigravity', models: ['gemini-3-pro', 'models/gemini-3-flash', 'claude-sonnet-5', 'gpt-oss-120b'],
+    displayByModel: { 'gemini-3-pro': { name: 'Gemini 3 Pro' } }
+  }, 'antigravity')
+  expect(options.map((option) => option.company)).toEqual(['Google', 'Google', 'Anthropic', 'OpenAI'])
+  expect(options.map((option) => option.name)).toEqual(['Gemini 3.0 Pro', 'Gemini 3.0 Flash', 'Sonnet 5.0', 'GPT OSS 120B'])
+  expect(groupModelsByProvider(options)).toMatchObject([{ providerId: 'antigravity', providerName: 'Antigravity' }])
+  expect(groupModelsBySubscription(options).map((group) => group.id)).toEqual(['other'])
+  expect(describeModel('', 'antigravity').providerName).toBe('')
 })

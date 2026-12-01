@@ -49,6 +49,16 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
     supportsSteering: true,
     supportsCompaction: true,
     models: { kind: 'adapter', adapterId: 'claude' }
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    description: 'ACP server over stdio with your Google Antigravity subscription.',
+    command: 'agy',
+    args: ['acp', '--process-per-session'],
+    executionProtocol: 'acp',
+    supportsSteering: true,
+    models: { kind: 'adapter', adapterId: 'antigravity' }
   }
 ]
 

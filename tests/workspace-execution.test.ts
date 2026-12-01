@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
@@ -83,6 +83,21 @@ test('Claude profiles retain their stable workspace identity across workspace re
   expect(after.claudeHome).toBe(before.claudeHome)
   expect(after.environment.CLAUDE_CONFIG_DIR).toBe(before.environment.CLAUDE_CONFIG_DIR)
   expect(resolveWorkspaceExecution(store, personal).claudeHome).not.toBe(after.claudeHome)
+})
+
+test('Antigravity credential changes invalidate their workspace while identical rewrites do not', async () => {
+  const { store, work, personal } = fixture()
+  const directory = join(resolveWorkspaceExecution(store, work).home, '.gemini', 'antigravity-cli')
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'settings.json'), '{}')
+  const changes: string[] = []
+  onTestCleanup(watchWorkspaceAuthChanges(store, (workspaceId) => changes.push(workspaceId)))
+  await writeFile(join(directory, 'settings.json'), '{}')
+  await new Promise((resolve) => setTimeout(resolve, 2_500))
+  expect(changes).toStrictEqual([])
+  await writeFile(join(directory, 'oauth_creds.json'), '{"token":"fixture"}')
+  await expect.poll(() => changes.includes(work), { timeout: 5_000 }).toBe(true)
+  expect(changes).not.toContain(personal)
 })
 
 test('Claude account changes invalidate only their owning workspace after a rename', async () => {

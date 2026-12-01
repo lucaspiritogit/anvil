@@ -11,6 +11,7 @@ import type { WorkspaceExecutionContext } from './agents/workspace-execution'
 import { openCodeWorkspaceCommand } from './agents/opencode-workspace'
 import { resolveCommand } from './agents/resolve'
 import { claudeAuthEnvironment } from './agents/claude-workspace'
+import { ANTIGRAVITY_ACP_PROFILE, antigravityWorkspaceEnvironment } from './agents/antigravity-acp'
 
 const requireForNodePty = createRequire(import.meta.url)
 
@@ -88,6 +89,14 @@ export class TerminalSessionManager {
     const args = logout ? ['auth', 'logout'] : ['auth', 'login', '--claudeai']
     return this.create('auth', workspace.workspaceId, resolved.command, [...resolved.prefixArgs, ...args],
       workspace.home, claudeAuthEnvironment(workspace), 80, 10, onExit)
+  }
+
+  createAntigravityAuth(workspace: WorkspaceExecutionContext, logout: boolean, onExit: (exitCode: number) => void): { sessionId: string } {
+    const resolved = resolveCommand(ANTIGRAVITY_ACP_PROFILE.command)
+    if (!resolved || resolved.viaShell) throw new Error('Antigravity requires a directly executable CLI')
+    const args = logout ? [] : ['acp', '--login']
+    return this.create('auth', workspace.workspaceId, resolved.command, [...resolved.prefixArgs, ...args],
+      workspace.home, antigravityWorkspaceEnvironment(workspace), 80, logout ? 24 : 10, onExit)
   }
 
   private create(kind: Session['kind'], workspaceId: string, command: string, args: string[], cwd: string,

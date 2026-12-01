@@ -8,6 +8,7 @@ import kimiMark from '@public/providers/kimi.svg'
 import grokMark from '@public/providers/grok.svg'
 import claudeMark from '@public/agents/claude.svg'
 import googleMark from '@public/providers/google.svg'
+import antigravityMark from '@public/providers/antigravity.svg'
 
 const COLOR_MARKS: Record<string, string> = {
   'OpenCode Go': opencodeMark,
@@ -23,6 +24,7 @@ const MONOCHROME_MARKS: Record<string, string> = {
   OpenRouter: openrouterMark,
   Codex: openaiMark,
   Google: googleMark,
+  Antigravity: antigravityMark,
   xAI: grokMark
 }
 

@@ -662,9 +662,19 @@ window.anvil = {
     list: async () => [
       { id: 'codex', label: 'Codex', description: 'Codex agent', command: 'codex', args: [], defaultModel: 'gpt-5', supportsSteering: true, supportsCompaction: true },
       { id: 'opencode', label: 'OpenCode', description: 'OpenCode agent', command: 'opencode', args: [], defaultModel: 'provider/model', supportsSteering: true, supportsCompaction: true },
+      ...(query.has('antigravity') ? [{ id: 'antigravity', label: 'Antigravity', description: 'Antigravity agent', command: 'agy', args: ['acp'], supportsSteering: true }] : []),
       { id: 'legacy-cli', label: 'Legacy CLI', description: 'Legacy CLI agent', command: 'legacy', args: [], defaultModel: 'legacy-model' }
     ],
-    models: async (agentId: string): Promise<ProviderModelList> => query.has('composerModel') ? {
+    models: async (agentId: string): Promise<ProviderModelList> => agentId === 'antigravity' ? query.get('antigravity') === 'signed-out' ? {
+      agentId, models: [], error: 'Antigravity is not signed in for this workspace. Connect Antigravity in workspace accounts, then try again.'
+    } : {
+      agentId, models: ['gemini-3-pro', 'gemini-3-flash', 'claude-sonnet-5'],
+      displayByModel: { 'gemini-3-pro': { name: 'Gemini 3 Pro' }, 'gemini-3-flash': { name: 'Gemini 3 Flash' }, 'claude-sonnet-5': { name: 'Claude Sonnet 5' } },
+      reasoningByModel: {
+        'gemini-3-pro': { options: [{ id: 'low', level: 'low' }, { id: 'high', level: 'high' }], default: 'high' },
+        'gemini-3-flash': { options: [] }, 'claude-sonnet-5': { options: [] }
+      }
+    } : query.has('composerModel') ? {
       agentId, models: [query.get('composerModel')!], reasoningByModel: {
         [query.get('composerModel')!]: { options: ['low', 'medium', 'high'].map((id) => ({ id, level: id as 'low' | 'medium' | 'high' })) }
       }

@@ -6,9 +6,9 @@ import { closeAgentServer } from './agent-server-process'
 import { AgentTransportError, agentTransportFailure } from './agent-failure'
 import type { ProviderModelList } from '@anvil/protocol/types'
 import type { WorkspaceExecutionContext } from './workspace-execution'
-import { OPEN_CODE_ACP_ARGS, openCodeWorkspaceEnvironment } from './opencode-workspace'
+import type { AcpProfile } from './acp-profile'
 
-export interface OpenCodeAcpOptions {
+export interface AcpOptions {
   workspace?: WorkspaceExecutionContext
   environment?: Readonly<NodeJS.ProcessEnv>
   serverCwd?: string
@@ -21,7 +21,7 @@ export interface OpenCodeAcpOptions {
 }
 
 /** Owns the persistent ACP transport, handshake, and process cleanup. */
-export class OpenCodeAcpConnection {
+export class AcpConnection {
   readonly rpc: ClientSideConnection
   readonly failure: Promise<never>
   private rejectFailure!: (error: Error) => void
@@ -33,20 +33,21 @@ export class OpenCodeAcpConnection {
   supportsLoadSession = false
   supportsImages = false
   supportsHttpMcp = false
+  supportsCloseSession = false
 
-  constructor(cwd: string, private readonly options: OpenCodeAcpOptions, client: Client, private readonly diagnostic: (text: string) => void) {
-    const command = options.command ?? 'opencode'
+  constructor(cwd: string, private readonly profile: AcpProfile, private readonly options: AcpOptions, client: Client, private readonly diagnostic: (text: string) => void) {
+    const command = options.command ?? profile.command
     const resolved = resolveCommand(command)
     if (!resolved) throw new Error(`"${command}" is not installed or not on PATH`)
     this.failure = new Promise<never>((_, reject) => { this.rejectFailure = reject })
     void this.failure.catch(() => {})
-    this.child = spawn(resolved.command, [...resolved.prefixArgs, ...(options.args ?? OPEN_CODE_ACP_ARGS)], {
+    this.child = spawn(resolved.command, [...resolved.prefixArgs, ...(options.args ?? profile.args)], {
       cwd, shell: resolved.viaShell, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...(options.workspace ? openCodeWorkspaceEnvironment(options.workspace) : options.environment ?? process.env), PWD: cwd, NO_COLOR: '1', FORCE_COLOR: '0' }
+      env: { ...(options.workspace ? profile.workspaceEnvironment(options.workspace) : options.environment ?? process.env), PWD: cwd, NO_COLOR: '1', FORCE_COLOR: '0' }
     })
     this.closed = new Promise<void>((resolve) => { this.child.once('close', () => resolve()) })
-    this.child.once('exit', (code, signal) => this.fail(new AgentTransportError(`OpenCode ACP server exited before completing the turn (${signal ?? code}).`)))
+    this.child.once('exit', (code, signal) => this.fail(new AgentTransportError(`${profile.label} ACP server exited before completing the turn (${signal ?? code}).`)))
     for (const stream of [this.child, this.child.stdin, this.child.stdout, this.child.stderr]) {
       stream.on('error', (error: NodeJS.ErrnoException) => this.fail(agentTransportFailure(error)))
     }
@@ -61,11 +62,11 @@ export class OpenCodeAcpConnection {
       Writable.toWeb(this.child.stdin),
       Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>
     ))
-    void this.rpc.closed.then(() => this.fail(new AgentTransportError('OpenCode ACP closed its connection')))
+    void this.rpc.closed.then(() => this.fail(new AgentTransportError(`${profile.label} ACP closed its connection`)))
   }
 
   async initialize(): Promise<void> {
-    const timer = setTimeout(() => this.fail(new Error('OpenCode ACP startup timed out.')), this.options.startupTimeoutMs ?? 60_000)
+    const timer = setTimeout(() => this.fail(new Error(`${this.profile.label} ACP startup timed out.`)), this.options.startupTimeoutMs ?? 60_000)
     try {
       const initialized = await Promise.race([this.rpc.initialize({
         protocolVersion: PROTOCOL_VERSION,
@@ -76,6 +77,7 @@ export class OpenCodeAcpConnection {
       this.supportsHttpMcp = initialized.agentCapabilities?.mcpCapabilities?.http === true
       this.supportsImages = initialized.agentCapabilities?.promptCapabilities?.image === true
       this.supportsLoadSession = Boolean(initialized.agentCapabilities?.loadSession)
+      this.supportsCloseSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
     } finally {
       clearTimeout(timer)
     }
@@ -105,7 +107,7 @@ export class OpenCodeAcpConnection {
 
   close(): Promise<void> {
     if (this.closing) return this.closing
-    this.fail(new Error('OpenCode connection closed'))
+    this.fail(new Error(`${this.profile.label} connection closed`))
     this.closing = closeAgentServer(this.child, this.closed)
     return this.closing
   }

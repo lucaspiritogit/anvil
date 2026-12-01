@@ -18,7 +18,7 @@ export function fixtureAccounts(name: (id: string) => string, busy: boolean): An
     const state = current({ workspaceId, agentId })
     if (state.status !== 'pending') return
     publish({ ...state, status: success ? 'connected' : 'error', sessionId: undefined, terminalSessionId: undefined,
-      accounts: success ? [agentId === 'codex' ? 'ChatGPT: fixture@example.test (plus)' : agentId === 'claude' ? 'Claude: fixture@example.test (max)' : method === 'api' ? 'OpenAI: API key' : 'OpenAI: subscription'] : [], message: success ? undefined : 'Sign-in failed. Retry the connection.' })
+      accounts: success ? [agentId === 'codex' ? 'ChatGPT: fixture@example.test (plus)' : agentId === 'claude' ? 'Claude: fixture@example.test (max)' : agentId === 'antigravity' ? 'Google account' : method === 'api' ? 'OpenAI: API key' : 'OpenAI: subscription'] : [], message: success ? undefined : 'Sign-in failed. Retry the connection.' })
   })
   return {
     status: async (target) => current(target),
@@ -51,7 +51,8 @@ export function fixtureAccounts(name: (id: string) => string, busy: boolean): An
       }
       const sessionId = crypto.randomUUID()
       const deviceAuth = input.agentId === 'codex' && input.method === 'deviceAuth'
-      return publish({ ...state, status: 'pending', sessionId, terminalSessionId: input.agentId === 'opencode' || input.agentId === 'claude' || deviceAuth ? `auth-${sessionId}` : undefined,
+      return publish({ ...state, status: 'pending', sessionId, terminalSessionId: input.agentId === 'opencode' || input.agentId === 'claude' || input.agentId === 'antigravity' || deviceAuth ? `auth-${sessionId}` : undefined,
+        ...(input.agentId === 'antigravity' ? { authAction: 'sign-in' as const } : {}),
         message: deviceAuth ? 'Complete Codex sign-in in the terminal panel: open the link and enter the one-time code.' : 'Complete the native sign-in for this workspace.' })
     },
     cancel: async (input) => {

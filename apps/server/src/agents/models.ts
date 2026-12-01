@@ -134,14 +134,14 @@ async function discoverModels(agent: AgentDefinition, workspace: WorkspaceExecut
 
   try {
     const source = agent.models
-    const catalogue = source.kind === 'adapter'
+    const catalogue: Omit<ProviderModelList, 'agentId'> = source.kind === 'adapter'
       ? await getAgentAdapter(source.adapterId).listModels(agent, workspace, signal)
       : source.kind === 'static' ? { models: source.models } : await fromCommand(source, workspace, signal)
     if (!catalogue.models.length) {
       return {
         agentId: agent.id,
         models: [],
-        error: `${agent.label} reported no models`
+        error: catalogue.error ?? `${agent.label} reported no models`
       }
     }
     const result = { agentId: agent.id, ...catalogue }

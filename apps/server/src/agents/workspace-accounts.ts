@@ -13,6 +13,7 @@ import { resolveCommand } from './resolve'
 import { ClaudeCodeConnection } from './claude-code-connection'
 import { readNativeClaudeAccount, type ClaudeAccountStatus } from './claude-account'
 import { parseClaudeRateLimits } from './claude-usage'
+import { readAntigravityAccount, type AntigravityAccountStatus } from './antigravity-acp'
 
 interface AccountConnection extends CodexAppServerProtocol {
   close(): Promise<void>
@@ -34,8 +35,9 @@ export interface AccountDependencies {
   connection?(workspace: WorkspaceExecutionContext, handlers: ConnectionHandlers): AccountConnection
   readOpenCode?(workspace: WorkspaceExecutionContext): Promise<string>
   readClaude?(workspace: WorkspaceExecutionContext): Promise<ClaudeAccountStatus>
+  readAntigravity?(workspace: WorkspaceExecutionContext): Promise<AntigravityAccountStatus>
   claudeConnection?(workspace: WorkspaceExecutionContext): ClaudeAccountConnection
-  terminals: Pick<TerminalSessionManager, 'createOpenCodeAuth' | 'createCodexAuth' | 'createClaudeAuth' | 'dispose'>
+  terminals: Pick<TerminalSessionManager, 'createOpenCodeAuth' | 'createCodexAuth' | 'createClaudeAuth' | 'createAntigravityAuth' | 'dispose'>
   changed?(state: WorkspaceAgentAccount): void
 }
 
@@ -70,6 +72,13 @@ export function parseOpenCodeAccounts(output: string): string[] {
     }
   }
   return [...new Set(accounts)]
+}
+
+function antigravityFailure(failure: unknown): string {
+  const detail = failure instanceof Error ? failure.message
+    : typeof (failure as { message?: unknown } | null)?.message === 'string' ? (failure as { message: string }).message : ''
+  const summary = detail.replace(/\s+/g, ' ').trim().slice(0, 300)
+  return summary ? `Could not read the Antigravity account: ${summary}` : 'Could not read the Antigravity account. Check that the Antigravity CLI is installed and retry.'
 }
 
 function readNativeOpenCode(workspace: WorkspaceExecutionContext): Promise<string> {
@@ -152,6 +161,12 @@ export class WorkspaceAccounts {
         ? [`Claude${account.email ? `: ${account.email}` : ''}${account.subscriptionType ? ` (${account.subscriptionType})` : ''}`]
         : []
       return this.state(target, { status: account.subscription ? 'connected' : 'signed-out', accounts })
+    }
+    if (target.agentId === 'antigravity') {
+      let account: AntigravityAccountStatus
+      try { account = await (this.dependencies.readAntigravity ?? readAntigravityAccount)(workspace) }
+      catch (failure) { return this.state(target, { status: 'error', message: antigravityFailure(failure) }) }
+      return this.state(target, { status: account.connected ? 'connected' : 'signed-out', accounts: account.connected ? ['Google account'] : [] })
     }
     const connection = this.connectCodex(workspace)
     try {
@@ -240,6 +255,7 @@ export class WorkspaceAccounts {
     if (target.agentId === 'codex' && !logout && !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method ?? '')) throw new Error('Unsupported Codex login method')
     if (target.agentId === 'opencode' && !logout && input.method !== 'native') throw new Error('Use native OpenCode login')
     if (target.agentId === 'claude' && !logout && input.method !== 'native') throw new Error('Use native Claude subscription login')
+    if (target.agentId === 'antigravity' && !logout && input.method !== 'native') throw new Error('Use native Antigravity login')
     let release: () => void
     try { release = this.dependencies.acquire(target.workspaceId) }
     catch { return this.state(target, { status: 'busy', busy: true, message: 'Wait for active work or the pending account change in this workspace to finish.' }) }
@@ -311,6 +327,26 @@ export class WorkspaceAccounts {
           authAction: logout ? 'sign-out' : 'sign-in',
           message: `Complete Claude ${logout ? 'sign-out' : 'subscription sign-in'} in the terminal panel. Anvil checks account status every 3 seconds.` }))
         this.pollClaude(operation, workspace, before, revision, logout)
+      } else if (target.agentId === 'antigravity') {
+        if (logout) {
+          const before = await (this.dependencies.readAntigravity ?? readAntigravityAccount)(workspace).catch(() => undefined)
+          if (operation.finishing) return operation.finishing
+          if (before && !before.connected) return this.finish(operation)
+        }
+        const terminal = this.dependencies.terminals.createAntigravityAuth(workspace, logout, (exitCode) => {
+          if (!operation.finishing) void this.finish(operation, logout || exitCode === 0 ? undefined : 'Antigravity authentication stopped. Retry the connection.')
+        })
+        operation.terminalSessionId = terminal.sessionId
+        if (operation.finishing) {
+          await this.dependencies.terminals.dispose(terminal.sessionId)
+          return operation.finishing
+        }
+        this.publish(this.state(target, { status: 'pending', sessionId: operation.sessionId,
+          terminalSessionId: terminal.sessionId,
+          authAction: logout ? 'sign-out' : 'sign-in',
+          message: logout
+            ? 'Antigravity has no sign-out command. Type /logout in the Antigravity CLI in the terminal panel, then exit the CLI. Anvil checks account status when it closes.'
+            : 'Complete Antigravity sign-in in the terminal panel: open the link and paste the code. Anvil checks account status when the sign-in exits.' }))
       } else {
         const before = parseOpenCodeAccounts(await (this.dependencies.readOpenCode ?? readNativeOpenCode)(workspace))
         const revision = await this.openCodeAuthRevision(workspace)

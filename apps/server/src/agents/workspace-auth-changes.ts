@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { readFileSync, statSync, unwatchFile, watchFile, type BigIntStats } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { Store } from '../store'
 import { claudeWorkspaceProfile } from './workspace-execution'
 
@@ -11,11 +12,15 @@ const AUTH_FILES = [
   ['config', 'opencode', 'opencode.jsonc']
 ]
 
+const ANTIGRAVITY_DIRECTORY = ['home', '.gemini', 'antigravity-cli']
+const ANTIGRAVITY_FILES = ['settings.json', 'oauth_creds.json', 'credentials.json', 'auth.json', 'google_accounts.json']
+
 function workspaceAuthFiles(store: Store, workspaceId: string): string[] {
   const directory = store.getWorkspaceDirectory(workspaceId)
   const claudeHome = claudeWorkspaceProfile(directory, workspaceId)
   return [
     ...AUTH_FILES.map((file) => join(directory, ...file)),
+    ...ANTIGRAVITY_FILES.map((file) => join(directory, ...ANTIGRAVITY_DIRECTORY, file)),
     ...['.claude.json', '.credentials.json', 'settings.json'].map((file) => join(claudeHome, file))
   ]
 }
@@ -46,6 +51,10 @@ function revision(path: string, stats: BigIntStats | undefined): string {
     }
   }
   if (!stats || stats.nlink === 0n) return 'missing'
+  if (dirname(path).endsWith(join(...ANTIGRAVITY_DIRECTORY))) {
+    try { return createHash('sha256').update(readFileSync(path)).digest('hex') }
+    catch { return 'unavailable' }
+  }
   return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
 }
 

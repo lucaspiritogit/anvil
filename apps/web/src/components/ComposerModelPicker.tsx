@@ -4,6 +4,8 @@ import { Icon } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { cn, field } from '../ui'
 import { PickerDialog } from './PickerDialog'
+import { useStore } from '../state/store'
+import { btn } from '../ui'
 import type { AgentDefinition } from '@anvil/protocol/types'
 import { AgentIcon } from './AgentIcon'
 import { ProviderIcon } from './ProviderIcon'
@@ -83,7 +85,9 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const error = catalogue?.error
   const value = selectedModels[providerId]?.trim() ?? ''
   const models = catalogue?.models
-  const allowCustom = !models?.length && !loading
+  const signInRequired = !loading && !models?.length && /not signed in/i.test(error ?? '')
+  const providerLabel = agents.find((agent) => agent.id === providerId)?.label ?? 'this provider'
+  const allowCustom = !models?.length && !loading && !signInRequired
   const options = useMemo(() => catalogueModelOptions(catalogue, providerId, value), [providerId, catalogue, value])
   const selectModel = (model: string): void => onSelect(providerId, model)
 
@@ -199,7 +203,14 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} />
             ))}
             {loading && <p role="status" className="px-3 py-4 text-xs text-dim">Loading models…</p>}
-            {!loading && !filtered.length && (
+            {signInRequired && (
+              <div role="status" className="flex flex-col items-center gap-3 px-3 py-6 text-center text-xs text-dim">
+                <p>{providerLabel} is signed out in this workspace. Connect your account to list its models.</p>
+                <button type="button" className={cn(btn.primary, 'h-8 text-xs')}
+                  onClick={() => { onClose(); useStore.setState({ settingsOpen: true, settingsSection: 'providers' }) }}>Connect {providerLabel}</button>
+              </div>
+            )}
+            {!loading && !filtered.length && !signInRequired && (
               <p role="status" className="px-3 py-6 text-center text-xs text-dim">{search ? 'No models match your search.' : 'No models listed by this agent.'}</p>
             )}
           </div>
@@ -234,7 +245,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
             </div>
           )}
           <div className="border-t border-line px-4 py-2 text-[11px] text-dim">
-            {error ? <p role="status">Could not list models: {error}</p> : `${filtered.length} ${filtered.length === 1 ? 'model' : 'models'}`}
+            {signInRequired ? 'Sign-in required' : error ? <p role="status">Could not list models: {error}</p> : `${filtered.length} ${filtered.length === 1 ? 'model' : 'models'}`}
           </div>
         </div>
       </div>
