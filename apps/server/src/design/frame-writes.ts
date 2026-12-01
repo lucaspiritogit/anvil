@@ -29,7 +29,7 @@ const uniqueId = (base: string, taken: (id: string) => boolean): string => {
 }
 
 const unlocked = (frame: DesignFrame): DesignFrame => {
-  if (frame.locked) throw new Error(`Frame ${frame.id} is a locked baseline. Create a new frame beside it for the redesign.`)
+  if (frame.locked) throw new Error(`Frame ${frame.id} is a locked baseline. Create a new frame beside it for the redesign, or delete it if it is wrong.`)
   return frame
 }
 
@@ -247,7 +247,7 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
 
     async remove(workspaceId: string, designId: string, taskId: string, frameId: string): Promise<void> {
       const canvas = await readCanvas(workspaceId, designId)
-      const frame = unlocked(requireFrame(canvas.frames, frameId))
+      const frame = requireFrame(canvas.frames, frameId)
       claim(designId, frameId, taskId)
       const kept = canvas.frames.filter((entry) => entry.id !== frameId)
       await writeCanvas(workspaceId, designId, { pages: canvas.pages, frames: kept })

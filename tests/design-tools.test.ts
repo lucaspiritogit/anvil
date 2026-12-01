@@ -364,7 +364,6 @@ test('a linked design captures locked baselines from the running app and redesig
   expect(requests[0]).toMatchObject({ url: 'http://localhost:3000/tasks', width: 1440, height: 800, script: expect.stringContaining('serializePage') })
   await expect(call('design_frame_set', { frame_id: baseline.id, html: '<p>x</p>' })).rejects.toThrow('locked baseline')
   await expect(call('design_frame_append', { frame_id: baseline.id, html_chunk: 'x', start: true })).rejects.toThrow('locked baseline')
-  await expect(call('design_frame_delete', { frame_id: baseline.id })).rejects.toThrow('locked baseline')
   expect(await call('design_frame_update', { frame_id: baseline.id, x: 0 })).toMatchObject({ locked: true, x: 0 })
   await expect(callDesignTool(service, owner, 'design_capture', { url: 'file:///etc/passwd' }, undefined, capture as never)).rejects.toThrow('http or https')
   const failing = async () => { throw new Error('net::ERR_CONNECTION_REFUSED') }
@@ -373,4 +372,6 @@ test('a linked design captures locked baselines from the running app and redesig
   const request = (patch: Record<string, unknown>) => ({ type: 'anvil-browser-host-request', requestId: 'r', operation: 'capture', taskId: 't', capture: { url: 'http://localhost:3000', width: 1280, height: 800, script: '1', ...patch } })
   expect(isBrowserHostRequest(request({}))).toBe(true)
   for (const patch of [{ url: 'file:///x' }, { url: 'nope' }, { width: 0 }, { script: 1 }]) expect(isBrowserHostRequest(request(patch)), JSON.stringify(patch)).toBe(false)
+  await call('design_frame_delete', { frame_id: baseline.id })
+  expect((await service.canvas('default', design.id)).frames.some((frame) => frame.id === baseline.id)).toBe(false)
 })
