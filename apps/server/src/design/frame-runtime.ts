@@ -1,6 +1,9 @@
 function frameRuntime(): void {
   const still = new CSSStyleSheet()
   still.replaceSync('*, *::before, *::after { transition: none !important }')
+  const inert = new CSSStyleSheet()
+  inert.replaceSync('iframe, embed, object { pointer-events: none !important }')
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, inert]
   const replacedWhole = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'TEMPLATE', 'svg'])
 
   const executable = (script: HTMLScriptElement): boolean =>
@@ -117,6 +120,11 @@ function frameRuntime(): void {
     report(event.shiftKey)
   }, true)
   window.addEventListener('scroll', () => { if (selectors.length || hovered) report() }, true)
+  window.addEventListener('wheel', (event) => {
+    event.preventDefault()
+    const { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey } = event
+    window.parent.postMessage({ type: 'anvil:wheel', deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey }, '*')
+  }, { passive: false })
   window.addEventListener('resize', () => { if (selectors.length) report() })
 
   window.addEventListener('message', (event) => {

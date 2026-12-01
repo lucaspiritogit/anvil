@@ -85,6 +85,8 @@ Research, build and review them fully before you finish, and delete scratch fram
 ## Frames
 - Sizes: desktop ${DEFAULT_FRAME_SIZE.width}x${DEFAULT_FRAME_SIZE.height}, mobile 390x844, tablet 834x1194, card 480x360.
 - One screen and viewport per frame. Put responsive variants in separate frames.
+- Never embed iframes, the running app or another frame. To start from an existing screen, use design_capture
+  and rebuild it as real HTML so the user can inspect each element.
 - Frames are sandboxed: no network access outside the design directory. Use system fonts, inline SVG,
   CSS gradients or files saved under assets/. Do not link external fonts, images or scripts.
 - Write realistic content, not lorem ipsum. Style with a <style> block and CSS custom properties.

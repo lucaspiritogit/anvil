@@ -43,7 +43,18 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
 
   useEffect(() => {
     const receive = (event: MessageEvent): void => {
-      if (event.source !== iframe.current?.contentWindow || event.data?.type !== 'anvil:pointer') return
+      if (event.source !== iframe.current?.contentWindow) return
+      if (event.data?.type === 'anvil:wheel') {
+        const wheel = event.data as WheelEventInit & { clientX: number; clientY: number }
+        const box = iframe.current.getBoundingClientRect()
+        const scale = box.width / frame.width
+        iframe.current.dispatchEvent(new WheelEvent('wheel', {
+          ...wheel, bubbles: true, cancelable: true,
+          clientX: box.left + wheel.clientX * scale, clientY: box.top + wheel.clientY * scale
+        }))
+        return
+      }
+      if (event.data?.type !== 'anvil:pointer') return
       const report = event.data as FramePointerReport
       setHoverBox(report.hover)
       reported.current = JSON.stringify(report.selected.map((entry) => entry.selector))
@@ -51,7 +62,7 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [onPointer])
+  }, [onPointer, frame.width])
 
   useEffect(() => {
     if (loaded) iframe.current?.contentWindow?.postMessage({ type: 'anvil:mode', pointing }, '*')
