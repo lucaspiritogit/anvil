@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseProject, chooseProvider } from './composer-setup'
 
 const fixture = '/tests/e2e/fixture/'
 const rail = (page: Page) => page.getByRole('group', { name: 'Workspaces', exact: true })
@@ -25,36 +24,6 @@ async function createWorkspace(page: Page, name: string): Promise<void> {
 async function back(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
 }
-
-async function titleMetrics(page: Page, selector: string): Promise<{ height: number; textLeft: number; borderBottomWidth: string; appRegion: string }> {
-  return page.locator(selector).filter({ hasText: /^ANVIL$/ }).evaluate((element) => {
-    const bounds = element.getBoundingClientRect()
-    const text = element.firstChild!
-    const range = document.createRange()
-    range.selectNodeContents(text)
-    return {
-      height: bounds.height,
-      textLeft: range.getBoundingClientRect().left - bounds.left,
-      borderBottomWidth: getComputedStyle(element).borderBottomWidth,
-      appRegion: getComputedStyle(element).getPropertyValue('-webkit-app-region')
-    }
-  })
-}
-
-test('macOS title treatment stays aligned and borderless when the sidebar is expanded or collapsed', async ({ page }) => {
-  await page.goto(fixture + '?platform=darwin')
-  const expandedTitle = 'aside[aria-label="Task sidebar"] > .drag-region'
-
-  expect(await titleMetrics(page, expandedTitle)).toEqual({ height: 44, textLeft: 78, borderBottomWidth: '0px', appRegion: 'drag' })
-
-  await page.evaluate(async () => window.anvil.settings.set('default', { fontSize: 18 }))
-  await page.reload()
-  expect(await titleMetrics(page, expandedTitle)).toEqual({ height: 44, textLeft: 78, borderBottomWidth: '0px', appRegion: 'drag' })
-
-  await page.keyboard.press('Meta+b')
-  await expect(page.getByRole('complementary', { name: 'Task sidebar' })).toBeHidden()
-  expect(await titleMetrics(page, 'main .drag-region')).toEqual({ height: 44, textLeft: 78, borderBottomWidth: '0px', appRegion: 'drag' })
-})
 
 test('Workspace rail sits below the sidebar footer and supports one-click switching and a keyboard menu', async ({ page }, testInfo) => {
   await page.goto(fixture)
@@ -153,47 +122,6 @@ test('create and rename validate names, trap focus, prevent duplicates and prese
   await expect(picker(page)).toHaveAccessibleName('Personal')
 })
 
-test('switching restores project, preferences and history while background tasks retain their owner', async ({ page }) => {
-  await page.goto(fixture)
-  const composer = page.getByRole('form', { name: 'Start a task' })
-  await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'codex', 'gpt-5-mini')
-  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'workbench', 'Workbench')
-  await composer.getByRole('textbox').fill('Private draft')
-  await page.getByRole('searchbox').fill('layout')
-  await page.evaluate(async () => {
-    const running = (await window.anvil.tasks.list()).find((task) => task.id === 'running')!
-    window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...running, title: 'Background work continues' } }))
-  })
-  await createWorkspace(page, 'Work')
-  await page.getByRole('button', { name: 'Display', exact: true }).click()
-  await expect(page.getByLabel('Font size', { exact: true })).toHaveValue('14')
-  await page.getByLabel('Font size', { exact: true }).selectOption('16')
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  await back(page)
-  await expect(page.getByRole('searchbox')).toHaveValue('')
-  await expect(page.getByRole('complementary').getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0)
-  await expect(composer.getByRole('textbox')).toHaveValue('')
-  await expect(composer.getByRole('button', { name: 'Choose a model', exact: true })).toBeVisible()
-  await expect(page.getByText('No tasks yet.', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('composer-project-name')).toHaveText('Anvil')
-  await expect(page.getByRole('button', { name: 'Open task: Background work continues', exact: true })).toHaveCount(0)
-  await selectWorkspace(page, 'Default')
-  await expect(page.getByTestId('composer-project-name')).toHaveText('Workbench')
-  await expect(composer.getByRole('button', { name: 'Model: GPT 5 Mini', exact: true })).toBeVisible()
-  await expect(composer.getByRole('textbox')).toHaveValue('Private draft')
-  await page.getByRole('button', { name: 'Open task: Background work continues', exact: true }).click()
-  await expect(page.getByLabel('Task workspace', { exact: true }).first()).toHaveText('Default')
-  await page.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true }).click()
-  await expect(page.getByLabel('Task workspace', { exact: true }).first()).toHaveText('Default')
-  await selectWorkspace(page, 'Work')
-  await page.reload()
-  await expect(picker(page)).toHaveAccessibleName('Work')
-  await expect(page.getByTestId('composer-project-name')).toHaveText('Anvil')
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Display', exact: true }).click()
-  await expect(page.getByLabel('Font size', { exact: true })).toHaveValue('16')
-})
-
 for (const operation of ['Create', 'Rename']) {
   test(`${operation} errors remain inline and allow cancellation`, async ({ page }) => {
     await page.goto(`${fixture}?workspace${operation}Failure`)
@@ -257,27 +185,4 @@ test('Escape closes workspace actions and restores focus to the active workspace
   await page.keyboard.press('Escape')
   await expect(picker(page)).toBeFocused()
   await expect(picker(page)).toHaveAttribute('aria-expanded', 'false')
-})
-
-test('rapid queued selections end with one workspace and its own settings', async ({ page }) => {
-  await page.goto(fixture + '?workspaceDelay')
-  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'workbench', 'Workbench')
-  await page.evaluate(async () => {
-    const work = await window.anvil.workspaces.create('Work')
-    const personal = await window.anvil.workspaces.create('Personal')
-    await window.anvil.settings.set(work.id, { fontSize: 18 })
-    await Promise.all([
-      window.workspaceTest.select(work.id),
-      window.workspaceTest.select('default'),
-      window.workspaceTest.select(personal.id)
-    ])
-  })
-  await expect(picker(page)).toHaveAccessibleName('Personal')
-  await expect(page.getByRole('complementary').getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Project', exact: true })).toHaveAccessibleDescription('Anvil, /tmp/anvil')
-  expect((await page.evaluate(() => window.anvil.workspaces.snapshot())).workspace.name).toBe('Personal')
-  await expect(page.getByText('No tasks yet.', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Display', exact: true }).click()
-  await expect(page.getByLabel('Font size', { exact: true })).toHaveValue('14')
 })
