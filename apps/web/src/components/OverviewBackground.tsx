@@ -46,7 +46,6 @@ function OverviewBackgroundImpl(): JSX.Element | null {
   // single boolean means unrelated store updates (task streams, sidebar
   // collapse, resizes) do not reconcile the wallpaper.
   const visible = useStore((s) => {
-    if (!s.projects.some((project) => project.id === s.activeProjectId)) return false
     if (s.settingsOpen) return false
     const view = s.view
     if (view.kind === 'home') return true
