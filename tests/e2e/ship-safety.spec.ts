@@ -67,10 +67,13 @@ test('risky files are called out above the diff and jump to the file', async ({ 
   await expect(page.getByRole('region', { name: '.env.production' })).toBeInViewport()
 })
 
-test('wide windows show changes beside the output and can fold them back into a tab', async ({ page }) => {
+test('wide windows can show changes beside the output and fold them back into a tab', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.goto(review)
   const pane = page.getByRole('complementary', { name: 'Changes pane' })
+  await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
+  await expect(pane).toHaveCount(0)
+  await page.getByRole('button', { name: 'Changes beside output' }).click()
   await expect(pane.getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
   await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
   await expect(page.getByRole('tab', { name: /^Changes/ })).toHaveCount(0)

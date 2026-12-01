@@ -247,6 +247,7 @@ try {
   await updateTask(taskId, { status: 'succeeded', deliveryStatus: 'reviewable', endedAt: Date.now(), workingStartedAt: undefined, workingTimeMs: 21_000, filesChanged: 2, additions: 34, deletions: 5, inputTokens: 42_800, outputTokens: 1_960, totalTokens: 44_760, costUsd: 0.31 })
   const ship = page.getByRole('button', { name: /^Ship( to |$)/ })
   await expect(ship).toBeEnabled()
+  await page.getByRole('button', { name: 'Changes beside output' }).click()
   await expect(page.getByRole('complementary', { name: 'Changes pane' })).toBeVisible()
   await capture(1.4)
   await page.screenshot({ path: join(output, 'demo-ship-preview.png') })

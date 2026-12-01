@@ -487,7 +487,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
 
   const rootRef = useRef<HTMLDivElement>(null)
   const wide = useWideLayout(rootRef)
-  const [paneHidden, setPaneHidden] = useState(() => readPreference(CHANGES_PANE_KEY) === 'hidden')
+  const [paneHidden, setPaneHidden] = useState(() => readPreference(CHANGES_PANE_KEY) !== 'shown')
   const [paneWidth, setPaneWidth] = useState(() => Number(readPreference(CHANGES_WIDTH_KEY)) || 0)
   const split = wide && showsDiff && !paneHidden
   const panels: readonly TaskPanel[] = split
@@ -505,7 +505,6 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
   const changesSection = (
     <section id="task-panel-changes" aria-label="Code changes" className={cn('flex flex-col min-h-0 min-w-0 flex-1', !split && activePanel !== 'changes' && 'hidden')}>
       {showsDiff ? <>
-        {previewing && <p className="shrink-0 border-b border-line px-5 py-2 text-xs text-dim">The agent is still working. Showing the latest recorded changes; this view updates when the turn ends.</p>}
         {!diff && !diffError && <p className="p-5 text-sm text-dim">Loading code changes…</p>}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
           <p>{diffError}</p>
