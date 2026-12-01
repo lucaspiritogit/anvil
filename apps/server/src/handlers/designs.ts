@@ -5,6 +5,7 @@ import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { Task, TaskImageAttachment } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
 import { designHandoffPrompt } from '../agents/task-prompts'
+import { validateTaskImages } from '../task-images'
 
 const IMAGE_PROTOCOLS = ['acp', 'codex-app-server', 'claude-code']
 const MAX_HANDOFF_SCREENSHOTS = 6
@@ -29,6 +30,8 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
   ipc.handle('designs:renamePage', ({ workspaceId, designId, pageId, name }) => designs.renamePage(workspaceId, designId, pageId, name))
   ipc.handle('designs:deletePage', ({ workspaceId, designId, pageId }) => designs.deletePage(workspaceId, designId, pageId))
   ipc.handle('designs:viewPage', ({ workspaceId, designId, pageId }) => designs.viewPage(workspaceId, designId, pageId))
+  ipc.handle('designs:addReferences', async ({ workspaceId, designId, images, place }) =>
+    designs.addReferences(workspaceId, designId, await validateTaskImages(images), place))
   ipc.handle('designs:frame', ({ workspaceId, designId, frameId }) => designs.frameHtml(workspaceId, designId, frameId))
   ipc.handle('designs:handoff', async (input, context) => {
     const design = designs.list(input.workspaceId).find((entry) => entry.id === input.designId)

@@ -1,6 +1,6 @@
 import { createHttpClient } from './http-client'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
-import type { WorkspaceAgentAccount } from '@anvil/protocol/types'
+import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
 import { createEventLatch } from '@anvil/protocol/event-latch'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
@@ -236,6 +236,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       renamePage: (workspaceId: string, designId: string, pageId: string, name: string): Promise<DesignCanvas> => invoke('designs:renamePage', { workspaceId, designId, pageId, name }),
       deletePage: (workspaceId: string, designId: string, pageId: string): Promise<DesignCanvas> => invoke('designs:deletePage', { workspaceId, designId, pageId }),
       viewPage: (workspaceId: string, designId: string, pageId: string): Promise<void> => invoke('designs:viewPage', { workspaceId, designId, pageId }),
+      addReferences: (workspaceId: string, designId: string, images: TaskImageAttachment[], place: boolean): Promise<{ files: string[]; frameIds: string[] }> => invoke('designs:addReferences', { workspaceId, designId, images, place }),
       frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<string> => invoke('designs:frame', { workspaceId, designId, frameId }),
       select: (workspaceId: string, designId: string, selection: DesignSelection[]): Promise<void> => invoke('designs:select', { workspaceId, designId, selection }),
       handoff: (input: IpcRequests['designs:handoff']): Promise<Task> => invoke('designs:handoff', input),

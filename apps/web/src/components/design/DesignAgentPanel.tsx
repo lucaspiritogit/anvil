@@ -7,7 +7,10 @@ import { useComposerPreferences } from '../../state/composer-preferences'
 import { useAgentModels } from '../../state/agent-models'
 import { Icon } from '../../icons'
 import { cn } from '../../ui'
+import { useComposerImages } from '../../state/composer-images'
+import { MenuSelect } from '../MenuSelect'
 import { MessageMarkdown } from '../MessageMarkdown'
+import { ProviderIcon } from '../ProviderIcon'
 import { StatusGlyph, type StatusGlyphName } from '../StatusGlyph'
 import { DesignHandoffDialog } from './DesignHandoffDialog'
 
@@ -15,6 +18,7 @@ const DESIGN_AGENT_ID = 'claude'
 const DESIGN_REASONING = 'medium'
 const RECENT_LIMIT = 3
 const SELECTION_PREAMBLE = 'Selected on the canvas (call design_selection for the HTML):'
+const REFERENCE_PREAMBLE = 'Reference images (call design_reference to see each):'
 const USER_EVENT = /^You(?: \([^)]*\))?:\n/
 const isDesignModel = (text: string): boolean => /opus/i.test(text) && /5[.\-\s]?5/.test(text)
 
@@ -24,11 +28,20 @@ function withSelection(message: string, selection: DesignSelection[]): string {
   return [SELECTION_PREAMBLE, ...lines, '', message || 'Improve the selected elements.'].join('\n')
 }
 
-function withoutSelection(message: string): { text: string; selected: number } {
-  if (!message.startsWith(SELECTION_PREAMBLE)) return { text: message, selected: 0 }
-  const end = message.indexOf('\n\n')
-  const head = end < 0 ? message : message.slice(0, end)
-  return { text: end < 0 ? '' : message.slice(end + 2), selected: head.split('\n').length - 1 }
+function withReferences(message: string, files: string[]): string {
+  return files.length ? [REFERENCE_PREAMBLE, ...files.map((file) => `- ${file}`), '', message || 'Use these references.'].join('\n') : message
+}
+
+function withoutContext(message: string): { text: string; selected: number; references: number } {
+  let text = message
+  const counts = { selected: 0, references: 0 }
+  for (const [preamble, key] of [[REFERENCE_PREAMBLE, 'references'], [SELECTION_PREAMBLE, 'selected']] as const) {
+    if (!text.startsWith(preamble)) continue
+    const end = text.indexOf('\n\n')
+    counts[key] = (end < 0 ? text : text.slice(0, end)).split('\n').length - 1
+    text = end < 0 ? '' : text.slice(end + 2)
+  }
+  return { text, ...counts }
 }
 
 function ago(timestamp: number): string {
@@ -46,22 +59,22 @@ function taskGlyph(task: Task): StatusGlyphName {
   return task.status === 'pending' ? 'queued' : 'done'
 }
 
-type Entry = { kind: 'user'; id: string; text: string; selected: number; queued?: boolean } | { kind: 'agent'; id: string; texts: string[] } | { kind: 'error'; id: string; text: string }
+type Entry = { kind: 'user'; id: string; text: string; selected: number; references: number; queued?: boolean } | { kind: 'agent'; id: string; texts: string[] } | { kind: 'error'; id: string; text: string }
 
 function conversation(task: Task, events: TaskEvent[] | undefined): Entry[] {
-  const entries: Entry[] = [{ kind: 'user', id: 'prompt', ...withoutSelection(task.prompt) }]
+  const entries: Entry[] = [{ kind: 'user', id: 'prompt', ...withoutContext(task.prompt) }]
   for (const event of events ?? []) {
     const last = entries.at(-1)!
     if (event.category === 'message' && event.text.trim()) {
       if (last.kind === 'agent') entries[entries.length - 1] = { ...last, texts: [...last.texts, event.text] }
       else entries.push({ kind: 'agent', id: event.id, texts: [event.text] })
     } else if (event.category === 'system' && USER_EVENT.test(event.text)) {
-      entries.push({ kind: 'user', id: event.id, ...withoutSelection(event.text.replace(USER_EVENT, '')) })
+      entries.push({ kind: 'user', id: event.id, ...withoutContext(event.text.replace(USER_EVENT, '')) })
     } else if (event.category === 'error' && event.kind === 'delivery') {
       entries.push({ kind: 'error', id: event.id, text: event.text })
     }
   }
-  for (const queued of task.promptQueue ?? []) entries.push({ kind: 'user', id: queued.id, queued: true, ...withoutSelection(queued.message) })
+  for (const queued of task.promptQueue ?? []) entries.push({ kind: 'user', id: queued.id, queued: true, ...withoutContext(queued.message) })
   return entries
 }
 
@@ -106,14 +119,16 @@ function Conversation({ task, status }: { task: Task; status: string | null }): 
       <div className="flex flex-col gap-4">
         {entries.map((entry) => entry.kind === 'user' ? (
           <div key={entry.id} className={cn('ml-8 self-end bg-overlay px-3 py-2 whitespace-pre-wrap text-fg', entry.queued && 'opacity-60')}>
-            {entry.selected > 0 && <p className="mb-1 text-[11px] text-accent">{entry.selected} selected {entry.selected === 1 ? 'element' : 'elements'}</p>}
+            {(entry.selected > 0 || entry.references > 0) && <p className="mb-1 text-[11px] text-accent">
+              {[entry.references > 0 && `${entry.references} ${entry.references === 1 ? 'image' : 'images'}`, entry.selected > 0 && `${entry.selected} selected ${entry.selected === 1 ? 'element' : 'elements'}`].filter(Boolean).join(' · ')}
+            </p>}
             {entry.text}
             {entry.queued && <p className="mt-1 text-[11px] text-faint">queued</p>}
           </div>
         ) : entry.kind === 'agent' ? (
           <div key={entry.id} className="min-w-0 text-soft">
             <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-fg">
-              <Icon icon="sparkles" size={12} className="text-accent" aria-hidden="true" />
+              <ProviderIcon company={task.agentLabel} size={13} />
               {task.agentLabel}
             </p>
             <div className="flex min-w-0 flex-col gap-2 break-words [&_pre]:overflow-x-auto">
@@ -160,9 +175,8 @@ export function DesignAgentPanel(): JSX.Element {
     : undefined
   const loadingModels = designDefault && !catalogue
   const modelLabel = task
-    ? [task.model ? taskCatalogue?.displayByModel?.[task.model]?.name ?? task.model : task.agentLabel, task.reasoningEffort].filter(Boolean).join(' · ')
-    : !agent ? 'No agent available' : loadingModels ? 'Loading models…'
-      : [model ? catalogue?.displayByModel?.[model]?.name ?? model : agent.label, reasoningEffort ? DESIGN_REASONING : undefined].filter(Boolean).join(' · ')
+    ? task.model ? taskCatalogue?.displayByModel?.[task.model]?.name ?? task.model : task.agentLabel
+    : !agent ? 'No agent available' : loadingModels ? 'Loading models…' : model ? catalogue?.displayByModel?.[model]?.name ?? model : agent.label
   const selection = useStore((state) => state.designSelection)
   const setDesignSelection = useStore((state) => state.setDesignSelection)
   const [showAll, setShowAll] = useState(false)
@@ -170,18 +184,25 @@ export function DesignAgentPanel(): JSX.Element {
   const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [effort, setEffort] = useState<string | null>(null)
+  const attachments = useComposerImages()
   const input = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const effortOptions = (task ? task.model && taskCatalogue?.reasoningByModel?.[task.model]?.options : model && catalogue?.reasoningByModel?.[model]?.options) || []
+  const currentEffort = effort ?? (task ? task.reasoningEffort : reasoningEffort) ?? ''
 
   const running = task?.status === 'running'
   const canSteer = running && Boolean(agents.find((entry) => entry.id === task?.agentId)?.supportsSteering)
   const unavailable = !!task && !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
-  const hasContent = Boolean(prompt.trim() || selection.length)
+  const hasContent = Boolean(prompt.trim() || selection.length || attachments.ready.length)
   const status = activity && activity.taskId === task?.id ? activity.status : null
 
   useEffect(() => {
     setChosenId(null)
     setShowAll(false)
   }, [designId])
+
+  useEffect(() => { setEffort(null) }, [task?.id])
 
   useEffect(() => {
     if (task && !viewingTask) void openTask(task.id)
@@ -199,21 +220,26 @@ export function DesignAgentPanel(): JSX.Element {
 
   const send = async (event?: FormEvent): Promise<void> => {
     event?.preventDefault()
-    if (!workspaceId || !designId || !hasContent || busy || unavailable || (!task && (!agent || loadingModels))) return
+    if (!workspaceId || !designId || !hasContent || busy || unavailable || attachments.pending || (!task && (!agent || loadingModels))) return
     setBusy(true)
     setError(null)
-    const message = withSelection(prompt.trim(), selection)
     try {
+      const { files } = attachments.ready.length
+        ? await window.anvil.designs.addReferences(workspaceId, designId, attachments.ready, false)
+        : { files: [] }
+      const message = withReferences(withSelection(prompt.trim(), selection), files)
       if (task) {
-        await steerTask(task.id, message, running ? (canSteer ? 'steer' : 'queue') : undefined)
+        await steerTask(task.id, message, running ? (canSteer ? 'steer' : 'queue') : undefined,
+          effort && effort !== task.reasoningEffort ? { reasoningEffort: effort } : undefined)
       } else {
         const started = await window.anvil.tasks.start({
           workspaceId, designId, checkoutMode: 'local', agentId: agent!.id, prompt: message,
-          ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {})
+          ...(model ? { model } : {}), ...(currentEffort ? { reasoningEffort: currentEffort } : {})
         })
         setChosenId(started.id)
       }
       setPrompt('')
+      attachments.reset()
       setDesignSelection([])
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -274,16 +300,35 @@ export function DesignAgentPanel(): JSX.Element {
       ) : task ? (
         viewingTask ? <Conversation key={task.id} task={task} status={status} /> : <div className="flex-1" />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col justify-end p-4 text-xs text-dim">
-          <p>Describe what to design. The agent works on this canvas while you watch.</p>
+        <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-4 text-xs text-dim">
+          {agent && <ProviderIcon company={agent.label} size={20} />}
+          <p>Describe what to design. The agent works on this canvas while you watch. Paste images here or on the canvas as references.</p>
         </div>
       )}
       {designId && <form className="shrink-0 p-2" onSubmit={(event) => { void send(event) }}>
         <div className="border border-line-strong bg-void focus-within:border-accent">
           <SelectionChips selection={selection} onRemove={removeSelected} />
+          {attachments.images.length > 0 && <ul aria-label="Attached images" className="flex flex-wrap gap-1.5 px-2 pt-2">
+            {attachments.images.map((image) => (
+              <li key={image.id} title={image.error ?? image.filename}
+                className={cn('relative size-12 border bg-overlay', image.status === 'error' ? 'border-danger' : 'border-line-strong')}>
+                {image.preview ? <img src={image.preview} alt={image.filename} className="size-full object-cover" />
+                  : <span className="grid size-full place-items-center text-[10px] text-faint">{image.status === 'error' ? '!' : <StatusGlyph glyph="running" />}</span>}
+                <button type="button" aria-label={`Remove ${image.filename}`} onClick={() => attachments.remove(image.id)}
+                  className="absolute -top-1.5 -right-1.5 grid size-4 place-items-center bg-canvas text-dim ring-1 ring-line-strong hover:text-fg">
+                  <Icon icon="x" size={9} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>}
           <textarea ref={input} value={prompt} rows={2} aria-label="Message the design agent"
             placeholder={selection.length ? 'What should change here?' : task ? (running ? 'Steer the agent…' : 'Ask for a change…') : 'Ask Anvil to design something…'}
             onChange={(event) => setPrompt(event.target.value)}
+            onPaste={(event) => {
+              if (!Array.from(event.clipboardData.items).some((item) => item.kind === 'file' && item.type.startsWith('image/'))) return
+              event.preventDefault()
+              attachments.paste(event.clipboardData.items)
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault()
@@ -291,20 +336,34 @@ export function DesignAgentPanel(): JSX.Element {
               }
             }}
             className="block w-full resize-none bg-transparent px-3 py-2 text-[13px] text-fg outline-none placeholder:text-faint" />
-          <div className="flex items-center gap-2 px-2 pb-1.5">
-            <span className="min-w-0 flex-1 truncate text-[11px] text-faint">{modelLabel}</span>
+          <div className="flex items-center gap-1 px-2 pb-1.5">
+            <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden
+              onChange={(event) => { attachments.attach(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+            <button type="button" aria-label="Attach images" title="Attach reference images" onClick={() => picker.current?.click()}
+              className="grid size-6 shrink-0 place-items-center text-faint hover:text-fg focus-visible:outline focus-visible:outline-accent">
+              <Icon icon="paperclip" size={13} aria-hidden="true" />
+            </button>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-faint">
+              <ProviderIcon company={task?.agentLabel ?? agent?.label ?? ''} size={12} />
+              <span className="truncate">{modelLabel}</span>
+            </span>
+            {effortOptions.length > 0 && <span className="flex shrink-0 text-[11px]" title={task ? 'Applies from the next message' : undefined}>
+              <MenuSelect label="Thinking level" title="Thinking" icon="brain" ghost value={currentEffort}
+                options={effortOptions.map((option, index) => ({ value: option.id, label: option.level, meter: { level: index + 1, max: effortOptions.length } }))}
+                onChange={setEffort} />
+            </span>}
             {stopMode
               ? <button type="button" aria-label="Stop the agent" title="Stop"
                 className="grid size-7 place-items-center bg-overlay text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent"
                 onClick={() => void stop()}><span aria-hidden="true" className="size-2.5 bg-current" /></button>
               : <button type="submit" aria-label={running ? (canSteer ? 'Steer' : 'Queue') : 'Send'} title={running ? (canSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'}
-                disabled={!hasContent || busy || unavailable || (!task && (!agent || loadingModels))}
+                disabled={!hasContent || busy || unavailable || attachments.pending || (!task && (!agent || loadingModels))}
                 className="grid size-7 place-items-center bg-accent text-canvas enabled:hover:brightness-110 disabled:bg-overlay disabled:text-faint focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-accent">
                 {busy ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↑</span>}
               </button>}
           </div>
         </div>
-        {error && <p role="alert" className="px-1 pt-1.5 text-xs text-danger">{error}</p>}
+        {(error ?? attachments.attachmentError) && <p role="alert" className="px-1 pt-1.5 text-xs text-danger">{error ?? attachments.attachmentError}</p>}
       </form>}
     </aside>
   )

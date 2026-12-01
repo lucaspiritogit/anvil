@@ -1,6 +1,7 @@
 import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DesignFrame } from '@anvil/protocol/design'
+import type { TaskImageAttachment } from '@anvil/protocol/types'
 import { useStore } from '../../state/store'
 import { StatusGlyph } from '../StatusGlyph'
 import { cn } from '../../ui'
@@ -25,6 +26,7 @@ export function DesignCanvas(): JSX.Element {
   const pageId = useStore((state) => state.designPageId)
   const setDesignPage = useStore((state) => state.setDesignPage)
   const focus = useStore((state) => state.designFocus)
+  const focusDesignFrame = useStore((state) => state.focusDesignFrame)
   const frames = useMemo(() => canvas ? canvas.frames.filter((frame) => frame.page === pageId) : null, [canvas, pageId])
   const fitted = useRef<string | null>(null)
   const focused = useRef(0)
@@ -140,6 +142,26 @@ export function DesignCanvas(): JSX.Element {
   }), [designId, loadCanvas])
 
   useEffect(() => {
+    if (!workspaceId || !designId) return
+    const onPaste = (event: ClipboardEvent): void => {
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
+      const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
+      if (!files.length) return
+      event.preventDefault()
+      void (async () => {
+        const images = await Promise.all(files.map(async (file, index) => ({
+          filename: file.name || `pasted-${index + 1}`, mimeType: file.type as TaskImageAttachment['mimeType'], bytes: new Uint8Array(await file.arrayBuffer())
+        })))
+        const { frameIds } = await window.anvil.designs.addReferences(workspaceId, designId, images, true)
+        setError(null)
+        if (frameIds[0]) focusDesignFrame(frameIds[0])
+      })().catch((cause: Error) => setError(cause.message))
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [workspaceId, designId, focusDesignFrame])
+
+  useEffect(() => {
     const element = surface.current
     if (!element) return
     const onWheel = (event: WheelEvent): void => {
@@ -207,7 +229,7 @@ export function DesignCanvas(): JSX.Element {
           </div>
         )}
         {!designId && <p className="absolute inset-0 grid place-items-center font-mono text-xs text-faint">no design selected · create one in the sidebar</p>}
-        {frames?.length === 0 && !(activity?.ghost?.page === pageId) && !error && <p className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-xs text-faint">blank page · describe what to design in the agent panel</p>}
+        {frames?.length === 0 && !(activity?.ghost?.page === pageId) && !error && <p className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-xs text-faint">blank page · describe what to design, or paste a reference image</p>}
         {designId && !frames && !error && <p role="status" className="absolute inset-0 grid place-items-center font-mono text-xs text-dim"><span><StatusGlyph glyph="running" /> loading design</span></p>}
         {error && <p role="alert" className="absolute inset-x-0 top-4 text-center font-mono text-xs text-danger">✕ {error}</p>}
       </div>

@@ -146,6 +146,20 @@ test('pages group frames, follow the page the user views and take their frames w
   await expect(service.deletePage('default', design.id, 'page-1')).rejects.toThrow('at least one page')
 })
 
+test('pasted references are saved for the agent and can be placed on the canvas as locked frames', async () => {
+  const { call, read, service, design } = await fixture()
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const image = { filename: 'Mood board.png', mimeType: 'image/png' as const, bytes: new Uint8Array(png) }
+  expect(await service.addReferences('default', design.id, [image], false)).toEqual({ files: ['references/mood-board.png'], frameIds: [] })
+  const placed = await service.addReferences('default', design.id, [image], true)
+  expect(placed).toEqual({ files: ['references/mood-board-2.png'], frameIds: ['reference-mood-board'] })
+  expect((await service.canvas('default', design.id)).frames.at(-1)).toMatchObject({ id: 'reference-mood-board', locked: true, width: 1, height: 1 })
+  expect(read('frames/reference-mood-board.html')).toContain('src="../references/mood-board-2.png"')
+  const result = await callDesignTool(service, { workspaceId: 'default', designId: design.id, taskId: 'task-a' }, 'design_reference', { file: 'references/mood-board.png' })
+  expect(result).toMatchObject({ data: png.toString('base64'), mimeType: 'image/png' })
+  await expect(call('design_reference', { file: '../canvas.json' })).rejects.toThrow('not found')
+})
+
 test('edits must match once, small changes flash, and frames can move, resize and go away', async () => {
   const { call, read, frames, home, design } = await fixture()
   const before = read('frames/home.html')
@@ -279,7 +293,7 @@ test('coding tasks read designs by id and cannot change them', async () => {
   await expect(read('design_frame_get', { design_id: 'other', frame_id: 'home' })).rejects.toThrow('design_id must be a design')
   await expect(read('design_frame_set', { design_id: design.id, frame_id: 'home', html: 'x' })).rejects.toThrow('Only reading designs')
   await expect(read('design_status', { design_id: design.id, text: 'x' })).rejects.toThrow('Only reading designs')
-  expect(CODE_DESIGN_TOOLS.map((tool) => tool.name)).toEqual(['design_list', 'design_canvas', 'design_frame_get', 'design_screenshot', 'design_inspect', 'design_selection', 'design_tokens', 'design_components'])
+  expect(CODE_DESIGN_TOOLS.map((tool) => tool.name)).toEqual(['design_list', 'design_canvas', 'design_frame_get', 'design_screenshot', 'design_inspect', 'design_reference', 'design_selection', 'design_tokens', 'design_components'])
   expect(CODE_DESIGN_TOOLS.find((tool) => tool.name === 'design_frame_get')!.inputSchema.required).toEqual(['design_id', 'frame_id'])
 
   const tasks: Partial<Task>[] = [{ id: 'coding', workspaceId: 'default', agentLabel: 'Codex' }]

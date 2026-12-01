@@ -694,6 +694,7 @@ window.anvil = {
     renamePage: async () => { throw new Error('Designs are unavailable in this fixture') },
     deletePage: async () => { throw new Error('Designs are unavailable in this fixture') },
     viewPage: async () => {},
+    addReferences: async () => { throw new Error('Designs are unavailable in this fixture') },
     activity: async () => null,
     select: async () => {},
     link: async () => { throw new Error('Designs are unavailable in this fixture') },

@@ -209,7 +209,7 @@ export function DesignSidebar(): JSX.Element {
                   onClick={() => focusDesignFrame(frame.id)}>
                   <span aria-hidden="true" className={cn('shrink-0 font-mono text-xs', frame.id === streamingFrameId ? 'text-accent motion-safe:animate-pulse' : 'text-faint')}>#</span>
                   <span className="min-w-0 flex-1 truncate">{frame.name}</span>
-                  {frame.locked && <span className="shrink-0 font-mono text-[10px] text-faint">baseline</span>}
+                  {frame.locked && <span className="shrink-0 font-mono text-[10px] text-faint">locked</span>}
                 </button>
               </li>)}
             </ul>

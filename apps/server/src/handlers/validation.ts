@@ -186,6 +186,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:renamePage': object({ workspaceId, designId: id, pageId: id, name: workspaceName }),
   'designs:deletePage': object({ workspaceId, designId: id, pageId: id }),
   'designs:viewPage': object({ workspaceId, designId: id, pageId: id }),
+  'designs:addReferences': object({ workspaceId, designId: id, images: parseTaskImages, place: boolean }),
   'workspaces:preferences:set': object({ workspaceId, patch: object({ composer: optional(composer), lastProjectId: optional(nullable(id)) }) }),
   'settings:get': optional(workspaceId),
   'settings:set': object({ workspaceId, patch: settingsPatch }),

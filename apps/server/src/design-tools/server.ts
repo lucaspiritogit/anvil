@@ -14,7 +14,7 @@ export type FrameRenderer = (taskId: string, request: DesignRenderRequest) => Pr
 export type PageCapturer = (taskId: string, request: DesignCaptureRequest) => Promise<DesignRenderResult>
 
 export class DesignImage {
-  constructor(readonly data: string, readonly note: string) {}
+  constructor(readonly data: string, readonly note: string, readonly mimeType = 'image/png') {}
 }
 
 const REVIEW_NUDGE = 'You have not seen this yet. Call design_screenshot to look at it and design_inspect to find layout problems, then fix what you find before moving on.'
@@ -45,6 +45,7 @@ export const DESIGN_TOOLS: Tool[] = [
   { name: 'design_frame_delete', description: 'Delete a frame and its file.', inputSchema: object({ frame_id: frameId }, ['frame_id']) },
   { name: 'design_screenshot', description: 'PNG of a frame exactly as the canvas renders it. Use it to check your own work after every change.', inputSchema: object({ frame_id: frameId, scale: { type: 'number', enum: [1, 2] } }, ['frame_id']) },
   { name: 'design_inspect', description: 'Measure a rendered frame: problems (overflow past the frame, content taller than the frame, clipped text, small text, low contrast, overlapping text) plus boxes and key styles of the main elements, or of the given CSS selectors.', inputSchema: object({ frame_id: frameId, selectors: { type: 'array', items: { type: 'string' }, maxItems: 20 } }, ['frame_id']) },
+  { name: 'design_reference', description: 'See a reference image the user pasted, such as references/moodboard.png. The user\'s message names the files; pasted canvas references are also locked frames named "Reference · ...".', inputSchema: object({ file: { type: 'string' } }, ['file']) },
   { name: 'design_selection', description: 'The elements the user selected on the canvas: frame, CSS selector, text, an HTML excerpt and the box. When the user says "this" or "here", start here and change only what they selected.', inputSchema: object({}) },
   { name: 'design_capture', description: 'Capture a screen of the running app (http or https URL, such as http://localhost:3000/pricing) as a locked baseline frame: the DOM with its computed styles inlined, images as placeholders. Design the new version in a separate frame beside it.', inputSchema: object({ url: { type: 'string' }, name: { type: 'string' }, width: size, height: size }, ['url']) },
   { name: 'design_tokens', description: 'Read the design tokens (shared colors, type, spacing, radii...). format: json (default), css, tailwind (@theme block) or markdown.', inputSchema: object({ format: { type: 'string', enum: ['json', 'css', 'tailwind', 'markdown'] } }) },
@@ -55,7 +56,7 @@ export const DESIGN_TOOLS: Tool[] = [
   { name: 'design_status', description: 'Show a short status line on the canvas, such as "Laying out the pricing grid". Update it as you move between steps.', inputSchema: object({ text: { type: 'string' } }, ['text']) }
 ]
 
-const READ_TOOLS = new Set(['design_canvas', 'design_frame_get', 'design_screenshot', 'design_inspect', 'design_tokens', 'design_components', 'design_selection'])
+const READ_TOOLS = new Set(['design_reference', 'design_canvas', 'design_frame_get', 'design_screenshot', 'design_inspect', 'design_tokens', 'design_components', 'design_selection'])
 const designIdProperty = { type: 'string', description: 'Design id from design_list.' }
 
 export const CODE_DESIGN_TOOLS: Tool[] = [
@@ -72,6 +73,7 @@ The user watches the canvas live while you work. Each frame is one complete HTML
 
 ## Workflow
 1. design_canvas to see the pages and their frames. design_status to say what you are doing.
+   Reference images the user pasted live under references/. Look at each with design_reference before designing.
    Pages group frames, such as Web, Mobile and Components. New frames go on the page the user is viewing unless you pass page.
 2. New screen: design_frame_create with a name and size, then stream it with design_frame_append:
    the first section with start: true, one complete section (1-4 KB) per call in document order, done: true on the last.
@@ -209,6 +211,11 @@ To redesign an existing screen, capture it from the running app with design_capt
       const label = text(args, 'name', false)?.trim() || `${parsed.host}${parsed.pathname === '/' ? '' : parsed.pathname}`
       return frames.create(workspaceId, designId, taskId, { name: `Baseline · ${label}`, html, width, height, locked: true })
     }
+    case 'design_reference': {
+      const file = text(args, 'file')!
+      const { data, mimeType } = await designs.reference(workspaceId, designId, file)
+      return new DesignImage(data, `Reference image ${file}.`, mimeType)
+    }
     case 'design_selection': {
       const selection = designs.selection(workspaceId, designId)
       return selection.length ? { selection } : { selection: [], note: 'Nothing is selected on the canvas.' }
@@ -306,7 +313,7 @@ export class DesignToolServer {
         try {
           if (this.closed || !owner.active || owner.turn !== turn) throw new Error('Agent turn has ended')
           const result = await callDesignTool(this.designs, owner, params.name, params.arguments ?? {}, this.render, this.capture)
-          if (result instanceof DesignImage) return { content: [{ type: 'image', data: result.data, mimeType: 'image/png' }, { type: 'text', text: result.note }] }
+          if (result instanceof DesignImage) return { content: [{ type: 'image', data: result.data, mimeType: result.mimeType }, { type: 'text', text: result.note }] }
           return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] }
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }

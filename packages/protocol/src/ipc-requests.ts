@@ -43,6 +43,7 @@ export interface IpcRequests {
   'designs:renamePage': { workspaceId: string; designId: string; pageId: string; name: string }
   'designs:deletePage': { workspaceId: string; designId: string; pageId: string }
   'designs:viewPage': { workspaceId: string; designId: string; pageId: string }
+  'designs:addReferences': { workspaceId: string; designId: string; images: import('./types').TaskImageAttachment[]; place: boolean }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget
   'accounts:connect': AgentAccountConnect

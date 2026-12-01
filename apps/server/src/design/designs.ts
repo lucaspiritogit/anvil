@@ -5,8 +5,11 @@ import { join, resolve, sep } from 'node:path'
 import type { Design, DesignCanvas, DesignComponentSummary, DesignFrame, DesignLibrary, DesignPage, DesignSelection, DesignTokens } from '@anvil/protocol/design'
 import type { Store } from '../store'
 import type { DesignRenderRequest } from '@anvil/protocol/browser-host'
+import { readImageHeaders } from '@anvil/protocol/image-headers'
+import { TASK_IMAGE_FORMATS } from '@anvil/protocol/task-images'
+import type { TaskImageAttachment } from '@anvil/protocol/types'
 import { FRAME_BOOTSTRAP_PATH } from './frame-runtime'
-import { createFrameWrites } from './frame-writes'
+import { createFrameWrites, DEFAULT_FRAME_SIZE, slug } from './frame-writes'
 import { composeFrame, emptyTokens, exportTokens, mergeTokens, NAME, parseComponent, parseTokens, type Library } from './library'
 
 const FIRST_PAGE: DesignPage = { id: 'page-1', name: 'Page 1' }
@@ -248,6 +251,39 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       viewing.set(designId, pageId)
     },
     viewedPage: (designId: string): string | undefined => viewing.get(designId),
+    async addReferences(workspaceId: string, designId: string, images: TaskImageAttachment[], place: boolean): Promise<{ files: string[]; frameIds: string[] }> {
+      requireDesign(workspaceId, designId)
+      const folder = join(directory(workspaceId, designId), 'references')
+      await mkdir(folder, { recursive: true, mode: 0o700 })
+      const taken = new Set(await readdir(folder))
+      const files: string[] = []
+      const frameIds: string[] = []
+      for (const image of images) {
+        const stem = slug(image.filename.replace(/\.[^.]*$/, ''), 'reference')
+        const extension = TASK_IMAGE_FORMATS[image.mimeType]
+        let name = `${stem}.${extension}`
+        for (let suffix = 2; taken.has(name); suffix++) name = `${stem}-${suffix}.${extension}`
+        taken.add(name)
+        await writeFile(join(folder, name), image.bytes)
+        files.push(`references/${name}`)
+        if (!place) continue
+        const { width, height } = readImageHeaders(image.bytes)
+        const scale = Math.min(1, DEFAULT_FRAME_SIZE.width / width)
+        const frame = await frames.create(workspaceId, designId, '', {
+          name: `Reference · ${stem}`, locked: true, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)),
+          html: `<!doctype html>\n<html><body style="margin:0"><img src="../references/${name}" alt="" style="display:block;width:100%;height:auto"></body></html>\n`
+        })
+        frameIds.push(frame.id)
+      }
+      return { files, frameIds }
+    },
+    async reference(workspaceId: string, designId: string, file: string): Promise<{ data: string; mimeType: TaskImageAttachment['mimeType'] }> {
+      requireDesign(workspaceId, designId)
+      const path = /^references\/[^/]+$/.test(file) ? await inside(workspaceId, designId, file) : undefined
+      if (!path) throw new Error(`Reference ${file} not found. Reference files look like references/name.png.`)
+      const bytes = await readFile(path)
+      return { data: bytes.toString('base64'), mimeType: readImageHeaders(bytes).mimeType }
+    },
     async frameHtml(workspaceId: string, designId: string, frameId: string, composed = true): Promise<string> {
       requireDesign(workspaceId, designId)
       const frame = (await readCanvas(workspaceId, designId)).frames.find((entry) => entry.id === frameId)

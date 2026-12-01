@@ -1,4 +1,4 @@
-const binaryChannel = (channel: string): boolean => channel === 'tasks:start' || channel === 'wallpapers:upload'
+const binaryChannel = (channel: string): boolean => channel === 'tasks:start' || channel === 'wallpapers:upload' || channel === 'designs:addReferences'
 
 function encodeBytes(bytes: Uint8Array): string {
   let binary = ''
