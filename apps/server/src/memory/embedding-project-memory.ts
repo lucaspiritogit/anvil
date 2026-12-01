@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { clipMiddle } from '../tasks/task-report'
 import type { ProjectMemoryMetadata } from './schema'
 import type {
   CompletedTaskMemory,
@@ -9,7 +10,7 @@ import type {
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL } from '@anvil/protocol/memory-settings'
 const EMBEDDING_DIMENSIONS = 1024
 const MAX_EMBEDDING_INPUT_CHARACTERS = 1_800
-const MAX_AGENT_SUMMARY_CHARACTERS = 2_000
+const MAX_PROMPT_CHARACTERS = 1_000
 const MAX_PATCH_CHARACTERS = 4_000
 
 export interface EmbeddingOptions {
@@ -101,20 +102,14 @@ export abstract class EmbeddingProjectMemory implements ProjectMemory {
   }
 }
 
-function memoryDocument({ task, diff, events }: CompletedTaskMemory): string {
-  const agentSummary = events
-    .filter((event) => event.category === 'message' && event.text.trim())
-    .map((event) => event.text.trim())
-    .join('\n')
-    .slice(-MAX_AGENT_SUMMARY_CHARACTERS)
+function memoryDocument({ task, diff, report }: CompletedTaskMemory): string {
   const commits = diff?.commits.map((commit) => `- ${commit.subject}`).join('\n')
   const patch = diff?.patch.slice(0, MAX_PATCH_CHARACTERS)
 
   return [
-    `Task: ${task.prompt.trim()}`,
-    `Outcome: ${task.status}; delivery ${task.deliveryStatus}; ${task.filesChanged} files changed, +${task.additions}/-${task.deletions}.`,
+    `Task: ${clipMiddle(task.prompt.trim(), MAX_PROMPT_CHARACTERS)}`,
+    `Report:\n${report}`,
     commits ? `Commits:\n${commits}` : undefined,
-    agentSummary ? `Agent result:\n${agentSummary}` : undefined,
     patch ? `Code changes:\n${patch}` : undefined
   ]
     .filter((section): section is string => Boolean(section))

@@ -41,6 +41,8 @@ export function createTaskMemory(
     const execution = store.getTaskExecution(task.id)
     if (execution && execution.phase !== 'complete') return
     try {
+      const report = store.getTaskReport(task.id)
+      if (report === undefined) return
       const diff =
         task.baseCommit && task.headCommit
           ? await gitDelivery.getDiff(projectPath, task.baseCommit, task.headCommit)
@@ -50,7 +52,7 @@ export function createTaskMemory(
       if (!store.getSettings(task.workspaceId).memoryEnabled) return
       await memory.rememberCompletedTask({
         task,
-        events: store.readMessageTail(task.id),
+        report,
         ...(diff ? { diff } : {})
       })
     } catch (error) {

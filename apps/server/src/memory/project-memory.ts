@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Settings, Task, TaskDiff, TaskEvent } from '@anvil/protocol/types'
+import type { Settings, Task, TaskDiff } from '@anvil/protocol/types'
 
 export interface ProjectMemoryMatch {
   content: string
@@ -9,7 +9,7 @@ export interface ProjectMemoryMatch {
 export interface CompletedTaskMemory {
   task: Task
   diff?: TaskDiff
-  events: TaskEvent[]
+  report: string
 }
 
 /** The storage and retrieval behavior available to task orchestration. */

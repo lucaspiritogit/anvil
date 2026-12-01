@@ -48,7 +48,6 @@ test('defaults to the latest 500, enforces the 4000 maximum and limits history i
   expect(page).toMatchObject({ hasOlder: true, hasNewer: false })
   expect(store.readEvents('task')).toEqual(page.events.map(({ sequence: _sequence, ...entry }) => entry))
   expect(store.readEvents('task', MAX_TASK_EVENT_PAGE_SIZE)).toHaveLength(4000)
-  expect(store.readMessageTail('task')).toEqual([])
   const queries = prepare.mock.calls.map(([query]) => query).filter((query) => /select .*from "task_events"/i.test(query))
   expect(queries.length).toBeGreaterThan(0)
   expect(queries.every((query) => / limit \?/i.test(query))).toBe(true)
@@ -128,7 +127,6 @@ test('registered IPC validates limits and task-scoped cursors and handles empty 
   expect(call({ taskId: 'missing' })).toEqual(emptyPage)
   store.deleteTaskCascade('task')
   expect(call({ taskId: 'task', before: cursor })).toEqual(emptyPage)
-  expect(store.readMessageTail('task')).toEqual([])
 })
 
 test('old explicit stop markers still prevent restart recovery beyond the maximum page', () => {
@@ -144,7 +142,7 @@ test('old explicit stop markers still prevent restart recovery beyond the maximu
   expect(reopened.getTask('other')).toMatchObject({ status: 'pending', deliveryStatus: 'agent_failed' })
 })
 
-test('memory receives a bounded chronological message tail even after thousands of tool events', async () => {
+test('memory receives the final message even after thousands of tool events', async () => {
   const { store } = setup()
   append(store, 600, 'task', 'message')
   store.transaction(() => {
@@ -159,8 +157,6 @@ test('memory receives a bounded chronological message tail even after thousands 
   await memory.rememberCompletedTask(store.getTask('task')!, testHome)
   expect(remember).toHaveBeenCalledOnce()
   const input = remember.mock.calls[0][0]
-  expect(input.events).toHaveLength(500)
-  expect(input.events[0].id).toBe('task-100')
-  expect(input.events.at(-1)?.id).toBe('task-599')
-  expect(input.events.every((entry) => entry.category === 'message')).toBe(true)
+  expect(input.report.length).toBeLessThanOrEqual(1600)
+  expect(input.report).toMatch(/Event 599$/)
 })

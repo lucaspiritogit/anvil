@@ -227,7 +227,8 @@ test('preserves project tasks, executions, events, comments, stack references an
     .matchAll(/CREATE TABLE `__new_(\w+)`/g)].map((match) => match[1])
   for (const migrationDirectory of migrationDirectories.slice(projectlessMigration + 1).filter((name) => !name.endsWith('_drop_task_style'))) {
     const migration = readFileSync(join(migrationsFolder, migrationDirectory, 'migration.sql'), 'utf8')
-    const rerun = rebuiltTables.some((table) => migration.includes(`\`${table}\``))
+    const changedTables = migration.replace(/REFERENCES `\w+`/g, '')
+    const rerun = rebuiltTables.some((table) => changedTables.includes(`\`${table}\``))
     cpSync(join(migrationsFolder, migrationDirectory), join(olderMigrationsFolder, rerun ? `${migrationDirectory}_before_projectless` : migrationDirectory), { recursive: true })
   }
   const configFile = join(root, 'config.json')
