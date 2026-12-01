@@ -15,6 +15,8 @@ import { GitDeliveryManager } from './git'
 import { registerAgentHandlers } from './handlers/agents'
 import { createAgentUpdates } from './agents/agent-updates'
 import { registerAnalyticsHandlers } from './handlers/analytics'
+import { registerDesignHandlers } from './handlers/designs'
+import { createDesigns } from './design/designs'
 import { registerGitHubHandlers } from './handlers/github'
 import { GitHubCredentials, type CredentialEncryption } from './github-credentials'
 import { githubCliAgentEnvironment, githubCliToken, githubRemoteGit } from './github-cli'
@@ -252,6 +254,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   })
   registerAgentHandlers(ipc, store, agentUpdates)
   registerAnalyticsHandlers(ipc, store)
+  const designs = createDesigns(store, broadcast)
+  registerDesignHandlers(ipc, designs)
   const accounts = new WorkspaceAccounts(store, {
     acquire: (workspaceId) => agentProcesses.acquireAccountChange(workspaceId),
     busy: (workspaceId) => agentProcesses.isWorkspaceBusy(workspaceId),
@@ -369,6 +373,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const close = (): Promise<void> => {
     closing ??= (async () => {
       sessionNaming.close()
+      designs.close()
       stopCaffeineActivity()
       stopAuthWatcher()
       stopPollingUpdates()
@@ -405,6 +410,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       return ipc.invoke(channel, input, context)
     },
     channels: ipc.channels,
+    designFile: designs.file,
     subscribe(channel: string, listener: (payload: unknown) => void): () => void {
       const receive = (name: string, payload: unknown): void => { if (name === channel) listener(payload) }
       events.on('event', receive)

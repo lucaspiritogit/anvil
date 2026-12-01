@@ -10,6 +10,7 @@ import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
+import type { Design, DesignChanged } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -220,6 +221,17 @@ export function createAnvilApi(url: string, host: ClientHost) {
       onChanged: (handler: (workspaces: Workspace[]) => void): (() => void) => subscribe('workspaces:changed', handler),
       onSelected: (handler: (snapshot: WorkspaceSnapshot) => void): (() => void) => subscribe('workspaces:selected', handler),
       onPreferencesChanged: (handler: (change: { workspaceId: string; preferences: WorkspacePreferences }) => void): (() => void) => subscribe('workspaces:preferences:changed', handler)
+    },
+    designs: {
+      list: (workspaceId: string): Promise<Design[]> => invoke('designs:list', workspaceId),
+      create: (workspaceId: string, name: string): Promise<Design> => invoke('designs:create', { workspaceId, name }),
+      rename: (workspaceId: string, designId: string, name: string): Promise<Design> => invoke('designs:rename', { workspaceId, designId, name }),
+      remove: (workspaceId: string, designId: string): Promise<void> => invoke('designs:delete', { workspaceId, designId }),
+      open: async (workspaceId: string, designId: string): Promise<string> => {
+        const token: string = await invoke('designs:open', { workspaceId, designId })
+        return `${url}/design-files/${token}/${designId}/`
+      },
+      onChanged: (handler: (change: DesignChanged) => void): (() => void) => subscribe('design:changed', handler)
     },
     github: {
       credentialStatus: (): Promise<GitHubCredentialStatus> => invoke('github:credential-status'),

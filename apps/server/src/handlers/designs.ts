@@ -1,0 +1,10 @@
+import type { HandlerRegistry } from '../handler-registry'
+import type { createDesigns } from '../design/designs'
+
+export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType<typeof createDesigns>): void {
+  ipc.handle('designs:list', (workspaceId) => designs.list(workspaceId))
+  ipc.handle('designs:create', ({ workspaceId, name }) => designs.create(workspaceId, name))
+  ipc.handle('designs:rename', ({ workspaceId, designId, name }) => designs.rename(workspaceId, designId, name))
+  ipc.handle('designs:delete', ({ workspaceId, designId }) => designs.remove(workspaceId, designId))
+  ipc.handle('designs:open', ({ workspaceId, designId }) => designs.open(workspaceId, designId))
+}

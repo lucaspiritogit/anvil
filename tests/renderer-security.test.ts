@@ -129,6 +129,21 @@ test('validates PR URLs and blocks navigation, subframes and popups', async () =
   }
 })
 
+test('subframes may load design files from the Anvil server only', () => {
+  const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} })
+  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'http://localhost:5173/', 'http://127.0.0.1:4780')
+  for (const [url, isMainFrame, allowed] of [
+    ['http://127.0.0.1:4780/design-files/token/design/index.html', false, true],
+    ['http://127.0.0.1:4780/design-files/token/design/index.html', true, false],
+    ['http://127.0.0.1:4780/rpc', false, false],
+    ['http://127.0.0.1:4781/design-files/token/design/index.html', false, false],
+    ['https://example.com/design-files/token/design/index.html', false, false]
+  ] as const) {
+    let prevented = false
+    contents.emit('will-frame-navigate', { url, isMainFrame, preventDefault: () => { prevented = true } })
+    expect(prevented, `${url} main=${isMainFrame}`).toBe(!allowed)
+  }
+})
 
 test('Codex browser login allows only canonical HTTPS native account hosts', async () => {
   const opened: string[] = []

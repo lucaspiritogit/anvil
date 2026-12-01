@@ -41,6 +41,7 @@ async function main(): Promise<void> {
       if (!runtime) throw new Error('Anvil server is starting')
       return runtime.invoke(channel, input, context)
     },
+    designFile: async (token, designId, path) => runtime?.designFile(token, designId, path),
     subscribeAll: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

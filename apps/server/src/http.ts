@@ -4,12 +4,15 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
+import { getMimeType } from 'hono/utils/mime'
+import { readFile } from 'node:fs/promises'
 import { decodeRpcInput } from '@anvil/protocol/rpc-codec'
 import type { HandlerContext } from './handler-registry'
 
 export interface HttpRuntime {
   invoke(channel: string, input?: unknown, context?: HandlerContext): unknown
   subscribeAll(listener: (channel: string, payload: unknown) => void): () => void
+  designFile?(token: string, designId: string, path: string): Promise<string | undefined>
 }
 
 export interface HttpServerAuth {
@@ -81,7 +84,8 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       }
     })
     context.header('Cache-Control', 'no-store')
-    if ((options.requireAuthentication || !isLoopbackAddress(getConnInfo(context).remote.address)) &&
+    const designFile = context.req.path.startsWith('/design-files/')
+    if (!designFile && (options.requireAuthentication || !isLoopbackAddress(getConnInfo(context).remote.address)) &&
       !await authorized(context.req.header('authorization'), options.auth)) {
       context.header('WWW-Authenticate', 'Basic realm="Anvil", charset="UTF-8"')
       throw new HTTPException(401, { message: 'Authentication required' })
@@ -93,7 +97,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       throw new HTTPException(403, { message: 'Invalid Host header' })
     }
     const origin = context.req.header('origin')
-    if (origin !== undefined) {
+    if (origin !== undefined && !designFile) {
       const sameOrigin = options.externalOrigin ?? new URL(context.req.url).origin
       if (origin !== sameOrigin && (options.externalOrigin || (origin !== 'null' && origin !== options.rendererOrigin))) {
         throw new HTTPException(403, { message: 'Origin not allowed' })
@@ -171,6 +175,32 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     context.header('Connection', 'keep-alive')
     context.header('X-Accel-Buffering', 'no')
     return context.body(body)
+  })
+  app.get('/design-files/:token/:designId/*', async (context) => {
+    const [, , token, designId, ...segments] = new URL(context.req.url).pathname.split('/')
+    let path: string[]
+    try {
+      path = segments.map(decodeURIComponent)
+    } catch {
+      throw new HTTPException(404, { message: 'Not found' })
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(token) || !/^[A-Za-z0-9_-]+$/.test(designId) ||
+      !path.length || path.some((part) => !part || part === '.' || part === '..' || /[\\/\x00-\x1f\x7f]/.test(part))) {
+      throw new HTTPException(404, { message: 'Not found' })
+    }
+    const file = await runtime.designFile?.(token, designId, path.join('/'))
+    const body = file ? await readFile(file).catch(() => undefined) : undefined
+    if (!file || !body) throw new HTTPException(404, { message: 'Not found' })
+    const base = `${options.externalOrigin ?? new URL(context.req.url).origin}/design-files/${token}/${designId}/`
+    context.header('Content-Type', getMimeType(file) ?? 'application/octet-stream')
+    context.header('Content-Security-Policy', [
+      "default-src 'none'", `script-src ${base} 'unsafe-inline'`, `style-src ${base} 'unsafe-inline'`,
+      `img-src ${base} data: blob:`, `font-src ${base} data:`, `media-src ${base} data: blob:`,
+      `connect-src ${base}`, `frame-src ${base}`, "form-action 'none'", "base-uri 'none'", 'sandbox allow-scripts'
+    ].join('; '))
+    context.header('Access-Control-Allow-Origin', '*')
+    context.header('X-Content-Type-Options', 'nosniff')
+    return context.body(new Uint8Array(body))
   })
   app.post(
     '/rpc',

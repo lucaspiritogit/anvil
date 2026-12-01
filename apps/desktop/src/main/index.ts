@@ -98,7 +98,7 @@ function createRendererWindow(state: ServerConnectionState): BrowserWindow {
     for (const view of browserViews) view.setVisible(false)
     mainWindow = null
   })
-  protectRendererWindow(window, targetRendererUrl)
+  protectRendererWindow(window, targetRendererUrl, state.url)
   return window
 }
 

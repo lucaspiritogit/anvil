@@ -24,6 +24,7 @@ import type { Project, Task, TaskComment, TaskEvent, Settings, TaskExecutionStat
 import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_COLOR_PATTERN, isWallpaperId } from '@anvil/protocol/appearance'
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL, isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, normalizeDiffThemes, isDiffThemeName } from '@anvil/protocol/diff-themes'
+import type { Design } from '@anvil/protocol/design'
 
 const DEFAULT_SETTINGS: Settings = {
   autoCompactContext: true,
@@ -680,6 +681,27 @@ export class Store {
       workspaceId: notice.workspaceId, projectId: notice.projectId, noticeId: notice.id
     })
     this.activityChanged()
+  }
+
+  getDesigns(workspaceId: string): Design[] {
+    const db = this.workspaceConnection(workspaceId).db
+    return db.select().from(schema.designs).where(eq(schema.designs.workspaceId, workspaceId)).orderBy(asc(schema.designs.createdAt)).all()
+  }
+
+  addDesign(design: Design): Design {
+    this.workspaceConnection(design.workspaceId).db.insert(schema.designs).values(design).run()
+    return design
+  }
+
+  renameDesign(workspaceId: string, id: string, name: string): Design | undefined {
+    const db = this.workspaceConnection(workspaceId).db
+    return db.update(schema.designs).set({ name })
+      .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).returning().get()
+  }
+
+  removeDesign(workspaceId: string, id: string): void {
+    this.workspaceConnection(workspaceId).db.delete(schema.designs)
+      .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).run()
   }
 
   updateProject(

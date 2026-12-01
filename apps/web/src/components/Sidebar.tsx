@@ -10,7 +10,8 @@ import { SidebarTaskList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
 import { CaffeineToggle } from './CaffeineToggle'
 import { sidebarTaskProjects } from './sidebar-task-projects'
-import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
+import { AnvilBrand, ModeSwitch, WindowTitlebar } from './WindowTitlebar'
+import { DesignSidebar } from './design/DesignSidebar'
 
 const ICON_BUTTON = 'grid size-8 shrink-0 place-items-center text-dim hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent'
 const COLLAPSED_PROJECTS_STORAGE_KEY = 'anvil-sidebar-collapsed-projects'
@@ -43,6 +44,7 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
   const selectProject = useStore((state) => state.selectProject)
   const view = useStore((state) => state.view)
   const settingsOpen = useStore((state) => state.settingsOpen)
+  const mode = useStore((state) => state.mode)
   const settingsSection = useStore((state) => state.settingsSection)
   const setSettingsSection = useStore((state) => state.setSettingsSection)
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
@@ -139,6 +141,7 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
       </div>
     </aside>
   )
+  if (mode === 'design') return <DesignSidebar />
   return (
     <aside
       id="task-sidebar"
@@ -154,6 +157,7 @@ export function Sidebar({ onOpenTerminal, mobileNavigation, mobileNavigationOpen
     >
       <WindowTitlebar className="relative">
         <AnvilBrand />
+        <ModeSwitch className="ml-1.5" />
         <WorkspacePicker />
         {reviewCount > 0 && (
           <button

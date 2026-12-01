@@ -27,6 +27,11 @@ export interface IpcRequests {
   'workspaces:select': string
   'workspaces:preferences:get': string
   'workspaces:preferences:set': { workspaceId: string; patch: Partial<WorkspacePreferences> }
+  'designs:list': string
+  'designs:create': { workspaceId: string; name: string }
+  'designs:rename': { workspaceId: string; designId: string; name: string }
+  'designs:delete': { workspaceId: string; designId: string }
+  'designs:open': { workspaceId: string; designId: string }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget
   'accounts:connect': AgentAccountConnect

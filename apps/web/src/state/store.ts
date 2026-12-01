@@ -6,6 +6,7 @@ import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
 import { queueApi } from './queue-api'
 import type { SettingsSectionId } from '../settings-sections'
+import type { AppMode } from '@anvil/protocol/design'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -87,6 +88,11 @@ const sortTaskResultNotices = (notices: TaskResultNotice[]): TaskResultNotice[] 
 )
 
 const TASK_SEEN_STORAGE_KEY = 'anvil-task-seen-at'
+const MODE_STORAGE_KEY = 'anvil-mode'
+
+const loadMode = (): AppMode => {
+  try { return window.localStorage.getItem(MODE_STORAGE_KEY) === 'design' ? 'design' : 'code' } catch { return 'code' }
+}
 
 const loadTaskSeenAt = (): Record<string, number> => {
   try {
@@ -159,6 +165,10 @@ interface AnvilState {
   setSettingsSection: (section: SettingsSectionId) => void
   setSettingsProject: (id: string) => void
   sidebarCollapsed: boolean
+  mode: AppMode
+  setMode: (mode: AppMode) => void
+  activeDesignId: string | null
+  setActiveDesign: (designId: string | null) => void
   taskMenu: { taskId: string; x: number; y: number } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
@@ -414,6 +424,13 @@ export const useStore = create<AnvilState>((set, get) => ({
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setSettingsProject: (settingsProjectId) => set({ settingsProjectId }),
   sidebarCollapsed: false,
+  mode: loadMode(),
+  setMode: (mode) => {
+    try { window.localStorage.setItem(MODE_STORAGE_KEY, mode) } catch {}
+    set({ mode, settingsOpen: false })
+  },
+  activeDesignId: null,
+  setActiveDesign: (activeDesignId) => set({ activeDesignId }),
   taskMenu: null,
   setTaskMenu: (taskMenu) => set({ taskMenu }),
 

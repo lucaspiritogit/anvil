@@ -57,6 +57,8 @@ export function CommandPalette({ open, onClose, onOpenTerminal }: CommandPalette
   const settings = useStore((state) => state.settings)
   const caffeineSave = useStore((state) => state.caffeineSave)
   const setCaffeineMode = useStore((state) => state.setCaffeineMode)
+  const mode = useStore((state) => state.mode)
+  const setMode = useStore((state) => state.setMode)
   const preferences = useComposerPreferences()
   const agentId = preferences.agentId || agents.find((agent) => agent.id === 'codex')?.id || agents[0]?.id || ''
   const model = preferences.modelsByAgent[agentId]?.trim() ?? ''
@@ -72,7 +74,9 @@ export function CommandPalette({ open, onClose, onOpenTerminal }: CommandPalette
   const caffeinePending = caffeineSave?.status === 'pending'
 
   const commands: Command[] = [
-    { id: 'new-task', icon: 'pencil', label: 'New task', onClick: () => { close(); focusTaskComposer() } },
+    { id: 'new-task', icon: 'pencil', label: 'New task', onClick: () => { close(); setMode('code'); focusTaskComposer() } },
+    { id: 'toggle-mode', icon: 'layers', label: mode === 'code' ? 'Switch to design mode' : 'Switch to code mode',
+      onClick: () => { close(); setMode(mode === 'code' ? 'design' : 'code') } },
     { id: 'change-model', ref: modelRef, icon: 'brain-circuit', label: 'Change model',
       description: preferences.saveError ?? undefined, disabled: !agents.length,
       onClick: () => setNestedPicker('model') },
@@ -83,7 +87,7 @@ export function CommandPalette({ open, onClose, onOpenTerminal }: CommandPalette
       description: activeProject?.name ?? 'No project', onClick: () => setNestedPicker('project') },
     { id: 'open-terminal', icon: 'terminal', label: 'Open terminal',
       description: activeProject ? activeProject.name : 'Home folder',
-      onClick: () => { close(); onOpenTerminal() } },
+      onClick: () => { close(); setMode('code'); onOpenTerminal() } },
     { id: 'toggle-caffeine', icon: 'coffee', label: 'Toggle caffeine mode', disabled: !settings,
       unavailable: caffeinePending, pressed: caffeineMode,
       description: caffeinePending ? `Saving ${caffeineMode ? 'on' : 'off'}…`

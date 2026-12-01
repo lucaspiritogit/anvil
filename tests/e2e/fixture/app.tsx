@@ -682,6 +682,14 @@ window.anvil = {
       }])) : { 'provider/model': { options: [] } }
     }
   },
+  designs: {
+    list: async () => [],
+    create: async () => { throw new Error('Designs are unavailable in this fixture') },
+    rename: async () => { throw new Error('Designs are unavailable in this fixture') },
+    remove: async () => {},
+    open: async () => { throw new Error('Designs are unavailable in this fixture') },
+    onChanged: () => () => {}
+  },
   github: {
     credentialStatus: async () => ({ configured: githubTokenConfigured }),
     setToken: async () => {

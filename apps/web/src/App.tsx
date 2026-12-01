@@ -9,6 +9,7 @@ import { Workspace } from './components/Workspace'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
 import { TaskContextMenu } from './components/TaskContextMenu'
 import { CommandPalette } from './components/CommandPalette'
+import { DesignCanvas } from './components/design/DesignCanvas'
 import { Toaster } from './components/Toaster'
 import { UpdateNotifier } from './components/UpdateNotifier'
 import { AgentUpdateNotifier } from './components/AgentUpdateNotifier'
@@ -60,6 +61,8 @@ export function App(): JSX.Element {
   const applyTaskDeleted = useStore((s) => s.applyTaskDeleted)
   const applyTaskResultNoticeChange = useStore((s) => s.applyTaskResultNoticeChange)
   const settingsOpen = useStore((s) => s.settingsOpen)
+  const design = useStore((s) => s.mode === 'design') && !settingsOpen
+  const workspaceHidden = settingsOpen || design
   const taskMenu = useStore((s) => s.taskMenu)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
@@ -188,7 +191,7 @@ export function App(): JSX.Element {
   // Native dialogs occupy the browser's top layer even inside a hidden workspace.
   // Suspend them during settings and restore their mounted forms on return.
   useLayoutEffect(() => {
-    if (settingsOpen) {
+    if (workspaceHidden) {
       suspendedDialogs.current = [...(workspaceRef.current?.querySelectorAll<HTMLDialogElement>('dialog:modal') ?? [])]
       for (const dialog of suspendedDialogs.current) dialog.close()
     } else {
@@ -197,7 +200,7 @@ export function App(): JSX.Element {
       }
       suspendedDialogs.current = []
     }
-  }, [settingsOpen, ready])
+  }, [workspaceHidden, ready])
 
   useLayoutEffect(() => {
     if (sidebarCollapsed && document.activeElement?.closest('[aria-label="Task sidebar"]')) {
@@ -233,7 +236,7 @@ export function App(): JSX.Element {
       // per press, so only the first event of a hold counts.
       if (event.repeat || useStore.getState().workspaceSwitching) return
       if (commandPaletteOpen) return
-      if (isTerminalShortcut(event) || (event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Backquote')) {
+      if (!design && (isTerminalShortcut(event) || (event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Backquote'))) {
         event.preventDefault()
         setSettingsOpen(false)
         if (terminalOpen) setTerminalOpen(false)
@@ -256,7 +259,7 @@ export function App(): JSX.Element {
         if (!settingsOpen) setSettingsOpen(true)
         return
       }
-      if (settingsOpen) return
+      if (settingsOpen || design) return
       for (const shortcut of SHORTCUTS) {
         if (!matchesAccelerator(event, keybindings[shortcut.id])) continue
         event.preventDefault()
@@ -266,7 +269,7 @@ export function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [keybindings, toggleNavigation, focusTaskComposer, cycleThinking, settingsOpen, setSettingsOpen,
+  }, [keybindings, toggleNavigation, focusTaskComposer, cycleThinking, settingsOpen, design, setSettingsOpen,
     mobileNavigation, mobileNavigationOpen, closeMobileNavigation, commandPaletteOpen, terminalOpen, openTerminal])
 
   useEffect(() => {
@@ -291,7 +294,7 @@ export function App(): JSX.Element {
       <div
         className={cn(
           'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
-          settingsOpen
+          workspaceHidden
             ? 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1 max-[700px]:grid-rows-[auto_minmax(0,1fr)]'
             : sidebarCollapsed
               ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
@@ -299,7 +302,7 @@ export function App(): JSX.Element {
         )}
       >
         <OverviewBackground />
-        {!settingsOpen && mobileNavigation && mobileNavigationOpen && (
+        {!workspaceHidden && mobileNavigation && mobileNavigationOpen && (
           <button
             type="button"
             aria-label="Dismiss navigation"
@@ -320,8 +323,8 @@ export function App(): JSX.Element {
           }} />
         </div>
         <div ref={workspaceRef} tabIndex={-1} aria-hidden={mobileNavigation && mobileNavigationOpen || undefined}
-          className={cn('relative flex min-w-0 min-h-0 flex-col outline-none', settingsOpen && 'hidden')}
-          inert={settingsOpen || switching || (mobileNavigation && mobileNavigationOpen)}>
+          className={cn('relative flex min-w-0 min-h-0 flex-col outline-none', workspaceHidden && 'hidden')}
+          inert={workspaceHidden || switching || (mobileNavigation && mobileNavigationOpen)}>
           <div className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} mobileNavigation={mobileNavigation}
             mobileNavigationOpen={mobileNavigationOpen} navigationButtonRef={mobileNavigationButtonRef} onToggleNavigation={toggleNavigation} /></div>
           {!settingsOpen && terminalCreated && <TerminalDock key={`${workspaceId}:${projectId ?? ''}`} projectId={projectId ?? undefined}
@@ -332,6 +335,7 @@ export function App(): JSX.Element {
             terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />}
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
+        {design && <div className="contents" inert={switching}><DesignCanvas key={workspaceId} /></div>}
         {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="p-5 text-sm text-dim">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
       </div>
       {switching && <div role="status" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">Switching workspace…</div>}

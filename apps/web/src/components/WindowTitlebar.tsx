@@ -41,6 +41,21 @@ export function WindowTitlebar({ children, className }: {
   )
 }
 
+export function ModeSwitch({ className }: { className?: string }): JSX.Element {
+  const mode = useStore((state) => state.mode)
+  const setMode = useStore((state) => state.setMode)
+  const next = mode === 'code' ? 'design' : 'code'
+  return (
+    <button type="button" aria-label={`Switch to ${next} mode`} title={`Switch to ${next} mode`}
+      className={cn('no-drag inline-flex h-6 shrink-0 items-center px-1 font-mono text-[10px] text-faint hover:bg-hover focus-visible:outline focus-visible:outline-accent', className)}
+      onClick={() => setMode(next)}>
+      [<span className={mode === 'code' ? 'text-accent' : 'text-dim @max-[270px]/titlebar:hidden'}>code</span>
+      <span aria-hidden="true" className="px-0.5 @max-[270px]/titlebar:hidden">|</span>
+      <span className={mode === 'design' ? 'text-accent' : 'text-dim @max-[270px]/titlebar:hidden'}>design</span>]
+    </button>
+  )
+}
+
 export function AnvilBrand(): JSX.Element {
   return (
     <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] font-semibold tracking-[0.14em] text-fg @max-[225px]/titlebar:hidden">

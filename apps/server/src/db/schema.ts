@@ -212,6 +212,14 @@ export const taskResultNotices = sqliteTable(
   ]
 )
 
+export const designs = sqliteTable('designs', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'restrict' }),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+  name: text('name').notNull(),
+  createdAt: integer('created_at').notNull()
+}, (table) => [index('designs_workspace_idx').on(table.workspaceId)])
+
 export const taskReports = sqliteTable('task_reports', {
   taskId: text('task_id').primaryKey()
     .references(() => tasks.id, { onDelete: 'cascade' }),
