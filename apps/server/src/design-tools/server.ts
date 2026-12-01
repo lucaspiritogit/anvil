@@ -38,7 +38,7 @@ export const DESIGN_TOOLS: Tool[] = [
   { name: 'design_canvas', description: 'List the pages of the design and the frames on each, with id, name, file, size and position. viewing is the page the user has open.', inputSchema: object({}) },
   { name: 'design_frame_get', description: 'Read the HTML of one frame as written. composed: true returns it with component instances expanded and token styles inserted, as rendered.', inputSchema: object({ frame_id: frameId, composed: { type: 'boolean' } }, ['frame_id']) },
   { name: 'design_frame_create', description: 'Create a frame on a page. Without html it starts empty, ready for design_frame_append. Placed right of the page\'s frames unless x and y are given.', inputSchema: object({ name: { type: 'string' }, page, html: { type: 'string', description: 'A complete HTML document.' }, width: size, height: size, x: position, y: position }, ['name']) },
-  { name: 'design_frame_append', description: 'Stream a frame section by section so the user watches it build. Send one complete section (1-4 KB) per call in document order. start: true clears the frame and opens the stream; done: true closes it and saves the file.', inputSchema: object({ frame_id: frameId, html_chunk: { type: 'string' }, start: { type: 'boolean' }, done: { type: 'boolean' } }, ['frame_id', 'html_chunk']) },
+  { name: 'design_frame_append', description: 'Write a frame section by section. Send one complete section (1-4 KB) per call in document order. start: true clears the frame and opens the stream; done: true closes it and saves the file.', inputSchema: object({ frame_id: frameId, html_chunk: { type: 'string' }, start: { type: 'boolean' }, done: { type: 'boolean' } }, ['frame_id', 'html_chunk']) },
   { name: 'design_frame_set', description: 'Replace a frame with a complete HTML document. Large rewrites play back as a reveal; prefer design_frame_edit for small changes.', inputSchema: object({ frame_id: frameId, html: { type: 'string' } }, ['frame_id', 'html']) },
   { name: 'design_frame_edit', description: 'Replace one exact snippet in a frame. old_str must match exactly once.', inputSchema: object({ frame_id: frameId, old_str: { type: 'string' }, new_str: { type: 'string' } }, ['frame_id', 'old_str', 'new_str']) },
   { name: 'design_frame_update', description: 'Rename, move, resize a frame or move it to another page.', inputSchema: object({ frame_id: frameId, name: { type: 'string' }, page: { ...page, description: 'Page id or name to move the frame to. A new name creates that page.' }, width: size, height: size, x: position, y: position }, ['frame_id']) },
@@ -69,7 +69,8 @@ export const CODE_DESIGN_TOOLS: Tool[] = [
 
 export const DESIGN_GUIDE = `# Designing in Anvil
 
-The user watches the canvas live while you work. Each frame is one complete HTML document.
+Frames you create stay hidden behind a placeholder until your turn ends, so the user sees only the finished result.
+Research, build and review them fully before you finish, and delete scratch frames you do not keep. Each frame is one complete HTML document.
 
 ## Workflow
 1. design_canvas to see the pages and their frames. design_status to say what you are doing.

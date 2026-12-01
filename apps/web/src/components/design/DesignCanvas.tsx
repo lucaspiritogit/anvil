@@ -27,15 +27,18 @@ export function DesignCanvas(): JSX.Element {
   const setDesignPage = useStore((state) => state.setDesignPage)
   const focus = useStore((state) => state.designFocus)
   const focusDesignFrame = useStore((state) => state.focusDesignFrame)
-  const frames = useMemo(() => canvas ? canvas.frames.filter((frame) => frame.page === pageId) : null, [canvas, pageId])
+  const activity = useStore((state) => state.designActivity)
+  const setActivity = useStore((state) => state.setDesignActivity)
+  const drafts = activity?.drafts
+  const frames = useMemo(() => canvas ? canvas.frames.filter((frame) => frame.page === pageId && !drafts?.includes(frame.id)) : null, [canvas, pageId, drafts])
+  const draftFrames = canvas?.frames.filter((frame) => frame.page === pageId && drafts?.includes(frame.id)) ?? []
+  const lastDrafts = useRef<string[]>([])
   const fitted = useRef<string | null>(null)
   const focused = useRef(0)
   const [html, setHtml] = useState<Record<string, string>>({})
   const [failures, setFailures] = useState<Record<string, string>>({})
   const [assetRevision, setAssetRevision] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const activity = useStore((state) => state.designActivity)
-  const setActivity = useStore((state) => state.setDesignActivity)
   const [flashes, setFlashes] = useState<Record<string, number>>({})
   const [pointing, setPointing] = useState(false)
   const selection = useStore((state) => state.designSelection)
@@ -124,6 +127,16 @@ export function DesignCanvas(): JSX.Element {
     const target = activity?.ghost?.page ?? canvas?.frames.find((frame) => frame.id === activity?.streamingFrameId)?.page
     if (target && target !== useStore.getState().designPageId) setDesignPage(target)
   }, [activity?.ghost?.page, activity?.streamingFrameId, canvas, setDesignPage])
+
+  useEffect(() => {
+    if (drafts) {
+      lastDrafts.current = drafts
+      return
+    }
+    const revealed = lastDrafts.current.find((id) => canvas?.frames.some((frame) => frame.id === id))
+    lastDrafts.current = []
+    if (revealed) focusDesignFrame(revealed)
+  }, [drafts, canvas, focusDesignFrame])
 
   useEffect(() => window.anvil.designs.onFrame((update) => {
     if (update.designId !== designId) return
@@ -228,11 +241,12 @@ export function DesignCanvas(): JSX.Element {
                 pointing={pointing} picked={selection.filter((entry) => entry.frameId === frame.id)} onPointer={(report) => receivePointer(frame, report)}
                 onSelect={() => setSelectedId(frame.id)} onRetry={() => loadFrame(frame.id)} />
             ))}
+            {activity && draftFrames.map((frame) => <GhostFrame key={frame.id} ghost={frame} agentLabel={activity.agentLabel} status={activity.status} zoom={view.zoom} />)}
             {activity?.ghost && activity.ghost.page === pageId && <GhostFrame ghost={activity.ghost} agentLabel={activity.agentLabel} status={activity.status} zoom={view.zoom} />}
           </div>
         )}
         {!designId && <p className="absolute inset-0 grid place-items-center font-mono text-xs text-faint">no design selected · create one in the sidebar</p>}
-        {frames?.length === 0 && !(activity?.ghost?.page === pageId) && !error && <p className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-xs text-faint">blank page · describe what to design, or paste a reference image</p>}
+        {frames?.length === 0 && !draftFrames.length && !(activity?.ghost?.page === pageId) && !error && <p className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-xs text-faint">blank page · describe what to design, or paste a reference image</p>}
         {designId && !frames && !error && <p role="status" className="absolute inset-0 grid place-items-center font-mono text-xs text-dim"><span><StatusGlyph glyph="running" /> loading design</span></p>}
         {error && <p role="alert" className="absolute inset-x-0 top-4 text-center font-mono text-xs text-danger">✕ {error}</p>}
       </div>

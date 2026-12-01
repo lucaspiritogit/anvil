@@ -56,7 +56,8 @@ export function DesignSidebar(): JSX.Element {
   const [deleting, setDeleting] = useState<Deleting | null>(null)
   const [error, setError] = useState<string | null>(null)
   const active = designs.find((design) => design.id === activeDesignId)
-  const layers = canvas?.frames.filter((frame) => frame.page === pageId) ?? []
+  const drafts = useStore((state) => state.designActivity?.drafts)
+  const layers = canvas?.frames.filter((frame) => frame.page === pageId && !drafts?.includes(frame.id)) ?? []
 
   useEffect(() => {
     if (!workspaceId) return

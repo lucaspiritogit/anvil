@@ -181,7 +181,8 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
       }
       await write(workspaceId, designId, frame.file, input.html ?? '')
       await writeCanvas(workspaceId, designId, { pages, frames: [...canvas.frames, frame] })
-      touch(designId, taskId)
+      const drafts = activities.get(designId)?.drafts ?? []
+      updateActivity(designId, taskId, { ghost: null, drafts: [...drafts, frame.id] })
       if (input.html) show(designId, frame.id, '', input.html)
       return frame
     },
@@ -252,12 +253,14 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
       await writeCanvas(workspaceId, designId, { pages: canvas.pages, frames: kept })
       await removeFrameFiles(workspaceId, designId, [frame], kept)
       touch(designId, taskId)
+      const drafts = activities.get(designId)?.drafts
+      if (drafts?.includes(frameId)) updateActivity(designId, taskId, { drafts: drafts.filter((id) => id !== frameId) })
     },
 
     async turnStarted(workspaceId: string, designId: string, taskId: string, agentLabel: string): Promise<void> {
       const canvas = await readCanvas(workspaceId, designId).catch(() => null)
       const page = canvas ? defaultPage(canvas, designId) : null
-      setActivity(designId, { taskId, agentLabel, status: null, streamingFrameId: null, ghost: canvas && page ? { page, ...placement(canvas, page), ...DEFAULT_FRAME_SIZE } : null })
+      setActivity(designId, { taskId, agentLabel, status: null, streamingFrameId: null, drafts: [], ghost: canvas && page ? { page, ...placement(canvas, page), ...DEFAULT_FRAME_SIZE } : null })
     },
 
     async addPage(workspaceId: string, designId: string, name: string): Promise<DesignCanvas> {

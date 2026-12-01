@@ -45,6 +45,7 @@ export interface DesignActivity {
   agentLabel: string
   status: string | null
   streamingFrameId: string | null
+  drafts: string[]
   ghost: { page: string; x: number; y: number; width: number; height: number } | null
 }
 

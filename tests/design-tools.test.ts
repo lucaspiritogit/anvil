@@ -117,6 +117,21 @@ test('a stream heals each section, belongs to one task and saves on done', async
   expect(activity()).toBeNull()
 })
 
+test('frames created during a turn stay drafts until the turn ends', async () => {
+  const { call, activity, service, owner } = await fixture()
+  await service.frames.turnStarted('default', owner.designId, 'task-a', 'Claude')
+  expect(activity()).toMatchObject({ drafts: [] })
+  await call('design_frame_create', { name: 'Sketch' })
+  await call('design_frame_create', { name: 'Final' })
+  expect(activity()).toMatchObject({ drafts: ['sketch', 'final'], ghost: null })
+  await call('design_frame_delete', { frame_id: 'sketch' })
+  expect(activity()).toMatchObject({ drafts: ['final'] })
+  await call('design_frame_create', { name: 'Other task' }, { ...owner, taskId: 'task-b' })
+  expect(activity()).toMatchObject({ drafts: ['final'] })
+  await service.frames.turnEnded(owner.designId, 'task-a')
+  expect(activity()).toBeNull()
+})
+
 test('an idle stream and a stream left open at turn end are both saved', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { call, read, service, owner } = await fixture()
