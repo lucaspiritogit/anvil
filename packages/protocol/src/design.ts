@@ -9,6 +9,8 @@ export interface Design {
 }
 
 export interface DesignFrame {
+  id: string
+  name: string
   file: string
   width: number
   height: number
@@ -18,6 +20,12 @@ export interface DesignFrame {
 
 export interface DesignCanvas {
   frames: DesignFrame[]
+}
+
+export interface DesignFrameHtml {
+  designId: string
+  frameId: string
+  html: string
 }
 
 export interface DesignChanged {

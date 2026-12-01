@@ -8,11 +8,13 @@ import { getMimeType } from 'hono/utils/mime'
 import { readFile } from 'node:fs/promises'
 import { decodeRpcInput } from '@anvil/protocol/rpc-codec'
 import type { HandlerContext } from './handler-registry'
+import { FRAME_BOOTSTRAP, FRAME_BOOTSTRAP_PATH } from './design/frame-runtime'
 
 export interface HttpRuntime {
   invoke(channel: string, input?: unknown, context?: HandlerContext): unknown
   subscribeAll(listener: (channel: string, payload: unknown) => void): () => void
   designFile?(token: string, designId: string, path: string): Promise<string | undefined>
+  designAuthorized?(token: string, designId: string): boolean
 }
 
 export interface HttpServerAuth {
@@ -188,15 +190,18 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       !path.length || path.some((part) => !part || part === '.' || part === '..' || /[\\/\x00-\x1f\x7f]/.test(part))) {
       throw new HTTPException(404, { message: 'Not found' })
     }
-    const file = await runtime.designFile?.(token, designId, path.join('/'))
-    const body = file ? await readFile(file).catch(() => undefined) : undefined
-    if (!file || !body) throw new HTTPException(404, { message: 'Not found' })
+    const bootstrap = path.length === 1 && path[0] === FRAME_BOOTSTRAP_PATH
+    const file = bootstrap ? undefined : await runtime.designFile?.(token, designId, path.join('/'))
+    const body = bootstrap
+      ? runtime.designAuthorized?.(token, designId) ? new TextEncoder().encode(FRAME_BOOTSTRAP) : undefined
+      : file ? await readFile(file).catch(() => undefined) : undefined
+    if (!body) throw new HTTPException(404, { message: 'Not found' })
     const base = `${options.externalOrigin ?? new URL(context.req.url).origin}/design-files/${token}/${designId}/`
-    context.header('Content-Type', getMimeType(file) ?? 'application/octet-stream')
+    context.header('Content-Type', bootstrap ? 'text/html; charset=utf-8' : getMimeType(file!) ?? 'application/octet-stream')
     context.header('Content-Security-Policy', [
       "default-src 'none'", `script-src ${base} 'unsafe-inline'`, `style-src ${base} 'unsafe-inline'`,
       `img-src ${base} data: blob:`, `font-src ${base} data:`, `media-src ${base} data: blob:`,
-      `connect-src ${base}`, `frame-src ${base}`, "form-action 'none'", "base-uri 'none'", 'sandbox allow-scripts'
+      `connect-src ${base}`, `frame-src ${base}`, "form-action 'none'", `base-uri ${base}`, 'sandbox allow-scripts'
     ].join('; '))
     context.header('Access-Control-Allow-Origin', '*')
     context.header('X-Content-Type-Options', 'nosniff')

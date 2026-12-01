@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DesignFrame } from '@anvil/protocol/design'
 import { useStore } from '../../state/store'
 import { StatusGlyph } from '../StatusGlyph'
+import { DesignFrameView } from './DesignFrameView'
 
 const MIN_ZOOM = 0.1
 const MAX_ZOOM = 2
@@ -11,16 +12,18 @@ const ZOOM_BUTTON = 'h-6 px-1.5 text-dim hover:bg-hover hover:text-fg focus-visi
 interface View { x: number; y: number; zoom: number }
 
 const clampZoom = (zoom: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
-const frameUrl = (base: string, file: string): string => base + file.split('/').map(encodeURIComponent).join('/')
 
 export function DesignCanvas(): JSX.Element {
   const workspaceId = useStore((state) => state.activeWorkspaceId)
   const designId = useStore((state) => state.activeDesignId)
   const surface = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ x: number; y: number } | null>(null)
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const [base, setBase] = useState<string | null>(null)
   const [frames, setFrames] = useState<DesignFrame[] | null>(null)
-  const [revisions, setRevisions] = useState<Record<string, number>>({})
+  const [html, setHtml] = useState<Record<string, string>>({})
+  const [failures, setFailures] = useState<Record<string, string>>({})
+  const [assetRevision, setAssetRevision] = useState(0)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>({ x: 40, y: 40, zoom: 0.5 })
 
@@ -35,24 +38,33 @@ export function DesignCanvas(): JSX.Element {
     setView({ zoom, x: (box.width - width * zoom) / 2 - left * zoom, y: (box.height - height * zoom) / 2 - top * zoom })
   }, [])
 
-  const loadCanvas = useCallback(async (url: string): Promise<DesignFrame[]> => {
-    const response = await fetch(`${url}canvas.json`)
-    if (!response.ok) throw new Error('canvas.json is missing')
-    const canvas = await response.json() as { frames?: unknown }
-    if (!Array.isArray(canvas.frames)) throw new Error('canvas.json has no frames list')
-    return canvas.frames.filter((frame): frame is DesignFrame => typeof frame?.file === 'string' &&
-      [frame.width, frame.height, frame.x, frame.y].every((value) => typeof value === 'number' && Number.isFinite(value)))
-  }, [])
+  const loadFrame = useCallback((frameId: string): void => {
+    if (!workspaceId || !designId) return
+    window.anvil.designs.frameHtml(workspaceId, designId, frameId).then((content) => {
+      setHtml((previous) => ({ ...previous, [frameId]: content }))
+      setFailures(({ [frameId]: _, ...rest }) => rest)
+    }, (cause: Error) => setFailures((previous) => ({ ...previous, [frameId]: cause.message })))
+  }, [workspaceId, designId])
+
+  const loadCanvas = useCallback(async (): Promise<DesignFrame[]> => {
+    if (!workspaceId || !designId) return []
+    const list = await window.anvil.designs.canvas(workspaceId, designId)
+    for (const frame of list) loadFrame(frame.id)
+    return list
+  }, [workspaceId, designId, loadFrame])
 
   useEffect(() => {
     setBase(null)
     setFrames(null)
+    setHtml({})
+    setFailures({})
+    setSelectedId(null)
     setError(null)
     if (!workspaceId || !designId) return
     let current = true
     void (async () => {
       const url = await window.anvil.designs.open(workspaceId, designId)
-      const list = await loadCanvas(url)
+      const list = await loadCanvas()
       if (!current) return
       setBase(url)
       setFrames(list)
@@ -61,21 +73,19 @@ export function DesignCanvas(): JSX.Element {
     return () => { current = false }
   }, [workspaceId, designId, loadCanvas, fit])
 
+  useEffect(() => window.anvil.designs.onFrame((update) => {
+    if (update.designId !== designId) return
+    setHtml((previous) => ({ ...previous, [update.frameId]: update.html }))
+    setFailures(({ [update.frameId]: _, ...rest }) => rest)
+  }), [designId])
+
   useEffect(() => window.anvil.designs.onChanged(({ designId: changed, paths }) => {
-    if (changed !== designId || !base) return
+    if (changed !== designId) return
     if (!paths.length || paths.includes('canvas.json')) {
-      loadCanvas(base).then((list) => { setFrames(list); setError(null) }, (cause: Error) => setError(cause.message))
+      loadCanvas().then((list) => { setFrames(list); setError(null) }, (cause: Error) => setError(cause.message))
     }
-    const files = paths.filter((path) => path !== 'canvas.json')
-    if (paths.length && !files.length) return
-    const known = new Set(frames?.map((frame) => frame.file))
-    const all = !files.length || files.some((file) => !known.has(file))
-    setRevisions((previous) => {
-      const next = { ...previous }
-      for (const frame of frames ?? []) if (all || files.includes(frame.file)) next[frame.file] = (next[frame.file] ?? 0) + 1
-      return next
-    })
-  }), [designId, base, frames, loadCanvas])
+    if (!paths.length || paths.some((path) => path !== 'canvas.json')) setAssetRevision((revision) => revision + 1)
+  }), [designId, loadCanvas])
 
   useEffect(() => {
     const element = surface.current
@@ -109,15 +119,18 @@ export function DesignCanvas(): JSX.Element {
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button > 1) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { x: event.clientX, y: event.clientY }
+    drag.current = { x: event.clientX, y: event.clientY, moved: false }
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const start = drag.current
     if (!start) return
-    drag.current = { x: event.clientX, y: event.clientY }
+    drag.current = { x: event.clientX, y: event.clientY, moved: true }
     setView((previous) => ({ ...previous, x: previous.x + event.clientX - start.x, y: previous.y + event.clientY - start.y }))
   }
-  const onPointerUp = (): void => { drag.current = null }
+  const onPointerUp = (): void => {
+    if (drag.current && !drag.current.moved) setSelectedId(null)
+    drag.current = null
+  }
 
   const grid = 24 * view.zoom
   return (
@@ -131,14 +144,10 @@ export function DesignCanvas(): JSX.Element {
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
         {base && frames && (
           <div className="absolute top-0 left-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
-            {frames.map((frame, index) => (
-              <div key={`${index}:${frame.file}:${frame.width}`} className="absolute" style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}>
-                <p className="absolute bottom-full left-0 truncate pb-[0.4em] font-mono whitespace-pre text-dim select-none" style={{ fontSize: 11 / view.zoom, maxWidth: frame.width }}>
-                  ┌─ {frame.file} · {frame.width} ─
-                </p>
-                <iframe key={revisions[frame.file] ?? 0} src={frameUrl(base, frame.file)} sandbox="allow-scripts"
-                  title={`${frame.file} at ${frame.width} pixels`} className="block size-full border-0 bg-white outline outline-line-strong" />
-              </div>
+            {frames.map((frame) => (
+              <DesignFrameView key={frame.id} base={base} frame={frame} html={html[frame.id]} failed={failures[frame.id]}
+                assetRevision={assetRevision} zoom={view.zoom} selected={selectedId === frame.id}
+                onSelect={() => setSelectedId(frame.id)} onRetry={() => loadFrame(frame.id)} />
             ))}
           </div>
         )}

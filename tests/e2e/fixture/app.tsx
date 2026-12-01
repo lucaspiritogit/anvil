@@ -688,6 +688,9 @@ window.anvil = {
     rename: async () => { throw new Error('Designs are unavailable in this fixture') },
     remove: async () => {},
     open: async () => { throw new Error('Designs are unavailable in this fixture') },
+    canvas: async () => { throw new Error('Designs are unavailable in this fixture') },
+    frameHtml: async () => { throw new Error('Designs are unavailable in this fixture') },
+    onFrame: () => () => {},
     onChanged: () => () => {}
   },
   github: {

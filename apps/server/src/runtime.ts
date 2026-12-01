@@ -408,6 +408,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     },
     channels: ipc.channels,
     designFile: designs.file,
+    designAuthorized: designs.authorized,
     subscribe(channel: string, listener: (payload: unknown) => void): () => void {
       const receive = (name: string, payload: unknown): void => { if (name === channel) listener(payload) }
       events.on('event', receive)

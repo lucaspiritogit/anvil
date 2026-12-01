@@ -170,6 +170,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:rename': object({ workspaceId, designId: id, name: workspaceName }),
   'designs:delete': object({ workspaceId, designId: id }),
   'designs:open': object({ workspaceId, designId: id }),
+  'designs:canvas': object({ workspaceId, designId: id }),
+  'designs:frame': object({ workspaceId, designId: id, frameId: id }),
   'workspaces:preferences:set': object({ workspaceId, patch: object({ composer: optional(composer), lastProjectId: optional(nullable(id)) }) }),
   'settings:get': optional(workspaceId),
   'settings:set': object({ workspaceId, patch: settingsPatch }),

@@ -32,6 +32,8 @@ export interface IpcRequests {
   'designs:rename': { workspaceId: string; designId: string; name: string }
   'designs:delete': { workspaceId: string; designId: string }
   'designs:open': { workspaceId: string; designId: string }
+  'designs:canvas': { workspaceId: string; designId: string }
+  'designs:frame': { workspaceId: string; designId: string; frameId: string }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget
   'accounts:connect': AgentAccountConnect

@@ -7,4 +7,6 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
   ipc.handle('designs:rename', ({ workspaceId, designId, name }) => designs.rename(workspaceId, designId, name))
   ipc.handle('designs:delete', ({ workspaceId, designId }) => designs.remove(workspaceId, designId))
   ipc.handle('designs:open', ({ workspaceId, designId }) => designs.open(workspaceId, designId))
+  ipc.handle('designs:canvas', ({ workspaceId, designId }) => designs.canvas(workspaceId, designId))
+  ipc.handle('designs:frame', ({ workspaceId, designId, frameId }) => designs.frameHtml(workspaceId, designId, frameId))
 }

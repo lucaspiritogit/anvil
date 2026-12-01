@@ -1,11 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
-import type { Design, DesignCanvas } from '@anvil/protocol/design'
+import type { Design, DesignCanvas, DesignFrame } from '@anvil/protocol/design'
 import type { Store } from '../store'
 
-const STARTER_CANVAS: DesignCanvas = { frames: [{ file: 'index.html', width: 1280, height: 800, x: 0, y: 0 }] }
+const STARTER_CANVAS: DesignCanvas = { frames: [{ id: 'home', name: 'Home', file: 'frames/home.html', width: 1280, height: 800, x: 0, y: 0 }] }
 const STARTER_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -28,6 +28,43 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
     if (!design) throw new Error('Design not found')
     return design
   }
+  const inside = async (workspaceId: string, designId: string, path: string): Promise<string | undefined> => {
+    try {
+      const root = await realpath(directory(workspaceId, designId))
+      const file = await realpath(resolve(root, path))
+      return file.startsWith(root + sep) ? file : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const readCanvas = async (workspaceId: string, designId: string): Promise<DesignFrame[]> => {
+    const file = await inside(workspaceId, designId, 'canvas.json')
+    if (!file) throw new Error('canvas.json is missing')
+    let canvas: { frames?: unknown }
+    try {
+      canvas = JSON.parse(await readFile(file, 'utf8')) as { frames?: unknown }
+    } catch {
+      throw new Error('canvas.json is not valid JSON')
+    }
+    if (!Array.isArray(canvas.frames)) throw new Error('canvas.json has no frames list')
+    const seen = new Set<string>()
+    return canvas.frames.flatMap((entry: Partial<DesignFrame> | null): DesignFrame[] => {
+      if (typeof entry?.file !== 'string' || ![entry.width, entry.height, entry.x, entry.y].every((value) => typeof value === 'number' && Number.isFinite(value))) return []
+      const stem = entry.file.split('/').pop()!.replace(/\.[^.]*$/, '')
+      let id = typeof entry.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(entry.id)
+        ? entry.id
+        : entry.file.replace(/\.[^./]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 120) || 'frame'
+      for (let suffix = 2; seen.has(id); suffix++) id = `${id.replace(/-\d+$/, '')}-${suffix}`
+      seen.add(id)
+      const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : stem
+      return [{ id, name, file: entry.file, width: entry.width!, height: entry.height!, x: entry.x!, y: entry.y! }]
+    })
+  }
+  const readFrame = async (workspaceId: string, designId: string, frame: DesignFrame): Promise<string> => {
+    const file = await inside(workspaceId, designId, frame.file)
+    if (!file) throw new Error(`${frame.file} is missing`)
+    return readFile(file, 'utf8')
+  }
   const unwatch = (designId: string): void => {
     watchers.get(designId)?.close()
     watchers.delete(designId)
@@ -40,8 +77,19 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       if (filename) pending.add(filename.split(sep).join('/'))
       timer ??= setTimeout(() => {
         timer = undefined
-        send('design:changed', { designId, paths: [...pending] })
+        const paths = [...pending]
         pending.clear()
+        void (async () => {
+          const frames = await readCanvas(workspaceId, designId).catch(() => [])
+          const others: string[] = []
+          for (const path of paths) {
+            const frame = paths.includes('canvas.json') ? undefined : frames.find((entry) => entry.file === path)
+            const html = frame ? await readFrame(workspaceId, designId, frame).catch(() => undefined) : undefined
+            if (frame && html !== undefined) send('design:frame', { designId, frameId: frame.id, html })
+            else others.push(path)
+          }
+          if (others.length) send('design:changed', { designId, paths: others })
+        })()
       }, 50)
     })
     watcher.on('error', () => unwatch(designId))
@@ -56,8 +104,9 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       const path = directory(workspaceId, design.id)
       try {
         await mkdir(path, { recursive: true, mode: 0o700 })
+        await mkdir(join(path, 'frames'), { mode: 0o700 })
         await writeFile(join(path, 'canvas.json'), `${JSON.stringify(STARTER_CANVAS, null, 2)}\n`)
-        await writeFile(join(path, 'index.html'), STARTER_HTML)
+        await writeFile(join(path, STARTER_CANVAS.frames[0].file), STARTER_HTML)
         return store.addDesign(design)
       } catch (error) {
         await rm(path, { recursive: true, force: true })
@@ -84,16 +133,23 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       tokens.set(token, { workspaceId, designId })
       return token
     },
+    canvas(workspaceId: string, designId: string): Promise<DesignFrame[]> {
+      requireDesign(workspaceId, designId)
+      return readCanvas(workspaceId, designId)
+    },
+    async frameHtml(workspaceId: string, designId: string, frameId: string): Promise<string> {
+      requireDesign(workspaceId, designId)
+      const frame = (await readCanvas(workspaceId, designId)).find((entry) => entry.id === frameId)
+      if (!frame) throw new Error('Frame not found')
+      return readFrame(workspaceId, designId, frame)
+    },
+    authorized(token: string, designId: string): boolean {
+      return tokens.get(token)?.designId === designId
+    },
     async file(token: string, designId: string, path: string): Promise<string | undefined> {
       const entry = tokens.get(token)
       if (!entry || entry.designId !== designId) return undefined
-      try {
-        const root = await realpath(directory(entry.workspaceId, designId))
-        const file = await realpath(resolve(root, path))
-        return file.startsWith(root + sep) ? file : undefined
-      } catch {
-        return undefined
-      }
+      return inside(entry.workspaceId, designId, path)
     },
     close(): void {
       for (const designId of [...watchers.keys()]) unwatch(designId)

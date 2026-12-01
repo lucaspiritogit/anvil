@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request } from 'node:http'
-import type { Design, DesignChanged } from '@anvil/protocol/design'
+import type { Design, DesignChanged, DesignFrame, DesignFrameHtml } from '@anvil/protocol/design'
 import { createAnvilHttpServer } from '../apps/server/src/http'
 import { registerTestIpc } from './test-ipc'
 import { onTestCleanup } from './test-cleanup'
@@ -37,9 +37,9 @@ test('creating a design writes its starter files and deleting it removes the dir
   const design = await invoke<Design>('designs:create', { workspaceId: 'default', name: 'Landing' })
   const directory = join(designsDirectory, design.id)
   expect(JSON.parse(readFileSync(join(directory, 'canvas.json'), 'utf8'))).toEqual({
-    frames: [{ file: 'index.html', width: 1280, height: 800, x: 0, y: 0 }]
+    frames: [{ id: 'home', name: 'Home', file: 'frames/home.html', width: 1280, height: 800, x: 0, y: 0 }]
   })
-  expect(readFileSync(join(directory, 'index.html'), 'utf8')).toContain('<html')
+  expect(readFileSync(join(directory, 'frames', 'home.html'), 'utf8')).toContain('<html')
   expect(await invoke<Design[]>('designs:list', 'default')).toEqual([design])
   expect(await invoke<Design>('designs:rename', { workspaceId: 'default', designId: design.id, name: 'Pricing' }))
     .toMatchObject({ id: design.id, name: 'Pricing' })
@@ -59,18 +59,29 @@ test('design files are served only with that design token and only from its dire
   symlinkSync(join(designsDirectory, 'secret.txt'), join(designsDirectory, first.id, 'link.txt'))
 
   expect((await fetch(`${url}/health`)).status).toBe(401)
-  const response = await fetch(`${url}/design-files/${token}/${first.id}/index.html`)
+  const response = await fetch(`${url}/design-files/${token}/${first.id}/frames/home.html`)
   expect(response.status).toBe(200)
   expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
   const policy = response.headers.get('content-security-policy') ?? ''
   expect(policy).toContain("default-src 'none'")
   expect(policy).toContain(`connect-src ${url}/design-files/${token}/${first.id}/;`)
   expect(policy).toContain('sandbox allow-scripts')
+  expect(policy).toContain(`base-uri ${url}/design-files/${token}/${first.id}/;`)
   expect(await response.text()).toContain('<h1>')
 
+  const bootstrap = await fetch(`${url}/design-files/${token}/${first.id}/__frame`)
+  expect(bootstrap.status).toBe(200)
+  expect(bootstrap.headers.get('content-type')).toBe('text/html; charset=utf-8')
+  expect(bootstrap.headers.get('content-security-policy')).toContain('sandbox allow-scripts')
+  const runtime = /<script>([\s\S]*)<\/script>/.exec(await bootstrap.text())?.[1]
+  expect(() => new Function(runtime!)).not.toThrow()
+  expect(runtime).toContain('anvil:frame')
+
   for (const path of [
-    `/design-files/${token}/${second.id}/index.html`,
-    `/design-files/wrong/${first.id}/index.html`,
+    `/design-files/${token}/${second.id}/frames/home.html`,
+    `/design-files/${token}/${second.id}/__frame`,
+    `/design-files/wrong/${first.id}/frames/home.html`,
+    `/design-files/wrong/${first.id}/__frame`,
     `/design-files/${token}/${first.id}/missing.html`,
     `/design-files/${token}/${first.id}/link.txt`,
     `/design-files/${token}/${first.id}/..%2fsecret.txt`,
@@ -78,21 +89,57 @@ test('design files are served only with that design token and only from its dire
     `/design-files/${token}/${first.id}/%2e%2e/secret.txt`,
     `/design-files/${token}/${first.id}/../secret.txt`,
     `/design-files/${token}/${first.id}/`,
-    `/design-files/${token}/${first.id}/index.html?x=1`
+    `/design-files/${token}/${first.id}/frames/home.html?x=1`
   ]) expect(await rawStatus(url, path), path).toBe(404)
 
   await invoke('designs:delete', { workspaceId: 'default', designId: first.id })
   expect((await fetch(`${url}/design-files/${token}/${first.id}/canvas.json`)).status).toBe(404)
 })
 
-test('saving a file in an opened design broadcasts design:changed', async () => {
+test('saving a frame pushes its HTML and saving any other file broadcasts design:changed', async () => {
   const { runtime, invoke } = await serve()
   const design = await invoke<Design>('designs:create', { workspaceId: 'default', name: 'Watched' })
   await invoke('designs:open', { workspaceId: 'default', designId: design.id })
-  const changed = new Promise<DesignChanged>((resolve) => {
-    const off = runtime.subscribe('design:changed', (payload) => { off(); resolve(payload as DesignChanged) })
+  const next = <T>(channel: string): Promise<T> => new Promise((resolve) => {
+    const off = runtime.subscribe(channel, (payload) => { off(); resolve(payload as T) })
   })
   await new Promise((resolve) => setTimeout(resolve, 100))
-  writeFileSync(join(designsDirectory, design.id, 'index.html'), '<h1>Saved by hand</h1>')
-  expect(await changed).toEqual({ designId: design.id, paths: expect.arrayContaining(['index.html']) })
+
+  const frame = next<DesignFrameHtml>('design:frame')
+  writeFileSync(join(designsDirectory, design.id, 'frames', 'home.html'), '<h1>Saved by hand</h1>')
+  expect(await frame).toEqual({ designId: design.id, frameId: 'home', html: '<h1>Saved by hand</h1>' })
+
+  const changed = next<DesignChanged>('design:changed')
+  writeFileSync(join(designsDirectory, design.id, 'styles.css'), 'h1 { color: red }')
+  expect(await changed).toEqual({ designId: design.id, paths: ['styles.css'] })
+})
+
+test('the canvas names every frame and reads frame HTML only from the design directory', async () => {
+  const { invoke } = await serve()
+  const design = await invoke<Design>('designs:create', { workspaceId: 'default', name: 'Frames' })
+  const directory = join(designsDirectory, design.id)
+  mkdirSync(join(directory, 'nested'))
+  writeFileSync(join(directory, 'nested', 'pricing page.html'), '<p>Pricing</p>')
+  writeFileSync(join(designsDirectory, 'outside.html'), '<p>secret</p>')
+  writeFileSync(join(directory, 'canvas.json'), JSON.stringify({ frames: [
+    { id: 'home', name: 'Home', file: 'frames/home.html', width: 1280, height: 800, x: 0, y: 0 },
+    { file: 'nested/pricing page.html', width: 390, height: 844, x: 1400, y: 0 },
+    { id: 'home', file: 'frames/home.html', width: 640, height: 480, x: 0, y: 900 },
+    { id: 'escape', file: '../outside.html', width: 100, height: 100, x: 0, y: 0 },
+    { file: 'broken.html', width: '1280', height: 800, x: 0, y: 0 },
+    null
+  ] }))
+
+  const frames = await invoke<DesignFrame[]>('designs:canvas', { workspaceId: 'default', designId: design.id })
+  expect(frames.map(({ id, name, file }) => ({ id, name, file }))).toEqual([
+    { id: 'home', name: 'Home', file: 'frames/home.html' },
+    { id: 'nested-pricing-page', name: 'pricing page', file: 'nested/pricing page.html' },
+    { id: 'home-2', name: 'home', file: 'frames/home.html' },
+    { id: 'escape', name: 'outside', file: '../outside.html' }
+  ])
+  const frame = (frameId: string) => invoke<string>('designs:frame', { workspaceId: 'default', designId: design.id, frameId })
+  expect(await frame('nested-pricing-page')).toBe('<p>Pricing</p>')
+  await expect(frame('escape')).rejects.toThrow('../outside.html is missing')
+  await expect(frame('missing')).rejects.toThrow('Frame not found')
+  await expect(invoke('designs:canvas', { workspaceId: 'default', designId: 'missing' })).rejects.toThrow('Design not found')
 })
