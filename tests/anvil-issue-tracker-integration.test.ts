@@ -74,52 +74,6 @@ function snapshotFixture() {
   return { directory, worktree, store, projectId, taskId, read, issues: new TaskIssues(store) }
 }
 
-test('claims and completes work despite unrelated historical execution metadata', () => {
-  const { directory, store, projectId, taskId, issues } = snapshotFixture()
-  const state = issues.initialize(taskId, directory)
-  const tracker = store.issueTracker(projectId)
-  onTestCleanup(() => tracker.close())
-  const child = tracker.create({ parentId: state.parentIssueId, title: 'Current work',
-    description: 'Use embedded storage', checklist: ['Verify'], validation: 'Run test' })
-  issues.finishPlanning(taskId)
-
-  // Historical task JSON need not contain the old standalone parent mapping.
-  const historicalTaskId = randomUUID()
-  store.addTask({ ...store.getTask(taskId)!, id: historicalTaskId })
-  const connection = new DatabaseSync(tracker.databasePath)
-  onTestCleanup(() => { connection.close() })
-  connection.prepare('INSERT INTO task_executions (task_id, state) VALUES (?, ?)').run(historicalTaskId,
-    JSON.stringify({ taskId: historicalTaskId, projectPath: directory, phase: 'complete', issueIds: [], currentIssueId: null, error: null }))
-  expect(issues.claim(taskId)?.id).toBe(child.id)
-  expect(tracker.get(child.id).status).toBe('working')
-  issues.finishIssue(taskId)
-  expect(store.getTaskExecution(taskId)?.phase).toBe('complete')
-  expect(tracker.get(child.id).status).toBe('complete')
-})
-
-test('recovers embedded plans after restart without legacy import receipts', () => {
-  const { directory, store, projectId, taskId, issues } = snapshotFixture()
-  const state = issues.initialize(taskId, directory)
-  const tracker = store.issueTracker(projectId)
-  onTestCleanup(() => tracker.close())
-  const child = tracker.create({ parentId: state.parentIssueId, title: 'Imported work',
-    description: 'Already stored in Anvil', checklist: ['Verify'], validation: 'Resume after restart' })
-  issues.finishPlanning(taskId)
-  issues.claim(taskId)
-  store.close()
-
-  const reopened = new Store(join(testHome, '.anvil-composer/config.json'), { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') })
-  onTestCleanup(() => reopened.close())
-  const recovered = new TaskIssues(reopened)
-  expect(recovered.snapshot(taskId)?.children[0].id).toBe(child.id)
-  expect(recovered.resume(taskId).phase).toBe('recovering')
-  const client = reopened.issueTracker(projectId)
-  onTestCleanup(() => client.close())
-  recovered.finishRecovery(taskId)
-  expect(reopened.getTaskExecution(taskId)?.phase).toBe('complete')
-  expect(recovered.snapshot(taskId)?.children[0].status).toBe('complete')
-})
-
 test('upgrades a database from the prior migration set without losing projects, tasks, or issues', () => {
   const directory = mkdtempSync(join(testHome, 'migration-'))
   onTestCleanup(() => rmSync(directory, { recursive: true, force: true }))

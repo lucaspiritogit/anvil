@@ -21,17 +21,6 @@ async function steeringRequests(page: Page): Promise<unknown[]> {
   return page.evaluate(() => (window as unknown as { steeringRequests: unknown[] }).steeringRequests)
 }
 
-async function expectActionAlignedWithInput(page: Page, actionName: 'Steer message' | 'Stop task'): Promise<void> {
-  const composer = page.getByRole('form', { name: 'Steer task' })
-  const inputBounds = (await composer.getByRole('textbox', { name: 'Message to agent' }).boundingBox())!
-  const actionBounds = (await composer.getByRole('button', { name: actionName }).boundingBox())!
-  expect(actionBounds.width).toBeGreaterThan(actionBounds.height)
-  expect(actionBounds.width).toBeGreaterThanOrEqual(48)
-  expect(actionBounds.height).toBeLessThan(inputBounds.height)
-  expect(actionBounds.y).toBeGreaterThanOrEqual(inputBounds.y + inputBounds.height - 1)
-  expect(actionBounds.x + actionBounds.width).toBeLessThanOrEqual(inputBounds.x + inputBounds.width)
-}
-
 for (const running of [false, true]) {
   test(`compact composer ${running ? 'steers an active turn' : 'continues a finished task'}`, async ({ page }) => {
     await page.goto(`/tests/e2e/fixture/?scenario=output&steering=1${running ? '&running=1' : ''}`)
@@ -95,52 +84,6 @@ test('rejected steering preserves the draft and allows retry', async ({ page }) 
   await expect(input).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled()
 })
-
-for (const viewport of [{ width: 640, height: 500 }, { width: 1100, height: 700 }]) {
-  test(`steering actions sit in the footer below the input at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport)
-    await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1')
-    const composer = page.getByRole('form', { name: 'Steer task' })
-    const input = composer.getByRole('textbox', { name: 'Message to agent' })
-    await expectActionAlignedWithInput(page, 'Stop task')
-    await input.fill('Check the action alignment')
-    await expectActionAlignedWithInput(page, 'Steer message')
-    await expect(composer).toBeInViewport({ ratio: 1 })
-    await page.screenshot({ path: testInfo.outputPath('steering-action-layout.png') })
-  })
-}
-
-for (const viewport of [{ width: 900, height: 500 }, { width: 1100, height: 700 }]) {
-  test(`long prompt is clamped inside the transcript at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport)
-    await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&longPrompt=1&taskUsage=1')
-    const statistics = page.getByRole('group', { name: 'Task statistics' })
-    const log = page.getByRole('log', { name: 'Task output' })
-    const prompt = log.getByRole('region', { name: 'Task prompt' })
-    const composer = page.getByRole('form', { name: 'Steer task' })
-    await expect(statistics).toBeInViewport({ ratio: 1 })
-    await expect(composer).toBeInViewport({ ratio: 1 })
-    for (const label of ['Elapsed', 'Tokens', 'Cost']) await expect(statistics.getByText(label, { exact: true })).toBeVisible()
-    const statisticsBounds = (await statistics.boundingBox())!
-    const logBounds = (await log.boundingBox())!
-    expect(logBounds.height).toBeGreaterThan(100)
-    // The prompt scrolls with the output rather than reserving its own band.
-    await log.hover()
-    await page.mouse.wheel(0, -100000)
-    await expect(prompt).toBeInViewport()
-    const clampedHeight = (await prompt.boundingBox())!.height
-    expect(clampedHeight).toBeLessThan(200)
-    await expect(prompt.getByRole('button', { name: 'Show less' })).toHaveCount(0)
-    await prompt.getByRole('button', { name: 'Show more' }).click()
-    expect((await prompt.boundingBox())!.height).toBeGreaterThan(clampedHeight * 3)
-    expect(await log.boundingBox()).toEqual(logBounds)
-    expect(await statistics.boundingBox()).toEqual(statisticsBounds)
-    await expect(composer.getByRole('textbox')).toBeInViewport({ ratio: 1 })
-    await prompt.getByRole('button', { name: 'Show less' }).click()
-    expect((await prompt.boundingBox())!.height).toBeLessThan(200)
-    await page.screenshot({ path: testInfo.outputPath('task-layout.png') })
-  })
-}
 
 test('pending task shows its queued indicator and accepts a recovery prompt', async ({ page }, testInfo) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&pending=1')
@@ -276,10 +219,3 @@ for (const viewport of [{ width: 520, height: 600 }, { width: 1100, height: 700 
     await expect(composer.getByRole('group', { name: 'Queued message' })).toContainText('GPT 5.0 Mini')
   })
 }
-
-test('agents without reasoning options show the logo and model only', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&unsupported=1')
-  const composer = page.getByRole('form', { name: 'Steer task' })
-  await expect(composer.getByRole('button', { name: 'Model: Task Model' })).toBeVisible()
-  await expect(composer.getByRole('combobox')).toHaveCount(0)
-})

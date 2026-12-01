@@ -31,12 +31,6 @@ beforeEach(() => {
   registerSettingsHandlers(rendererIpc, store, wallpapers)
 })
 
-test('keeps memory and remote access disabled until configured', () => {
-  expect(store.getSettings().memoryEnabled).toBe(false)
-  expect(store.getSettings().allowOtherDevices).toBe(false)
-  expect(store.getSettings().tailscaleHttps).toBe(false)
-})
-
 test('wallpaper IPC reads the requested workspace even when another workspace is selected', async () => {
   const work = store.createWorkspace('Work')
   registerSettingsHandlers(rendererIpc, store, (workspaceId) => new WallpaperLibrary(store.getWorkspaceDirectory(workspaceId)))

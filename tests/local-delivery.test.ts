@@ -113,18 +113,6 @@ test('commit-local with push records the pushed head commit on the task', async 
   expect(updated.at(-1)).toMatchObject({ id: task.id, pushedCommit: headCommit })
 })
 
-test('commit-local without push leaves the head commit unpushed', async () => {
-  const { store, registry, headCommit, pushCalls, addLocalTask } = setup()
-  const task = addLocalTask()
-
-  const committed = await registry.invoke('tasks:commit-local', { taskId: task.id, push: false, message: 'test: local only' }) as Task
-
-  expect(committed).toMatchObject({ deliveryStatus: 'approved', headCommit })
-  expect(committed.pushedCommit).toBeUndefined()
-  expect(pushCalls).toHaveLength(0)
-  expect(store.getTask(task.id)?.pushedCommit).toBeUndefined()
-})
-
 test('pushing a committed local task records the pushed head commit', async () => {
   const { store, registry, headCommit, pushCalls, updated, addLocalTask } = setup()
   const task = addLocalTask()

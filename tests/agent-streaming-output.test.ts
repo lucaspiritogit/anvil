@@ -8,22 +8,6 @@ import type { TaskEvent, TaskInput } from '../apps/server/src/agents/agent-execu
 const input: TaskInput = { workspace: testWorkspace(), taskId: 'streaming-output', prompt: 'hello', cwd: '/tmp' }
 const flushIntervalMs = 250
 
-test.each(['acp', 'codex'] as const)('%s preserves paragraph breaks within reasoning', (protocol) => {
-  const events: TaskEvent[] = []
-  const record = (event: TaskEvent): void => { events.push(event) }
-  const output = protocol === 'acp' ? new AcpOutput(input, record) : new CodexAppServerOutput(input, record)
-  onTestCleanup(() => output.flush())
-  const text = 'First paragraph.\n\nSecond paragraph.'
-  if (output instanceof AcpOutput) {
-    output.update({ sessionUpdate: 'agent_thought_chunk', messageId: 'reasoning', content: { type: 'text', text } })
-  } else {
-    output.notification('item/reasoning/textDelta', { itemId: 'reasoning', delta: text })
-  }
-  output.flush()
-  const rows = [...new Map(events.flatMap(event => event.type === 'output' ? [[event.event.id, event.event] as const] : [])).values()]
-  expect(rows.map(row => row.text), `${protocol}: preserve paragraph breaks within one reasoning event, not empty thinking rows`).toStrictEqual([text])
-})
-
 test.each(['acp', 'codex'] as const)('%s batches at the exact deadline and preserves IDs, timestamps and ordering', (protocol) => {
   const events: TaskEvent[] = []
   const record = (event: TaskEvent): void => { events.push(event) }

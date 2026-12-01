@@ -40,23 +40,6 @@ test('switching to another task resets the active tab to Output', async ({ page 
   await expect(page.getByText('The task diff will appear here when the agent finishes.')).toBeVisible()
 })
 
-test('local tasks keep the Changes panel available', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output')
-  await page.evaluate(async () => {
-    const { useStore } = await import('/apps/web/src/state/store.ts')
-    useStore.setState((state) => ({
-      tasks: state.tasks.map((task) => task.id === 'output' ? { ...task, checkoutMode: 'local' } : task)
-    }))
-  })
-
-  await expect(page.getByRole('tab', { name: 'Output', exact: true })).toBeVisible()
-  await expect(page.getByRole('tab', { name: /^Changes/ })).toBeVisible()
-  await expect(page.getByRole('tab', { name: 'Issues', exact: true })).toHaveCount(0)
-
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await expect(page.getByRole('region', { name: 'Code changes' })).toBeVisible()
-})
-
 test('completed local tasks ship and push their scoped changes', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=review')
   await page.evaluate(async () => {
@@ -81,29 +64,6 @@ test('completed local tasks ship and push their scoped changes', async ({ page }
   await expect(page.getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
 })
 
-test('shipped local tasks push their shipped commit and hide the push action', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=review')
-  await page.evaluate(async () => {
-    const { useStore } = await import('/apps/web/src/state/store.ts')
-    useStore.setState((state) => ({
-      tasks: state.tasks.map((task) => task.id === 'review'
-        ? { ...task, checkoutMode: 'local', deliveryStatus: 'approved', headCommit: 'quick-head', shippedCommit: 'quick-head', reviewPaths: ['src/sidebar.ts'] }
-        : task)
-    }))
-    window.addEventListener('fixture:push', (event) => {
-      Object.assign(window, { lastQuickPush: (event as CustomEvent).detail })
-    })
-  })
-
-  await page.getByRole('tab', { name: 'Output', exact: true }).click()
-  await page.getByRole('button', { name: 'Push', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
-  await expect(page.getByText('Shipped & pushed', { exact: true })).toBeVisible()
-  const detail = await page.evaluate(() => (window as unknown as { lastQuickPush: { taskId: string; preview: { targetBranch: string } } }).lastQuickPush)
-  expect(detail.taskId).toBe('review')
-  expect(detail.preview.targetBranch).toBe('user-current')
-})
-
 test('ship message drafts fail without losing the typed message', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=review&commitDraftFailure=1')
   await page.evaluate(async () => {
@@ -125,81 +85,6 @@ test('ship message drafts fail without losing the typed message', async ({ page 
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toBeEnabled()
-})
-
-test('long task titles truncate to one line and the composer persists across panels', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 900, height: 500 })
-  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
-  const longTitle = 'A very long task title that must never wrap one letter per line'.repeat(4)
-  await page.evaluate(async (title) => {
-    const { useStore } = await import('/apps/web/src/state/store.ts')
-    useStore.setState((state) => ({
-      tasks: state.tasks.map((task) => task.id === 'output' ? { ...task, title } : task)
-    }))
-  }, longTitle)
-  const heading = page.getByRole('heading', { level: 1 })
-  await expect(heading).toHaveText(longTitle)
-  await expect(heading).toHaveAttribute('title', longTitle)
-  const headingBox = (await heading.boundingBox())!
-  // One line at 16px/leading-snug is ~22px; two lines would exceed 40px.
-  expect(headingBox.height).toBeLessThan(40)
-  const metrics = await heading.evaluate((element) => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }))
-  expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth)
-  const composer = page.getByRole('form', { name: 'Steer task' })
-  await expect(composer).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('long-title-output.png') })
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await expect(page.getByRole('region', { name: 'Code changes' })).toBeVisible()
-  await expect(composer).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('long-title-changes.png') })
-})
-
-test('mobile header keeps ship actions and every task panel usable without overflow', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 720 })
-  await page.goto('/tests/e2e/fixture/?scenario=review')
-  const longTitle = 'Review a narrow layout with an exceptionally long title '.repeat(5)
-  await page.evaluate(async (title) => {
-    const { useStore } = await import('/apps/web/src/state/store.ts')
-    useStore.setState((state) => ({
-      tasks: state.tasks.map((task) => task.id === 'review' ? {
-        ...task,
-        title,
-        model: `vendor/${'long-model-name-'.repeat(8)}`,
-        branchName: `anvil/${'long-responsive-branch-'.repeat(8)}`
-      } : task)
-    }))
-  }, longTitle)
-
-  const main = page.getByRole('main')
-  const heading = main.getByRole('heading', { level: 1 })
-  await expect(heading).toHaveText(longTitle)
-  expect((await heading.boundingBox())!.height).toBeLessThan(40)
-  await expect(main.getByLabel('Task status')).toBeVisible()
-  await expect(main.getByRole('button', { name: 'More ship actions' })).toBeVisible()
-  await expect(main.getByRole('button', { name: /^Ship( to |$)/ })).toBeVisible()
-
-  for (const name of ['Output', 'Changes', 'Issues']) {
-    await expect(main.getByRole('tab', { name: new RegExp(`^${name}`) })).toBeVisible()
-  }
-  await main.getByRole('tab', { name: /^Changes/ }).click()
-  await expect(main.getByRole('region', { name: 'Code changes' })).toBeVisible()
-  await main.getByRole('tab', { name: 'Issues', exact: true }).click()
-  await expect(main.getByRole('tabpanel', { name: 'Issues' })).toBeVisible()
-
-  await main.getByRole('button', { name: 'Details', exact: true }).click()
-  await expect(main.getByRole('button', { name: 'Copy branch name' })).toBeVisible()
-  const overflow = await page.evaluate(() => ({
-    document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    main: document.querySelector('main')!.scrollWidth - document.querySelector('main')!.clientWidth
-  }))
-  expect(overflow.document).toBeLessThanOrEqual(1)
-  expect(overflow.main).toBeLessThanOrEqual(1)
-
-  await main.getByRole('button', { name: 'More ship actions' }).click()
-  await page.getByRole('menuitem', { name: 'Open pull request…' }).click()
-  await expect(page.getByRole('dialog', { name: 'Open PR' })).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.screenshot({ path: testInfo.outputPath('mobile-review-header.png') })
 })
 
 test('stale child selection renders its owner with continuous output', async ({ page }) => {

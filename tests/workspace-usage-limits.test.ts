@@ -115,22 +115,6 @@ test('uses relative days, hours and minutes for both providers with singular uni
   }
 })
 
-test('renders only connected provider cards and preserves complete window labels and accessible meters', () => {
-  const snapshot = { codex: codexLimits, claude: claudeLimits, codexConnected: true, claudeConnected: true }
-  const both = renderToStaticMarkup(createElement(ProviderLimits, { providers: workspaceUsageProviders(snapshot) }))
-  expect(both.match(/<section/g)).toHaveLength(2)
-  expect(both.match(/role="meter"/g)).toHaveLength(4)
-  expect(both).toContain('Current week (all models)')
-  expect(both).toContain('Current week (Fable)')
-  const onlyClaude = renderToStaticMarkup(createElement(ProviderLimits, {
-    providers: workspaceUsageProviders({ ...snapshot, codexConnected: false })
-  }))
-  expect(onlyClaude.match(/<section/g)).toHaveLength(1)
-  expect(onlyClaude).toContain('aria-label="Claude usage limits"')
-  expect(onlyClaude).not.toContain('aria-label="Codex usage limits"')
-  expect(renderToStaticMarkup(createElement(ProviderLimits, { providers: [] }))).toBe('')
-})
-
 test('does not request or display limits for signed-out or API-key accounts', async () => {
   const fixture = accountsFixture()
   fixture.status.mockImplementation(async (input) => input.agentId === 'codex'

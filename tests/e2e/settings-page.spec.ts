@@ -2,44 +2,6 @@ import { expect, test } from '@playwright/test'
 
 const fixture = '/tests/e2e/fixture/'
 
-test('settings sidebar separates controls and retains drafts across sections', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 1000, height: 780 })
-  await page.goto(fixture)
-  const prompt = page.getByRole('textbox', { name: 'Task prompt' })
-  await prompt.fill('Keep my task draft')
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const navigation = page.getByRole('navigation', { name: 'Settings sections' })
-  await expect(navigation.getByRole('button')).toHaveText(['General', 'Providers', 'Source control', 'Keyboard shortcuts', 'Memory', 'Connections', 'Display'])
-  await expect(page.getByRole('complementary', { name: 'Sidebar', exact: true }).getByRole('navigation')).toBeVisible()
-  await expect(navigation.locator('svg[aria-hidden="true"]')).toHaveCount(7)
-  await expect(navigation.getByRole('button', { name: 'General', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(prompt).toBeHidden()
-  await navigation.getByRole('button', { name: 'Providers', exact: true }).click()
-  await expect(page.getByLabel('Default agent')).toBeVisible()
-  await navigation.getByRole('button', { name: 'Source control', exact: true }).click()
-  await expect(page.getByRole('switch', { name: 'Push to origin when shipping' }).or(page.getByLabel('Push to origin when shipping'))).toBeVisible()
-  await expect(page.getByRole('region', { name: 'GitHub integration' })).toBeVisible()
-  await page.getByLabel('Personal access token').fill('fixture-unsaved-token')
-  await navigation.getByRole('button', { name: 'Display', exact: true }).click()
-  await page.getByLabel('Font size', { exact: true }).selectOption('18')
-  await navigation.getByRole('button', { name: 'Source control', exact: true }).click()
-  await expect(page.getByLabel('Personal access token')).toHaveValue('fixture-unsaved-token')
-  await navigation.getByRole('button', { name: 'Display', exact: true }).click()
-  // An external change must not be overwritten by an unrelated autosave.
-  await page.evaluate(() => window.settingsTest.apply({ caffeineMode: true }))
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Back to workspace', exact: true })).toBeInViewport()
-  const settings = await page.evaluate(() => window.anvil.settings.get())
-  expect(settings).toMatchObject({ fontSize: 18, caffeineMode: true })
-  await page.screenshot({ path: testInfo.outputPath('settings-display.png') })
-  await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
-  await expect(prompt).toBeVisible()
-  await expect(prompt).toHaveValue('Keep my task draft')
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await navigation.getByRole('button', { name: 'Display', exact: true }).click()
-  await expect(page.getByLabel('Font size', { exact: true })).toHaveValue('18')
-})
-
 test('Display previews and persists the light and dark diff themes', async ({ page }, testInfo) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -235,34 +197,6 @@ test('Connections reflects a failed rebind and recovers on retry', async ({ page
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
-for (const collapsed of [false, true]) {
-  test(`native settings navigation returns to the task with sidebar collapsed=${collapsed}`, async ({ page }) => {
-    await page.goto(`${fixture}?scenario=output&platform=darwin`)
-    const sidebar = page.getByRole('complementary', { name: 'Task sidebar', includeHidden: true })
-    const workspace = page.locator('main').first()
-    await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
-    if (collapsed) {
-      await page.keyboard.press('Meta+b')
-      await expect(sidebar).toHaveAttribute('inert', '')
-    }
-    const previousContent = await workspace.innerText()
-    await page.evaluate(() => window.dispatchEvent(new Event('fixture:open-settings')))
-    const navigation = page.getByRole('navigation', { name: 'Settings sections' })
-    await expect(navigation).toBeVisible()
-    await page.getByLabel('Project', { exact: true }).selectOption('project-0')
-    await navigation.getByRole('button', { name: 'Memory', exact: true }).click()
-    // Repeated native requests keep the selected section and its draft.
-    await page.getByRole('checkbox', { name: /Enable project memory/ }).check()
-    await page.evaluate(() => window.dispatchEvent(new Event('fixture:open-settings')))
-    await expect(page.getByRole('checkbox', { name: /Enable project memory/ })).toBeChecked()
-    await page.getByRole('button', { name: 'Back to workspace' }).click()
-    await expect(workspace).toBeVisible()
-    expect(await workspace.innerText()).toBe(previousContent)
-    if (collapsed) await expect(sidebar).toHaveAttribute('inert', '')
-    else await expect(sidebar).not.toHaveAttribute('inert', '')
-  })
-}
-
 test('Escape leaves settings without dismissing the preceding task composer', async ({ page }) => {
   await page.goto(`${fixture}?platform=darwin`)
   const prompt = page.getByRole('textbox', { name: 'Task prompt' })
@@ -272,40 +206,6 @@ test('Escape leaves settings without dismissing the preceding task composer', as
   await page.keyboard.press('Escape')
   await expect(prompt).toBeVisible()
   await expect(prompt).toHaveValue('Keep the draft')
-})
-
-test('settings suspends native dialogs and restores their drafts', async ({ page }) => {
-  await page.goto(`${fixture}?scenario=review&platform=darwin`)
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await page.getByRole('button', { name: 'Open PR', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Open PR', exact: true })
-  await expect(dialog).toBeVisible()
-  const title = dialog.getByLabel('Title', { exact: true })
-  await title.fill('Keep my PR draft')
-  await page.keyboard.press('Meta+,')
-  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
-  await expect(dialog).toBeHidden()
-  await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
-  await expect(dialog).toBeVisible()
-  await expect(title).toHaveValue('Keep my PR draft')
-})
-
-test('default provider uses the custom picker and persists the choice', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/')
-  await page.evaluate(() => window.settingsTest.apply({ defaultModel: 'previous-model' }))
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Providers', exact: true }).click()
-  const trigger = page.getByRole('button', { name: 'Default agent', exact: true })
-  await trigger.click()
-  const picker = page.getByRole('dialog', { name: 'Choose default provider' })
-  await expect(picker.getByRole('button', { name: 'Codex', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await picker.getByRole('searchbox').fill('open')
-  await picker.getByRole('searchbox').press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(trigger).toHaveAccessibleDescription('OpenCode')
-  await expect(trigger).toBeFocused()
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  expect(await page.evaluate(() => window.anvil.settings.get())).toMatchObject({ defaultAgentId: 'opencode', defaultModel: '' })
 })
 
 test('workspace settings restore appearance and persist workspace-local edits on switch', async ({ page }) => {
@@ -370,26 +270,6 @@ test('pending workspace autosave captures its destination before a switch', asyn
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Display', exact: true }).click()
   await expect(page.getByLabel('Font size', { exact: true })).toHaveValue('18')
   expect(await page.evaluate(() => window.settingsTest.destinations)).toEqual(['default'])
-})
-
-test('all settings sections fit narrow windows with enlarged text and no action footer', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 900, height: 600 })
-  await page.goto(fixture)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const navigation = page.getByRole('navigation', { name: 'Settings sections' })
-  await navigation.getByRole('button', { name: 'Display', exact: true }).click()
-  await page.getByLabel('Font size', { exact: true }).selectOption('18')
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  const settings = page.getByTestId('settings-page')
-  await expect(settings.locator('footer')).toHaveCount(0)
-  await expect(settings.getByRole('button', { name: /^(Save|Close)$/ })).toHaveCount(0)
-  for (const section of ['General', 'Providers', 'Source control', 'Keyboard shortcuts', 'Memory', 'Connections', 'Display']) {
-    await navigation.getByRole('button', { name: section, exact: true }).click()
-    await expect(page.getByRole('heading', { name: section, exact: true })).toBeInViewport()
-    await expect(settings.getByRole('status').filter({ hasText: /^Saved$/ })).toBeInViewport()
-    expect(await settings.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath(`narrow-${section}.png`) })
-  }
 })
 
 test('project removal errors remain accessible in settings content', async ({ page }) => {

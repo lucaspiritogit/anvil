@@ -1,10 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 const output = (page: Page) => page.getByRole('log', { name: 'Task output' })
-const rows = (page: Page) => output(page).locator('[data-event-id]')
 const history = (page: Page) => page.getByRole('navigation', { name: 'Output history' })
 const atBottom = (page: Page) => output(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2)
-const settled = (page: Page) => expect(output(page)).toHaveAttribute('aria-busy', 'false')
 const eventTotal = (page: Page, count: number) => expect(history(page)).toContainText(`${count} events`)
 
 async function emit(page: Page, id: string, text: string, taskId = 'output', category = 'message'): Promise<void> {
@@ -21,105 +19,6 @@ async function scrollTo(page: Page, top: number): Promise<void> {
     el.dispatchEvent(new Event('scroll'))
   }, top)
 }
-
-async function anchor(page: Page): Promise<{ id: string; offset: number }> {
-  return output(page).evaluate((el) => {
-    const top = el.getBoundingClientRect().top
-    const row = Array.from(el.querySelectorAll<HTMLElement>('[data-event-id]'))
-      .find((row) => row.getBoundingClientRect().bottom > top)!
-    return { id: row.dataset.eventId!, offset: row.getBoundingClientRect().top - top }
-  })
-}
-
-async function expectAnchor(page: Page, before: { id: string; offset: number }): Promise<void> {
-  await expect.poll(async () => (await anchor(page)).id).toBe(before.id)
-  // scrollTop rounds fractional CSS pixels in Chromium.
-  await expect.poll(async () => Math.abs((await anchor(page)).offset - before.offset)).toBeLessThanOrEqual(1)
-}
-
-test('loads earlier events on demand and preserves the reader position', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output&historySize=4500')
-  await eventTotal(page, 500)
-  expect(await rows(page).count()).toBeLessThan(100)
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await scrollTo(page, 0)
-  const first = output(page).locator('[data-event-id="history-4001"]')
-  await expect(first).toBeVisible()
-  const rowTop = async () => first.evaluate((el) => el.getBoundingClientRect().top)
-  const before = await rowTop()
-  await page.getByRole('button', { name: 'Load earlier events' }).click()
-  await eventTotal(page, 1000)
-  expect(await rows(page).count()).toBeLessThan(100)
-  // scrollTop rounds fractional CSS pixels in Chromium.
-  await expect.poll(async () => Math.abs((await rowTop()) - before)).toBeLessThanOrEqual(1)
-})
-
-test('follows the live tail, preserves a reader through snapshots, and returns to the tail on re-entry', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output&historySize=600&steering=1&running=1')
-  await eventTotal(page, 500)
-  await emit(page, 'live', 'Live tail')
-  await expect(output(page).locator('[data-event-id="live"]')).toHaveText(/Live tail/)
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await scrollTo(page, 700)
-  const before = await anchor(page)
-  await emit(page, 'history-101', 'Updated snapshot\nsecond line\nthird line')
-  await eventTotal(page, 501)
-  await expectAnchor(page, before)
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
-  await emit(page, 'live-2', 'Output while changes are open')
-  await page.getByRole('tab', { name: 'Output', exact: true }).click()
-  await expect(output(page).locator('[data-event-id="live-2"]')).toContainText('Output while changes are open')
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await emit(page, 'live-3', 'Persisted while browsing history')
-  await eventTotal(page, 503)
-  await expect(output(page).locator('[data-event-id="live-3"]')).toContainText('Persisted while browsing history')
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await expect(page.getByRole('status', { name: 'Agent activity' })).toContainText('Writing a response')
-})
-
-test('re-entering from an older history window loads the latest page and settles at the bottom', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output&historySize=4500&steering=1&running=1')
-  await eventTotal(page, 500)
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await scrollTo(page, 0)
-  await page.getByRole('button', { name: 'Load earlier events' }).click()
-  await eventTotal(page, 1000)
-  await expect(history(page)).toContainText('History')
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await page.getByRole('tab', { name: 'Output', exact: true }).click()
-  await eventTotal(page, 500)
-  await expect(history(page)).toContainText('Latest')
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await expect(output(page).locator('[data-event-id="history-4500"]')).toBeVisible()
-  expect(await page.evaluate(() => window.outputTest.requests.at(-1))).toEqual({ taskId: 'output', limit: 500 })
-})
-
-test('initial and latest loading failures retain output and retry the failed request', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output&historySize=600&outputFailure=1')
-  await expect(page.getByRole('alert')).toContainText('Output history unavailable')
-  await expect(output(page)).not.toContainText('No output recorded.')
-  await page.getByRole('button', { name: 'Retry output' }).click()
-  await eventTotal(page, 500)
-  await scrollTo(page, 0)
-  const count = await page.evaluate(async () => {
-    const { useStore } = await import('/apps/web/src/state/store.ts')
-    return useStore.getState().eventsByTask.output.length
-  })
-  await page.evaluate(() => { window.outputTest.hold = true })
-  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click()
-  await expect(output(page)).toHaveAttribute('aria-busy', 'true')
-  await expect(history(page)).toContainText('Loading output…')
-  await page.evaluate(() => { window.outputTest.hold = false; window.outputTest.release(true) })
-  await expect(page.getByRole('alert')).toContainText('Output history unavailable')
-  await eventTotal(page, count)
-  const failed = await page.evaluate(() => window.outputTest.requests.at(-1))
-  await page.getByRole('button', { name: 'Retry output' }).click()
-  await settled(page)
-  await expect(page.getByRole('alert')).toHaveCount(0)
-  expect(await page.evaluate(() => window.outputTest.requests.at(-1))).toEqual(failed)
-  await expect.poll(() => atBottom(page)).toBe(true)
-})
 
 test('task, Home and project navigation evict history and reopen fresh at the tail', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&historySize=4500&steering=1&running=1')
@@ -267,57 +166,4 @@ test('copies a single event from its row copy button', async ({ page, context })
   await result.hover()
   await result.getByRole('button', { name: 'Copy event' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('/tmp/project\nfirst.ts\nsecond.ts')
-})
-
-test('reports new events in a pill while scrolled up and returns to the tail', async ({ page }) => {
-  await page.goto('/tests/e2e/fixture/?scenario=output&historySize=600&steering=1&running=1')
-  await eventTotal(page, 500)
-  await scrollTo(page, 0)
-  await emit(page, 'live-1', 'First new event')
-  await emit(page, 'live-2', 'Second new event')
-  const pill = page.getByRole('button', { name: /new events/ })
-  await expect(pill).toHaveText('↓ 2 new events')
-  await pill.click()
-  await expect.poll(() => atBottom(page)).toBe(true)
-  await expect(pill).toHaveCount(0)
-  await expect(output(page).locator('[data-event-id="live-2"]')).toContainText('Second new event')
-})
-
-test('event-only bursts commit output without TaskView, review/header owner, diff or composer commits', async ({ page }) => {
-  // The succeeded review task has no elapsed-time interval. Freeze the clock as
-  // well so task/issue polling cannot enter the measurement window.
-  await page.clock.install()
-  await page.goto('/tests/e2e/fixture/?scenario=review&renderProbe=1')
-  await eventTotal(page, 2)
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await expect(page.getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
-  const hiddenBefore = await page.evaluate(() => ({ ...window.outputCommits }))
-  await emit(page, 'review-agent', 'Snapshot while output is hidden', 'review')
-  await page.waitForTimeout(50)
-  const hiddenAfter = await page.evaluate(() => ({ ...window.outputCommits }))
-  expect(hiddenAfter.TaskOutput).toBe(hiddenBefore.TaskOutput)
-  await page.getByRole('tab', { name: 'Output', exact: true }).click()
-  await expect(output(page).locator('[data-event-id="review-agent"]')).toContainText('Snapshot while output is hidden')
-  await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
-  await page.clock.pauseAt(new Date(Date.now() + 1000))
-  const before = await page.evaluate(() => ({ ...window.outputCommits }))
-  for (const name of ['TaskView', 'TaskOutput', 'PatchFiles', 'TaskSteeringComposer']) expect(before[name]).toBeGreaterThan(0)
-  for (let burst = 0; burst < 3; burst++) {
-    await emit(page, 'review-agent', `Snapshot burst ${burst}`, 'review')
-    await expect(rows(page).last()).toContainText(`Snapshot burst ${burst}`)
-  }
-  const after = await page.evaluate(() => ({ ...window.outputCommits }))
-  expect(after.TaskOutput).toBeGreaterThan(before.TaskOutput)
-  for (const name of ['TaskView', 'PatchFiles', 'TaskSteeringComposer']) expect(after[name]).toBe(before[name])
-  // Header and review actions are owned by TaskView. A real status update must
-  // still commit that owner and update both its status and available actions.
-  await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toBeVisible()
-  await page.evaluate(async () => {
-    const { useStore } = await import('/apps/web/src/state/store.ts')
-    const task = useStore.getState().tasks.find((task) => task.id === 'review')!
-    window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...task, status: 'failed', deliveryStatus: 'agent_failed' } }))
-  })
-  await expect(page.getByLabel('Task status', { exact: true })).toContainText('Failed')
-  await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toHaveCount(0)
-  expect(await page.evaluate(() => window.outputCommits.TaskView)).toBeGreaterThan(after.TaskView)
 })

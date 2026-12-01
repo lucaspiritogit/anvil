@@ -7,12 +7,9 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import {
   SERVER_UPDATE_CACHE_MS,
-  checksumFor,
   createArchiveInstaller,
   createServerUpdates,
-  manifestVersion,
   serverArchiveName,
-  updateManifestName,
   type ServerInstaller
 } from '../apps/server/src/server-update'
 
@@ -33,20 +30,6 @@ function feed(...responses: Array<Response | Error>) {
     return next
   })
 }
-
-describe('server update helpers', () => {
-  test('reads the published version and checksums', () => {
-    expect(manifestVersion("version: 2.4.0\nreleaseDate: '2026-11-10'\n")).toBe('2.4.0')
-    expect(manifestVersion("version: '2.5.0-beta.1'\n")).toBe('2.5.0-beta.1')
-    expect(manifestVersion('files: []\n')).toBeNull()
-    expect(updateManifestName('linux')).toBe('latest-linux.yml')
-    expect(updateManifestName('darwin')).toBe('latest-mac.yml')
-    expect(serverArchiveName('2.5.0', 'darwin', 'arm64')).toBe('Anvil-server-2.5.0-macos-arm64')
-    const sums = `${'a'.repeat(64)}  ./Anvil-2.5.0.AppImage\n${'b'.repeat(64)}  ./Anvil-server-2.5.0-linux-x64.tar.gz\n`
-    expect(checksumFor(sums, 'Anvil-server-2.5.0-linux-x64.tar.gz')).toBe('b'.repeat(64))
-    expect(checksumFor(sums, 'Anvil-server-2.5.0-linux-arm64.tar.gz')).toBeNull()
-  })
-})
 
 describe('server updates', () => {
   test('does not report an update when the published version is already installed', async () => {

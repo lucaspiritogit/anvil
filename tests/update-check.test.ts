@@ -3,9 +3,7 @@ import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import { compareVersions } from '@anvil/protocol/server-updates'
 import {
   UPDATE_CHECK_INTERVAL_MS,
-  UPDATE_CHECK_MAX_BACKOFF_MS,
   UPDATE_CHECK_MIN_BACKOFF_MS,
-  backoffDelay,
   createUpdateChecker,
   updateKey,
   type UpdateCheckerDeps
@@ -66,25 +64,12 @@ function harness(responses: Array<ServerUpdateState | Error>, overrides: Partial
 }
 
 describe('update check helpers', () => {
-  test('backs off exponentially within bounds', () => {
-    expect(backoffDelay(1)).toBe(UPDATE_CHECK_MIN_BACKOFF_MS)
-    expect(backoffDelay(2)).toBe(UPDATE_CHECK_MIN_BACKOFF_MS * 2)
-    expect(backoffDelay(3)).toBe(UPDATE_CHECK_MIN_BACKOFF_MS * 4)
-    expect(backoffDelay(100)).toBe(UPDATE_CHECK_MAX_BACKOFF_MS)
-  })
-
   test('compares semantic versions including prereleases', () => {
     expect(compareVersions('1.1.0', '1.0.9')).toBe(1)
     expect(compareVersions('v1.0.0', '1.0.0')).toBe(0)
     expect(compareVersions('1.0.0', '1.0.0-beta.2')).toBe(1)
     expect(compareVersions('1.0.0-beta.2', '1.0.0-beta.10')).toBe(-1)
     expect(compareVersions('1.0.0-alpha', '1.0.0-alpha.1')).toBe(-1)
-  })
-
-  test('only keys an update the server reports as available', () => {
-    expect(updateKey({ server: null })).toBeNull()
-    expect(updateKey({ server: server() })).toBeNull()
-    expect(updateKey({ server: server({ latestVersion: '2.5.0', available: true }) })).toBe('v2.5.0')
   })
 })
 

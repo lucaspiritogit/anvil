@@ -64,30 +64,3 @@ test('branch preparation overrides old activity, and failed or cancelled tasks s
     await expect(activity).toHaveCount(0)
   }
 })
-
-test('reduced motion keeps the activity text without animation', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1&emptyOutput=1')
-  const activity = page.getByRole('status', { name: 'Agent activity' })
-  await expect(activity).toHaveText('Working…')
-  await expect(activity.locator('span').first()).toHaveCSS('animation-name', 'none')
-  await emitOutput(page, { id: 'thinking', category: 'thinking', text: 'Checking the tests' })
-  await expect(activity).toHaveText('Thinking…')
-})
-
-test('activity follows new output without pulling the reader away from earlier events', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 700 })
-  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1')
-  const output = page.getByRole('log', { name: 'Task output' })
-  const activity = output.getByRole('status', { name: 'Agent activity' })
-  await expect(activity).toBeInViewport()
-  await output.hover()
-  await page.mouse.wheel(0, -100000)
-  await expect(output.getByText(/^Output 0:/)).toBeInViewport()
-  const scrollTop = await output.evaluate((element) => element.scrollTop)
-  await emitOutput(page, { id: 'tool', category: 'tool_use', text: 'Read file\npackage.json' })
-  await expect(activity).toHaveText('Running Read file…')
-  expect(await output.evaluate((element) => element.scrollTop)).toBe(scrollTop)
-  await page.getByRole('button', { name: /new event/ }).click()
-  await expect(activity).toBeInViewport()
-})

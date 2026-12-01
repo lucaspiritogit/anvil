@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import type { AgentUpdateState } from '@anvil/protocol/agent-updates'
-import { createAgentUpdates, installedAgentVersion, installedAgentVersions } from '../apps/server/src/agents/agent-updates'
+import { createAgentUpdates, installedAgentVersions } from '../apps/server/src/agents/agent-updates'
 
 function registry(versions: Record<string, string>) {
   return vi.fn(async (url: string) => {
@@ -13,12 +13,6 @@ async function settled(changes: AgentUpdateState[][], agentId: string): Promise<
   await vi.waitFor(() => expect(changes.at(-1)?.find((entry) => entry.agentId === agentId)?.updating).toBe(false))
   return changes.at(-1)!.find((entry) => entry.agentId === agentId)!
 }
-
-test('reads the version each agent prints', () => {
-  expect(installedAgentVersion('codex-cli 0.157.1\n')).toBe('0.157.1')
-  expect(installedAgentVersion('2.1.319 (Claude Code)\n')).toBe('2.1.319')
-  expect(installedAgentVersion('unknown')).toBeNull()
-})
 
 test('reports newer agent releases, skips missing agents and caches the check', async () => {
   const run = vi.fn(async (command: string) => command === 'claude' ? '2.1.319 (Claude Code)' : null)

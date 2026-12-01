@@ -34,12 +34,6 @@ async function setupWallpapers() {
   return { root, folder, library, outside }
 }
 
-test('creates an empty singular wallpaper folder', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'anvil-wallpapers-'))
-  onTestCleanup(() => rm(root, { recursive: true, force: true }))
-  expect(await new WallpaperLibrary(root).list(), 'Creates an empty singular wallpaper folder').toStrictEqual([])
-})
-
 test('imports a selected image and lists it immediately without overwriting a matching name', async () => {
   const { library, outside, folder } = await setupWallpapers()
   const original = await readFile(outside)

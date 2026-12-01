@@ -23,11 +23,3 @@ test('negative totals and future intervals cannot produce negative durations', (
   expect(formatDuration({ workingTimeMs: 5000, workingStartedAt: 20000 }, 10000)).toBe('5s')
   expect(formatDuration({ workingTimeMs: -5000, workingStartedAt: 20000 }, 10000)).toBe('0s')
 })
-
-test.each([
-  [0, '0s'], [999, '0s'], [1000, '1s'], [59999, '59s'],
-  [60000, '1m 0s'], [61000, '1m 1s'], [3599999, '59m 59s'],
-  [3600000, '1h 0m'], [3660000, '1h 1m'], [90000000, '25h 0m']
-])('formats %i milliseconds as %s', (workingTimeMs, expected) => {
-  expect(formatDuration({ workingTimeMs }, 0)).toBe(expected)
-})

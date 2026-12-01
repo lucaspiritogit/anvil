@@ -6,14 +6,6 @@ import { useStore } from '../state/store'
 import { cn } from '../ui'
 
 const HAS_MAC_WINDOW_CONTROLS = IS_MAC && navigator.userAgent.includes('Electron/')
-const ANVIL_ASCII = [
-  '  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄',
-  '▀▀█████████████████▀',
-  '       ▀▀██████▀▀',
-  '         ██████',
-  '      ▄▄████████▄▄',
-  '      ▀▀▀▀▀▀▀▀▀▀▀▀'
-].join('\n')
 
 export function WindowTitlebar({ children, className }: {
   children: ReactNode
@@ -72,7 +64,10 @@ export function ModeSwitch({ className }: { className?: string }): JSX.Element {
 export function AnvilBrand(): JSX.Element {
   return (
     <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] font-semibold tracking-[0.14em] text-fg @max-[225px]/titlebar:hidden">
-      <span aria-hidden="true" className="whitespace-pre font-mono text-[3px] leading-[3px] font-normal tracking-normal text-accent select-none">{ANVIL_ASCII}</span>
+      <svg aria-hidden="true" viewBox="0 0 9 7" width="18" height="14" shapeRendering="crispEdges" className="shrink-0">
+        <path fill="currentColor" d="M1 0h3v1H1zM0 1h1v6H0zM4 1h1v6H4zM1 3h3v1H1z" />
+        <rect x="6" width="3" height="7" className="fill-accent" />
+      </svg>
       <span className="@max-[270px]/titlebar:sr-only">ANVIL</span>
     </span>
   )

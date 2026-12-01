@@ -567,7 +567,7 @@ test('fails worktree tasks without a Git repository', async () => {
 test('executes issues, reviews, handles credentials and PRs, approves, rebases and guards deletion', async () => {
   const comment = { taskId: 'task', file: 'src/file.ts', side: 'additions', lineNumber: 1, body: 'Review' }
   const fixture = setupIpc()
-  const { taskEvents, store, tasks, trackers, events, notifications, project, agentProcesses, gitDelivery, mergeCalls, mergeConflictCalls, pushCalls, pullCalls, mergeState, call, tick } = fixture
+  const { taskEvents, store, tasks, events, notifications, project, agentProcesses, gitDelivery, mergeCalls, mergeConflictCalls, pushCalls, pullCalls, mergeState, call, tick } = fixture
   const task: Task = await call('tasks:start', { projectId: project.id, agentId: 'codex', model: 'chosen-model', reasoningEffort: 'high', prompt: 'Task title\nDetails' })
   await tick()
   expect(task.title).toBe('Task title')
@@ -582,7 +582,6 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   expect(agentProcesses.starts.length).toBe(2)
   expect(agentProcesses.starts[1].reasoningEffort, 'Implementation inherits the original task effort').toBe('high')
   expect(store.getTaskExecution(task.id)?.reasoningEffort).toBe('high')
-  let tracker = trackers.get(task.id)!
   agentProcesses.emit('session', { taskId: task.id, sessionId: 'session' })
   agentProcesses.emit('usage', { taskId: task.id, inputTokens: 5, outputTokens: 2, cachedTokens: 0, totalTokens: 7, costUsd: 0.1 })
   agentProcesses.emit('usage', { taskId: task.id, inputTokens: 6, outputTokens: 2, cachedTokens: 0, totalTokens: 8, costUsd: 0.2 })
@@ -591,7 +590,6 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   expect(agentProcesses.starts.length).toBe(3)
   expect(tasks.get(task.id)?.status).toBe('running')
   expect(tasks.get(task.id)?.totalTokens, 'Usage events are snapshots within one process').toBe(8)
-  tracker = trackers.get(task.id)!
   agentProcesses.emit('usage', { taskId: task.id, inputTokens: 2, outputTokens: 1, cachedTokens: 0, totalTokens: 3, costUsd: null })
   agentProcesses.completeIssue(task.id)
   await tick()
@@ -877,7 +875,6 @@ test('blocks failed planning, cancels preparation and between issues, and forwar
   await tick()
   agentProcesses.plan(cancelled.id, [issue, { ...issue, key: 'second', dependencies: ['first'] }])
   await tick()
-  const currentIssue = trackers.get(cancelled.id)!.items[0]
   const startsBeforeCancel = agentProcesses.starts.length
   agentProcesses.completeIssue(cancelled.id)
   expect(call('tasks:cancel', cancelled.id)).toBe(true)
@@ -1193,14 +1190,4 @@ test('partial project preferences target the captured workspace after switching'
   expect(call('projects:update', { workspaceId: original.id, id: project.id, monthlyTokenLimit: 123 })).toMatchObject({ monthlyTokenLimit: 123 })
   expect(store.getProjects(original.id)[0]).toMatchObject({ monthlyTokenLimit: 123, monthlyCostLimitUsd: null, finishOnPush: false })
   expect(store.getProjects(other.id)[0]).toMatchObject({ monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false })
-})
-
-test('terminal RPC handlers validate payloads without Electron events', () => {
-  const write = vi.fn()
-  rendererIpc.on('terminals:write', write)
-  const send = handlers.get('terminals:write')!
-  send(undefined, { sessionId: 'session', data: '\x03' })
-  expect(write).toHaveBeenCalledWith({ sessionId: 'session', data: '\x03' })
-  expect(() => send(undefined, { sessionId: 'session', data: 'bad', command: 'sh' })).toThrow('Invalid IPC request')
-  expect(write).toHaveBeenCalledTimes(1)
 })

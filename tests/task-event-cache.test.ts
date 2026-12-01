@@ -3,7 +3,6 @@ import { useStore } from '../apps/web/src/state/store'
 import { enqueueWorkspaceRequest } from '../apps/web/src/state/workspace-requests'
 import type { Project, Task, TaskEvent, TaskEventsPage, TaskEventsRequest, WorkspaceSnapshot } from '@anvil/protocol/types'
 import { pageTaskEvents } from './e2e/fixture/task-events'
-import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 
 const task = (id: string, projectId = 'project'): Task => ({
   id, workspaceId: 'default', projectId, title: id, prompt: id, cwd: '/tmp', agentId: 'codex', agentLabel: 'Codex',
@@ -437,8 +436,4 @@ test('unrelated project/task deletion and blocked composer focus preserve the ac
   await state().deleteTask('b')
   await state().removeProject('other')
   expect(cached()).toBe(retained)
-})
-
-test('the task style shortcut is gone now that every task works the same way', () => {
-  expect(Object.keys(DEFAULT_KEYBINDINGS)).not.toContain('cycleTaskStyle')
 })

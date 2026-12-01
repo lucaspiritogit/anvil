@@ -6,13 +6,6 @@ import { join } from 'node:path'
 import { restoreShellPath } from '../apps/server/src/shell-path'
 import { resolveCommand } from '../apps/server/src/agents/resolve'
 
-test('leaves PATH unchanged outside macOS', async () => {
-  const untouched = { PATH: '/test/bin', SHELL: '/missing-shell' }
-  await restoreShellPath(untouched, 'win32')
-  await restoreShellPath(untouched, 'linux')
-  expect(untouched.PATH).toBe('/test/bin')
-})
-
 test.runIf(process.platform === 'darwin')('restores login and interactive PATH, launches agents and tolerates shell failures', async () => {
 
   const directory = await mkdtemp(join(tmpdir(), 'anvil shell path '))

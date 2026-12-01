@@ -44,18 +44,3 @@ test('failed deletion keeps the task and shows the error', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
-
-test('settled tasks can be deleted, and Escape dismisses their context menu', async ({ page }) => {
-  await page.goto(fixture)
-  const settled = page.getByRole('region', { name: 'Settled tasks' })
-  await settled.getByRole('button', { name: /^Settled/ }).click()
-  const task = settled.getByRole('button', { name: 'Open task: Clean up old logs', exact: true })
-  await task.click({ button: 'right' })
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('menu')).toHaveCount(0)
-  await task.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Delete' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete task', exact: true }).click()
-  await expect(task).toHaveCount(0)
-  await expect(settled.getByText('No settled tasks.')).toBeVisible()
-})

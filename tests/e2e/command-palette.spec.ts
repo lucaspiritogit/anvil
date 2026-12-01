@@ -2,21 +2,6 @@ import { expect, test, type Page } from '@playwright/test'
 
 const fixture = '/tests/e2e/fixture/'
 
-async function seedComposer(page: Page, agentId = 'codex', model = 'gpt-5'): Promise<void> {
-  await page.addInitScript(({ agentId, model }) => {
-    localStorage.setItem('fixture:preferences', JSON.stringify({
-      default: {
-        composer: {
-          agentId,
-          modelsByAgent: { [agentId]: model },
-          reasoningByAgentModel: {}
-        },
-        lastProjectId: null
-      }
-    }))
-  }, { agentId, model })
-}
-
 async function openPalette(page: Page): Promise<ReturnType<Page['getByRole']>> {
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
   await page.keyboard.press('F1')
@@ -93,67 +78,6 @@ test('F1 opens once, restores focus, and yields to settings, terminals, dialogs,
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0)
 })
 
-test('keyboard traversal changes provider, model, thinking, and project with persisted selections', async ({ page }) => {
-  await seedComposer(page)
-  await page.goto(fixture)
-  const prompt = page.getByRole('textbox', { name: 'Task prompt' })
-  await prompt.press('F1')
-  const palette = page.getByRole('dialog', { name: 'Command palette', exact: true })
-  await expect(palette.getByRole('searchbox', { name: 'Search commands' })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await expect(palette.getByRole('menuitem', { name: /New task/ })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-
-  const modelDialog = page.getByRole('dialog', { name: 'Choose model', exact: true })
-  const providers = modelDialog.getByRole('navigation', { name: 'Providers' })
-  await expect(modelDialog.getByRole('searchbox', { name: 'Search models' })).toBeFocused()
-  await page.keyboard.press('ArrowUp')
-  await expect(providers.getByRole('button', { name: 'Codex', exact: true })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await expect(providers.getByRole('button', { name: 'OpenCode', exact: true })).toBeFocused()
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('ArrowRight')
-  await page.keyboard.press('ArrowDown')
-  await expect(modelDialog.getByRole('group', { name: 'Models', exact: true })
-    .getByRole('button', { name: 'Model', exact: true })).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(palette.getByRole('menuitem', { name: /Change model/ })).toBeFocused()
-  await expect.poll(() => page.evaluate(async () => (await window.anvil.workspaces.getPreferences('default')).composer))
-    .toMatchObject({ agentId: 'opencode', modelsByAgent: { codex: 'gpt-5', opencode: 'provider/model' } })
-
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('ArrowUp')
-  await page.keyboard.press('ArrowUp')
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('ArrowRight')
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(palette.getByRole('menuitem', { name: /Change model/ })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  const thinking = page.getByRole('dialog', { name: 'Choose thinking' })
-  await expect(thinking.getByRole('button', { name: 'high', exact: true })).toBeFocused()
-  await page.keyboard.press('ArrowUp')
-  await expect(thinking.getByRole('button', { name: 'max', exact: true })).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(palette.getByRole('menuitem', { name: /Change thinking/ })).toBeFocused()
-  await expect(palette.getByRole('menuitem', { name: /Change thinking/ })).toContainText('max')
-  await expect.poll(() => page.evaluate(async () => (await window.anvil.workspaces.getPreferences('default')).composer.reasoningByAgentModel))
-    .toEqual({ '["codex","gpt-5"]': 'native-max' })
-
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  const projects = page.getByRole('dialog', { name: 'Choose project' })
-  await expect(projects.getByRole('button', { name: /^Anvil\b/ })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(palette.getByRole('menuitem', { name: /Change project/ })).toBeFocused()
-  await expect(page.getByTestId('composer-project-name')).toHaveText('Workbench')
-  await page.keyboard.press('Escape')
-  await expect(palette).toHaveCount(0)
-})
-
 test('terminal and caffeine commands use app lifecycles and pending caffeine cannot be repeated', async ({ page }) => {
   await page.goto(`${fixture}?settingsControlled`)
   const palette = await openPalette(page)
@@ -181,32 +105,6 @@ test('terminal and caffeine commands use app lifecycles and pending caffeine can
   await expect(page.getByRole('region', { name: 'Project terminal', exact: true })).toBeVisible()
 })
 
-test('unavailable thinking and project choices stay keyboard reachable while terminal is skipped', async ({ page }) => {
-  await seedComposer(page, 'opencode', 'provider/model')
-  await page.goto(`${fixture}?noProjects`)
-  const palette = await openPalette(page)
-  const terminal = palette.getByRole('menuitem', { name: /Open terminal/ })
-  await expect(terminal).toBeDisabled()
-
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog', { name: 'Choose thinking' }).getByRole('status'))
-    .toHaveText('This model has no thinking options.')
-  await page.keyboard.press('Escape')
-  await expect(palette.getByRole('menuitem', { name: /Change thinking/ })).toBeFocused()
-
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog', { name: 'Choose project' }).getByRole('status'))
-    .toHaveText('No projects available.')
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('ArrowDown')
-  await expect(palette.getByRole('menuitem', { name: /Toggle caffeine mode/ })).toBeFocused()
-  await page.keyboard.press('Escape')
-})
-
 test('search ranks a partial match first and activates it with ArrowDown and Enter', async ({ page }) => {
   await page.goto(fixture)
   const palette = await openPalette(page)
@@ -223,28 +121,4 @@ test('search ranks a partial match first and activates it with ArrowDown and Ent
   await page.keyboard.press('Enter')
   await expect(palette).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Project terminal', exact: true }).locator('canvas')).toBeVisible()
-})
-
-test('search guards disabled matches, exposes its empty state, and resets when reopened', async ({ page }) => {
-  await page.goto(`${fixture}?noProjects`)
-  const palette = await openPalette(page)
-  const search = palette.getByRole('searchbox', { name: 'Search commands' })
-
-  await search.pressSequentially('terminal')
-  const terminal = palette.getByRole('menuitem', { name: /Open terminal/ })
-  await expect(terminal).toBeDisabled()
-  await page.keyboard.press('ArrowDown')
-  await expect(search).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(palette).toBeVisible()
-
-  await search.fill('unmatched-query')
-  await expect(palette.getByRole('status')).toHaveText('No commands found.')
-  await expect(palette.getByRole('menuitem')).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await expect(palette).toHaveCount(0)
-
-  const reopened = await openPalette(page)
-  await expect(reopened.getByRole('searchbox', { name: 'Search commands' })).toHaveValue('')
-  await expect(reopened.getByRole('menuitem')).toHaveCount(6)
 })

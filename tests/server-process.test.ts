@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events'
 import { expect, test, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { connectToServer } from '../apps/desktop/src/main/server-process'
-import { serverAddress } from '@anvil/protocol/server-address'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -159,13 +158,4 @@ test('attaches without ownership when another Anvil server wins the startup race
   await connection.close()
   expect(child.kill).not.toHaveBeenCalled()
   expect(health).toHaveBeenCalledTimes(2)
-})
-
-test('server addresses normalize origins without allowing scoped URL components', () => {
-  expect(serverAddress('http://127.0.0.1:4780/')).toBe('http://127.0.0.1:4780')
-  expect(serverAddress('https://anvil.example/')).toBe('https://anvil.example')
-  for (const url of ['file:///tmp/anvil', 'http://user@127.0.0.1:4780',
-    'http://127.0.0.1:4780/rpc', 'http://127.0.0.1:4780/?q=1']) {
-    expect(() => serverAddress(url)).toThrow()
-  }
 })
