@@ -1,9 +1,9 @@
 import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DesignFrame } from '@anvil/protocol/design'
+import type { DesignActivity, DesignFrame } from '@anvil/protocol/design'
 import { useStore } from '../../state/store'
 import { StatusGlyph } from '../StatusGlyph'
-import { DesignFrameView } from './DesignFrameView'
+import { DesignFrameView, GhostFrame } from './DesignFrameView'
 
 const MIN_ZOOM = 0.1
 const MAX_ZOOM = 2
@@ -24,6 +24,8 @@ export function DesignCanvas(): JSX.Element {
   const [failures, setFailures] = useState<Record<string, string>>({})
   const [assetRevision, setAssetRevision] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [activity, setActivity] = useState<DesignActivity | null>(null)
+  const [flashes, setFlashes] = useState<Record<string, number>>({})
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>({ x: 40, y: 40, zoom: 0.5 })
 
@@ -38,18 +40,18 @@ export function DesignCanvas(): JSX.Element {
     setView({ zoom, x: (box.width - width * zoom) / 2 - left * zoom, y: (box.height - height * zoom) / 2 - top * zoom })
   }, [])
 
-  const loadFrame = useCallback((frameId: string): void => {
+  const loadFrame = useCallback((frameId: string, onlyMissing = false): void => {
     if (!workspaceId || !designId) return
     window.anvil.designs.frameHtml(workspaceId, designId, frameId).then((content) => {
-      setHtml((previous) => ({ ...previous, [frameId]: content }))
+      setHtml((previous) => onlyMissing && frameId in previous ? previous : { ...previous, [frameId]: content })
       setFailures(({ [frameId]: _, ...rest }) => rest)
     }, (cause: Error) => setFailures((previous) => ({ ...previous, [frameId]: cause.message })))
   }, [workspaceId, designId])
 
-  const loadCanvas = useCallback(async (): Promise<DesignFrame[]> => {
+  const loadCanvas = useCallback(async (onlyMissing = false): Promise<DesignFrame[]> => {
     if (!workspaceId || !designId) return []
     const list = await window.anvil.designs.canvas(workspaceId, designId)
-    for (const frame of list) loadFrame(frame.id)
+    for (const frame of list) loadFrame(frame.id, onlyMissing)
     return list
   }, [workspaceId, designId, loadFrame])
 
@@ -59,9 +61,11 @@ export function DesignCanvas(): JSX.Element {
     setHtml({})
     setFailures({})
     setSelectedId(null)
+    setActivity(null)
     setError(null)
     if (!workspaceId || !designId) return
     let current = true
+    void window.anvil.designs.activity(workspaceId, designId).then((value) => { if (current) setActivity(value) }, () => {})
     void (async () => {
       const url = await window.anvil.designs.open(workspaceId, designId)
       const list = await loadCanvas()
@@ -77,12 +81,17 @@ export function DesignCanvas(): JSX.Element {
     if (update.designId !== designId) return
     setHtml((previous) => ({ ...previous, [update.frameId]: update.html }))
     setFailures(({ [update.frameId]: _, ...rest }) => rest)
+    if (update.flash) setFlashes((previous) => ({ ...previous, [update.frameId]: (previous[update.frameId] ?? 0) + 1 }))
+  }), [designId])
+
+  useEffect(() => window.anvil.designs.onActivity((change) => {
+    if (change.designId === designId) setActivity(change.activity)
   }), [designId])
 
   useEffect(() => window.anvil.designs.onChanged(({ designId: changed, paths }) => {
     if (changed !== designId) return
     if (!paths.length || paths.includes('canvas.json')) {
-      loadCanvas().then((list) => { setFrames(list); setError(null) }, (cause: Error) => setError(cause.message))
+      loadCanvas(true).then((list) => { setFrames(list); setError(null) }, (cause: Error) => setError(cause.message))
     }
     if (!paths.length || paths.some((path) => path !== 'canvas.json')) setAssetRevision((revision) => revision + 1)
   }), [designId, loadCanvas])
@@ -147,8 +156,10 @@ export function DesignCanvas(): JSX.Element {
             {frames.map((frame) => (
               <DesignFrameView key={frame.id} base={base} frame={frame} html={html[frame.id]} failed={failures[frame.id]}
                 assetRevision={assetRevision} zoom={view.zoom} selected={selectedId === frame.id}
+                streaming={activity?.streamingFrameId === frame.id ? activity.agentLabel : undefined} flash={flashes[frame.id] ?? 0}
                 onSelect={() => setSelectedId(frame.id)} onRetry={() => loadFrame(frame.id)} />
             ))}
+            {activity?.ghost && <GhostFrame ghost={activity.ghost} agentLabel={activity.agentLabel} status={activity.status} zoom={view.zoom} />}
           </div>
         )}
         {!designId && <p className="absolute inset-0 grid place-items-center font-mono text-xs text-faint">no design selected · create one in the sidebar</p>}
@@ -162,6 +173,13 @@ export function DesignCanvas(): JSX.Element {
         <button type="button" className={ZOOM_BUTTON} disabled={!frames?.length} onClick={() => frames && fit(frames)}>[fit]</button>
         <span aria-hidden="true" className="px-1 text-faint">·</span>
         <span>{frames?.length ?? 0} {frames?.length === 1 ? 'frame' : 'frames'}</span>
+        {activity && <>
+          <span aria-hidden="true" className="px-1 text-faint">·</span>
+          <span role="status" className="flex min-w-0 items-center gap-1.5 text-accent">
+            <StatusGlyph glyph="running" />
+            <span className="truncate">{activity.agentLabel} · {activity.status ?? 'designing'}</span>
+          </span>
+        </>}
       </footer>
     </main>
   )

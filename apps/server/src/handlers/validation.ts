@@ -171,6 +171,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:delete': object({ workspaceId, designId: id }),
   'designs:open': object({ workspaceId, designId: id }),
   'designs:canvas': object({ workspaceId, designId: id }),
+  'designs:activity': object({ workspaceId, designId: id }),
   'designs:frame': object({ workspaceId, designId: id, frameId: id }),
   'workspaces:preferences:set': object({ workspaceId, patch: object({ composer: optional(composer), lastProjectId: optional(nullable(id)) }) }),
   'settings:get': optional(workspaceId),
@@ -246,7 +247,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:diff': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), fileReferences: optional(array(text(4096), 1000)) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), designId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), fileReferences: optional(array(text(4096), 1000)) })(value, field)
     if (!hasTaskContent(input.prompt, input.images)) invalid(field, 'requires a prompt or an image')
     return input
   },

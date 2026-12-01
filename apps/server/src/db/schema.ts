@@ -4,7 +4,7 @@ import type { ComposerPreferences, TaskCheckoutMode } from '@anvil/protocol/type
 
 type TaskReviewPolicy = 'review_each_issue' | 'review_at_task_end'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
-import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { type AnySQLiteColumn, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type {
   DeliveryStatus,
@@ -108,6 +108,7 @@ export const tasks = sqliteTable(
       .references(() => workspaces.id, { onDelete: 'restrict' }),
     projectId: text('project_id')
       .references(() => projects.id, { onDelete: 'cascade' }),
+    designId: text('design_id').references((): AnySQLiteColumn => designs.id, { onDelete: 'cascade' }),
     agentId: text('agent_id').notNull(),
     agentLabel: text('agent_label').notNull(),
     model: text('model'),

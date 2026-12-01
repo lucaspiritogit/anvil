@@ -35,6 +35,15 @@ export function localTaskPrompt(task: string): string {
   ].join('\n')
 }
 
+export function designTaskPrompt(request: string): string {
+  return [
+    'You are designing in Anvil design mode. The current directory is the design: each frame is an HTML document shown live on a canvas the user is watching.',
+    'Work only through the anvil_design tools so the user sees your progress: call design_guide once per session, then create and edit frames with them. Do not write frame files or canvas.json with other tools.',
+    'Do not commit or push.',
+    `Request: ${request}`
+  ].join('\n')
+}
+
 export function taskFollowupPrompt(state: TaskExecutionState, message: string): string {
   if (!hasIssuePlan(state)) return localTaskPrompt(message)
   if (state.phase === 'complete') return message
@@ -46,7 +55,7 @@ export function taskRecoveryPrompt(task: Task, state: TaskExecutionState): strin
   if (!hasIssuePlan(state)) {
     return [
       'Continue after the connection failure. Preserve completed work and follow the latest request.',
-      localTaskPrompt(task.prompt)
+      task.designId ? designTaskPrompt(task.prompt) : localTaskPrompt(task.prompt)
     ].join('\n')
   }
   const work = state.phase === 'planning'

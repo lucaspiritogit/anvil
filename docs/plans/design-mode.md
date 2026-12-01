@@ -263,10 +263,10 @@ Each phase ends in something you can use.
 
 1. **Mode and viewer.** Done: mode switch, design list, create/delete, canvas,
    file route, watcher, live reload.
-2. **Flicker-free frames.** Frame ids in `canvas.json`, bootstrap iframe with the
+2. **Flicker-free frames.** Done. Frame ids in `canvas.json`, bootstrap iframe with the
    morph runtime, server composition, `design:frame` pushes, frame chrome.
    *Done when:* saving a file by hand updates its frame in place with no flash.
-3. **Agent and streaming.** Design tasks, agent column, `anvil_design` write
+3. **Agent and streaming.** Built; needs a run with a real agent. Design tasks, agent column, `anvil_design` write
    tools, streaming with healing, reveal, ghost frames, status line.
    *Done when:* "design a pricing page" fills a frame section by section with
    the streaming border and chip, and a later small edit lands without a reveal.

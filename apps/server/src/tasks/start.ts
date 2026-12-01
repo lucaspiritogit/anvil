@@ -1,7 +1,7 @@
 import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
-import { localTaskPrompt, planningPrompt } from '../agents/task-prompts'
+import { designTaskPrompt, localTaskPrompt, planningPrompt } from '../agents/task-prompts'
 import type { TaskMemory } from '../memory/task-memory'
 import type { RecordSystemEvent, TaskContext } from './context'
 import type { TaskExecution } from './task-execution'
@@ -54,7 +54,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
             workspace,
             taskId: task.id,
             agent,
-            prompt: localTaskPrompt(task.prompt),
+            prompt: task.designId ? designTaskPrompt(task.prompt) : localTaskPrompt(task.prompt),
             images,
             model: task.model,
             reasoningEffort: state.reasoningEffort,

@@ -427,7 +427,9 @@ export const useStore = create<AnvilState>((set, get) => ({
   mode: loadMode(),
   setMode: (mode) => {
     try { window.localStorage.setItem(MODE_STORAGE_KEY, mode) } catch {}
+    const view = get().view
     set({ mode, settingsOpen: false })
+    if (mode === 'code' && view.kind === 'task' && get().tasks.find((task) => task.id === view.taskId)?.designId) get().showHome()
   },
   activeDesignId: null,
   setActiveDesign: (activeDesignId) => set({ activeDesignId }),

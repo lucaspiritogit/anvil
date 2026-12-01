@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import type { DesignFrame } from '@anvil/protocol/design'
+import type { DesignActivity, DesignFrame } from '@anvil/protocol/design'
 import { cn } from '../../ui'
 
 const SEND_INTERVAL_MS = 150
@@ -10,7 +10,7 @@ const isEmptyDocument = (html: string): boolean => {
   return !body.children.length && !body.textContent?.trim()
 }
 
-export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom, selected, onSelect, onRetry }: {
+export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom, selected, streaming, flash, onSelect, onRetry }: {
   base: string
   frame: DesignFrame
   html: string | undefined
@@ -18,6 +18,8 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
   assetRevision: number
   zoom: number
   selected: boolean
+  streaming: string | undefined
+  flash: number
   onSelect: () => void
   onRetry: () => void
 }): JSX.Element {
@@ -53,7 +55,9 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
         className={cn('absolute bottom-full left-0 flex max-w-full items-baseline gap-[0.6em] truncate pb-[0.4em] font-mono whitespace-pre select-none', selected ? 'text-accent' : 'text-dim hover:text-fg')}
         style={{ fontSize: 11 * pixel, maxWidth: frame.width }} aria-pressed={selected}>
         <span className="truncate">{frame.name}</span>
-        <span className="text-faint">{frame.width}×{frame.height}</span>
+        {streaming
+          ? <span className="design-chip-in shrink-0 text-accent">{streaming} is designing<span className="design-ellipsis">...</span></span>
+          : <span className="text-faint">{frame.width}×{frame.height}</span>}
       </button>
       {failed ? (
         <div role="alert" className="grid size-full place-items-center border-dashed border-line-strong bg-canvas text-center font-mono text-dim"
@@ -74,12 +78,49 @@ export function DesignFrameView({ base, frame, html, failed, assetRevision, zoom
           empty frame
         </div>
       )}
-      {(selected || hovered) && (
+      {streaming && (
+        <div aria-hidden="true" className="design-stream-border pointer-events-none absolute inset-0"
+          style={{ outline: `${2 * pixel}px dashed var(--color-accent)`, outlineOffset: pixel }} />
+      )}
+      {flash > 0 && !streaming && (
+        <div key={flash} aria-hidden="true" className="design-flash pointer-events-none absolute inset-0"
+          style={{ outline: `${2 * pixel}px solid var(--color-accent)` }} />
+      )}
+      {!streaming && (selected || hovered) && (
         <div aria-hidden="true" className="pointer-events-none absolute"
           style={selected
             ? { inset: 0, outline: `${2 * pixel}px solid var(--color-accent)`, outlineOffset: -pixel }
             : { inset: 0, outline: `${pixel}px solid color-mix(in srgb, var(--color-accent) 55%, transparent)` }} />
       )}
+    </div>
+  )
+}
+
+export function GhostFrame({ ghost, agentLabel, status, zoom }: {
+  ghost: NonNullable<DesignActivity['ghost']>
+  agentLabel: string
+  status: string | null
+  zoom: number
+}): JSX.Element {
+  const pixel = 1 / zoom
+  return (
+    <div role="status" aria-label={`${agentLabel} is starting a frame`} className="pointer-events-none absolute"
+      style={{ left: ghost.x, top: ghost.y, width: ghost.width, height: ghost.height }}>
+      <p className="design-chip-in absolute bottom-full left-0 truncate pb-[0.4em] font-mono whitespace-pre text-accent"
+        style={{ fontSize: 11 * pixel, maxWidth: ghost.width }}>
+        {agentLabel} is on it<span className="design-ellipsis">...</span>
+      </p>
+      <div className="size-full" style={{
+        outline: `${2 * pixel}px dashed color-mix(in srgb, var(--color-accent) 70%, transparent)`,
+        background: 'color-mix(in srgb, var(--color-accent) 4%, transparent)',
+        padding: 48 * pixel
+      }}>
+        {[0.55, 0.85, 0.7].map((width, index) => (
+          <div key={index} className="design-ghost-bar bg-line-strong"
+            style={{ width: `${width * 100}%`, height: 16 * pixel, marginBottom: 20 * pixel, animationDelay: `${index * 0.2}s` }} />
+        ))}
+        {status && <p className="truncate font-mono text-dim" style={{ fontSize: 12 * pixel, marginTop: 28 * pixel }}>{status}</p>}
+      </div>
     </div>
   )
 }

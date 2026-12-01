@@ -452,6 +452,7 @@ export interface WorkspacePreferences {
 export interface Task {
   checkoutMode?: TaskCheckoutMode
   startBase?: string
+  designId?: string
   expectedFiles?: string[]
   reviewPaths?: string[]
 

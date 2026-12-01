@@ -91,10 +91,12 @@ export function resolveTaskWorkspace(store: Store, taskId: string): WorkspaceExe
 
 export function resolveProjectlessTaskDirectory(
   store: Pick<Store, 'getWorkspaceDirectory'>,
-  task: Pick<Task, 'id' | 'workspaceId'>
+  task: Pick<Task, 'id' | 'workspaceId' | 'designId'>
 ): string {
-  if (!/^[a-zA-Z0-9_-]+$/.test(task.id)) throw new Error('Invalid task directory identifier')
-  const directory = join(store.getWorkspaceDirectory(task.workspaceId), 'tasks', task.id)
+  if (!/^[a-zA-Z0-9_-]+$/.test(task.designId ?? task.id)) throw new Error('Invalid task directory identifier')
+  const directory = task.designId
+    ? join(store.getWorkspaceDirectory(task.workspaceId), 'designs', task.designId)
+    : join(store.getWorkspaceDirectory(task.workspaceId), 'tasks', task.id)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   return directory
 }

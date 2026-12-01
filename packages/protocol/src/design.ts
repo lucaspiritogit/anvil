@@ -22,10 +22,27 @@ export interface DesignCanvas {
   frames: DesignFrame[]
 }
 
+export type DesignFramePhase = 'stream' | 'reveal' | 'final'
+
 export interface DesignFrameHtml {
   designId: string
   frameId: string
   html: string
+  phase?: DesignFramePhase
+  flash?: boolean
+}
+
+export interface DesignActivity {
+  taskId: string
+  agentLabel: string
+  status: string | null
+  streamingFrameId: string | null
+  ghost: { x: number; y: number; width: number; height: number } | null
+}
+
+export interface DesignActivityChanged {
+  designId: string
+  activity: DesignActivity | null
 }
 
 export interface DesignChanged {

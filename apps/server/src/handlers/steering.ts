@@ -3,7 +3,7 @@ import type { HandlerRegistry } from '../handler-registry'
 import { taskOperationActive, taskOperationKind, withTaskOperation } from '../tasks/operations'
 import { resumeTaskTurn } from '../tasks/resume'
 import { getAgent } from '../agents/registry'
-import { taskFollowupPrompt, withDiffNotes } from '../agents/task-prompts'
+import { designTaskPrompt, taskFollowupPrompt, withDiffNotes } from '../agents/task-prompts'
 import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import type { TaskExecution } from '../tasks/task-execution'
 import type { Task, TaskQueuedPrompt } from '@anvil/protocol/types'
@@ -92,7 +92,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
       rollbackExecution: rollbackTaskResume,
       gitInstructions: false,
       settings: { model, reasoningEffort },
-      prompt: (_current, state) => taskFollowupPrompt(state!, message)
+      prompt: (current, state) => current.designId ? designTaskPrompt(message) : taskFollowupPrompt(state!, message)
     })
     markNotesSent()
     recordSystemEvent(taskId, `${label}:\n${message}`)

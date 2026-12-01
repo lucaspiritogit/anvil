@@ -22,7 +22,7 @@ export function sidebarTaskProjects({ workspaceId, projects, tasks, query, snaps
   const projectById = new Map(projects.map((project) => [project.id, project]))
   const search = query.trim().toLowerCase()
   const matchingTasks = tasks.filter((task) => {
-    if (task.workspaceId !== workspaceId) return false
+    if (task.workspaceId !== workspaceId || task.designId) return false
     const project = task.projectId ? projectById.get(task.projectId) : undefined
     return !search || [task.title, task.prompt.trim().split('\n')[0], task.branchName, project?.name,
       ...(snapshots.get(task.id)?.children.map((issue) => issue.title) ?? [])]

@@ -143,3 +143,12 @@ test('the canvas names every frame and reads frame HTML only from the design dir
   await expect(frame('missing')).rejects.toThrow('Frame not found')
   await expect(invoke('designs:canvas', { workspaceId: 'default', designId: 'missing' })).rejects.toThrow('Design not found')
 })
+
+test('design tasks must name a design in the workspace and run in its directory', async () => {
+  const { invoke } = await serve()
+  const design = await invoke<Design>('designs:create', { workspaceId: 'default', name: 'Tasks' })
+  const start = (input: Record<string, unknown>) => invoke('tasks:start', { agentId: 'missing-agent', prompt: 'Design a page', ...input })
+  await expect(start({ designId: 'missing' })).rejects.toThrow('Design not found')
+  await expect(start({ designId: design.id, checkoutMode: 'worktree' })).rejects.toThrow('Worktree tasks require a project')
+  await expect(start({ designId: design.id })).rejects.toThrow('Unknown agent')
+})

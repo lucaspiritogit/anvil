@@ -10,7 +10,7 @@ import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
-import type { Design, DesignChanged, DesignFrame, DesignFrameHtml } from '@anvil/protocol/design'
+import type { Design, DesignActivity, DesignActivityChanged, DesignChanged, DesignFrame, DesignFrameHtml } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -233,7 +233,9 @@ export function createAnvilApi(url: string, host: ClientHost) {
       },
       canvas: (workspaceId: string, designId: string): Promise<DesignFrame[]> => invoke('designs:canvas', { workspaceId, designId }),
       frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<string> => invoke('designs:frame', { workspaceId, designId, frameId }),
+      activity: (workspaceId: string, designId: string): Promise<DesignActivity | null> => invoke('designs:activity', { workspaceId, designId }),
       onFrame: (handler: (frame: DesignFrameHtml) => void): (() => void) => subscribe('design:frame', handler),
+      onActivity: (handler: (change: DesignActivityChanged) => void): (() => void) => subscribe('design:activity', handler),
       onChanged: (handler: (change: DesignChanged) => void): (() => void) => subscribe('design:changed', handler)
     },
     github: {

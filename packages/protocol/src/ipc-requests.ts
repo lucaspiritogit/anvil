@@ -33,6 +33,7 @@ export interface IpcRequests {
   'designs:delete': { workspaceId: string; designId: string }
   'designs:open': { workspaceId: string; designId: string }
   'designs:canvas': { workspaceId: string; designId: string }
+  'designs:activity': { workspaceId: string; designId: string }
   'designs:frame': { workspaceId: string; designId: string; frameId: string }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget
@@ -77,7 +78,7 @@ export interface IpcRequests {
   'tasks:events-page': TaskEventsRequest
   'tasks:diff': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }
+  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }

@@ -153,6 +153,7 @@ function toTask(row: TaskRow): Task {
     checkoutMode: row.checkoutMode,
     ...(row.startBase === null ? {} : { startBase: row.startBase }),
     ...(row.projectId === null ? {} : { projectId: row.projectId }),
+    ...(row.designId === null ? {} : { designId: row.designId }),
     workspaceId: row.workspaceId,
     agentId: row.agentId,
     agentLabel: row.agentLabel,
@@ -277,6 +278,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
   return {
     ...withoutDerived(task),
     projectId: task.projectId ?? null,
+    designId: task.designId ?? null,
     checkoutMode: task.checkoutMode ?? 'worktree',
     startBase: task.startBase ?? null,
     expectedFiles: task.expectedFiles ?? null,

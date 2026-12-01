@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `design_id` text REFERENCES designs(id) ON DELETE CASCADE;

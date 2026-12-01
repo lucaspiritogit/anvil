@@ -9,7 +9,7 @@ import { Workspace } from './components/Workspace'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
 import { TaskContextMenu } from './components/TaskContextMenu'
 import { CommandPalette } from './components/CommandPalette'
-import { DesignCanvas } from './components/design/DesignCanvas'
+import { DesignMode } from './components/design/DesignMode'
 import { Toaster } from './components/Toaster'
 import { UpdateNotifier } from './components/UpdateNotifier'
 import { AgentUpdateNotifier } from './components/AgentUpdateNotifier'
@@ -335,7 +335,7 @@ export function App(): JSX.Element {
             terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />}
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
-        {design && <div className="contents" inert={switching}><DesignCanvas key={workspaceId} /></div>}
+        {design && <div className="contents" inert={switching}><DesignMode key={workspaceId} /></div>}
         {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="p-5 text-sm text-dim">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
       </div>
       {switching && <div role="status" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">Switching workspace…</div>}

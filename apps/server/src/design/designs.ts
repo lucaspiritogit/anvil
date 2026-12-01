@@ -4,6 +4,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import type { Design, DesignCanvas, DesignFrame } from '@anvil/protocol/design'
 import type { Store } from '../store'
+import { createFrameWrites } from './frame-writes'
 
 const STARTER_CANVAS: DesignCanvas = { frames: [{ id: 'home', name: 'Home', file: 'frames/home.html', width: 1280, height: 800, x: 0, y: 0 }] }
 const STARTER_HTML = `<!doctype html>
@@ -19,8 +20,9 @@ const STARTER_HTML = `<!doctype html>
 </html>
 `
 
-export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getDesigns' | 'addDesign' | 'renameDesign' | 'removeDesign'>, send: (channel: string, payload: unknown) => void) {
+export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getDesigns' | 'addDesign' | 'renameDesign' | 'removeDesign' | 'getTasks'>, send: (channel: string, payload: unknown) => void) {
   const tokens = new Map<string, { workspaceId: string; designId: string }>()
+  const ownWrites = new Map<string, string | undefined>()
   const watchers = new Map<string, FSWatcher>()
   const directory = (workspaceId: string, designId: string): string => join(store.getWorkspaceDirectory(workspaceId), 'designs', designId)
   const requireDesign = (workspaceId: string, designId: string): Design => {
@@ -80,10 +82,19 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
         const paths = [...pending]
         pending.clear()
         void (async () => {
+          const changed: string[] = []
+          for (const path of paths) {
+            const own = `${designId}:${path}`
+            const file = await inside(workspaceId, designId, path)
+            const content = file ? await readFile(file, 'utf8').catch(() => undefined) : undefined
+            if (ownWrites.has(own) && ownWrites.get(own) === content) continue
+            ownWrites.delete(own)
+            changed.push(path)
+          }
           const frames = await readCanvas(workspaceId, designId).catch(() => [])
           const others: string[] = []
-          for (const path of paths) {
-            const frame = paths.includes('canvas.json') ? undefined : frames.find((entry) => entry.file === path)
+          for (const path of changed) {
+            const frame = changed.includes('canvas.json') ? undefined : frames.find((entry) => entry.file === path)
             const html = frame ? await readFrame(workspaceId, designId, frame).catch(() => undefined) : undefined
             if (frame && html !== undefined) send('design:frame', { designId, frameId: frame.id, html })
             else others.push(path)
@@ -97,7 +108,17 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
     watchers.set(designId, watcher)
   }
 
+  const frames = createFrameWrites({
+    directory, readCanvas, send,
+    remember: (designId, path, content) => { ownWrites.set(`${designId}:${path}`, content) }
+  })
+
   return {
+    frames,
+    directory: (workspaceId: string, designId: string): string => {
+      requireDesign(workspaceId, designId)
+      return directory(workspaceId, designId)
+    },
     list: (workspaceId: string): Design[] => store.getDesigns(workspaceId),
     async create(workspaceId: string, name: string): Promise<Design> {
       const design: Design = { id: randomUUID(), workspaceId, projectId: null, name, createdAt: Date.now() }
@@ -120,6 +141,9 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
     },
     async remove(workspaceId: string, designId: string): Promise<void> {
       requireDesign(workspaceId, designId)
+      if (store.getTasks(workspaceId).some((task) => task.designId === designId && task.status === 'running')) {
+        throw new Error('Stop the design agent before deleting this design')
+      }
       unwatch(designId)
       for (const [token, entry] of tokens) if (entry.designId === designId) tokens.delete(token)
       await rm(directory(workspaceId, designId), { recursive: true, force: true })
@@ -143,6 +167,10 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       if (!frame) throw new Error('Frame not found')
       return readFrame(workspaceId, designId, frame)
     },
+    activity(workspaceId: string, designId: string) {
+      requireDesign(workspaceId, designId)
+      return frames.activity(designId)
+    },
     authorized(token: string, designId: string): boolean {
       return tokens.get(token)?.designId === designId
     },
@@ -152,6 +180,7 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       return inside(entry.workspaceId, designId, path)
     },
     close(): void {
+      frames.close()
       for (const designId of [...watchers.keys()]) unwatch(designId)
     }
   }

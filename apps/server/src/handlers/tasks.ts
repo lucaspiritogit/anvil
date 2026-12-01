@@ -173,6 +173,10 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         if (input.startBase !== undefined) throw new Error('Task start bases require a project')
         if (input.fileReferences?.length) throw new Error('File references require a project')
       }
+      if (input.designId !== undefined) {
+        if (project || input.checkoutMode === 'worktree') throw new Error('Design tasks run in their design directory')
+        if (!store.getDesigns(workspaceId).some((design) => design.id === input.designId)) throw new Error('Design not found')
+      }
 
       if (project && input.fileReferences?.length) {
         await validateTaskFileReferences(project.path, input.fileReferences)
@@ -189,13 +193,14 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const checkoutMode = input.checkoutMode ?? (project ? 'worktree' : 'local')
       if (checkoutMode === 'local' && input.startBase !== undefined) throw new Error('Local checkout tasks cannot choose a worktree start base')
       const taskId = randomUUID()
-      const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, { id: taskId, workspaceId })
+      const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, { id: taskId, workspaceId, designId: input.designId })
       const task: Task = {
         id: taskId,
         checkoutMode,
         ...(input.startBase === undefined ? {} : { startBase: input.startBase }),
         workspaceId,
         ...(project ? { projectId: project.id } : {}),
+        ...(input.designId === undefined ? {} : { designId: input.designId }),
         agentId: agent.id,
         agentLabel: agent.label,
         model,

@@ -1,0 +1,232 @@
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import type { DesignActivity, DesignFrame, DesignFramePhase } from '@anvil/protocol/design'
+import { healPartialHtml, planReveal, REVEAL_TICK_MS } from './html'
+
+export const DEFAULT_FRAME_SIZE = { width: 1280, height: 800 }
+const FRAME_GAP = 120
+const STREAM_IDLE_MS = 30_000
+
+export interface FrameInput {
+  name?: string
+  html?: string
+  width?: number
+  height?: number
+  x?: number
+  y?: number
+}
+
+export type FramePatch = Omit<FrameInput, 'html'>
+
+interface Stream {
+  workspaceId: string
+  designId: string
+  frame: DesignFrame
+  taskId: string
+  html: string
+  idle?: NodeJS.Timeout
+}
+
+interface FrameWriteDependencies {
+  directory(workspaceId: string, designId: string): string
+  readCanvas(workspaceId: string, designId: string): Promise<DesignFrame[]>
+  remember(designId: string, path: string, content: string | undefined): void
+  send(channel: string, payload: unknown): void
+}
+
+export function createFrameWrites({ directory, readCanvas, remember, send }: FrameWriteDependencies) {
+  const streams = new Map<string, Stream>()
+  const reveals = new Map<string, NodeJS.Timeout>()
+  const activities = new Map<string, DesignActivity>()
+  const key = (designId: string, frameId: string): string => `${designId}:${frameId}`
+
+  const push = (designId: string, frameId: string, html: string, phase: DesignFramePhase, flash = false): void => {
+    send('design:frame', { designId, frameId, html, phase, ...(flash ? { flash } : {}) })
+  }
+  const setActivity = (designId: string, activity: DesignActivity | null): void => {
+    if (activity) activities.set(designId, activity)
+    else activities.delete(designId)
+    send('design:activity', { designId, activity })
+  }
+  const updateActivity = (designId: string, taskId: string, patch: Partial<DesignActivity>): void => {
+    const activity = activities.get(designId)
+    if (activity?.taskId === taskId) setActivity(designId, { ...activity, ...patch })
+  }
+  const touch = (designId: string, taskId: string): void => {
+    if (activities.get(designId)?.ghost) updateActivity(designId, taskId, { ghost: null })
+  }
+
+  const write = async (workspaceId: string, designId: string, path: string, content: string): Promise<void> => {
+    const file = join(directory(workspaceId, designId), path)
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    remember(designId, path, content)
+    await writeFile(file, content)
+  }
+  const writeCanvas = async (workspaceId: string, designId: string, frames: DesignFrame[]): Promise<void> => {
+    await write(workspaceId, designId, 'canvas.json', `${JSON.stringify({ frames }, null, 2)}\n`)
+    send('design:changed', { designId, paths: ['canvas.json'] })
+  }
+  const readHtml = (workspaceId: string, designId: string, frame: DesignFrame): Promise<string> =>
+    readFile(join(directory(workspaceId, designId), frame.file), 'utf8').catch(() => '')
+  const requireFrame = (frames: DesignFrame[], frameId: string): DesignFrame => {
+    const frame = frames.find((entry) => entry.id === frameId)
+    if (!frame) throw new Error(`Frame ${frameId} not found. Call design_canvas for frame ids.`)
+    return frame
+  }
+  const placement = (frames: DesignFrame[]): { x: number; y: number } => frames.length
+    ? { x: Math.max(...frames.map((frame) => frame.x + frame.width)) + FRAME_GAP, y: Math.min(...frames.map((frame) => frame.y)) }
+    : { x: 0, y: 0 }
+
+  const cancelReveal = (designId: string, frameId: string): void => {
+    clearInterval(reveals.get(key(designId, frameId)))
+    reveals.delete(key(designId, frameId))
+  }
+  const show = (designId: string, frameId: string, before: string, after: string): void => {
+    cancelReveal(designId, frameId)
+    const plan = planReveal(before, after)
+    if (!plan) {
+      push(designId, frameId, after, 'final', before.trim() !== '')
+      return
+    }
+    let step = 0
+    const timer = setInterval(() => {
+      const end = plan.steps[step++]
+      if (step < plan.steps.length) {
+        push(designId, frameId, healPartialHtml(after.slice(0, end)), 'reveal')
+        return
+      }
+      cancelReveal(designId, frameId)
+      push(designId, frameId, after, 'final')
+    }, REVEAL_TICK_MS)
+    timer.unref()
+    reveals.set(key(designId, frameId), timer)
+    push(designId, frameId, healPartialHtml(after.slice(0, plan.start)), 'reveal')
+  }
+
+  const finishStream = async (stream: Stream): Promise<void> => {
+    const streamKey = key(stream.designId, stream.frame.id)
+    if (streams.get(streamKey) !== stream) return
+    clearTimeout(stream.idle)
+    streams.delete(streamKey)
+    await write(stream.workspaceId, stream.designId, stream.frame.file, stream.html)
+    push(stream.designId, stream.frame.id, stream.html, 'final')
+    updateActivity(stream.designId, stream.taskId, { streamingFrameId: null })
+  }
+  const claim = (designId: string, frameId: string, taskId: string): void => {
+    const stream = streams.get(key(designId, frameId))
+    if (!stream) return
+    if (stream.taskId !== taskId) throw new Error('Another agent is streaming this frame')
+    clearTimeout(stream.idle)
+    streams.delete(key(designId, frameId))
+    updateActivity(designId, taskId, { streamingFrameId: null })
+  }
+
+  return {
+    async create(workspaceId: string, designId: string, taskId: string, input: FrameInput): Promise<DesignFrame> {
+      const frames = await readCanvas(workspaceId, designId)
+      const base = (input.name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'frame'
+      let id = base
+      for (let suffix = 2; frames.some((frame) => frame.id === id); suffix++) id = `${base}-${suffix}`
+      const position = placement(frames)
+      const frame: DesignFrame = {
+        id, name: input.name?.trim() || id, file: `frames/${id}.html`,
+        width: input.width ?? DEFAULT_FRAME_SIZE.width, height: input.height ?? DEFAULT_FRAME_SIZE.height,
+        x: input.x ?? position.x, y: input.y ?? position.y
+      }
+      await write(workspaceId, designId, frame.file, input.html ?? '')
+      await writeCanvas(workspaceId, designId, [...frames, frame])
+      touch(designId, taskId)
+      if (input.html) show(designId, frame.id, '', input.html)
+      return frame
+    },
+
+    async set(workspaceId: string, designId: string, taskId: string, frameId: string, html: string): Promise<DesignFrame> {
+      const frame = requireFrame(await readCanvas(workspaceId, designId), frameId)
+      claim(designId, frameId, taskId)
+      const before = await readHtml(workspaceId, designId, frame)
+      await write(workspaceId, designId, frame.file, html)
+      touch(designId, taskId)
+      show(designId, frame.id, before, html)
+      return frame
+    },
+
+    async edit(workspaceId: string, designId: string, taskId: string, frameId: string, find: string, replace: string): Promise<DesignFrame> {
+      if (!find) throw new Error('old_str must not be empty')
+      const frame = requireFrame(await readCanvas(workspaceId, designId), frameId)
+      const before = await readHtml(workspaceId, designId, frame)
+      const matches = before.split(find).length - 1
+      if (matches !== 1) throw new Error(`old_str must match exactly once; it matched ${matches} times. Include more surrounding text.`)
+      return this.set(workspaceId, designId, taskId, frameId, before.replace(find, () => replace))
+    },
+
+    async append(workspaceId: string, designId: string, taskId: string, frameId: string, chunk: string, start: boolean, done: boolean): Promise<{ frameId: string; length: number; open: boolean }> {
+      const streamKey = key(designId, frameId)
+      let stream = streams.get(streamKey)
+      if (stream && stream.taskId !== taskId) throw new Error('Another agent is streaming this frame')
+      if (start || !stream) {
+        if (!start) throw new Error('No stream is open on this frame. Send the first section with start: true.')
+        const frame = requireFrame(await readCanvas(workspaceId, designId), frameId)
+        if (stream) clearTimeout(stream.idle)
+        cancelReveal(designId, frameId)
+        stream = { workspaceId, designId, frame, taskId, html: '' }
+        streams.set(streamKey, stream)
+        updateActivity(designId, taskId, { streamingFrameId: frameId })
+      }
+      const open = stream
+      open.html += chunk
+      clearTimeout(open.idle)
+      open.idle = setTimeout(() => { void finishStream(open) }, STREAM_IDLE_MS)
+      open.idle.unref()
+      touch(designId, taskId)
+      if (done) await finishStream(open)
+      else push(designId, frameId, healPartialHtml(open.html), 'stream')
+      return { frameId, length: open.html.length, open: !done }
+    },
+
+    async update(workspaceId: string, designId: string, taskId: string, frameId: string, patch: FramePatch): Promise<DesignFrame> {
+      const frames = await readCanvas(workspaceId, designId)
+      const frame = requireFrame(frames, frameId)
+      const updated: DesignFrame = { ...frame, ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) }
+      if (patch.name !== undefined) updated.name = patch.name.trim() || frame.name
+      await writeCanvas(workspaceId, designId, frames.map((entry) => entry.id === frameId ? updated : entry))
+      touch(designId, taskId)
+      return updated
+    },
+
+    async remove(workspaceId: string, designId: string, taskId: string, frameId: string): Promise<void> {
+      const frames = await readCanvas(workspaceId, designId)
+      const frame = requireFrame(frames, frameId)
+      claim(designId, frameId, taskId)
+      cancelReveal(designId, frameId)
+      await writeCanvas(workspaceId, designId, frames.filter((entry) => entry.id !== frameId))
+      if (!frames.some((entry) => entry.id !== frameId && entry.file === frame.file)) {
+        remember(designId, frame.file, undefined)
+        await rm(join(directory(workspaceId, designId), frame.file), { force: true })
+      }
+      touch(designId, taskId)
+    },
+
+    async turnStarted(workspaceId: string, designId: string, taskId: string, agentLabel: string): Promise<void> {
+      const frames = await readCanvas(workspaceId, designId).catch(() => [])
+      setActivity(designId, { taskId, agentLabel, status: null, streamingFrameId: null, ghost: { ...placement(frames), ...DEFAULT_FRAME_SIZE } })
+    },
+
+    async turnEnded(designId: string, taskId: string): Promise<void> {
+      for (const stream of [...streams.values()]) if (stream.designId === designId && stream.taskId === taskId) await finishStream(stream)
+      if (activities.get(designId)?.taskId === taskId) setActivity(designId, null)
+    },
+
+    status(designId: string, taskId: string, status: string): void {
+      updateActivity(designId, taskId, { status: status.trim().slice(0, 140) || null })
+    },
+
+    activity: (designId: string): DesignActivity | null => activities.get(designId) ?? null,
+
+    close(): void {
+      for (const stream of streams.values()) clearTimeout(stream.idle)
+      for (const timer of reveals.values()) clearInterval(timer)
+      streams.clear()
+      reveals.clear()
+    }
+  }
+}

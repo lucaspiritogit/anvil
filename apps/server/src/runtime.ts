@@ -50,6 +50,7 @@ import { TaskBranches } from './tasks/task-branch'
 import { createSessionNaming } from './tasks/session-naming'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
+import { DesignToolServer, type DesignToolConnection } from './design-tools/server'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
 import { RemoteBrowserHostTransport } from './remote-browser-host'
 import { createServerUpdates, type ServerInstaller } from './server-update'
@@ -117,6 +118,13 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   }, { set: (...args) => taskBranches.set(...args) })
   const openTaskTools = async (taskId: string, selection: { issueTracker: boolean } = { issueTracker: true }) => {
     const issueConnection = selection.issueTracker ? await issueTools.open(taskId) : undefined
+    let designConnection: DesignToolConnection | undefined
+    try {
+      designConnection = store.getTask(taskId)?.designId ? await designTools.open(taskId) : undefined
+    } catch (error) {
+      issueConnection?.close()
+      throw error
+    }
     let browserConnection: BrowserCapabilityConnection | undefined
     const browserTools = options.browserTools ?? remoteBrowserTools
     if (browserTools) {
@@ -130,10 +138,12 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     return {
       mcpServers: [
         ...(issueConnection ? [{ name: 'anvil_issue_tracker', url: issueConnection.url, headers: issueConnection.headers, required: true }] : []),
+        ...(designConnection ? [{ name: 'anvil_design', url: designConnection.url, headers: designConnection.headers, required: true }] : []),
         ...(browserConnection ? [{ name: 'anvil_browser', url: browserConnection.url, headers: browserConnection.headers, required: false }] : [])
       ],
       close: async () => {
         issueConnection?.close()
+        await designConnection?.close()
         await browserConnection?.close()
       }
     }
@@ -254,6 +264,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   registerAgentHandlers(ipc, store, agentUpdates)
   registerAnalyticsHandlers(ipc, store)
   const designs = createDesigns(store, broadcast)
+  const designTools = new DesignToolServer(store, designs)
   registerDesignHandlers(ipc, designs)
   const accounts = new WorkspaceAccounts(store, {
     acquire: (workspaceId) => agentProcesses.acquireAccountChange(workspaceId),
@@ -387,6 +398,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => accounts.close()),
         Promise.resolve().then(() => closeModelDiscovery()),
         Promise.resolve().then(() => issueTools.close()),
+        Promise.resolve().then(() => designTools.close()),
         Promise.resolve().then(() => options.browserTools?.close()),
         Promise.resolve().then(() => remoteBrowserTools.close()),
         Promise.resolve().then(() => remoteBrowserTransport.close()),
