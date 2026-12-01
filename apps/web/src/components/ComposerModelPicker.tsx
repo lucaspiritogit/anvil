@@ -10,13 +10,14 @@ import { ProviderIcon } from './ProviderIcon'
 
 import { catalogueModelOptions, describeModel, groupModelsBySubscription, modelMatchesQuery, type ModelOption } from '../model-options'
 
-export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost }: {
+export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint }: {
   agents: AgentDefinition[]
   agentId: string
   selectedModels: Record<string, string>
   value: string
   onChange: (agentId: string, model: string) => void
   ghost?: boolean
+  hint?: string
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -31,7 +32,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
         type="button"
         aria-label={selected.name ? `Model: ${selected.name}` : 'Choose a model'}
         aria-description={agent && selected.name ? agent.label : undefined}
-        title={selected.name ? `${agent?.label} · ${selected.name} · ${selected.providerName} credentials` : 'Choose a model'}
+        title={`${selected.name ? `${agent?.label} · ${selected.name} · ${selected.providerName} credentials` : 'Choose a model'}${hint ? ` · ${hint}` : ''}`}
         disabled={!agents.length}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -110,7 +111,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   return (
     <PickerDialog anchorRef={anchorRef} label="Choose model" onClose={onClose} wide>
       <div className="flex h-full">
-        <nav ref={providerListRef} aria-label="Providers" className="w-36 shrink-0 overflow-y-auto border-r border-line bg-canvas p-2 max-[480px]:w-24"
+        {agents.length > 1 && <nav ref={providerListRef} aria-label="Providers" className="w-36 shrink-0 overflow-y-auto border-r border-line bg-canvas p-2 max-[480px]:w-24"
           onKeyDown={(event) => {
             if (event.key === 'ArrowRight') { event.preventDefault(); searchRef.current?.focus(); return }
             if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
@@ -131,7 +132,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               <span className="truncate">{agent.label}</span>
             </button>
           ))}
-        </nav>
+        </nav>}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="mx-3 flex items-center gap-2 border-b border-line focus-within:border-accent">
             <Icon icon="search" size={16} className="shrink-0 text-dim" aria-hidden="true" />

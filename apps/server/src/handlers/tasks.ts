@@ -244,6 +244,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         agentId: agent.id,
         agentLabel: agent.label,
         model,
+        ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         prompt: taskPrompt,
         title: titleFor(input.prompt),
         titlePending: true,

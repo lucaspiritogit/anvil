@@ -248,7 +248,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     if (!hasTaskContent(input.prompt, input.images)) invalid(field, 'requires a prompt or an image')
     return input
   },
-  'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')) }),
+  'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),

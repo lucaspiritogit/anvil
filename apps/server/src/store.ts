@@ -240,10 +240,15 @@ function withCurrentPullRequest(task: Task, link: TaskPullRequestRow | undefined
   }
 }
 
-function withoutPullRequest(task: Task): Task {
+function withoutDerived(task: Task): Task {
   const persistedTask = { ...task }
   delete persistedTask.pullRequest
+  delete persistedTask.reasoningEffort
   return persistedTask
+}
+
+function withReasoningEffort(task: Task, state: TaskExecutionState | undefined): Task {
+  return state?.reasoningEffort === undefined ? task : { ...task, reasoningEffort: state.reasoningEffort }
 }
 
 function toTaskComment(row: TaskCommentRow): TaskComment {
@@ -276,7 +281,7 @@ function toTaskEvent(row: TaskEventRow): TaskEvent {
 /** The row a `Task` writes, with its optional fields collapsed back to null. */
 function toTaskRow(task: Task): typeof tasks.$inferInsert {
   return {
-    ...withoutPullRequest(task),
+    ...withoutDerived(task),
     projectId: task.projectId ?? null,
     checkoutMode: task.checkoutMode ?? 'worktree',
     startBase: task.startBase ?? null,
@@ -885,8 +890,9 @@ export class Store {
     }
     const db = this.workspaceConnection(workspaceId).db
     const pullRequests = new Map(db.select().from(schema.taskPullRequests).all().map((link) => [link.taskId, link]))
+    const executions = new Map(db.select().from(schema.taskExecutions).all().map((row) => [row.taskId, row.state]))
     return db.select().from(tasks).orderBy(desc(tasks.startedAt)).all()
-      .map((row) => withCurrentPullRequest(toTask(row), pullRequests.get(row.id)))
+      .map((row) => withCurrentPullRequest(withReasoningEffort(toTask(row), executions.get(row.id)), pullRequests.get(row.id)))
   }
 
   getTaskResultNotices(workspaceId = this.getActiveWorkspace().id): TaskResultNotice[] {
@@ -975,7 +981,7 @@ export class Store {
       throw new Error('Task workspace ownership cannot change')
     }
     const next = {
-      ...withoutPullRequest(current), ...patch,
+      ...withoutDerived({ ...current, ...patch }),
       ...(patch.status === 'running' ? { reviewedAt: undefined, settledAt: undefined } : {})
     }
     if ((next.deliveryStatus === 'merge_conflict') !== (next.mergeConflict !== undefined)) {
@@ -983,7 +989,8 @@ export class Store {
     }
     // Full task snapshots are used by callers; only explicit dispatch rollback
     // may restore a timing snapshot instead of advancing the current measurement.
-    Object.assign(next, advanceTaskWorkingTime(restoreTiming ?? current, isTaskWorking(next, this.getTaskExecution(id)), Date.now()))
+    const execution = this.getTaskExecution(id)
+    Object.assign(next, advanceTaskWorkingTime(restoreTiming ?? current, isTaskWorking(next, execution), Date.now()))
     const noticeChanges = sqliteTransaction(db.$client, () => {
       db.update(tasks).set(toTaskRow(next)).where(eq(tasks.id, id)).run()
       if (!restoreTiming && current.status !== next.status) {
@@ -1030,7 +1037,7 @@ export class Store {
     for (const change of noticeChanges) this.taskResultNoticeChanged(change)
     if (current.status !== next.status || current.deliveryStatus !== next.deliveryStatus) this.activityChanged()
     const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
-    return withCurrentPullRequest(next, link)
+    return withCurrentPullRequest(withReasoningEffort(next, execution), link)
   }
 
   settleTask(id: string, now = Date.now()): Task {
@@ -1055,7 +1062,8 @@ export class Store {
       const row = db.select().from(tasks).where(eq(tasks.id, id)).get()
       if (row) {
         const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
-        return withCurrentPullRequest(toTask(row), link)
+        const execution = db.select().from(schema.taskExecutions).where(eq(schema.taskExecutions.taskId, id)).get()?.state
+        return withCurrentPullRequest(withReasoningEffort(toTask(row), execution), link)
       }
     }
     return undefined

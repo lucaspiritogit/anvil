@@ -1,7 +1,9 @@
 import { useRef, useState, type JSX } from 'react'
 import type { Task, TaskComment, TaskQueuedPrompt, TaskSteerMode } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
-import { useModelLabel } from '../state/agent-models'
+import { useAgentModels, useModelLabel } from '../state/agent-models'
+import { ComposerModelPicker } from './ComposerModelPicker'
+import { MenuSelect } from './MenuSelect'
 import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
 
@@ -14,6 +16,10 @@ function noteLocation(note: TaskComment): string {
 
 function errorText(failure: unknown): string {
   return failure instanceof Error ? failure.message : String(failure)
+}
+
+function QueuedModel({ agentId, model }: { agentId: string; model: string }): JSX.Element {
+  return <> · {useModelLabel(agentId, model)}</>
 }
 
 function QueuedPrompts({ task, running, onError }: {
@@ -77,7 +83,7 @@ function QueuedPrompts({ task, running, onError }: {
       </ul>
       {open && <div role="group" aria-label="Queued message" className="mt-2 border border-line-strong bg-overlay">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-line px-2 py-1 font-mono text-[11px] text-dim">
-          <span className="min-w-0 truncate">#{openIndex + 1} in the queue · queued at {new Date(open.queuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          <span className="min-w-0 truncate">#{openIndex + 1} in the queue · queued at {new Date(open.queuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{open.model && open.model !== task.model && <QueuedModel agentId={task.agentId} model={open.model} />}</span>
           <span className="flex items-center gap-1">
             {draft === null ? <>
               <button type="button" className={actionClass} disabled={busy} onClick={() => setDraft(open.message)}>edit</button>
@@ -123,9 +129,20 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   onRemoveNote?: (id: string) => void
   onSent?: () => void
 }): JSX.Element {
-  const supported = useStore((state) => state.agents.find((agent) => agent.id === task.agentId)?.supportsSteering)
+  const agent = useStore((state) => state.agents.find((agent) => agent.id === task.agentId))
+  const supported = agent?.supportsSteering
   const steerTask = useStore((state) => state.steerTask)
-  const modelLabel = useModelLabel(task.agentId, task.model)
+  const [chosenModel, setChosenModel] = useState<string>()
+  const [chosenEffort, setChosenEffort] = useState<string>()
+  const model = chosenModel ?? task.model ?? ''
+  const modelLabel = useModelLabel(task.agentId, model)
+  const catalogue = useAgentModels(task.agentId)
+  const capabilities = catalogue?.reasoningByModel?.[model]
+  const reasoningOptions = catalogue?.error ? [] : capabilities?.options ?? []
+  const wantedEffort = chosenEffort ?? task.reasoningEffort
+  const reasoningEffort = reasoningOptions.find((option) => option.id === wantedEffort)?.id
+    ?? reasoningOptions.find((option) => option.id === capabilities?.default)?.id
+    ?? reasoningOptions[0]?.id
   const cancelTask = useStore((state) => state.cancelTask)
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
@@ -144,7 +161,11 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     setError(null)
     const mode: TaskSteerMode | undefined = running ? (queue || !canSteer ? 'queue' : 'steer') : undefined
     try {
-      await steerTask(task.id, message.trim() || NOTES_ONLY_MESSAGE, mode)
+      const changed = chosenModel !== undefined || chosenEffort !== undefined
+      await steerTask(task.id, message.trim() || NOTES_ONLY_MESSAGE, mode, {
+        ...(changed && model && model !== task.model ? { model } : {}),
+        ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {})
+      })
       setMessage('')
       onSent?.()
     } catch (failure) {
@@ -173,6 +194,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const primaryTitle = running
     ? canSteer ? 'Steer: add to the current turn (Enter)' : 'Queue: send after the current turn (Enter)'
     : 'Send message'
+  const nextTurnHint = running ? 'Applies from the next turn' : undefined
 
   return (
     <form
@@ -208,7 +230,29 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           }}
         />
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-dashed border-line px-3 py-1.5 font-mono text-[11px] text-dim">
-          <span className="min-w-0 truncate">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>
+          {agent ? <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <ComposerModelPicker
+              agentId={agent.id}
+              agents={[agent]}
+              selectedModels={{ [agent.id]: model }}
+              value={model}
+              onChange={(_, next) => setChosenModel(next)}
+              ghost
+              hint={nextTurnHint}
+            />
+            {reasoningOptions.length > 0 && <span className="flex min-w-0" title={nextTurnHint}>
+              <MenuSelect
+                label="Reasoning effort"
+                title="Thinking"
+                aside={model || undefined}
+                icon="brain"
+                ghost
+                value={reasoningEffort ?? ''}
+                options={reasoningOptions.map((option, index) => ({ value: option.id, label: option.level, meter: { level: index + 1, max: reasoningOptions.length } }))}
+                onChange={setChosenEffort}
+              />
+            </span>}
+          </span> : <span className="min-w-0 truncate">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
           <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
             {contextControl && <TaskContextControl {...contextControl} />}
             {canSteer && <button

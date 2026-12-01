@@ -476,6 +476,7 @@ export interface Task {
   agentId: string
   agentLabel: string
   model?: string
+  reasoningEffort?: string
   prompt: string
   title: string
   titlePending?: boolean
@@ -530,6 +531,8 @@ export interface TaskQueuedPrompt {
   id: string
   message: string
   queuedAt: number
+  model?: string
+  reasoningEffort?: string
 }
 
 export interface TaskChecks {

@@ -20,6 +20,8 @@ interface SteeringHandlerDependencies extends TaskContext {
 
 export const STEER_FALLBACK_NOTICE = "Couldn't add your message to the current turn, so it's queued for after it."
 
+type TurnSettings = Pick<TaskQueuedPrompt, 'model' | 'reasoningEffort'>
+
 const STOPPING_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
 
 /**
@@ -49,8 +51,11 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const task = store.updateTask(taskId, { promptQueue })
     if (task) send('task:updated', task)
   }
-  const enqueue = (taskId: string, message: string, notice?: string): void => {
-    saveQueue(taskId, [...queueOf(taskId), { id: randomUUID(), message, queuedAt: Date.now() }])
+  const enqueue = (taskId: string, message: string, { model, reasoningEffort }: TurnSettings, notice?: string): void => {
+    saveQueue(taskId, [...queueOf(taskId), {
+      id: randomUUID(), message, queuedAt: Date.now(),
+      ...(model !== undefined ? { model } : {}), ...(reasoningEffort !== undefined ? { reasoningEffort } : {})
+    }])
     if (notice) recordSystemEvent(taskId, notice)
   }
   const withNotes = (taskId: string, typed: string): { message: string; markNotesSent: () => void } => {
@@ -74,7 +79,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     recordSystemEvent(task.id, `You (steered):\n${message}`)
   }
 
-  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, label = 'You'): Promise<void> => {
+  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort }: TurnSettings, label = 'You'): Promise<void> => {
     const { message, markNotesSent } = withNotes(taskId, typed)
     await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
       check,
@@ -86,6 +91,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
       acceptExecution: acceptTaskResume,
       rollbackExecution: rollbackTaskResume,
       gitInstructions: false,
+      settings: { model, reasoningEffort },
       prompt: (_current, state) => taskFollowupPrompt(state!, message)
     })
     markNotesSent()
@@ -102,7 +108,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     if (!task || !next || !canDrain(task)) return
     saveQueue(taskId, rest)
     try {
-      await withTaskOperation(store, taskId, 'steer', (check) => resume(taskId, next.message, check, 'You (from queue)'))
+      await withTaskOperation(store, taskId, 'steer', (check) => resume(taskId, next.message, check, next, 'You (from queue)'))
     } catch (error) {
       if (!store.getTask(taskId)) return
       saveQueue(taskId, [next, ...queueOf(taskId)])
@@ -120,19 +126,19 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const task = requireOpenTask(taskId)
     if (task.status === 'running' || taskOperationKind(store, taskId) === 'steer') {
       if (mode === 'queue') {
-        enqueue(taskId, typed, `Queued for after this turn:\n${typed}`)
+        enqueue(taskId, typed, input, `Queued for after this turn:\n${typed}`)
         return
       }
       try {
         await withTaskOperation(store, taskId, 'steer', async (check) => steerLive(check(), typed))
       } catch {
         if (!store.getTask(taskId)) throw new Error('Task was deleted')
-        enqueue(taskId, typed, STEER_FALLBACK_NOTICE)
+        enqueue(taskId, typed, input, STEER_FALLBACK_NOTICE)
       }
       return
     }
     try {
-      await withTaskOperation(store, taskId, 'steer', (check) => resume(taskId, typed, check))
+      await withTaskOperation(store, taskId, 'steer', (check) => resume(taskId, typed, check, input))
     } finally {
       if (queueOf(taskId).length) scheduleDrain(taskId)
     }
@@ -161,7 +167,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     try {
       await withTaskOperation(store, taskId, 'steer', (check) => task.status === 'running'
         ? steerLive(check(), item.message)
-        : resume(taskId, item.message, check, 'You (from queue)'))
+        : resume(taskId, item.message, check, item, 'You (from queue)'))
     } catch (error) {
       if (store.getTask(taskId)) {
         const current = queueOf(taskId)

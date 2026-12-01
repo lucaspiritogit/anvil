@@ -58,14 +58,19 @@ test('queues prompts while a task runs and drains them in order after each turn'
   await tick()
   agentProcesses.emit('session', { taskId: task.id, sessionId: 'session' })
 
-  await call('tasks:steer', { taskId: task.id, message: ' First ', mode: 'queue' })
+  const originalModel = store.getTask(task.id)?.model
+  await call('tasks:steer', { taskId: task.id, message: ' First ', mode: 'queue', model: 'queued-model', reasoningEffort: 'low' })
   expect(queued(task.id)).toEqual(['First'])
+  expect(queue(task.id)[0]).toMatchObject({ model: 'queued-model', reasoningEffort: 'low' })
+  expect(store.getTask(task.id)?.model, 'Queued settings wait for their turn').toBe(originalModel)
   expect(store.readEvents(task.id).some((event) => event.text === 'Queued for after this turn:\nFirst')).toBe(true)
   expect(agentProcesses.steering).toEqual([])
   expect(published.at(-1)?.promptQueue?.map((item) => item.message), 'Queue changes are broadcast').toEqual(['First'])
 
-  await call('tasks:steer', { taskId: task.id, message: 'Live', mode: 'steer' })
+  await call('tasks:steer', { taskId: task.id, message: 'Live', mode: 'steer', model: 'live-model', reasoningEffort: 'high' })
   expect(agentProcesses.steering.map((input) => input.message)).toEqual(['Live'])
+  expect(store.getTask(task.id)?.model, 'A live steer keeps the current turn settings').toBe(originalModel)
+  expect(store.getTask(task.id)?.reasoningEffort).toBeUndefined()
   expect(queued(task.id)).toEqual(['First'])
 
   const originalSteer = agentProcesses.steer.bind(agentProcesses)
@@ -98,6 +103,9 @@ test('queues prompts while a task runs and drains them in order after each turn'
   expect(agentProcesses.starts).toHaveLength(startsBeforeDrain + 1)
   expect(agentProcesses.starts.at(-1).taskId).toBe(task.id)
   expect(agentProcesses.starts.at(-1).prompt).toContain('First')
+  expect(agentProcesses.starts.at(-1)).toMatchObject({ model: 'queued-model', reasoningEffort: 'low' })
+  expect(store.getTask(task.id)).toMatchObject({ model: 'queued-model', reasoningEffort: 'low' })
+  expect(published.at(-1)).toMatchObject({ model: 'queued-model', reasoningEffort: 'low' })
   expect(agentProcesses.starts.at(-1).prompt, 'Notes are attached exactly once').not.toContain('Rename this helper')
   expect(store.getTask(task.id)?.status).toBe('running')
   expect(queued(task.id)).toEqual(['Third edited'])
@@ -106,6 +114,7 @@ test('queues prompts while a task runs and drains them in order after each turn'
   await finish(task.id)
   expect(agentProcesses.starts).toHaveLength(startsBeforeDrain + 2)
   expect(agentProcesses.starts.at(-1).prompt).toContain('Third edited')
+  expect(agentProcesses.starts.at(-1), 'A prompt without settings keeps the current ones').toMatchObject({ model: 'queued-model', reasoningEffort: 'low' })
   expect(queue(task.id)).toEqual([])
 
   await finish(task.id)

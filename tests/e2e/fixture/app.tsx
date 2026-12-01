@@ -964,10 +964,17 @@ window.anvil = {
       if (query.has('steerFailure')) throw new Error('The agent rejected steering')
       const task = tasks.find((task) => task.id === input.taskId)!
       if (task.status === 'running' && input.mode === 'queue') {
-        update({ ...task, promptQueue: [...(task.promptQueue ?? []), { id: `queued-${Date.now()}`, message: input.message, queuedAt: Date.now() }] })
+        update({ ...task, promptQueue: [...(task.promptQueue ?? []), {
+          id: `queued-${Date.now()}`, message: input.message, queuedAt: Date.now(),
+          ...(input.model ? { model: input.model } : {}), ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
+        }] })
         return
       }
-      update({ ...task, status: 'running', deliveryStatus: 'working', endedAt: undefined })
+      update({
+        ...task, status: 'running', deliveryStatus: 'working', endedAt: undefined,
+        ...(task.status !== 'running' && input.model ? { model: input.model } : {}),
+        ...(task.status !== 'running' && input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
+      })
     },
     removeQueued: async (input) => {
       window.dispatchEvent(new CustomEvent('fixture:queue', { detail: { action: 'remove', ...input } }))

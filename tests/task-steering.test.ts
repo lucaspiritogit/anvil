@@ -247,7 +247,22 @@ test('serializes steering and comments through resume, completion and recovery',
     agentProcesses.start = () => { throw new Error('Executor unavailable') }
     await expect(steer(task.id)).rejects.toThrow(/Executor unavailable/)
     expect(store.getTask(task.id)?.status, 'A failed start restores the finished task').toBe('succeeded')
+    await expect(call('tasks:steer', { taskId: task.id, message: 'Switch', model: 'next-model', reasoningEffort: 'low' })).rejects.toThrow(/Executor unavailable/)
+    expect(store.getTask(task.id)?.model, 'A failed resume restores the previous model').toBe('original-model')
+    expect(store.getTask(task.id)?.reasoningEffort).toBe('high')
+    expect(store.getTaskExecution(task.id)?.reasoningEffort, 'A failed resume restores the previous effort').toBe('high')
     agentProcesses.start = originalStart
+    expect(() => call('tasks:steer', { taskId: task.id, message: 'Switch', reasoningEffort: 'not valid' })).toThrow(/Invalid IPC request/)
+    await call('tasks:steer', { taskId: task.id, message: 'Switch', model: 'next-model', reasoningEffort: 'low' })
+    expect(agentProcesses.starts.at(-1)).toMatchObject({ taskId: task.id, model: 'next-model', reasoningEffort: 'low' })
+    expect(agentProcesses.starts.at(-1).agent.id, 'The provider never changes').toBe('codex')
+    expect(store.getTask(task.id)).toMatchObject({ status: 'running', model: 'next-model', reasoningEffort: 'low' })
+    agentProcesses.finishTurn(task.id)
+    await tick()
+    await steer(task.id, 'Keep the new settings')
+    expect(agentProcesses.starts.at(-1), 'Later turns keep the changed settings').toMatchObject({ model: 'next-model', reasoningEffort: 'low' })
+    agentProcesses.finishTurn(task.id)
+    await tick()
 
     store.addTask({ ...finished, id: 'settled', prompt: 'Settled task', settledAt: 1 })
     await expect(steer('settled')).rejects.toThrow(/archived and cannot receive new instructions/)
@@ -259,9 +274,10 @@ test('serializes steering and comments through resume, completion and recovery',
     const work = restarted.getWorkspaces().find((workspace) => workspace.name === 'Work')!
     const task = restarted.getTasks(work.id).find((task) => task.prompt === 'Original task' && task.id !== 'unsupported')!
     expect(task.workspaceId).not.toBe(restarted.getActiveWorkspace().id)
-    expect(task.model).toBe('original-model')
+    expect(task.model).toBe('next-model')
+    expect(task.reasoningEffort).toBe('low')
     expect(task.sessionId).toBe('newest-session')
-    expect(restarted.getTaskExecution(task.id)?.reasoningEffort, 'Reasoning settings survive restart').toBe('high')
+    expect(restarted.getTaskExecution(task.id)?.reasoningEffort, 'Reasoning settings survive restart').toBe('low')
   } finally {
     restarted.close()
   }

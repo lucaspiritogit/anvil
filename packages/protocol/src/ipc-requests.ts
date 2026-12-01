@@ -76,7 +76,7 @@ export interface IpcRequests {
   'tasks:diff': string
   'tasks:issue-diff': { taskId: string; issueId: string }
   'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; parentTaskId?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }
-  'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode }
+  'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }
   'tasks:queue:steer': { taskId: string; id: string }

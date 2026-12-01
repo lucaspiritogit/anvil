@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { chooseMenuOption, expectMenuOptions, restoreComposerSelection } from './composer-setup'
 
 async function captureSteering(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -216,4 +217,69 @@ test('queued chips hide steer now once the task stops', async ({ page }) => {
   const chips = page.getByRole('list', { name: 'Queued for after this turn' })
   await expect(chips.getByRole('button', { name: /^Remove queued message/ })).toHaveCount(2)
   await expect(chips.getByRole('button', { name: /^Steer now/ })).toHaveCount(0)
+})
+
+async function chooseTaskModel(page: Page, name: string): Promise<void> {
+  const composer = page.getByRole('form', { name: 'Steer task' })
+  await composer.getByRole('button', { name: /^Model: / }).click()
+  const dialog = page.getByRole('dialog', { name: 'Choose model', exact: true })
+  await expect(dialog.getByRole('navigation', { name: 'Providers' })).toHaveCount(0)
+  await dialog.getByRole('group', { name: 'Models', exact: true }).getByTitle(name, { exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
+test('follow-up sends the model and thinking level chosen in the task composer', async ({ page }, testInfo) => {
+  await restoreComposerSelection(page)
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
+  const preferences = await page.evaluate(() => window.anvil.workspaces.getPreferences('default'))
+  const composer = page.getByRole('form', { name: 'Steer task' })
+  const input = composer.getByRole('textbox', { name: 'Message to agent' })
+  const picker = composer.getByRole('button', { name: 'Model: Task Model' })
+  await expect(picker).toBeVisible()
+  await expect(picker.locator('svg, img').first()).toBeVisible()
+  await expect(picker).not.toHaveAttribute('title', /next turn/)
+  await captureSteering(page)
+  await chooseTaskModel(page, 'gpt-5-mini')
+  await expect(composer.getByRole('button', { name: 'Model: GPT 5.0 Mini' })).toBeVisible()
+  const effort = composer.getByRole('combobox', { name: 'Reasoning effort' })
+  await expect(effort).toHaveText('high')
+  await expectMenuOptions(effort, ['high', 'max'])
+  await chooseMenuOption(effort, 'max')
+  await page.screenshot({ path: testInfo.outputPath('task-composer-model.png') })
+  await input.fill('Use the smaller model')
+  await input.press('Enter')
+  await expect(input).toHaveValue('')
+  expect(await steeringRequests(page)).toEqual([
+    { taskId: 'output', message: 'Use the smaller model', model: 'gpt-5-mini', reasoningEffort: 'native-max' }
+  ])
+  expect(await page.evaluate(() => window.anvil.workspaces.getPreferences('default'))).toEqual(preferences)
+})
+
+for (const viewport of [{ width: 520, height: 600 }, { width: 1100, height: 700 }]) {
+  test(`queueing while running carries the chosen model at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1')
+    const composer = page.getByRole('form', { name: 'Steer task' })
+    const input = composer.getByRole('textbox', { name: 'Message to agent' })
+    await expect(composer.getByRole('button', { name: 'Model: Task Model' })).toHaveAttribute('title', /Applies from the next turn/)
+    await captureSteering(page)
+    await chooseTaskModel(page, 'gpt-5-mini')
+    await input.fill('Then tidy up')
+    await expect(composer).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: testInfo.outputPath('task-composer-running.png') })
+    await input.press('Alt+Enter')
+    await expect(input).toHaveValue('')
+    expect(await steeringRequests(page)).toEqual([
+      { taskId: 'output', message: 'Then tidy up', mode: 'queue', model: 'gpt-5-mini', reasoningEffort: 'high' }
+    ])
+    await composer.getByRole('button', { name: 'Open queued message: Then tidy up' }).click()
+    await expect(composer.getByRole('group', { name: 'Queued message' })).toContainText('GPT 5.0 Mini')
+  })
+}
+
+test('agents without reasoning options show the logo and model only', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&unsupported=1')
+  const composer = page.getByRole('form', { name: 'Steer task' })
+  await expect(composer.getByRole('button', { name: 'Model: Task Model' })).toBeVisible()
+  await expect(composer.getByRole('combobox')).toHaveCount(0)
 })

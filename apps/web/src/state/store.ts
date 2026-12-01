@@ -207,7 +207,7 @@ interface AnvilState {
 
   loadAgentModels: (agentId: string) => Promise<void>
   startTask: (input: { projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; parentTaskId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }) => Promise<Task | undefined>
-  steerTask: (taskId: string, message: string, mode?: TaskSteerMode) => Promise<void>
+  steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string }) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
   steerQueuedPrompt: (taskId: string, id: string) => Promise<void>
@@ -626,10 +626,10 @@ export const useStore = create<AnvilState>((set, get) => ({
     return task
   },
 
-  steerTask: async (taskId, message, mode) => {
+  steerTask: async (taskId, message, mode, settings) => {
     // Task/session selection and inherited settings are authoritative in main.
     // Updates arrive through task:updated, not a potentially stale IPC snapshot.
-    await window.anvil.tasks.steer(mode ? { taskId, message, mode } : { taskId, message })
+    await window.anvil.tasks.steer({ taskId, message, ...(mode ? { mode } : {}), ...settings })
   },
 
   removeQueuedPrompt: async (taskId, id) => {

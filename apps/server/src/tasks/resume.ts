@@ -13,6 +13,7 @@ interface ResumeOptions {
   prompt: (task: Task, state: TaskExecutionState | undefined) => string
   gitInstructions?: boolean
   allowRestack?: boolean
+  settings?: { model?: string; reasoningEffort?: string }
   resumeExecution?: (taskId: string) => TaskExecutionState
   acceptExecution?: (taskId: string) => void
   rollbackExecution?: (taskId: string, previousState: TaskExecutionState) => void
@@ -22,7 +23,7 @@ interface ResumeOptions {
 export async function resumeTaskTurn(
   { store, agentProcesses, gitDelivery, send }: TaskContext,
   { check, validate, prompt, resumeExecution, acceptExecution, rollbackExecution,
-    gitInstructions = true, allowRestack = false }: ResumeOptions
+    gitInstructions = true, allowRestack = false, settings }: ResumeOptions
 ): Promise<Task> {
   const task = check()
   const planned = !isLocalTask(task)
@@ -89,14 +90,17 @@ export async function resumeTaskTurn(
     const previousState = store.getTaskExecution(task.id)
     let running: Task | undefined
     try {
-      const state = resumeExecution ? resumeExecution(task.id) : previousState
+      const resumed = resumeExecution ? resumeExecution(task.id) : previousState
+      const state = resumed && settings?.reasoningEffort !== undefined
+        ? store.saveTaskExecution({ ...resumed, reasoningEffort: settings.reasoningEffort })
+        : resumed
       const message = prompt(current, state)
       const managed = usesManagedWorktree(current) && Boolean(location.branchName ?? current.branchName)
       const guidance = managed ? GIT_SYSTEM_PROMPT : ''
       const executionPrompt = guidance && gitInstructions ? `${guidance}\n\n${message}` : message
       guard()
       running = store.updateTask(task.id, {
-        ...location, status: 'running', endedAt: undefined, exitCode: null, error: undefined,
+        ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), status: 'running', endedAt: undefined, exitCode: null, error: undefined,
         deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined
       })!
       // No scheduled callback: startup errors return to the invoking handler.
@@ -108,7 +112,7 @@ export async function resumeTaskTurn(
           requireProjectCheckoutAvailable(store, dispatching)
         },
         taskId: task.id, issueId: state?.currentIssueId ?? undefined, agent, cwd: running.cwd,
-        ...(project ? { projectPath: project.path } : {}), model: current.model, reasoningEffort: state?.reasoningEffort,
+        ...(project ? { projectPath: project.path } : {}), model: running.model, reasoningEffort: state?.reasoningEffort,
         issueTracker: planned,
         resumeSessionId: current.sessionId,
         autoCompact: shouldCompactContext(current, store.getSettings(current.workspaceId)),
@@ -131,7 +135,7 @@ export async function resumeTaskTurn(
             else store.saveTaskExecution(previousState)
           }
           return store.updateTask(task.id, {
-            ...current, ...location, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: latest.sessionId,
+            ...current, ...location, model: current.model, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: latest.sessionId,
             contextUsed: latest.contextUsed, contextSize: latest.contextSize, contextCompactionError: latest.contextCompactionError,
             inputTokens: latest.inputTokens, outputTokens: latest.outputTokens, cachedTokens: latest.cachedTokens,
             totalTokens: latest.totalTokens, costUsd: latest.costUsd
