@@ -185,8 +185,15 @@ async function runDesignTool(designs: Designs, owner: { workspaceId: string; des
       return project ? `${DESIGN_GUIDE}
 ## Linked project
 This design is linked to the project ${JSON.stringify(project.name)} at ${project.path}.
-Read its components, styles and screens there to match or redesign it. Never create, change or delete files in it.
-To redesign an existing screen, capture it from the running app with design_capture and design the new version beside the locked baseline.
+Read its components, styles and screens there to match or redesign it. Never change its source code, Git history or branches.
+
+## Running the app
+To redesign an existing screen or match the design to the code, capture it from the running app with design_capture and design the new version beside the locked baseline.
+If the app is not running, start it yourself without asking: install dependencies with the project's package manager,
+create a local env file from its example with generated development secrets, start local services it needs (such as a database in Docker),
+apply migrations and seed development data, then run its dev server in the background and log its output to a file.
+Sign in with seeded or development accounts; read magic links or codes from the dev server log. Leave the app running when you finish
+and tell the user its URL and what you set up. Ask only when a step needs real credentials, paid services or production data.
 ` : DESIGN_GUIDE
     }
     case 'design_canvas': {

@@ -355,6 +355,7 @@ test('a linked design captures locked baselines from the running app and redesig
   expect(() => service.link('default', design.id, 'missing')).toThrow('Project not found')
   expect(service.link('default', design.id, 'project')).toMatchObject({ projectId: 'project' })
   expect(await call('design_guide')).toContain('linked to the project "Anvil" at /work/anvil')
+  expect(await call('design_guide')).toContain('If the app is not running, start it yourself without asking')
   await expect(call('design_capture', { url: 'http://localhost:3000' })).rejects.toThrow('Capturing needs the Anvil desktop app')
   const requests: unknown[] = []
   const capture = async (_taskId: string, request: Record<string, unknown>) => {
