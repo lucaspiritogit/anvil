@@ -18,15 +18,15 @@ import { describeModel } from '../model-options'
 
 const TASK_INDICATORS = {
   queued: { glyph: 'queued', label: 'Queued', tone: 'text-idle', meta: 'text-dim' },
-  running: { glyph: 'running', label: 'Working', tone: 'text-run', meta: 'text-run-text' },
+  running: { glyph: 'running', label: 'Working', tone: 'text-run', meta: 'text-run-text', quiet: true },
   done: { glyph: 'done', label: 'Done', tone: 'text-ok', meta: 'text-ok-text' },
-  merged: { glyph: 'done', icon: 'git-branch', label: 'Shipped', tone: 'text-ok', meta: 'text-ok-text' },
+  merged: { glyph: 'done', icon: 'merge', label: 'Shipped', tone: 'text-ok', meta: 'text-ok-text', quiet: true },
   openPullRequest: { glyph: 'done', icon: 'git-branch', label: 'Open PR', tone: 'text-ok', meta: 'text-ok-text' },
   resolving: { glyph: 'running', label: 'Resolving conflicts', tone: 'text-run', meta: 'text-run-text' },
-  shipping: { glyph: 'running', label: 'Shipping', tone: 'text-run', meta: 'text-run-text' },
+  shipping: { glyph: 'running', icon: 'arrow-big-up', label: 'Shipping', tone: 'text-run animate-breathe', meta: 'text-run-text', quiet: true },
   reviewable: { glyph: 'review', label: 'Ready to ship', tone: 'text-review', meta: 'text-review-text' },
   failed: { glyph: 'failed', label: 'Failed', tone: 'text-danger', meta: 'text-danger-text' }
-} as const satisfies Record<string, { glyph: StatusGlyphName; icon?: IconName; label: string; tone: string; meta: string }>
+} as const satisfies Record<string, { glyph: StatusGlyphName; icon?: IconName; label: string; tone: string; meta: string; quiet?: boolean }>
 
 
 function taskIndicator(task: Task, finishedUnseen: boolean): typeof TASK_INDICATORS[keyof typeof TASK_INDICATORS] | undefined {
@@ -197,7 +197,7 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
                 <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4">
                   <Icon icon="git-branch" size={12} className="shrink-0 text-faint" aria-hidden="true" />
                   <span className="min-w-0 truncate text-dim">{task.branchName ?? 'no branch'}</span>
-                  {indicator && <>
+                  {indicator && !('quiet' in indicator && indicator.quiet) && <>
                     <span aria-hidden="true" className="shrink-0 text-faint">·</span>
                     <span className={cn('shrink-0 lowercase', indicator.meta)}>{indicator.label}</span>
                   </>}
