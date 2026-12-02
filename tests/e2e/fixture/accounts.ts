@@ -53,12 +53,21 @@ export function fixtureAccounts(name: (id: string) => string, busy: boolean): An
       const deviceAuth = input.agentId === 'codex' && input.method === 'deviceAuth'
       return publish({ ...state, status: 'pending', sessionId, terminalSessionId: input.agentId === 'opencode' || input.agentId === 'claude' || input.agentId === 'antigravity' || deviceAuth ? `auth-${sessionId}` : undefined,
         ...(input.agentId === 'antigravity' ? { authAction: 'sign-in' as const } : {}),
+        ...(input.agentId === 'codex' && input.method === 'chatgpt' ? { authUrl: 'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=fixture' } : {}),
         message: deviceAuth ? 'Complete Codex sign-in in the terminal panel: open the link and enter the one-time code.' : 'Complete the native sign-in for this workspace.' })
     },
     cancel: async (input) => {
       const state = current(input)
       if (input.sessionId !== state.sessionId) return state
       return publish({ ...state, status: 'cancelled', sessionId: undefined, terminalSessionId: undefined, message: 'Connection cancelled.' })
+    },
+    completeCodexCallback: async (input) => {
+      const state = current(input)
+      if (state.status !== 'pending' || input.sessionId !== state.sessionId) return { error: 'This sign-in is no longer waiting for a browser address. Start the connection again.' }
+      const url = new URL(input.callbackUrl)
+      if (url.searchParams.get('state') !== 'fixture') return { error: 'This address belongs to a different sign-in. Use the newest browser tab, or start the connection again.' }
+      publish({ ...state, status: 'connected', sessionId: undefined, authUrl: undefined, accounts: ['ChatGPT: fixture@example.test (plus)'], message: undefined })
+      return {}
     },
     disconnect: async (target) => publish({ ...current(target), status: 'signed-out', accounts: [], sessionId: undefined })
   }

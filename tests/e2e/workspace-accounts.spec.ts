@@ -131,6 +131,24 @@ test('Codex ChatGPT device-code sign-in shows the terminal guide and can be canc
   await openFreshProjectTerminal(page, [firstSessionId, secondSessionId])
 })
 
+test('Codex browser sign-in finishes from a pasted callback address', async ({ page }, testInfo) => {
+  await openAccounts(page)
+  const codex = card(page)
+  await codex.getByRole('button', { name: 'Connect Codex for Default', exact: true }).click()
+  await expect(codex.getByRole('link', { name: 'Open the ChatGPT sign-in' })).toHaveAttribute('href', /redirect_uri=/)
+  const address = codex.getByLabel('Codex sign-in address for Default')
+  const finish = codex.getByRole('button', { name: 'Finish sign-in', exact: true })
+  await expect(finish).toBeDisabled()
+  await address.fill('http://localhost:1455/auth/callback?code=abc&state=other')
+  await finish.click()
+  await expect(codex.getByRole('alert')).toHaveText('This address belongs to a different sign-in. Use the newest browser tab, or start the connection again.')
+  await page.screenshot({ path: testInfo.outputPath('codex-callback-address.png') })
+  await address.fill('http://localhost:1455/auth/callback?code=abc&state=fixture')
+  await finish.click()
+  await expect(codex.getByRole('status')).toHaveText('ChatGPT: fixture@example.test (plus)')
+  await expect(address).toHaveCount(0)
+})
+
 test('busy work explains why account changes are disabled', async ({ page }) => {
   await openAccounts(page, 'accountBusy')
   await expect(card(page).getByText('Active work in Default must finish before changing accounts.')).toBeVisible()

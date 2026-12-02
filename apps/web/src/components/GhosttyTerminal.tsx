@@ -5,10 +5,25 @@ import type { TerminalOutput } from '@anvil/protocol/terminal'
 import { isTerminalShortcut } from '../keys'
 import { attachTerminalInput } from '../terminal-input'
 
-let ghostty: Promise<Ghostty> | undefined
-function loadGhostty(): Promise<Ghostty> {
-  ghostty ??= Ghostty.load(wasmUrl).catch((error) => { ghostty = undefined; throw error })
-  return ghostty
+let ghosttyModule: Promise<WebAssembly.Module> | undefined
+function compileGhostty(): Promise<WebAssembly.Module> {
+  ghosttyModule ??= fetch(wasmUrl).then(async (response) => {
+    if (!response.ok) throw new Error(`Failed to fetch terminal engine: ${response.status}`)
+    return WebAssembly.compile(await response.arrayBuffer())
+  }).catch((error) => { ghosttyModule = undefined; throw error })
+  return ghosttyModule
+}
+
+async function loadGhostty(): Promise<Ghostty> {
+  const module = await compileGhostty()
+  let memory: WebAssembly.Memory | undefined
+  const instance = await WebAssembly.instantiate(module, { env: {
+    log: (pointer: number, length: number) => {
+      if (memory) console.log('[ghostty-vt]', new TextDecoder().decode(new Uint8Array(memory.buffer, pointer, length)))
+    }
+  } })
+  memory = instance.exports.memory as WebAssembly.Memory
+  return new Ghostty(instance)
 }
 
 export function GhosttyTerminal({ sessionId, className, visible = true, onExit }: {

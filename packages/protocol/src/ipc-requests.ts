@@ -1,5 +1,5 @@
 import type { UpdatableAgentId } from './agent-updates'
-import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentRateLimitTarget, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskSteerMode } from './types'
+import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskSteerMode } from './types'
 import type { BrowserHostResponse } from './browser-host'
 
 /** Shared domain request contracts for the runtime and HTTP clients. */
@@ -56,6 +56,7 @@ export interface IpcRequests {
   'accounts:connect': AgentAccountConnect
   'accounts:disconnect': AgentAccountTarget
   'accounts:cancel': AgentAccountTarget & { sessionId: string }
+  'accounts:codex-callback': AgentAccountCallback
   'agents:list': undefined
   'agents:models': { agentId: string; workspaceId?: string }
   'agents:versions': undefined

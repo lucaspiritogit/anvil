@@ -688,8 +688,14 @@ export interface AgentAccountConnect extends AgentAccountTarget {
   apiKey?: string
 }
 
+export interface AgentAccountCallback extends AgentAccountTarget {
+  sessionId: string
+  callbackUrl: string
+}
+
 export interface WorkspaceAgentAccount extends AgentAccountTarget {
   terminalSessionId?: string
+  authUrl?: string
   authAction?: 'sign-in' | 'sign-out'
   workspaceName: string
   status: 'signed-out' | 'connected' | 'pending' | 'cancelled' | 'busy' | 'error'

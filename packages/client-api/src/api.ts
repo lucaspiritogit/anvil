@@ -274,6 +274,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       connect: (input: IpcRequests['accounts:connect']): Promise<WorkspaceAgentAccount> => invoke('accounts:connect', input),
       disconnect: (input: IpcRequests['accounts:disconnect']): Promise<WorkspaceAgentAccount> => invoke('accounts:disconnect', input),
       cancel: (input: IpcRequests['accounts:cancel']): Promise<WorkspaceAgentAccount> => invoke('accounts:cancel', input),
+      completeCodexCallback: (input: IpcRequests['accounts:codex-callback']): Promise<{ error?: string }> => invoke('accounts:codex-callback', input),
       onChanged: (handler: (state: WorkspaceAgentAccount) => void): (() => void) => subscribe('accounts:changed', handler)
     },
     agents: {

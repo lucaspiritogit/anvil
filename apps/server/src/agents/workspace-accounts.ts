@@ -32,6 +32,7 @@ export interface AccountDependencies {
   busy(workspaceId: string): boolean
   invalidate(workspaceId: string): Promise<void>
   openBrowser(url: string): Promise<void>
+  forwardCallback?(url: string): Promise<{ status: number; body: string }>
   connection?(workspace: WorkspaceExecutionContext, handlers: ConnectionHandlers): AccountConnection
   readOpenCode?(workspace: WorkspaceExecutionContext): Promise<string>
   readClaude?(workspace: WorkspaceExecutionContext): Promise<ClaudeAccountStatus>
@@ -48,6 +49,7 @@ interface PendingAccount {
   connection?: AccountConnection
   terminalSessionId?: string
   loginId?: string
+  authUrl?: string
   pollTimer?: ReturnType<typeof setTimeout>
   timer?: ReturnType<typeof setTimeout>
   finishing?: Promise<WorkspaceAgentAccount>
@@ -72,6 +74,33 @@ export function parseOpenCodeAccounts(output: string): string[] {
     }
   }
   return [...new Set(accounts)]
+}
+
+export function codexCallbackForward(authUrl: string, callbackUrl: string): { url: string } | { error: string } {
+  let redirect: URL
+  let expectedState: string | null
+  try {
+    const auth = new URL(authUrl)
+    redirect = new URL(auth.searchParams.get('redirect_uri') ?? '')
+    expectedState = auth.searchParams.get('state')
+  } catch { return { error: 'This sign-in cannot accept a pasted address. Use the one-time device code instead.' } }
+  if (redirect.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(redirect.hostname) || !expectedState) {
+    return { error: 'This sign-in cannot accept a pasted address. Use the one-time device code instead.' }
+  }
+  let pasted: URL
+  try { pasted = new URL(callbackUrl.trim()) }
+  catch { return { error: 'Paste the full address from the browser, starting with http://' } }
+  if (pasted.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(pasted.hostname) || pasted.port !== redirect.port || pasted.pathname !== redirect.pathname) {
+    return { error: `Paste the address that starts with ${redirect.origin}${redirect.pathname}` }
+  }
+  if (pasted.searchParams.get('state') !== expectedState) return { error: 'This address belongs to a different sign-in. Use the newest browser tab, or start the connection again.' }
+  if (!pasted.searchParams.get('code')) return { error: 'The address has no sign-in code. Finish signing in, then copy the address again.' }
+  return { url: `http://127.0.0.1:${redirect.port}${redirect.pathname}${pasted.search}` }
+}
+
+async function forwardLoopbackCallback(url: string): Promise<{ status: number; body: string }> {
+  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+  return { status: response.status, body: response.status >= 400 ? await response.text().catch(() => '') : '' }
 }
 
 function antigravityFailure(failure: unknown): string {
@@ -303,7 +332,10 @@ export class WorkspaceAccounts {
             ? { type: 'apiKey', apiKey: input.apiKey ?? '' } : { type: 'chatgpt' })
           if (response.type === 'apiKey') return this.finish(operation)
           operation.loginId = response.loginId
+          operation.authUrl = response.authUrl
           if (operation.finishing) return operation.finishing
+          this.publish(this.state(target, { status: 'pending', sessionId: operation.sessionId, authUrl: response.authUrl,
+            message: 'Complete the ChatGPT sign-in in your browser. New work in this workspace waits until it finishes or is cancelled.' }))
           await this.dependencies.openBrowser(response.authUrl)
           const early = operation.earlyNotifications.find((item) => item.loginId === response.loginId)
           if (early) return this.finish(operation, early.success === true ? undefined : 'Sign-in failed or was cancelled. Retry the connection.')
@@ -493,6 +525,24 @@ export class WorkspaceAccounts {
     const operation = this.pending.get(this.key(target))
     if (!operation || operation.sessionId !== sessionId) return this.status(target)
     return this.finish(operation, 'Connection cancelled.')
+  }
+
+  async completeCodexCallback(target: AgentAccountTarget, sessionId: string, callbackUrl: string): Promise<{ error?: string }> {
+    this.workspace(target)
+    const operation = this.pending.get(this.key(target))
+    if (target.agentId !== 'codex' || !operation || operation.sessionId !== sessionId || operation.finishing || !operation.authUrl) {
+      return { error: 'This sign-in is no longer waiting for a browser address. Start the connection again.' }
+    }
+    const forward = codexCallbackForward(operation.authUrl, callbackUrl)
+    if ('error' in forward) return forward
+    let response: { status: number; body: string }
+    try { response = await (this.dependencies.forwardCallback ?? forwardLoopbackCallback)(forward.url) }
+    catch { return { error: 'Codex is no longer listening for this sign-in. Start the connection again.' } }
+    if (response.status >= 400) {
+      const detail = response.body.replace(/\s+/g, ' ').trim().slice(0, 200)
+      return { error: `Codex rejected the address${detail ? `: ${detail}` : ''}. Copy the full address from the browser and try again.` }
+    }
+    return {}
   }
 
   close(): Promise<void> {

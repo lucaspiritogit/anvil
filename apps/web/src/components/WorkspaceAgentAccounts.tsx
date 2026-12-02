@@ -1,5 +1,6 @@
 import { GhosttyTerminal } from './GhosttyTerminal'
 import { TerminalAuthInput } from './TerminalAuthInput'
+import { CodexCallbackInput } from './CodexCallbackInput'
 import { Select } from './Select'
 import { AgentIcon } from './AgentIcon'
 import { SettingsPanel } from './settings-controls'
@@ -105,7 +106,7 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
           {accountType === 'chatgpt' && <label>
             <span className={field.label}>Sign-in method</span>
             <Select compact aria-label={`ChatGPT sign-in flow for ${workspaceName}`} value={chatgptSignInFlow} disabled={disabled} onChange={(event) => setChatgptSignInFlow(event.target.value as typeof chatgptSignInFlow)}>
-              <option value="browser">Browser on this PC</option>
+              <option value="browser">Browser sign-in</option>
               <option value="deviceCode">One-time device code</option>
             </Select>
           </label>}
@@ -115,6 +116,7 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
               disabled={disabled} onChange={(event) => setApiKey(event.target.value)} />
           </label>}
         </div>
+        {accountType === 'chatgpt' && chatgptSignInFlow === 'browser' && <p className="mt-2 text-xs text-dim">Sign in with ChatGPT in your browser. If Anvil runs on another machine, paste the browser's final address back here to finish.</p>}
         {accountType === 'chatgpt' && chatgptSignInFlow === 'deviceCode' && <p className="mt-2 text-xs text-dim">Open the verification link from any device and enter the one-time code in the terminal panel. This signs Codex in with your ChatGPT subscription.</p>}
       </>}
       {agentId === 'opencode' && account?.status !== 'connected' && !pending && <p className="mt-2 text-xs text-dim">Choose an API key or subscription in OpenCode's provider prompts.</p>}
@@ -124,6 +126,7 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
       {agentId === 'claude' && pending && account.authAction === 'sign-in' && <p className="mt-2 text-xs text-dim">Complete the browser sign-in, then paste, review, and send its code below when prompted.</p>}
       {pending && agentId !== 'codex' && <p className="mt-3 text-xs text-dim">Complete sign-in or sign-out in the terminal panel. Cancelling stops the command.</p>}
       {pending && account.terminalSessionId && <GhosttyTerminal key={`${account.terminalSessionId}:terminal`} sessionId={account.terminalSessionId} className="mt-3 h-[180px]" />}
+      {pending && agentId === 'codex' && account.authUrl && account.sessionId && <CodexCallbackInput key={account.sessionId} workspaceId={workspaceId} workspaceName={workspaceName} sessionId={account.sessionId} authUrl={account.authUrl} />}
       {pending && agentId === 'claude' && account.authAction === 'sign-in' && account.terminalSessionId && <TerminalAuthInput key={`${account.terminalSessionId}:input`} sessionId={account.terminalSessionId} />}
       {pending && agentId === 'antigravity' && account.authAction === 'sign-in' && account.terminalSessionId && <TerminalAuthInput key={`${account.terminalSessionId}:input`} sessionId={account.terminalSessionId} provider="Antigravity" recipient="Antigravity" />}
     </section>

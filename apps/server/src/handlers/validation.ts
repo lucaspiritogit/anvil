@@ -224,6 +224,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude') }),
   'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
   'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), sessionId: id }),
+  'accounts:codex-callback': object({ workspaceId, agentId: oneOf('codex'), sessionId: id, callbackUrl: text(8192) }),
   'accounts:connect': (value, field) => {
     const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
     if (input.agentId === 'codex'

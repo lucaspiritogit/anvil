@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { join } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import type { TerminalSessionManager } from '../apps/server/src/terminal-sessions'
-import { WorkspaceAccounts, parseOpenCodeAccounts } from '../apps/server/src/agents/workspace-accounts'
+import { WorkspaceAccounts, codexCallbackForward, parseOpenCodeAccounts } from '../apps/server/src/agents/workspace-accounts'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
 import type { ConnectionHandlers } from '../apps/server/src/agents/codex-app-server-connection'
 import type { CodexAccount, CodexAppServerRequests } from '../apps/server/src/agents/codex-app-server-protocol'
@@ -28,6 +28,7 @@ vi.mock('node:fs/promises', async () => {
   }
 })
 
+const CODEX_AUTH_URL = 'https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=fixture'
 const work: AgentAccountTarget = { workspaceId: 'work', agentId: 'codex' }
 const personal: AgentAccountTarget = { workspaceId: 'personal', agentId: 'codex' }
 
@@ -41,6 +42,7 @@ function fixture() {
   const changed = vi.fn()
   const invalidate = vi.fn(async (_workspaceId: string) => {})
   const openBrowser = vi.fn(async () => {})
+  const forwardCallback = vi.fn(async (_url: string) => ({ status: 302, body: '' }))
   const createOpenCodeAuth = vi.fn<TerminalSessionManager['createOpenCodeAuth']>(() => ({ sessionId: 'auth-terminal' }))
   const createCodexAuth = vi.fn<TerminalSessionManager['createCodexAuth']>(() => ({ sessionId: 'codex-terminal' }))
   const createClaudeAuth = vi.fn<TerminalSessionManager['createClaudeAuth']>(() => ({ sessionId: 'claude-terminal' }))
@@ -80,7 +82,7 @@ function fixture() {
       locked.add(id)
       return () => { locked.delete(id) }
     },
-    busy: (id) => active.has(id), invalidate, changed, openBrowser,
+    busy: (id) => active.has(id), invalidate, changed, openBrowser, forwardCallback,
     readOpenCode, readClaude, readAntigravity, terminals: { createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose },
     claudeConnection: () => ({ initialize: claudeInitialize, request: claudeRequest, close: claudeClose, failure: new Promise<never>(() => {}) }),
     connection: (workspace, handlers) => {
@@ -116,7 +118,7 @@ function fixture() {
                 profiles.set(workspace.workspaceId, { type: 'chatgpt', email: 'fixture@example.test', planType: 'plus' })
                 handlers.notification('account/login/completed', { loginId: connection.loginId, success: true })
               }
-              result = { type: 'chatgpt', loginId: connection.loginId, authUrl: 'https://auth.openai.com/authorize?state=fixture' }
+              result = { type: 'chatgpt', loginId: connection.loginId, authUrl: CODEX_AUTH_URL }
             }
           }
           if (method === 'account/login/cancel') result = { status: 'canceled' }
@@ -127,7 +129,7 @@ function fixture() {
     }
   })
   onTestCleanup(() => accounts.close())
-  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, claudeInitialize, claudeRequest, claudeClose, requests,
+  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, forwardCallback, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, claudeInitialize, claudeRequest, claudeClose, requests,
     rejectKey: () => { rejectKey = true }, early: () => { early = true }, setReadGate: (gate?: Promise<void>) => { readGate = gate } }
 }
 
@@ -815,4 +817,52 @@ test('Claude account IPC accepts only native subscription login and supported us
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, method: 'native', apiKey: 'secret' }])).toThrow('requires a key only')
   expect(() => validateIpcRequest('accounts:rate-limits', [target])).not.toThrow()
   expect(() => validateIpcRequest('accounts:rate-limits', [{ ...target, agentId: 'opencode' }])).toThrow('Invalid IPC')
+})
+
+test('Codex callback address must match the pending sign-in redirect and state', () => {
+  expect(codexCallbackForward(CODEX_AUTH_URL, ' http://localhost:1455/auth/callback?code=abc&state=fixture '))
+    .toEqual({ url: 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture' })
+  expect(codexCallbackForward(CODEX_AUTH_URL, 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture'))
+    .toEqual({ url: 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture' })
+  for (const pasted of [
+    'not a url',
+    'https://127.0.0.1:1455/auth/callback?code=abc&state=fixture',
+    'http://evil.test:1455/auth/callback?code=abc&state=fixture',
+    'http://127.0.0.1:8080/auth/callback?code=abc&state=fixture',
+    'http://127.0.0.1:1455/other?code=abc&state=fixture',
+    'http://127.0.0.1:1455/auth/callback?code=abc&state=other',
+    'http://127.0.0.1:1455/auth/callback?state=fixture'
+  ]) expect(codexCallbackForward(CODEX_AUTH_URL, pasted)).toHaveProperty('error')
+  expect(codexCallbackForward('https://auth.openai.com/oauth/authorize?state=fixture', 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
+  expect(codexCallbackForward('https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fexample.test%2Fcb&state=fixture', 'http://127.0.0.1/cb?code=abc&state=fixture')).toHaveProperty('error')
+})
+
+test('Codex browser sign-in exposes its link and finishes from a pasted callback address', async () => {
+  const f = fixture()
+  const started = await f.accounts.connect({ ...work, method: 'chatgpt' })
+  expect(started).toMatchObject({ status: 'pending', authUrl: CODEX_AUTH_URL })
+  expect(await f.accounts.completeCodexCallback(work, 'stale', 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
+  expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://127.0.0.1:1455/auth/callback?code=abc&state=other')).toHaveProperty('error')
+  expect(f.forwardCallback).not.toHaveBeenCalled()
+  f.forwardCallback.mockResolvedValueOnce({ status: 400, body: 'State   mismatch' })
+  expect((await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).error).toContain('State mismatch')
+  f.forwardCallback.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+  expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
+  expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toEqual({})
+  expect(f.forwardCallback).toHaveBeenLastCalledWith('http://127.0.0.1:1455/auth/callback?code=abc&state=fixture')
+  f.profiles.set('work', { type: 'chatgpt', email: 'work@example.test', planType: 'plus' })
+  f.connections[0].handlers.notification('account/login/completed', { loginId: f.connections[0].loginId, success: true })
+  await expect.poll(() => f.locked.size).toBe(0)
+  const done = await f.accounts.status(work)
+  expect(done).toMatchObject({ status: 'connected' })
+  expect(done.authUrl).toBeUndefined()
+  expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
+  expect(await f.accounts.completeCodexCallback(personal, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
+})
+
+test('Codex callback IPC accepts only Codex targets', () => {
+  const input = { workspaceId: '00000000-0000-4000-8000-000000000001', agentId: 'codex', sessionId: 'session', callbackUrl: 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture' }
+  expect(() => validateIpcRequest('accounts:codex-callback', [input])).not.toThrow()
+  expect(() => validateIpcRequest('accounts:codex-callback', [{ ...input, agentId: 'claude' }])).toThrow()
+  expect(() => validateIpcRequest('accounts:codex-callback', [{ ...input, callbackUrl: '' }])).toThrow()
 })
