@@ -222,6 +222,7 @@ interface AnvilState {
   importProject: (onProgress: (done: number, total: number) => void) => Promise<Project | null>
   addProjectFolder: (path: string) => Promise<Project | null>
   cloneProject: (url: string) => Promise<Project | null>
+  createProject: (name: string) => Promise<Project>
   removeProject: (id: string) => Promise<void>
   updateProject: (
     id: string,
@@ -621,6 +622,12 @@ export const useStore = create<AnvilState>((set, get) => ({
       ...evictTaskEvents(),
       view: { kind: 'home' }
     }))
+    return project
+  },
+
+  createProject: async (name) => {
+    const project = await window.anvil.projects.create(name, get().activeWorkspaceId ?? undefined)
+    set((s) => ({ projects: s.projects.some((p) => p.id === project.id) ? s.projects : [...s.projects, project] }))
     return project
   },
 

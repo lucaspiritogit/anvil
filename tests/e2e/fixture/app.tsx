@@ -776,6 +776,7 @@ window.anvil = {
       projects = [...projects.filter((item) => item.id !== project.id), project]
       return project
     },
+    create: async () => { throw new Error('Creating projects is unavailable in this fixture') },
     clone: async (url: string) => {
       const name = new URL(url).pathname.replace(/\/$/, '').split('/').at(-1)!.replace(/\.git$/i, '')
       const project: Project = {
@@ -956,6 +957,7 @@ window.anvil = {
       : null,
     select: async (_workspaceId: string, _designId: string, selection: DesignSelection[]) => { window.designTest.selections.push(selection) },
     link: async () => { throw new Error('Designs are unavailable in this fixture') },
+    handoffPlan: async () => { throw new Error('Designs are unavailable in this fixture') },
     handoff: async () => { throw new Error('Designs are unavailable in this fixture') },
     library: async () => ({ tokens: { tokens: { brand: { type: 'color', value: '#2255cc' }, 'space-4': { type: 'spacing', value: '16px' } }, themes: {} }, components: [] }),
     onFrame: () => () => {},

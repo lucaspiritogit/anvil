@@ -162,6 +162,32 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
     }
   })
 
+  ipc.handle('projects:create', async ({ name: input, workspaceId = store.getActiveWorkspace().id }) => {
+    const name = input.trim()
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) throw new Error('Name the project with letters, numbers, dots, dashes or underscores')
+    const root = join(store.getWorkspaceDirectory(workspaceId), 'projects')
+    const destination = join(root, name)
+    await mkdir(root, { recursive: true, mode: 0o700 })
+    try {
+      await mkdir(destination, { mode: 0o700 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`A project folder named ${name} already exists in this workspace`)
+      throw error
+    }
+    try {
+      await gitDelivery.init(destination)
+      const added = store.addProject({
+        id: randomUUID(), name, path: destination, createdAt: Date.now(), monthlyTokenLimit: null, monthlyCostLimitUsd: null,
+        finishOnPush: false, shipPushes: false, gitPlatform: 'github'
+      }, workspaceId)
+      projectsChanged?.(workspaceId)
+      return added
+    } catch (error) {
+      await rm(destination, { recursive: true, force: true })
+      throw error
+    }
+  })
+
   ipc.handle('projects:remove', async (id: string) => {
     const workspaceId = store.getActiveWorkspace().id
     const project = store.getProjects(workspaceId).find((entry) => entry.id === id)

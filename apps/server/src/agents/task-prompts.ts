@@ -44,13 +44,33 @@ export function designTaskPrompt(request: string): string {
   ].join('\n')
 }
 
-export function designHandoffPrompt(design: { id: string; name: string }, frames: Array<{ id: string; name: string; width: number; height: number }>, screenshots: boolean, instructions?: string): string {
+type HandoffFrame = { id: string; name: string; width: number; height: number }
+const handoffFrames = (frames: HandoffFrame[]): string[] => frames.map((frame) => `- ${frame.name} (frame_id ${frame.id}, ${frame.width}x${frame.height})`)
+
+export function designHandoffPrompt(design: { id: string; name: string }, frames: HandoffFrame[], screenshots: boolean, instructions?: string): string {
   return [
     `Implement the design ${JSON.stringify(design.name)} from Anvil design mode in this project.`,
     'Frames to implement:',
-    ...frames.map((frame) => `- ${frame.name} (frame_id ${frame.id}, ${frame.width}x${frame.height})`),
+    ...handoffFrames(frames),
     `Read each frame with the anvil_design tool design_frame_get (design_id ${JSON.stringify(design.id)}, composed: true), the design tokens with design_tokens (format tailwind or css) and reusable pieces with design_components.${screenshots ? ' Screenshots of the frames are attached.' : ''}`,
+    'If the project has no app yet, scaffold one first with a current, widely used stack that fits the design, unless the notes name one.',
     'Build it with the project\'s existing stack, components and conventions rather than pasting the HTML. Map the design tokens onto the project\'s theme. Use design_screenshot to compare against the design where it helps.',
+    ...(instructions?.trim() ? ['', `Notes from the user: ${instructions.trim()}`] : [])
+  ].join('\n')
+}
+
+export function designHandoffUpdatePrompt(design: { id: string; name: string }, changes: { added: HandoffFrame[]; changed: HandoffFrame[]; removed: string[]; library: boolean }, screenshots: boolean, instructions?: string): string {
+  const id = JSON.stringify(design.id)
+  return [
+    `The design ${JSON.stringify(design.name)} from Anvil design mode is already implemented in this project and has changed since. Update the implementation to match.`,
+    ...(changes.changed.length ? ['Changed frames:', ...handoffFrames(changes.changed)] : []),
+    ...(changes.added.length ? ['New frames:', ...handoffFrames(changes.added)] : []),
+    ...(changes.removed.length ? ['Removed frames, whose implementation should go unless something else uses it:', ...changes.removed.map((name) => `- ${name}`)] : []),
+    ...(changes.changed.length ? [`Read what changed in a changed frame with the anvil_design tool design_frame_get (design_id ${id}, changes: true). It returns a diff against the version already implemented.`] : []),
+    ...(changes.added.length ? [`Read a new frame with the anvil_design tool design_frame_get (design_id ${id}, composed: true).`] : []),
+    ...(changes.library ? [`The design tokens or components changed. Re-read them with design_tokens and design_components (design_id ${id}) and carry the differences into the project's theme and components.`] : []),
+    ...(screenshots ? ['Screenshots of the changed and new frames are attached.'] : []),
+    'Apply only these changes with the project\'s existing stack, components and conventions, and leave the rest of the implementation as it is. Use design_screenshot to compare against the design where it helps.',
     ...(instructions?.trim() ? ['', `Notes from the user: ${instructions.trim()}`] : [])
   ].join('\n')
 }

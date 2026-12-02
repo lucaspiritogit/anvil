@@ -6,7 +6,7 @@ import type { DesignPdfExport } from '@anvil/protocol/design'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { Task, TaskImageAttachment } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
-import { designHandoffPrompt } from '../agents/task-prompts'
+import { designHandoffPrompt, designHandoffUpdatePrompt } from '../agents/task-prompts'
 import { validateTaskImages } from '../task-images'
 
 const IMAGE_PROTOCOLS = ['acp', 'codex-app-server', 'claude-code']
@@ -63,12 +63,16 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
   ipc.handle('designs:undo', ({ workspaceId, designId }) => designs.undo(workspaceId, designId))
   ipc.handle('designs:redo', ({ workspaceId, designId }) => designs.redo(workspaceId, designId))
   ipc.handle('designs:history', ({ workspaceId, designId }) => designs.history(workspaceId, designId))
+  ipc.handle('designs:handoffPlan', async ({ workspaceId, designId, projectId }) => {
+    const plan = await designs.handoffPlan(workspaceId, designId, projectId)
+    return { update: plan.update, added: plan.added.map((frame) => frame.name), changed: plan.changed.map((frame) => frame.name), removed: plan.removed, library: plan.library }
+  })
   ipc.handle('designs:handoff', async (input, context) => {
     const design = designs.list(input.workspaceId).find((entry) => entry.id === input.designId)
     if (!design) throw new Error('Design not found')
-    const all = (await designs.canvas(input.workspaceId, design.id)).frames
-    const frames = input.frameIds ? all.filter((frame) => input.frameIds!.includes(frame.id)) : all
-    if (!frames.length) throw new Error('Choose at least one frame to hand off')
+    const plan = await designs.handoffPlan(input.workspaceId, design.id, input.projectId, input.full)
+    const frames = [...plan.changed, ...plan.added]
+    if (!frames.length && !plan.removed.length && !plan.library) throw new Error(plan.update ? 'Nothing changed since the last handoff' : 'Add a frame before handing off')
     const agent = getAgent(input.agentId)
     if (!agent) throw new Error(`Unknown agent: ${input.agentId}`)
     const images: TaskImageAttachment[] = []
@@ -82,12 +86,16 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
         }
       }
     }
-    return startTask({
+    const task = await startTask({
       workspaceId: input.workspaceId, projectId: input.projectId, agentId: agent.id,
-      prompt: designHandoffPrompt(design, frames, images.length > 0, input.instructions),
+      prompt: plan.update
+        ? designHandoffUpdatePrompt(design, plan, images.length > 0, input.instructions)
+        : designHandoffPrompt(design, frames, images.length > 0, input.instructions),
       ...(input.model ? { model: input.model } : {}),
       ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
       ...(images.length ? { images } : {})
     }, context)
+    await designs.recordHandoff(input.workspaceId, design.id, plan.baseline, task.id)
+    return task
   })
 }

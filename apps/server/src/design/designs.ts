@@ -11,6 +11,7 @@ import type { TaskImageAttachment } from '@anvil/protocol/types'
 import { applyElementEdits, frameRevision, STALE_FRAME, stampSource } from './edits'
 import { FRAME_BOOTSTRAP_PATH } from './frame-runtime'
 import { createFrameWrites, DEFAULT_FRAME_SIZE, slug } from './frame-writes'
+import { lineDiff, type DesignHandoffBaseline } from './handoff'
 import { createDesignHistory } from './history'
 import { composeFrame, emptyTokens, exportTokens, mergeTokens, NAME, parseComponent, parseTokens, type Library } from './library'
 
@@ -73,6 +74,20 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
     const file = await inside(workspaceId, designId, frame.file)
     if (!file) throw new Error(`${frame.file} is missing`)
     return readFile(file, 'utf8')
+  }
+  const handoffFile = (workspaceId: string, designId: string): string => join(store.getWorkspaceDirectory(workspaceId), 'design-handoffs', `${designId}.json`)
+  const readHandoff = async (workspaceId: string, designId: string): Promise<DesignHandoffBaseline | null> => {
+    try {
+      return JSON.parse(await readFile(handoffFile(workspaceId, designId), 'utf8')) as DesignHandoffBaseline
+    } catch {
+      return null
+    }
+  }
+  const libraryRevision = async (workspaceId: string, designId: string): Promise<string> => {
+    const root = directory(workspaceId, designId)
+    const components = (await readdir(join(root, 'components')).catch(() => [])).sort().map((entry) => `components/${entry}`)
+    const parts = await Promise.all(['tokens.json', ...components].map(async (path) => `${path}\n${await readFile(join(root, path), 'utf8').catch(() => '')}`))
+    return frameRevision(parts.join('\n'))
   }
   const libraries = new Map<string, Library>()
   const selections = new Map<string, DesignSelection[]>()
@@ -225,6 +240,7 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       history.clear(designId)
       for (const [token, entry] of tokens) if (entry.designId === designId) tokens.delete(token)
       await rm(directory(workspaceId, designId), { recursive: true, force: true })
+      await rm(handoffFile(workspaceId, designId), { force: true })
       store.removeDesign(workspaceId, designId)
     },
     open(workspaceId: string, designId: string): string {
@@ -403,6 +419,45 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
     selection(workspaceId: string, designId: string): DesignSelection[] {
       requireDesign(workspaceId, designId)
       return selections.get(designId) ?? []
+    },
+    async handoffPlan(workspaceId: string, designId: string, projectId?: string, full = false): Promise<{ update: boolean; added: DesignFrame[]; changed: DesignFrame[]; removed: string[]; library: boolean; baseline: Omit<DesignHandoffBaseline, 'taskId'> }> {
+      requireDesign(workspaceId, designId)
+      const all = (await readCanvas(workspaceId, designId)).frames
+      const stored = projectId ? await readHandoff(workspaceId, designId) : null
+      const last = stored?.projectId === projectId ? stored : null
+      const update = Boolean(last) && !full
+      const baseline: Omit<DesignHandoffBaseline, 'taskId'> = { projectId: projectId ?? '', at: now(), library: await libraryRevision(workspaceId, designId), frames: {}, before: {} }
+      const added: DesignFrame[] = []
+      const changed: DesignFrame[] = []
+      for (const frame of all) {
+        const known = last?.frames[frame.id]
+        if (frame.locked) {
+          if (known) baseline.frames[frame.id] = known
+          continue
+        }
+        const html = await readFrame(workspaceId, designId, frame)
+        baseline.frames[frame.id] = { name: frame.name, html }
+        if (!update || !known) added.push(frame)
+        else if (known.html !== html) {
+          changed.push(frame)
+          baseline.before[frame.id] = known.html
+        }
+      }
+      const removed = update ? Object.entries(last!.frames).filter(([id]) => !all.some((frame) => frame.id === id)).map(([, frame]) => frame.name) : []
+      return { update, added, changed, removed, library: update && last!.library !== baseline.library, baseline }
+    },
+    async recordHandoff(workspaceId: string, designId: string, baseline: Omit<DesignHandoffBaseline, 'taskId'>, taskId: string): Promise<void> {
+      requireDesign(workspaceId, designId)
+      const file = handoffFile(workspaceId, designId)
+      await mkdir(join(file, '..'), { recursive: true, mode: 0o700 })
+      await writeFile(file, JSON.stringify({ ...baseline, taskId }))
+    },
+    async frameChanges(workspaceId: string, designId: string, frameId: string): Promise<string | null> {
+      const html = await this.frameHtml(workspaceId, designId, frameId, false)
+      const before = (await readHandoff(workspaceId, designId))?.before[frameId]
+      if (before === undefined) return null
+      const diff = lineDiff(before, html)
+      return diff.length < html.length ? diff : null
     },
     async library(workspaceId: string, designId: string): Promise<DesignLibrary> {
       requireDesign(workspaceId, designId)

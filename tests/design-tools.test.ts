@@ -325,29 +325,48 @@ test('coding tasks read designs by id and cannot change them', async () => {
   await connection.close()
 })
 
-test('handing off renders the chosen frames and starts a coding task that reads them', async () => {
+test('handing off builds every frame first and then sends only what changed', async () => {
   const { service, design, call } = await fixture()
-  await call('design_frame_create', { name: 'Pricing' })
+  const filler = '\n<!-- footer -->'.repeat(8)
+  await call('design_frame_create', { name: 'Pricing', html: '<!doctype html>\n<body>\n<h1>Pricing</h1>\n<p>Monthly</p>\n</body>' + filler })
   const registry = createHandlerRegistry()
-  const started: unknown[] = []
+  const started: Array<{ prompt: string; images?: Array<{ filename: string; bytes: Uint8Array }> }> = []
   registerDesignHandlers(registry, service, {
     render: async () => ({ png: Buffer.from('png').toString('base64') }),
-    startTask: async (input) => { started.push(input); return { id: 'task' } as Task }
+    startTask: async (input) => { started.push(input as never); return { id: `task-${started.length}` } as Task }
   })
-  const input = { workspaceId: 'default', designId: design.id, projectId: 'project', agentId: 'claude', frameIds: ['pricing'], instructions: ' Keep checkout ' }
-  expect(await registry.invoke('designs:handoff', input)).toEqual({ id: 'task' })
-  const task = started[0] as { prompt: string; images: Array<{ filename: string; bytes: Uint8Array }> }
-  expect(task).toMatchObject({ workspaceId: 'default', projectId: 'project', agentId: 'claude' })
-  expect(task.prompt).toContain('- Pricing (frame_id pricing, 1280x800)')
-  expect(task.prompt).not.toContain('frame_id home')
-  expect(task.prompt).toContain(`design_id ${JSON.stringify(design.id)}`)
-  expect(task.prompt).toContain('Screenshots of the frames are attached.')
-  expect(task.prompt).toContain('Notes from the user: Keep checkout')
-  expect(task.images.map((image) => [image.filename, Buffer.from(image.bytes).toString()])).toEqual([['pricing.png', 'png']])
-  await expect(registry.invoke('designs:handoff', { ...input, frameIds: ['missing'] })).rejects.toThrow('Choose at least one frame')
-  await expect(registry.invoke('designs:handoff', { ...input, agentId: 'nope' })).rejects.toThrow('Unknown agent')
-  await registry.invoke('designs:handoff', { ...input, frameIds: undefined, agentId: 'opencode' })
-  expect((started[1] as { prompt: string; images?: unknown }).prompt).toContain('frame_id home')
+  const target = { workspaceId: 'default', designId: design.id, projectId: 'project' }
+  const input = { ...target, agentId: 'claude', instructions: ' Keep checkout ' }
+  expect(await registry.invoke('designs:handoffPlan', target)).toMatchObject({ update: false, added: expect.arrayContaining(['Pricing']) })
+  expect(await registry.invoke('designs:handoff', input)).toEqual({ id: 'task-1' })
+  expect(started[0]).toMatchObject({ workspaceId: 'default', projectId: 'project', agentId: 'claude' })
+  expect(started[0].prompt).toContain('- Pricing (frame_id pricing, 1280x800)')
+  expect(started[0].prompt).toContain(`design_id ${JSON.stringify(design.id)}`)
+  expect(started[0].prompt).toContain('Screenshots of the frames are attached.')
+  expect(started[0].prompt).toContain('Notes from the user: Keep checkout')
+  expect(started[0].images!.map((image) => image.filename)).toContain('pricing.png')
+  await expect(registry.invoke('designs:handoff', input)).rejects.toThrow('Nothing changed since the last handoff')
+  await expect(registry.invoke('designs:handoff', { ...input, agentId: 'nope', full: true })).rejects.toThrow('Unknown agent')
+
+  await call('design_frame_set', { frame_id: 'pricing', html: '<!doctype html>\n<body>\n<h1>Pricing</h1>\n<p>Yearly</p>\n</body>' + filler })
+  await call('design_frame_create', { name: 'Checkout' })
+  expect(await registry.invoke('designs:handoffPlan', target)).toEqual({ update: true, added: ['Checkout'], changed: ['Pricing'], removed: [], library: false })
+  expect(await registry.invoke('designs:handoffPlan', { ...target, projectId: 'other' })).toMatchObject({ update: false })
+  await registry.invoke('designs:handoff', input)
+  expect(started[1].images!.map((image) => image.filename)).toEqual(['pricing.png', 'checkout.png'])
+  expect(started[1].prompt).toContain('Changed frames:\n- Pricing (frame_id pricing')
+  expect(started[1].prompt).toContain('New frames:\n- Checkout (frame_id checkout')
+  expect(started[1].prompt).not.toContain('frame_id home')
+  expect(await service.frameChanges('default', design.id, 'pricing')).toBe('@@ line 2 @@\n <body>\n <h1>Pricing</h1>\n-<p>Monthly</p>\n+<p>Yearly</p>\n </body>\n <!-- footer -->')
+  expect(await service.frameChanges('default', design.id, 'checkout')).toBeNull()
+
+  await service.updateFrame('default', design.id, 'checkout', { locked: true })
+  expect(await registry.invoke('designs:handoffPlan', target)).toEqual({ update: true, added: [], changed: [], removed: [], library: false })
+  await service.deleteFrame('default', design.id, 'checkout')
+  expect(await registry.invoke('designs:handoffPlan', target)).toMatchObject({ removed: ['Checkout'] })
+
+  await registry.invoke('designs:handoff', { ...input, full: true })
+  expect(started[2].prompt).toContain('Implement the design')
 })
 
 test('a linked design captures locked baselines from the running app and redesigns beside them', async () => {

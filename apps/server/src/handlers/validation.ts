@@ -194,7 +194,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:activity': object({ workspaceId, designId: id }),
   'designs:library': object({ workspaceId, designId: id }),
   'designs:link': object({ workspaceId, designId: id, projectId: nullable(id) }),
-  'designs:handoff': object({ workspaceId, designId: id, projectId: id, frameIds: optional(array(id, 200)), instructions: optional(text(20_000, false)),
+  'designs:handoffPlan': object({ workspaceId, designId: id, projectId: optional(id) }),
+  'designs:handoff': object({ workspaceId, designId: id, projectId: id, full: optional(boolean), instructions: optional(text(20_000, false)),
     agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier) }),
   'designs:select': object({ workspaceId, designId: id, selection: array(object({
     frameId: id, frameName: text(200), selector: text(2_000), tag: text(64), text: text(500, false), html: text(4_000, false),
@@ -260,6 +261,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'projects:import-finish': id,
   'projects:import-cancel': id,
   'projects:clone': object({ url: text(2048), workspaceId: optional(workspaceId) }),
+  'projects:create': object({ name: text(64), workspaceId: optional(workspaceId) }),
   'projects:update': object({ id, workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), autoShip: optional(boolean) }),
   'projects:remove': id,
   'projects:reveal': id,

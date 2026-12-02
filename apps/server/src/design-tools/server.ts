@@ -36,7 +36,7 @@ const object = (properties: Record<string, object>, required: string[] = []): To
 export const DESIGN_TOOLS: Tool[] = [
   { name: 'design_guide', description: 'How to design in Anvil: workflow, frame sizes, streaming rules. Read once per session before designing.', inputSchema: object({}) },
   { name: 'design_canvas', description: 'List the pages of the design and the frames on each, with id, name, file, size and position. viewing is the page the user has open.', inputSchema: object({}) },
-  { name: 'design_frame_get', description: 'Read the HTML of one frame as written. composed: true returns it with component instances expanded and token styles inserted, as rendered.', inputSchema: object({ frame_id: frameId, composed: { type: 'boolean' } }, ['frame_id']) },
+  { name: 'design_frame_get', description: 'Read the HTML of one frame as written. composed: true returns it with component instances expanded and token styles inserted, as rendered. changes: true returns only a line diff of the frame as written against the version last handed off to code, or the full HTML when there is none.', inputSchema: object({ frame_id: frameId, composed: { type: 'boolean' }, changes: { type: 'boolean' } }, ['frame_id']) },
   { name: 'design_frame_create', description: 'Create a frame on a page. Without html it starts empty, ready for design_frame_append. Placed right of the page\'s frames unless x and y are given.', inputSchema: object({ name: { type: 'string' }, page, html: { type: 'string', description: 'A complete HTML document.' }, width: size, height: size, x: position, y: position }, ['name']) },
   { name: 'design_frame_append', description: 'Write a frame section by section. Send one complete section (1-4 KB) per call in document order. start: true clears the frame and opens the stream; done: true closes it and saves the file.', inputSchema: object({ frame_id: frameId, html_chunk: { type: 'string' }, start: { type: 'boolean' }, done: { type: 'boolean' } }, ['frame_id', 'html_chunk']) },
   { name: 'design_frame_set', description: 'Replace a frame with a complete HTML document. Large rewrites play back as a reveal; prefer design_frame_edit for small changes.', inputSchema: object({ frame_id: frameId, html: { type: 'string' } }, ['frame_id', 'html']) },
@@ -209,6 +209,11 @@ and tell the user its URL and what you set up. Ask only when a step needs real c
     }
     case 'design_frame_get':
       if (args.composed !== undefined && typeof args.composed !== 'boolean') throw new Error('composed must be a boolean')
+      if (args.changes !== undefined && typeof args.changes !== 'boolean') throw new Error('changes must be a boolean')
+      if (args.changes === true) {
+        const diff = await designs.frameChanges(workspaceId, designId, frame())
+        if (diff !== null) return { frame_id: frame(), diff }
+      }
       return { frame_id: frame(), html: await designs.frameHtml(workspaceId, designId, frame(), args.composed === true) }
     case 'design_capture': {
       const url = text(args, 'url')!

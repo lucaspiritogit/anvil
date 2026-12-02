@@ -36,7 +36,8 @@ export interface IpcRequests {
   'designs:activity': { workspaceId: string; designId: string }
   'designs:library': { workspaceId: string; designId: string }
   'designs:link': { workspaceId: string; designId: string; projectId: string | null }
-  'designs:handoff': { workspaceId: string; designId: string; projectId: string; frameIds?: string[]; instructions?: string; agentId: string; model?: string; reasoningEffort?: string }
+  'designs:handoffPlan': { workspaceId: string; designId: string; projectId?: string }
+  'designs:handoff': { workspaceId: string; designId: string; projectId: string; full?: boolean; instructions?: string; agentId: string; model?: string; reasoningEffort?: string }
   'designs:select': { workspaceId: string; designId: string; selection: import('./design').DesignSelection[] }
   'designs:frame': { workspaceId: string; designId: string; frameId: string }
   'designs:editElement': { workspaceId: string; designId: string; frameId: string; revision: string; operations: import('./design').DesignElementEdit[]; coalesce?: boolean }
@@ -75,6 +76,7 @@ export interface IpcRequests {
   'projects:import-finish': string
   'projects:import-cancel': string
   'projects:clone': { url: string; workspaceId?: string }
+  'projects:create': { name: string; workspaceId?: string }
   'projects:update': { id: string; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; autoShip?: boolean }
   'projects:remove': string
   'projects:reveal': string
