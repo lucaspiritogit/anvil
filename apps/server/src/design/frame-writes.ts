@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { DesignActivity, DesignCanvas, DesignFrame, DesignFrameContent, DesignFramePatch, DesignFramePhase, DesignPage } from '@anvil/protocol/design'
+import type { DesignActivity, DesignActivityTarget, DesignCanvas, DesignFrame, DesignFrameContent, DesignFramePatch, DesignFramePhase, DesignPage } from '@anvil/protocol/design'
 import { healPartialHtml, planReveal, REVEAL_TICK_MS } from './html'
 
 export const DEFAULT_FRAME_SIZE = { width: 1280, height: 800 }
@@ -58,6 +58,7 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
   const streams = new Map<string, Stream>()
   const reveals = new Map<string, NodeJS.Timeout>()
   const activities = new Map<string, DesignActivity>()
+  const aimed = new Map<string, DesignActivityTarget[]>()
   const edits = new Map<string, Promise<void>>()
   const key = (designId: string, frameId: string): string => `${designId}:${frameId}`
 
@@ -73,8 +74,11 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
     const activity = activities.get(designId)
     if (activity?.taskId === taskId) setActivity(designId, { ...activity, ...patch })
   }
-  const touch = (designId: string, taskId: string | null): void => {
-    if (activities.get(designId)?.ghost) updateActivity(designId, taskId, { ghost: null })
+  const touch = (designId: string, taskId: string | null, frameId?: string): void => {
+    const activity = activities.get(designId)
+    if (!activity) return
+    const targets = frameId ? activity.targets.filter((target) => target.frameId !== frameId) : activity.targets
+    if (activity.ghost || targets.length !== activity.targets.length) updateActivity(designId, taskId, { ghost: null, targets })
   }
 
   const write = async (workspaceId: string, designId: string, path: string, content: string): Promise<void> => {
@@ -196,7 +200,7 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
       await ensureLibrary(workspaceId, designId)
       const before = await readHtml(workspaceId, designId, frame)
       await write(workspaceId, designId, frame.file, html)
-      touch(designId, taskId)
+      touch(designId, taskId, frameId)
       show(designId, frame.id, before, html)
       return frame
     },
@@ -229,7 +233,7 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
       clearTimeout(open.idle)
       open.idle = setTimeout(() => { void finishStream(open) }, STREAM_IDLE_MS)
       open.idle.unref()
-      touch(designId, taskId)
+      touch(designId, taskId, frameId)
       if (done) await finishStream(open)
       else push(designId, frameId, healPartialHtml(open.html), 'stream')
       return { frameId, length: open.html.length, open: !done }
@@ -255,7 +259,7 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
       const kept = canvas.frames.filter((entry) => entry.id !== frameId)
       await writeCanvas(workspaceId, designId, { pages: canvas.pages, frames: kept })
       await removeFrameFiles(workspaceId, designId, [frame], kept)
-      touch(designId, taskId)
+      touch(designId, taskId, frameId)
       const drafts = activities.get(designId)?.drafts
       if (drafts?.includes(frameId)) updateActivity(designId, taskId ?? activities.get(designId)!.taskId, { drafts: drafts.filter((id) => id !== frameId) })
     },
@@ -314,7 +318,17 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
     async turnStarted(workspaceId: string, designId: string, taskId: string, agentLabel: string): Promise<void> {
       const canvas = await readCanvas(workspaceId, designId).catch(() => null)
       const page = canvas ? defaultPage(canvas, designId) : null
-      setActivity(designId, { taskId, agentLabel, status: null, streamingFrameId: null, drafts: [], ghost: canvas && page ? { page, ...placement(canvas, page), ...DEFAULT_FRAME_SIZE } : null })
+      const targets = (aimed.get(designId) ?? []).filter((target) => canvas?.frames.some((frame) => frame.id === target.frameId))
+      aimed.delete(designId)
+      const blank = canvas && page && !canvas.frames.some((frame) => frame.page === page)
+      setActivity(designId, { taskId, agentLabel, status: null, streamingFrameId: null, drafts: [], targets, ghost: blank ? { page, ...placement(canvas, page), ...DEFAULT_FRAME_SIZE } : null })
+    },
+
+    aim(designId: string, targets: DesignActivityTarget[]): void {
+      if (targets.length) aimed.set(designId, targets)
+      else aimed.delete(designId)
+      const activity = activities.get(designId)
+      if (activity && targets.length) setActivity(designId, { ...activity, ghost: null, targets })
     },
 
     async addPage(workspaceId: string, designId: string, name: string): Promise<DesignCanvas> {

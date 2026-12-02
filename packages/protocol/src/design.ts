@@ -46,12 +46,19 @@ export interface DesignFrameHtml {
   flash?: boolean
 }
 
+export interface DesignActivityTarget {
+  frameId: string
+  selector: string
+  box: { x: number; y: number; width: number; height: number }
+}
+
 export interface DesignActivity {
   taskId: string
   agentLabel: string
   status: string | null
   streamingFrameId: string | null
   drafts: string[]
+  targets: DesignActivityTarget[]
   ghost: { page: string; x: number; y: number; width: number; height: number } | null
 }
 

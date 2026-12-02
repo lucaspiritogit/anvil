@@ -2,6 +2,7 @@ import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DesignActivity, DesignElementEdit, DesignFrame, DesignSelection } from '@anvil/protocol/design'
 import { cn } from '../../ui'
+import { AsciiWork } from './AsciiWork'
 import { RESIZE_HANDLES, type ResizeHandle } from './frame-geometry'
 
 const SEND_INTERVAL_MS = 150
@@ -62,7 +63,7 @@ const isEmptyDocument = (html: string): boolean => {
   return !body.children.length && !body.textContent?.trim()
 }
 
-export function DesignFrameView({ base, frame, html, revision, resync, failed, assetRevision, zoom, selected, streaming, flash, tool, escape, editRequest, picked, editable, command, reselect, onPointer, onPan, onSelect, onGesture, onRename, onRetry, onText, onEdit, onEditing }: {
+export function DesignFrameView({ base, frame, html, revision, resync, failed, assetRevision, zoom, selected, streaming, working, flash, tool, escape, editRequest, picked, editable, command, reselect, onPointer, onPan, onSelect, onGesture, onRename, onRetry, onText, onEdit, onEditing }: {
   base: string
   frame: DesignFrame
   html: string | undefined
@@ -73,6 +74,7 @@ export function DesignFrameView({ base, frame, html, revision, resync, failed, a
   zoom: number
   selected: boolean
   streaming: string | undefined
+  working: DesignActivity | undefined
   flash: number
   tool: CanvasTool
   escape: number
@@ -403,6 +405,14 @@ export function DesignFrameView({ base, frame, html, revision, resync, failed, a
         <div aria-hidden="true" className="design-stream-border pointer-events-none absolute inset-0"
           style={{ outline: `${2 * pixel}px dashed var(--color-accent)`, outlineOffset: pixel }} />
       )}
+      {!streaming && working?.targets.filter((target) => target.frameId === frame.id).map((target) => (
+        <div key={target.selector} role="status" aria-label={`${working.agentLabel} is editing this element`} data-element-working="" className="pointer-events-none absolute"
+          style={{ left: target.box.x, top: target.box.y, width: target.box.width, height: target.box.height, outline: `${pixel}px dashed var(--color-accent)` }}>
+          <AsciiWork width={target.box.width} height={target.box.height} zoom={zoom} />
+          <span className="design-chip-in absolute bottom-full left-0 bg-accent px-[0.4em] font-mono whitespace-nowrap text-canvas"
+            style={{ fontSize: 10 * pixel }}>{working.agentLabel} is editing<span className="design-ellipsis">...</span></span>
+        </div>
+      ))}
       {flash > 0 && !streaming && (
         <div key={flash} aria-hidden="true" className="design-flash pointer-events-none absolute inset-0"
           style={{ outline: `${2 * pixel}px solid var(--color-accent)` }} />

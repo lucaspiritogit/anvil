@@ -308,6 +308,24 @@ test('frames duplicate with the shortcut or an alt-drag and delete after a confi
   expect(calls.at(-1)!.patch).toEqual({ x: near(50), y: near(400) })
 })
 
+test('elements the agent is editing get an ascii overlay instead of a placeholder frame', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
+  await page.goto('/tests/e2e/fixture/?design=working')
+  const working = page.locator('[data-element-working]')
+  await expect(working).toHaveCount(1)
+  await expect(working).toContainText('Claude is editing')
+  await expect(page.getByRole('status', { name: /is starting a frame/ })).toHaveCount(0)
+  const frame = await frameRect(page, 'Pricing')
+  const box = (await working.boundingBox())!
+  const scale = frame.width / 400
+  expect(box.x - frame.x).toBeCloseTo(40 * scale, 0)
+  expect(box.width).toBeCloseTo(200 * scale, 0)
+  await expect.poll(() => working.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+    return new Set(Array.from({ length: data.length / 4 }, (_, index) => data[index * 4] << 16 | data[index * 4 + 1] << 8 | data[index * 4 + 2])).size
+  })).toBeGreaterThan(1)
+})
+
 test('locked frames move but do not resize or rename and streaming frames stay put', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
   await page.goto('/tests/e2e/fixture/?design=restricted')

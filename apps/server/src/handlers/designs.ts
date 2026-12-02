@@ -44,7 +44,7 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
   ipc.handle('designs:rename', ({ workspaceId, designId, name }) => designs.rename(workspaceId, designId, name))
   ipc.handle('designs:delete', ({ workspaceId, designId }) => designs.remove(workspaceId, designId))
   ipc.handle('designs:open', ({ workspaceId, designId }) => designs.open(workspaceId, designId))
-  ipc.handle('designs:select', ({ workspaceId, designId, selection }) => designs.select(workspaceId, designId, selection))
+  ipc.handle('designs:select', ({ workspaceId, designId, selection, sent }) => designs.select(workspaceId, designId, selection, sent))
   ipc.handle('designs:link', ({ workspaceId, designId, projectId }) => designs.link(workspaceId, designId, projectId))
   ipc.handle('designs:library', ({ workspaceId, designId }) => designs.library(workspaceId, designId))
   ipc.handle('designs:activity', ({ workspaceId, designId }) => designs.activity(workspaceId, designId))

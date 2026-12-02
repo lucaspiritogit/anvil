@@ -953,9 +953,11 @@ window.anvil = {
     viewPage: async () => {},
     addReferences: async () => { throw new Error('Designs are unavailable in this fixture') },
     activity: async () => query.get('design') === 'restricted'
-      ? { taskId: 'task-design', agentLabel: 'Claude', status: null, streamingFrameId: 'pricing', drafts: [], ghost: null }
-      : null,
-    select: async (_workspaceId: string, _designId: string, selection: DesignSelection[]) => { window.designTest.selections.push(selection) },
+      ? { taskId: 'task-design', agentLabel: 'Claude', status: null, streamingFrameId: 'pricing', drafts: [], targets: [], ghost: null }
+      : query.get('design') === 'working'
+        ? { taskId: 'task-design', agentLabel: 'Claude', status: null, streamingFrameId: null, drafts: [], targets: [{ frameId: 'pricing', selector: 'h1', box: { x: 40, y: 30, width: 200, height: 60 } }], ghost: null }
+        : null,
+    select: async (_workspaceId: string, _designId: string, selection: DesignSelection[], sent?: boolean) => { if (!sent) window.designTest.selections.push(selection) },
     link: async () => { throw new Error('Designs are unavailable in this fixture') },
     handoffPlan: async () => { throw new Error('Designs are unavailable in this fixture') },
     handoff: async () => { throw new Error('Designs are unavailable in this fixture') },

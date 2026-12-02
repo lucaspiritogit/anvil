@@ -248,6 +248,7 @@ export function DesignAgentPanel(): JSX.Element {
         ? await window.anvil.designs.addReferences(workspaceId, designId, attachments.ready, false)
         : { files: [] }
       const message = withReferences(withSelection(prompt.trim(), selection), files)
+      await window.anvil.designs.select(workspaceId, designId, selection, true).catch(() => {})
       if (task) {
         await steerTask(task.id, message, running ? (canSteer ? 'steer' : 'queue') : undefined,
           effort && effort !== task.reasoningEffort ? { reasoningEffort: effort } : undefined)

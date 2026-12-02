@@ -682,7 +682,8 @@ export function DesignCanvas(): JSX.Element {
             {frames.map((frame) => (
               <DesignFrameView key={frame.id} base={base} frame={frame} html={html[frame.id]} revision={revisions[frame.id]} resync={resyncs[frame.id] ?? 0} failed={failures[frame.id]}
                 assetRevision={assetRevision} zoom={view.zoom} selected={selectedId === frame.id}
-                streaming={activity?.streamingFrameId === frame.id ? activity.agentLabel : undefined} flash={flashes[frame.id] ?? 0}
+                streaming={activity?.streamingFrameId === frame.id ? activity.agentLabel : undefined}
+                working={activity?.targets.some((target) => target.frameId === frame.id) ? activity : undefined} flash={flashes[frame.id] ?? 0}
                 tool={tool} escape={escape} editRequest={editRequest} picked={selection.filter((entry) => entry.frameId === frame.id)}
                 editable={activity?.streamingFrameId !== frame.id} command={command} reselect={reselects[frame.id]}
                 onEdit={(edit) => commitEdit(frame.id, edit.revision, edit.operations, true, edit.coalesce)}

@@ -201,7 +201,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     frameId: id, frameName: text(200), selector: text(2_000), tag: text(64), text: text(500, false), html: text(4_000, false),
     box: object({ x: number(-1e6, 1e6, false), y: number(-1e6, 1e6, false), width: number(0, 1e6, false), height: number(0, 1e6, false) }),
     source: optional(elementId), component: optional(text(200)), inComponent: optional(boolean), textOnly: optional(boolean), offset: optional(boolean)
-  }), 50) }),
+  }), 50), sent: optional(boolean) }),
   'designs:frame': object({ workspaceId, designId: id, frameId: id }),
   'designs:editElement': object({ workspaceId, designId: id, frameId: id, revision: text(64, true, /^[a-f0-9]+$/), operations: array(elementEdit, 100), coalesce: optional(boolean) }),
   'designs:updateFrame': object({ workspaceId, designId: id, frameId: id, patch: object({

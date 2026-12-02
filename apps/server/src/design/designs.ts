@@ -412,8 +412,12 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
         })))
       }
     },
-    select(workspaceId: string, designId: string, selection: DesignSelection[]): void {
+    select(workspaceId: string, designId: string, selection: DesignSelection[], sent = false): void {
       requireDesign(workspaceId, designId)
+      if (sent) {
+        frames.aim(designId, selection.map(({ frameId, selector, box }) => ({ frameId, selector, box })))
+        return
+      }
       selections.set(designId, selection.map(({ source: _source, component: _component, inComponent: _inComponent, textOnly: _textOnly, ...entry }) => entry))
     },
     selection(workspaceId: string, designId: string): DesignSelection[] {

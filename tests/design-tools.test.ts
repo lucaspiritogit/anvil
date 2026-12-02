@@ -100,7 +100,7 @@ test('creating a frame places it right of the others and reveals its HTML', asyn
 test('a stream heals each section, belongs to one task and saves on done', async () => {
   const { call, read, frames, activity, service, owner } = await fixture()
   await service.frames.turnStarted('default', owner.designId, 'task-a', 'Claude')
-  expect(activity()).toMatchObject({ taskId: 'task-a', agentLabel: 'Claude', ghost: { x: 1400, y: 0, width: 1280, height: 800 } })
+  expect(activity()).toMatchObject({ taskId: 'task-a', agentLabel: 'Claude', ghost: null, targets: [] })
   await expect(call('design_frame_append', { frame_id: 'home', html_chunk: '<h1>' })).rejects.toThrow('start: true')
   expect(await call('design_frame_append', { frame_id: 'home', html_chunk: '<!doctype html><style>h1{', start: true }))
     .toEqual({ frameId: 'home', length: 25, open: true })
@@ -116,6 +116,27 @@ test('a stream heals each section, belongs to one task and saves on done', async
   expect(activity()).toMatchObject({ status: 'Checking the hero' })
   await service.frames.turnEnded(owner.designId, 'task-a')
   expect(activity()).toBeNull()
+})
+
+test('elements sent with a prompt are marked as being edited instead of ghosting a new frame', async () => {
+  const { call, activity, service, owner } = await fixture()
+  const entry = { frameId: 'home', frameName: 'Home', selector: 'h1', tag: 'h1', text: 'Hello', html: '<h1>Hello</h1>', box: { x: 10, y: 20, width: 300, height: 40 } }
+  const target = { frameId: 'home', selector: 'h1', box: entry.box }
+  service.select('default', owner.designId, [entry, { ...entry, frameId: 'gone' }], true)
+  expect(service.selection('default', owner.designId)).toEqual([])
+  await service.frames.turnStarted('default', owner.designId, 'task-a', 'Claude')
+  expect(activity()).toMatchObject({ ghost: null, targets: [target] })
+  await call('design_frame_set', { frame_id: 'home', html: '<h1>Hi</h1>' })
+  expect(activity()).toMatchObject({ targets: [] })
+  service.select('default', owner.designId, [entry], true)
+  expect(activity()).toMatchObject({ targets: [target] })
+  await service.frames.turnEnded(owner.designId, 'task-a')
+  await service.frames.turnStarted('default', owner.designId, 'task-a', 'Claude')
+  expect(activity()).toMatchObject({ targets: [target] })
+  await service.frames.turnEnded(owner.designId, 'task-a')
+  service.select('default', owner.designId, [], true)
+  await service.frames.turnStarted('default', owner.designId, 'task-a', 'Claude')
+  expect(activity()).toMatchObject({ targets: [] })
 })
 
 test('frames created during a turn stay drafts until the turn ends', async () => {
@@ -152,7 +173,12 @@ test('pages group frames, follow the page the user views and take their frames w
   service.viewPage('default', design.id, 'mobile')
   expect(await call('design_frame_create', { name: 'Tablet' })).toMatchObject({ page: 'mobile', x: 510 })
   await service.frames.turnStarted('default', design.id, 'task-a', 'Claude')
-  expect(activity().ghost).toMatchObject({ page: 'mobile', x: 510 + 1280 + 120 })
+  expect(activity().ghost).toBeNull()
+  service.viewPage('default', design.id, (await service.addPage('default', design.id, 'Empty')).pages[2].id)
+  await service.frames.turnStarted('default', design.id, 'task-a', 'Claude')
+  expect(activity().ghost).toMatchObject({ page: 'empty', x: 0, y: 0 })
+  await service.deletePage('default', design.id, 'empty')
+  service.viewPage('default', design.id, 'mobile')
   expect(await call('design_frame_update', { frame_id: 'home', page: 'mobile' })).toMatchObject({ page: 'mobile', x: 510 + 1280 + 120 })
   expect((await service.renamePage('default', design.id, 'mobile', 'Phones')).pages[1]).toEqual({ id: 'mobile', name: 'Phones' })
   const left = await service.deletePage('default', design.id, 'mobile')
