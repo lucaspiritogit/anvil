@@ -76,7 +76,7 @@ export function AsciiField(): JSX.Element {
         for (let i = 0; i < cols; i++) {
           const px = ox + i * CELL_W
           const r = Math.hypot((px - cx) / rx, (py - cy) / ry)
-          const mask = smooth(0.62, 1.05, r) * (1 - 0.55 * smooth(1.6, 2.6, r)) * intro
+          const mask = (0.6 + 0.4 * smooth(0.62, 1.05, r)) * (1 - 0.55 * smooth(1.6, 2.6, r)) * intro
           if (mask < 0.02) continue
           const v = field(i, j, t)
           const k = Math.max(0, Math.min(RAMP.length - 1, Math.floor(v * RAMP.length)))
