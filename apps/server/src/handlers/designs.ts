@@ -32,7 +32,14 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
   ipc.handle('designs:viewPage', ({ workspaceId, designId, pageId }) => designs.viewPage(workspaceId, designId, pageId))
   ipc.handle('designs:addReferences', async ({ workspaceId, designId, images, place }) =>
     designs.addReferences(workspaceId, designId, await validateTaskImages(images), place))
-  ipc.handle('designs:frame', ({ workspaceId, designId, frameId }) => designs.frameHtml(workspaceId, designId, frameId))
+  ipc.handle('designs:frame', ({ workspaceId, designId, frameId }) => designs.frameContent(workspaceId, designId, frameId))
+  ipc.handle('designs:editElement', ({ workspaceId, designId, frameId, revision, operations, coalesce }) => designs.editElement(workspaceId, designId, frameId, revision, operations, coalesce))
+  ipc.handle('designs:updateFrame', ({ workspaceId, designId, frameId, patch, coalesce }) => designs.updateFrame(workspaceId, designId, frameId, patch, coalesce))
+  ipc.handle('designs:deleteFrame', ({ workspaceId, designId, frameId }) => designs.deleteFrame(workspaceId, designId, frameId))
+  ipc.handle('designs:duplicateFrame', ({ workspaceId, designId, frameId }) => designs.duplicateFrame(workspaceId, designId, frameId))
+  ipc.handle('designs:undo', ({ workspaceId, designId }) => designs.undo(workspaceId, designId))
+  ipc.handle('designs:redo', ({ workspaceId, designId }) => designs.redo(workspaceId, designId))
+  ipc.handle('designs:history', ({ workspaceId, designId }) => designs.history(workspaceId, designId))
   ipc.handle('designs:handoff', async (input, context) => {
     const design = designs.list(input.workspaceId).find((entry) => entry.id === input.designId)
     if (!design) throw new Error('Design not found')

@@ -80,6 +80,8 @@ Research, build and review them fully before you finish, and delete scratch fram
    the first section with start: true, one complete section (1-4 KB) per call in document order, done: true on the last.
    Begin with <!doctype html>, <head> and a <style> block, then the sections of <body> in order.
 3. Small changes: design_frame_edit with an exact snippet. Whole rewrites: design_frame_set.
+   The user can edit frames directly on the canvas (text, styles, moving, removing or duplicating elements),
+   so re-read a frame with design_frame_get before editing it instead of relying on HTML you read earlier.
 4. Keep the status line current with design_status.
 
 ## Frames

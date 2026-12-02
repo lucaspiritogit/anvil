@@ -60,6 +60,13 @@ test('components expand with props, variants, slots and nesting', () => {
   expect(html).toBe('<main><div class="card wide" data-variant="pro" data-anvil-component="card"><h3>Pro</h3><a class="button" href="/buy" data-anvil-component="button">Buy</a></div>' +
     '<div data-anvil-missing-component="nope" style="outline:1px dashed #dc2626;padding:8px;font:12px monospace;color:#dc2626">missing component: nope</div></main>')
   expect(expandInstances('<anvil-use component="button"></anvil-use>', components).html).toBe('<a class="button" href="#" data-anvil-component="button">Click</a>')
+  expect(expandInstances('<anvil-use data-anvil-s="7" component="card"><template slot="title">Pro</template>Body &amp; more</anvil-use>', components).html)
+    .toBe('<div class="card" data-anvil-s="7" data-anvil-component="card"><h3><!--anvil-slot:title-->Pro<!--/anvil-slot--></h3><!--anvil-slot:default-->Body &amp; more<!--/anvil-slot--></div>')
+  expect(expandInstances('<anvil-use data-anvil-s="7" component="button"><b data-anvil-s="40">Buy</b></anvil-use>', components).html)
+    .toBe('<a class="button" href="#" data-anvil-s="7" data-anvil-component="button"><b data-anvil-s="40">Buy</b></a>')
+  const field = new Map([['field', parseComponent('field', '<textarea class="field"><slot></slot></textarea>')]])
+  expect(expandInstances('<anvil-use data-anvil-s="7" component="field">Notes</anvil-use>', field).html)
+    .toBe('<textarea class="field" data-anvil-s="7" data-anvil-component="field">Notes</textarea>')
 })
 
 test('composition inserts only the tokens and component styles a frame uses', () => {
@@ -87,7 +94,7 @@ async function fixture() {
   seedHomeFrame(join(home, 'designs', design.id))
   const owner = { workspaceId: 'default', designId: design.id, taskId: 'task' }
   const call = (name: string, input: unknown = {}) => callDesignTool(service, owner, name, input)
-  const pushes = () => sent.filter((entry) => entry.channel === 'design:frame').map((entry) => entry.payload as DesignFrameHtml)
+  const pushes = () => sent.filter((entry) => entry.channel === 'design:frame').map((entry) => ({ ...entry.payload, html: entry.payload.html.replace(/ data-anvil-s="\d+"/g, '') }) as DesignFrameHtml)
   return { service, design, call, pushes, sent, home }
 }
 
@@ -97,7 +104,7 @@ test('token and component tools recompose every frame that uses them', async () 
   expect(pushes().at(-1)!.html).toContain('missing component: badge')
   const component = await call('design_component_set', { name: 'badge', html: '<!-- Small label --><style>.badge{color:var(--color-ink)}</style><span class="badge"><slot></slot></span>' })
   expect(component).toMatchObject({ name: 'badge', description: 'Small label', slots: ['default'], review: expect.any(String) })
-  expect(pushes().at(-1)).toMatchObject({ frameId: 'home', phase: 'final', html: expect.stringContaining('<span class="badge" data-anvil-component="badge">New</span>') })
+  expect(pushes().at(-1)).toMatchObject({ frameId: 'home', phase: 'final', html: expect.stringContaining('<span class="badge" data-anvil-component="badge"><!--anvil-slot:default-->New<!--/anvil-slot--></span>') })
   await call('design_tokens_set', { tokens: { 'color-ink': { type: 'color', value: '#111' } } })
   expect(pushes().at(-1)!.html).toContain('--color-ink: #111;')
   expect(sent.filter((entry) => entry.channel === 'design:changed').map((entry) => entry.payload.paths[0])).toEqual(['components/badge.html', 'tokens.json'])

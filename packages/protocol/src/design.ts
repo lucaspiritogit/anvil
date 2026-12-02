@@ -32,10 +32,16 @@ export interface DesignCanvas {
 
 export type DesignFramePhase = 'stream' | 'reveal' | 'final'
 
+export interface DesignFrameContent {
+  html: string
+  revision: string
+}
+
 export interface DesignFrameHtml {
   designId: string
   frameId: string
   html: string
+  revision?: string
   phase?: DesignFramePhase
   flash?: boolean
 }
@@ -92,4 +98,57 @@ export interface DesignSelection {
   text: string
   html: string
   box: { x: number; y: number; width: number; height: number }
+  source?: string
+  component?: string
+  inComponent?: boolean
+  textOnly?: boolean
+  offset?: boolean
+}
+
+export const DESIGN_STAMP_ATTRIBUTE = 'data-anvil-s'
+export const DESIGN_EDIT_ATTRIBUTES = ['src', 'alt', 'href', 'placeholder', 'value', 'class'] as const
+export type DesignEditAttribute = typeof DESIGN_EDIT_ATTRIBUTES[number]
+export const DESIGN_MOVE_POSITIONS = ['before', 'after', 'inside'] as const
+export type DesignMovePosition = typeof DESIGN_MOVE_POSITIONS[number]
+
+export type DesignElementEdit =
+  | { type: 'setText'; target: string; text: string; child?: number; slot?: string }
+  | { type: 'setStyle'; target: string; styles: Record<string, string | null> }
+  | { type: 'setAttribute'; target: string; name: DesignEditAttribute; value: string | null }
+  | { type: 'move'; target: string; reference: string; position: DesignMovePosition }
+  | { type: 'remove'; target: string }
+  | { type: 'duplicate'; target: string }
+
+export interface DesignHistoryState {
+  undo: number
+  redo: number
+}
+
+export interface DesignElementEditResult extends DesignFrameContent {
+  targets: Array<string | null>
+  history: DesignHistoryState
+}
+
+export interface DesignFrameEditResult {
+  frame: DesignFrame
+  history: DesignHistoryState
+}
+
+export interface DesignHistoryResult {
+  applied: boolean
+  history: DesignHistoryState
+  message?: string
+  frameId?: string
+  removed?: boolean
+  targets?: string[]
+  html?: string
+  revision?: string
+}
+
+export interface DesignFramePatch {
+  name?: string
+  x?: number
+  y?: number
+  width?: number
+  height?: number
 }

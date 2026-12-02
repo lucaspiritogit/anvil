@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request } from 'node:http'
-import type { Design, DesignCanvas, DesignChanged, DesignFrameHtml } from '@anvil/protocol/design'
+import type { Design, DesignCanvas, DesignChanged, DesignFrameContent, DesignFrameHtml } from '@anvil/protocol/design'
 import { createAnvilHttpServer } from '../apps/server/src/http'
 import { registerTestIpc } from './test-ipc'
 import { onTestCleanup } from './test-cleanup'
@@ -111,7 +111,7 @@ test('saving a frame pushes its HTML and saving any other file broadcasts design
 
   const frame = next<DesignFrameHtml>('design:frame')
   writeFileSync(join(designsDirectory, design.id, 'frames', 'home.html'), '<h1>Saved by hand</h1>')
-  expect(await frame).toEqual({ designId: design.id, frameId: 'home', html: '<h1>Saved by hand</h1>' })
+  expect(await frame).toEqual({ designId: design.id, frameId: 'home', html: '<h1 data-anvil-s="0">Saved by hand</h1>', revision: expect.stringMatching(/^[a-f0-9]{16}$/) })
 
   const changed = next<DesignChanged>('design:changed')
   writeFileSync(join(designsDirectory, design.id, 'styles.css'), 'h1 { color: red }')
@@ -142,8 +142,8 @@ test('the canvas names every frame and reads frame HTML only from the design dir
     { id: 'home-2', name: 'home', file: 'frames/home.html' },
     { id: 'escape', name: 'outside', file: '../outside.html' }
   ])
-  const frame = (frameId: string) => invoke<string>('designs:frame', { workspaceId: 'default', designId: design.id, frameId })
-  expect(await frame('nested-pricing-page')).toBe('<p>Pricing</p>')
+  const frame = (frameId: string) => invoke<DesignFrameContent>('designs:frame', { workspaceId: 'default', designId: design.id, frameId })
+  expect(await frame('nested-pricing-page')).toEqual({ html: '<p data-anvil-s="0">Pricing</p>', revision: expect.stringMatching(/^[a-f0-9]{16}$/) })
   await expect(frame('escape')).rejects.toThrow('../outside.html is missing')
   await expect(frame('missing')).rejects.toThrow('Frame not found')
   await expect(invoke('designs:canvas', { workspaceId: 'default', designId: 'missing' })).rejects.toThrow('Design not found')
@@ -164,6 +164,8 @@ test('the canvas selection reaches the design agent', async () => {
   const entry = { frameId: 'home', frameName: 'Home', selector: '#title', tag: 'h1', text: 'Pricing', html: '<h1 id="title">Pricing</h1>', box: { x: 0, y: 10.5, width: 300, height: 40 } }
   await invoke('designs:select', { workspaceId: 'default', designId: design.id, selection: [entry] })
   await expect(invoke('designs:select', { workspaceId: 'default', designId: design.id, selection: [{ ...entry, selector: '' }] })).rejects.toThrow()
+  await invoke('designs:select', { workspaceId: 'default', designId: design.id, selection: [{ ...entry, source: '42', component: 'button', inComponent: true, textOnly: true }] })
+  await expect(invoke('designs:select', { workspaceId: 'default', designId: design.id, selection: [{ ...entry, source: 'h1' }] })).rejects.toThrow()
   const { createDesigns } = await import('../apps/server/src/design/designs')
   expect(typeof createDesigns).toBe('function')
 })

@@ -10,7 +10,7 @@ import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
-import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignFrameHtml, DesignLibrary, DesignSelection } from '@anvil/protocol/design'
+import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignSelection } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -237,7 +237,14 @@ export function createAnvilApi(url: string, host: ClientHost) {
       deletePage: (workspaceId: string, designId: string, pageId: string): Promise<DesignCanvas> => invoke('designs:deletePage', { workspaceId, designId, pageId }),
       viewPage: (workspaceId: string, designId: string, pageId: string): Promise<void> => invoke('designs:viewPage', { workspaceId, designId, pageId }),
       addReferences: (workspaceId: string, designId: string, images: TaskImageAttachment[], place: boolean): Promise<{ files: string[]; frameIds: string[] }> => invoke('designs:addReferences', { workspaceId, designId, images, place }),
-      frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<string> => invoke('designs:frame', { workspaceId, designId, frameId }),
+      frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<DesignFrameContent> => invoke('designs:frame', { workspaceId, designId, frameId }),
+      editElement: (input: IpcRequests['designs:editElement']): Promise<DesignElementEditResult> => invoke('designs:editElement', input),
+      updateFrame: (workspaceId: string, designId: string, frameId: string, patch: DesignFramePatch, coalesce?: boolean): Promise<DesignFrameEditResult> => invoke('designs:updateFrame', { workspaceId, designId, frameId, patch, ...(coalesce ? { coalesce } : {}) }),
+      deleteFrame: (workspaceId: string, designId: string, frameId: string): Promise<DesignHistoryState> => invoke('designs:deleteFrame', { workspaceId, designId, frameId }),
+      duplicateFrame: (workspaceId: string, designId: string, frameId: string): Promise<DesignFrameEditResult> => invoke('designs:duplicateFrame', { workspaceId, designId, frameId }),
+      undo: (workspaceId: string, designId: string): Promise<DesignHistoryResult> => invoke('designs:undo', { workspaceId, designId }),
+      redo: (workspaceId: string, designId: string): Promise<DesignHistoryResult> => invoke('designs:redo', { workspaceId, designId }),
+      history: (workspaceId: string, designId: string): Promise<DesignHistoryState> => invoke('designs:history', { workspaceId, designId }),
       select: (workspaceId: string, designId: string, selection: DesignSelection[]): Promise<void> => invoke('designs:select', { workspaceId, designId, selection }),
       handoff: (input: IpcRequests['designs:handoff']): Promise<Task> => invoke('designs:handoff', input),
       link: (workspaceId: string, designId: string, projectId: string | null): Promise<Design> => invoke('designs:link', { workspaceId, designId, projectId }),

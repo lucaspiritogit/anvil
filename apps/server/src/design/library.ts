@@ -1,10 +1,11 @@
-import { DESIGN_TOKEN_TYPES, type DesignComponentSummary, type DesignToken, type DesignTokens } from '@anvil/protocol/design'
+import { DESIGN_STAMP_ATTRIBUTE, DESIGN_TOKEN_TYPES, type DesignComponentSummary, type DesignToken, type DesignTokens } from '@anvil/protocol/design'
 
 export const NAME = /^[a-z][a-z0-9-]{0,63}$/
 const ALIAS = /^\{([a-z][a-z0-9-]{0,63})\}$/
 const ATTRIBUTE = /([^\s"'=<>/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g
 const INNERMOST_USE = /<anvil-use\b([^>]*?)(?:\/>|>((?:(?!<anvil-use\b)[\s\S])*?)<\/anvil-use>)/i
 const MAX_EXPANSIONS = 200
+const RAW_TEXT = new Set(['textarea', 'title', 'style', 'script', 'option', 'select', 'xmp', 'iframe', 'noscript', 'noembed'])
 
 export interface DesignComponent extends DesignComponentSummary {
   markup: string
@@ -158,6 +159,15 @@ function withRootAttributes(markup: string, extra: Map<string, string>): string 
   return `${root[1]}${root[2]}${rendered}${root[4]}${markup.slice(root[0].length)}`
 }
 
+function inTextContext(markup: string, offset: number): boolean {
+  const open = markup.lastIndexOf('<', offset - 1)
+  if (open < 0) return true
+  const close = markup.indexOf('>', open)
+  if (close < 0 || close >= offset) return false
+  const tag = /^<([a-zA-Z][\w-]*)/.exec(markup.slice(open))?.[1].toLowerCase()
+  return !tag || !RAW_TEXT.has(tag)
+}
+
 export function expandInstances(html: string, components: Map<string, DesignComponent>): { html: string; used: Set<string> } {
   const used = new Set<string>()
   let result = html
@@ -182,8 +192,13 @@ export function expandInstances(html: string, components: Map<string, DesignComp
         return ''
       }).trim()
       if (rest) slots.set('default', rest)
-      const filled = component.markup.replace(/<slot\b([^>]*)>([\s\S]*?)<\/slot>/gi, (_whole, attrs: string, fallback: string) =>
-        slots.get(attributes(attrs).get('name') ?? 'default') ?? fallback)
+      const editable = props.has(DESIGN_STAMP_ATTRIBUTE)
+      const filled = component.markup.replace(/<slot\b([^>]*)>([\s\S]*?)<\/slot>/gi, (_whole, attrs: string, fallback: string, offset: number) => {
+        const slot = attributes(attrs).get('name') ?? 'default'
+        const value = slots.get(slot)
+        if (value === undefined) return fallback
+        return editable && value.trim() && !value.includes('<') && inTextContext(component.markup, offset) ? `<!--anvil-slot:${slot}-->${value}<!--/anvil-slot-->` : value
+      })
       props.set('data-anvil-component', name)
       replacement = withRootAttributes(filled, props)
     }

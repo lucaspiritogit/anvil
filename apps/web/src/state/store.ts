@@ -203,6 +203,8 @@ interface AnvilState {
   focusDesignFrame: (frameId: string) => void
   designHtml: Record<string, string>
   setDesignHtml: (html: Record<string, string>) => void
+  designInspectorSlot: HTMLElement | null
+  setDesignInspectorSlot: (slot: HTMLElement | null) => void
   taskMenu: { taskId: string; x: number; y: number } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
@@ -518,6 +520,8 @@ export const useStore = create<AnvilState>((set, get) => ({
   focusDesignFrame: (frameId) => set((state) => ({ designFocus: { frameId, nonce: (state.designFocus?.nonce ?? 0) + 1 } })),
   designHtml: {},
   setDesignHtml: (designHtml) => set({ designHtml }),
+  designInspectorSlot: null,
+  setDesignInspectorSlot: (designInspectorSlot) => set({ designInspectorSlot }),
   taskMenu: null,
   setTaskMenu: (taskMenu) => set({ taskMenu }),
 

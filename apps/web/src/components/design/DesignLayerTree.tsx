@@ -1,6 +1,6 @@
 import type { JSX, MouseEvent } from 'react'
 import { useMemo, useState } from 'react'
-import type { DesignFrame } from '@anvil/protocol/design'
+import { DESIGN_STAMP_ATTRIBUTE, type DesignFrame, type DesignSelection } from '@anvil/protocol/design'
 import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { cn } from '../../ui'
@@ -8,14 +8,18 @@ import { cn } from '../../ui'
 const HIDDEN = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK', 'META', 'NOSCRIPT', 'BR', 'BASE'])
 const ROW = 'flex h-7 w-full items-center gap-1.5 pr-2 text-left text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent'
 
+type LayerTarget = Pick<DesignSelection, 'selector' | 'tag' | 'text' | 'html' | 'source' | 'component'>
+
 interface Layer {
   selector: string
-  tag: string
   label: string
-  text: string
-  html: string
+  target: LayerTarget
+  owned: boolean
   children: Layer[]
 }
+
+const sameTarget = (item: DesignSelection, frameId: string, target: LayerTarget): boolean =>
+  item.frameId === frameId && (item.source !== undefined && target.source !== undefined ? item.source === target.source : item.selector === target.selector)
 
 function selectorFor(element: Element): string {
   const parts: string[] = []
@@ -33,18 +37,23 @@ function selectorFor(element: Element): string {
   return parts.join(' > ')
 }
 
-function toLayer(element: Element): Layer {
+function toLayer(element: Element, owner: LayerTarget | null): Layer {
   const tag = element.tagName.toLowerCase()
   const text = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-  const children = tag === 'svg' ? [] : Array.from(element.children).filter((child) => !HIDDEN.has(child.tagName)).map(toLayer)
+  const selector = selectorFor(element)
+  const source = element.getAttribute(DESIGN_STAMP_ATTRIBUTE) ?? undefined
+  const component = source ? element.getAttribute('data-anvil-component') ?? undefined : undefined
+  const html = element.outerHTML.replace(/ data-anvil-s="\d+"/g, '').replace(/<!--\/?anvil-slot[^>]*-->/g, '').slice(0, 2_000)
+  const target = source || !owner ? { selector, tag, text: text.slice(0, 120), html, source, component } : owner
+  const children = tag === 'svg' ? [] : Array.from(element.children).filter((child) => !HIDDEN.has(child.tagName)).map((child) => toLayer(child, target.source ? target : null))
   const className = element.getAttribute('class')?.trim().split(/\s+/)[0]
-  const name = element.id ? `${tag}#${element.id}` : className ? `${tag}.${className}` : tag
+  const name = component ?? (element.id ? `${tag}#${element.id}` : className ? `${tag}.${className}` : tag)
   const hint = element.getAttribute('aria-label') ?? element.getAttribute('alt') ?? element.getAttribute('placeholder') ?? (children.length ? '' : text)
-  return { selector: selectorFor(element), tag, label: hint ? `${name} · ${hint.slice(0, 60)}` : name, text: text.slice(0, 120), html: element.outerHTML.slice(0, 2_000), children }
+  return { selector, label: hint ? `${name} · ${hint.slice(0, 60)}` : name, target, owned: target.selector === selector, children }
 }
 
 const parseLayers = (html: string): Layer[] =>
-  Array.from(new DOMParser().parseFromString(html, 'text/html').body.children).filter((child) => !HIDDEN.has(child.tagName)).map(toLayer)
+  Array.from(new DOMParser().parseFromString(html, 'text/html').body.children).filter((child) => !HIDDEN.has(child.tagName)).map((child) => toLayer(child, null))
 
 function LayerRows({ frame, layers, depth, open, toggle }: {
   frame: DesignFrame
@@ -59,10 +68,10 @@ function LayerRows({ frame, layers, depth, open, toggle }: {
   const focusDesignFrame = useStore((state) => state.focusDesignFrame)
 
   const pick = (layer: Layer, event: MouseEvent): void => {
-    const entry = { frameId: frame.id, frameName: frame.name, selector: layer.selector, tag: layer.tag, text: layer.text, html: layer.html, box: { x: 0, y: 0, width: 0, height: 0 } }
-    const picked = selection.some((item) => item.frameId === frame.id && item.selector === layer.selector)
+    const entry: DesignSelection = { frameId: frame.id, frameName: frame.name, ...layer.target, box: { x: 0, y: 0, width: 0, height: 0 } }
+    const picked = selection.some((item) => sameTarget(item, frame.id, layer.target))
     setDesignSelection(event.shiftKey
-      ? picked ? selection.filter((item) => !(item.frameId === frame.id && item.selector === layer.selector)) : [...selection, entry]
+      ? picked ? selection.filter((item) => !sameTarget(item, frame.id, layer.target)) : [...selection, entry]
       : [entry])
     if (focusedFrameId !== frame.id) focusDesignFrame(frame.id)
   }
@@ -71,7 +80,7 @@ function LayerRows({ frame, layers, depth, open, toggle }: {
     {layers.map((layer) => {
       const key = `${frame.id} ${layer.selector}`
       const expanded = open.has(key)
-      const picked = selection.some((item) => item.frameId === frame.id && item.selector === layer.selector)
+      const picked = layer.owned && selection.some((item) => sameTarget(item, frame.id, layer.target))
       return <li key={layer.selector}>
         <div className={cn('flex items-center', picked ? 'bg-overlay text-accent' : 'text-dim hover:bg-hover hover:text-fg')} style={{ paddingLeft: 8 + depth * 12 }}>
           {layer.children.length
@@ -80,7 +89,7 @@ function LayerRows({ frame, layers, depth, open, toggle }: {
               <Icon icon={expanded ? 'chevron-down' : 'chevron-right'} size={12} aria-hidden="true" />
             </button>
             : <span className="size-5 shrink-0" />}
-          <button type="button" className={ROW} title={layer.selector} onClick={(event) => pick(layer, event)}>
+          <button type="button" className={ROW} title={layer.owned ? layer.selector : `Part of the ${layer.target.component ?? layer.target.tag} component`} onClick={(event) => pick(layer, event)}>
             <span className="min-w-0 flex-1 truncate font-mono text-xs">{layer.label}</span>
           </button>
         </div>

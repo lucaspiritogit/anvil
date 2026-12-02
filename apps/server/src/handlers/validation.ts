@@ -4,6 +4,7 @@ import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
 import { isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
+import { DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
 type Check<T> = (value: unknown, field: string) => T
@@ -125,6 +126,23 @@ const stringRecord: Check<Record<string, string>> = (value, field) => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 2000) invalid(field, 'must be a string record')
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [text(1024, false)(key, field), text(1024, false)(entry, field)]))
 }
+const elementId = text(12, true, /^\d+$/)
+const styleRecord: Check<Record<string, string | null>> = (value, field) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length || Object.keys(value).length > 50) invalid(field, 'must map 1 to 50 CSS properties to values')
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [text(64)(key, field), nullable(text(500, false))(entry, `${field}.${key}`)]))
+}
+const elementEdits: { [K in DesignElementEdit['type']]: Check<Extract<DesignElementEdit, { type: K }>> } = {
+  setText: object({ type: oneOf('setText'), target: elementId, text: text(20_000, false), child: optional(number(0, 10_000)), slot: optional(text(64, true, /^[a-z][a-z0-9-]*$/)) }),
+  setStyle: object({ type: oneOf('setStyle'), target: elementId, styles: styleRecord }),
+  setAttribute: object({ type: oneOf('setAttribute'), target: elementId, name: oneOf(...DESIGN_EDIT_ATTRIBUTES), value: nullable(text(2_000, false)) }),
+  move: object({ type: oneOf('move'), target: elementId, reference: elementId, position: oneOf(...DESIGN_MOVE_POSITIONS) }),
+  remove: object({ type: oneOf('remove'), target: elementId }),
+  duplicate: object({ type: oneOf('duplicate'), target: elementId })
+}
+const elementEdit: Check<DesignElementEdit> = (value, field) => {
+  const type = oneOf(...Object.keys(elementEdits) as DesignElementEdit['type'][])((value as { type?: unknown } | null)?.type, `${field}.type`)
+  return elementEdits[type](value, field)
+}
 const composer = object({
   agentId: text(128, false),
   modelsByAgent: stringRecord,
@@ -178,9 +196,20 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier) }),
   'designs:select': object({ workspaceId, designId: id, selection: array(object({
     frameId: id, frameName: text(200), selector: text(2_000), tag: text(64), text: text(500, false), html: text(4_000, false),
-    box: object({ x: number(-1e6, 1e6, false), y: number(-1e6, 1e6, false), width: number(0, 1e6, false), height: number(0, 1e6, false) })
+    box: object({ x: number(-1e6, 1e6, false), y: number(-1e6, 1e6, false), width: number(0, 1e6, false), height: number(0, 1e6, false) }),
+    source: optional(elementId), component: optional(text(200)), inComponent: optional(boolean), textOnly: optional(boolean), offset: optional(boolean)
   }), 50) }),
   'designs:frame': object({ workspaceId, designId: id, frameId: id }),
+  'designs:editElement': object({ workspaceId, designId: id, frameId: id, revision: text(64, true, /^[a-f0-9]+$/), operations: array(elementEdit, 100), coalesce: optional(boolean) }),
+  'designs:updateFrame': object({ workspaceId, designId: id, frameId: id, patch: object({
+    name: optional(text(200, true, /^[^\x00-\x1f\x7f]+$/)), x: optional(number(-1e6, 1e6, false)), y: optional(number(-1e6, 1e6, false)),
+    width: optional(number(1, 20_000, false)), height: optional(number(1, 20_000, false))
+  }), coalesce: optional(boolean) }),
+  'designs:deleteFrame': object({ workspaceId, designId: id, frameId: id }),
+  'designs:undo': object({ workspaceId, designId: id }),
+  'designs:redo': object({ workspaceId, designId: id }),
+  'designs:history': object({ workspaceId, designId: id }),
+  'designs:duplicateFrame': object({ workspaceId, designId: id, frameId: id }),
   'designs:addPage': object({ workspaceId, designId: id, name: workspaceName }),
   'designs:renamePage': object({ workspaceId, designId: id, pageId: id, name: workspaceName }),
   'designs:deletePage': object({ workspaceId, designId: id, pageId: id }),

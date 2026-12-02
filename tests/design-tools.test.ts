@@ -44,7 +44,7 @@ async function fixture(tasks: Partial<Task>[] = []) {
   const owner = { workspaceId: 'default', designId: design.id, taskId: 'task-a' }
   const call = (name: string, input: unknown = {}, as = owner) => callDesignTool(service, as, name, input)
   const frames = (phase?: string) => sent.filter((entry) => entry.channel === 'design:frame' && (!phase || entry.payload.phase === phase))
-    .map((entry) => entry.payload as DesignFrameHtml)
+    .map((entry) => ({ ...entry.payload, html: entry.payload.html.replace(/ data-anvil-s="\d+"/g, '') }) as DesignFrameHtml)
   const activity = () => sent.filter((entry) => entry.channel === 'design:activity').at(-1)?.payload.activity
   const read = (path: string) => readFileSync(join(home, 'designs', design.id, path), 'utf8')
   return { service, design, owner, call, sent, frames, activity, read, home }
@@ -294,6 +294,8 @@ test('design_selection returns what the user picked', async () => {
   expect(await call('design_selection')).toEqual({ selection: [], note: 'Nothing is selected on the canvas.' })
   const entry = { frameId: 'home', frameName: 'Home', selector: '#title', tag: 'h1', text: 'Pricing', html: '<h1 id="title">Pricing</h1>', box: { x: 0, y: 0, width: 300, height: 40 } }
   service.select('default', design.id, [entry])
+  expect(await call('design_selection')).toEqual({ selection: [entry] })
+  service.select('default', design.id, [{ ...entry, source: '42', component: 'button', inComponent: true, textOnly: true }])
   expect(await call('design_selection')).toEqual({ selection: [entry] })
 })
 

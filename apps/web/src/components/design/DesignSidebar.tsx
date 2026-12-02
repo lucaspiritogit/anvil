@@ -56,6 +56,7 @@ export function DesignSidebar(): JSX.Element {
   const setDesignCanvas = useStore((state) => state.setDesignCanvas)
   const pageId = useStore((state) => state.designPageId)
   const setDesignPage = useStore((state) => state.setDesignPage)
+  const setInspectorSlot = useStore((state) => state.setDesignInspectorSlot)
   const [tab, setTab] = useState<'layers' | 'library'>('layers')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [deleting, setDeleting] = useState<Deleting | null>(null)
@@ -177,7 +178,7 @@ export function DesignSidebar(): JSX.Element {
             </button>
           ))}
         </div>
-        {tab === 'layers' ? <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+        {tab === 'layers' ? <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <section aria-label="Pages" className="shrink-0 border-b border-line pb-1.5">
             <SectionHeader label="Pages">
               <button type="button" className={ADD} aria-label="New page" title="New page" disabled={!canvas} onClick={() => void createPage()}>
@@ -214,6 +215,7 @@ export function DesignSidebar(): JSX.Element {
               : <DesignLayerTree frames={layers} />}
           </section>
         </div> : <div role="tabpanel" className="flex min-h-0 flex-1 flex-col"><DesignLibraryPanel /></div>}
+        <div ref={setInspectorSlot} className="max-h-[40vh] shrink-0 overflow-y-auto border-t border-line empty:hidden" />
       </>}
       {!active && <div className="flex-1" />}
       {error && <p role="alert" className="shrink-0 px-4 py-2 text-xs text-danger">{error}</p>}

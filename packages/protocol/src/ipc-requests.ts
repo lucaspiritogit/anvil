@@ -39,6 +39,13 @@ export interface IpcRequests {
   'designs:handoff': { workspaceId: string; designId: string; projectId: string; frameIds?: string[]; instructions?: string; agentId: string; model?: string; reasoningEffort?: string }
   'designs:select': { workspaceId: string; designId: string; selection: import('./design').DesignSelection[] }
   'designs:frame': { workspaceId: string; designId: string; frameId: string }
+  'designs:editElement': { workspaceId: string; designId: string; frameId: string; revision: string; operations: import('./design').DesignElementEdit[]; coalesce?: boolean }
+  'designs:updateFrame': { workspaceId: string; designId: string; frameId: string; patch: import('./design').DesignFramePatch; coalesce?: boolean }
+  'designs:deleteFrame': { workspaceId: string; designId: string; frameId: string }
+  'designs:duplicateFrame': { workspaceId: string; designId: string; frameId: string }
+  'designs:undo': { workspaceId: string; designId: string }
+  'designs:redo': { workspaceId: string; designId: string }
+  'designs:history': { workspaceId: string; designId: string }
   'designs:addPage': { workspaceId: string; designId: string; name: string }
   'designs:renamePage': { workspaceId: string; designId: string; pageId: string; name: string }
   'designs:deletePage': { workspaceId: string; designId: string; pageId: string }
