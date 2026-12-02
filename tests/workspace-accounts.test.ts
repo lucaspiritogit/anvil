@@ -1,6 +1,9 @@
 import { expect, test, vi } from 'vitest'
 import { join } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import type { TerminalSessionManager } from '../apps/server/src/terminal-sessions'
 import { WorkspaceAccounts, codexCallbackForward, parseOpenCodeAccounts } from '../apps/server/src/agents/workspace-accounts'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
@@ -32,7 +35,7 @@ const CODEX_AUTH_URL = 'https://auth.openai.com/oauth/authorize?response_type=co
 const work: AgentAccountTarget = { workspaceId: 'work', agentId: 'codex' }
 const personal: AgentAccountTarget = { workspaceId: 'personal', agentId: 'codex' }
 
-function fixture() {
+function fixture(codexAuthUrl = CODEX_AUTH_URL) {
   const profiles = new Map<string, CodexAccount | null>()
   const claudeProfiles = new Map<string, ClaudeAccountStatus>()
   const antigravityProfiles = new Map<string, boolean | Error>()
@@ -42,7 +45,6 @@ function fixture() {
   const changed = vi.fn()
   const invalidate = vi.fn(async (_workspaceId: string) => {})
   const openBrowser = vi.fn(async () => {})
-  const forwardCallback = vi.fn(async (_url: string) => ({ status: 302, body: '' }))
   const createOpenCodeAuth = vi.fn<TerminalSessionManager['createOpenCodeAuth']>(() => ({ sessionId: 'auth-terminal' }))
   const createCodexAuth = vi.fn<TerminalSessionManager['createCodexAuth']>(() => ({ sessionId: 'codex-terminal' }))
   const createClaudeAuth = vi.fn<TerminalSessionManager['createClaudeAuth']>(() => ({ sessionId: 'claude-terminal' }))
@@ -82,7 +84,7 @@ function fixture() {
       locked.add(id)
       return () => { locked.delete(id) }
     },
-    busy: (id) => active.has(id), invalidate, changed, openBrowser, forwardCallback,
+    busy: (id) => active.has(id), invalidate, changed, openBrowser,
     readOpenCode, readClaude, readAntigravity, terminals: { createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose },
     claudeConnection: () => ({ initialize: claudeInitialize, request: claudeRequest, close: claudeClose, failure: new Promise<never>(() => {}) }),
     connection: (workspace, handlers) => {
@@ -118,7 +120,7 @@ function fixture() {
                 profiles.set(workspace.workspaceId, { type: 'chatgpt', email: 'fixture@example.test', planType: 'plus' })
                 handlers.notification('account/login/completed', { loginId: connection.loginId, success: true })
               }
-              result = { type: 'chatgpt', loginId: connection.loginId, authUrl: CODEX_AUTH_URL }
+              result = { type: 'chatgpt', loginId: connection.loginId, authUrl: codexAuthUrl }
             }
           }
           if (method === 'account/login/cancel') result = { status: 'canceled' }
@@ -129,7 +131,7 @@ function fixture() {
     }
   })
   onTestCleanup(() => accounts.close())
-  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, forwardCallback, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, claudeInitialize, claudeRequest, claudeClose, requests,
+  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, claudeInitialize, claudeRequest, claudeClose, requests,
     rejectKey: () => { rejectKey = true }, early: () => { early = true }, setReadGate: (gate?: Promise<void>) => { readGate = gate } }
 }
 
@@ -837,19 +839,21 @@ test('Codex callback address must match the pending sign-in redirect and state',
   expect(codexCallbackForward('https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fexample.test%2Fcb&state=fixture', 'http://127.0.0.1/cb?code=abc&state=fixture')).toHaveProperty('error')
 })
 
-test('Codex browser sign-in exposes its link and finishes from a pasted callback address', async () => {
+test('Codex validates pasted callbacks and allows retrying failed requests', async () => {
+  const fetchCallback = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response('State   mismatch', { status: 400 }))
+    .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    .mockResolvedValueOnce(new Response(null))
   const f = fixture()
   const started = await f.accounts.connect({ ...work, method: 'chatgpt' })
   expect(started).toMatchObject({ status: 'pending', authUrl: CODEX_AUTH_URL })
   expect(await f.accounts.completeCodexCallback(work, 'stale', 'http://127.0.0.1:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
   expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://127.0.0.1:1455/auth/callback?code=abc&state=other')).toHaveProperty('error')
-  expect(f.forwardCallback).not.toHaveBeenCalled()
-  f.forwardCallback.mockResolvedValueOnce({ status: 400, body: 'State   mismatch' })
+  expect(fetchCallback).not.toHaveBeenCalled()
   expect((await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).error).toContain('State mismatch')
-  f.forwardCallback.mockRejectedValueOnce(new Error('ECONNREFUSED'))
   expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
   expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toEqual({})
-  expect(f.forwardCallback).toHaveBeenLastCalledWith('http://127.0.0.1:1455/auth/callback?code=abc&state=fixture')
+  expect(fetchCallback).toHaveBeenLastCalledWith('http://127.0.0.1:1455/auth/callback?code=abc&state=fixture', expect.objectContaining({ redirect: 'manual' }))
   f.profiles.set('work', { type: 'chatgpt', email: 'work@example.test', planType: 'plus' })
   f.connections[0].handlers.notification('account/login/completed', { loginId: f.connections[0].loginId, success: true })
   await expect.poll(() => f.locked.size).toBe(0)
@@ -858,6 +862,59 @@ test('Codex browser sign-in exposes its link and finishes from a pasted callback
   expect(done.authUrl).toBeUndefined()
   expect(await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
   expect(await f.accounts.completeCodexCallback(personal, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')).toHaveProperty('error')
+})
+
+test('a pasted Codex callback reaches the native success page and connects the workspace', async () => {
+  const listener = createServer()
+  onTestCleanup(() => new Promise<void>((resolve, reject) => {
+    if (!listener.listening) return resolve()
+    listener.close((error) => error ? reject(error) : resolve())
+  }))
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const { port } = listener.address() as AddressInfo
+  const authUrl = new URL(CODEX_AUTH_URL)
+  authUrl.searchParams.set('redirect_uri', `http://127.0.0.1:${port}/auth/callback`)
+  const f = fixture(authUrl.href)
+  const requests: Array<string | undefined> = []
+  listener.on('request', (request, response) => {
+    requests.push(request.url)
+    if (request.url === '/auth/callback?code=abc&state=fixture') {
+      response.writeHead(302, { Location: `http://localhost:${port}/success?id_token=fixture-token` }).end()
+    } else if (request.url === '/success') {
+      response.end('Signed in', () => {
+        f.profiles.set('work', { type: 'chatgpt', email: 'work@example.test', planType: 'plus' })
+        const connection = f.connections[0]
+        connection.handlers.notification('account/login/completed', { loginId: connection.loginId, success: true })
+      })
+    } else {
+      response.writeHead(404).end()
+    }
+  })
+
+  const started = await f.accounts.connect({ ...work, method: 'chatgpt' })
+  const address = `http://localhost:${port}/auth/callback?code=abc&state=fixture`
+  const results = await Promise.all([
+    f.accounts.completeCodexCallback(work, started.sessionId!, address),
+    f.accounts.completeCodexCallback(work, started.sessionId!, address)
+  ])
+  expect(results).toEqual([{}, {}])
+  expect(requests).toEqual(['/auth/callback?code=abc&state=fixture', '/success'])
+  await expect.poll(() => f.locked.size).toBe(0)
+  expect(f.changed).toHaveBeenLastCalledWith(expect.objectContaining({ ...work, status: 'connected', accounts: ['ChatGPT: work@example.test (plus)'] }))
+})
+
+test.each([
+  'https://example.test/success',
+  'http://localhost:1456/success',
+  'http://localhost:1455/cancel'
+])('the Codex callback relay rejects an unexpected redirect to %s', async (location) => {
+  const fetchCallback = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }))
+  const f = fixture()
+  const started = await f.accounts.connect({ ...work, method: 'chatgpt' })
+  const result = await f.accounts.completeCodexCallback(work, started.sessionId!, 'http://localhost:1455/auth/callback?code=abc&state=fixture')
+  expect(result.error).toContain('unexpected sign-in redirect')
+  expect(fetchCallback).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:1455/auth/callback?code=abc&state=fixture', expect.objectContaining({ redirect: 'manual' }))
 })
 
 test('Codex callback IPC accepts only Codex targets', () => {

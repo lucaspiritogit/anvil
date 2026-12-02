@@ -32,7 +32,6 @@ export interface AccountDependencies {
   busy(workspaceId: string): boolean
   invalidate(workspaceId: string): Promise<void>
   openBrowser(url: string): Promise<void>
-  forwardCallback?(url: string): Promise<{ status: number; body: string }>
   connection?(workspace: WorkspaceExecutionContext, handlers: ConnectionHandlers): AccountConnection
   readOpenCode?(workspace: WorkspaceExecutionContext): Promise<string>
   readClaude?(workspace: WorkspaceExecutionContext): Promise<ClaudeAccountStatus>
@@ -50,6 +49,7 @@ interface PendingAccount {
   terminalSessionId?: string
   loginId?: string
   authUrl?: string
+  callbackSubmission?: Promise<{ error?: string }>
   pollTimer?: ReturnType<typeof setTimeout>
   timer?: ReturnType<typeof setTimeout>
   finishing?: Promise<WorkspaceAgentAccount>
@@ -76,6 +76,10 @@ export function parseOpenCodeAccounts(output: string): string[] {
   return [...new Set(accounts)]
 }
 
+function isHttpLoopbackUrl(url: URL): boolean {
+  return url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost') && !url.username && !url.password
+}
+
 export function codexCallbackForward(authUrl: string, callbackUrl: string): { url: string } | { error: string } {
   let redirect: URL
   let expectedState: string | null
@@ -84,13 +88,13 @@ export function codexCallbackForward(authUrl: string, callbackUrl: string): { ur
     redirect = new URL(auth.searchParams.get('redirect_uri') ?? '')
     expectedState = auth.searchParams.get('state')
   } catch { return { error: 'This sign-in cannot accept a pasted address. Use the one-time device code instead.' } }
-  if (redirect.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(redirect.hostname) || !expectedState) {
+  if (!isHttpLoopbackUrl(redirect) || !expectedState) {
     return { error: 'This sign-in cannot accept a pasted address. Use the one-time device code instead.' }
   }
   let pasted: URL
   try { pasted = new URL(callbackUrl.trim()) }
   catch { return { error: 'Paste the full address from the browser, starting with http://' } }
-  if (pasted.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(pasted.hostname) || pasted.port !== redirect.port || pasted.pathname !== redirect.pathname) {
+  if (!isHttpLoopbackUrl(pasted) || pasted.port !== redirect.port || pasted.pathname !== redirect.pathname) {
     return { error: `Paste the address that starts with ${redirect.origin}${redirect.pathname}` }
   }
   if (pasted.searchParams.get('state') !== expectedState) return { error: 'This address belongs to a different sign-in. Use the newest browser tab, or start the connection again.' }
@@ -98,9 +102,30 @@ export function codexCallbackForward(authUrl: string, callbackUrl: string): { ur
   return { url: `http://127.0.0.1:${redirect.port}${redirect.pathname}${pasted.search}` }
 }
 
-async function forwardLoopbackCallback(url: string): Promise<{ status: number; body: string }> {
-  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
-  return { status: response.status, body: response.status >= 400 ? await response.text().catch(() => '') : '' }
+async function forwardLoopbackCallback(url: string): Promise<{ error?: string }> {
+  const options: RequestInit = { redirect: 'manual', signal: AbortSignal.timeout(15_000) }
+  const response = await fetch(url, options)
+  if (response.status !== 302) {
+    if (response.ok) {
+      await response.body?.cancel()
+      return {}
+    }
+    const body = await response.text().catch(() => '')
+    const detail = body.replace(/\s+/g, ' ').trim().slice(0, 200)
+    return { error: `Codex rejected the address${detail ? `: ${detail}` : ''}. Copy the full address from the browser and try again.` }
+  }
+
+  const location = response.headers.get('location')
+  await response.body?.cancel()
+  const callback = new URL(url)
+  const success = location ? URL.parse(location, callback) : null
+  if (!success || !isHttpLoopbackUrl(success) || success.port !== callback.port || success.pathname !== '/success') {
+    return { error: 'Codex returned an unexpected sign-in redirect. Start the connection again.' }
+  }
+
+  const completed = await fetch(new URL('/success', callback), options)
+  await completed.body?.cancel()
+  return completed.ok ? {} : { error: 'Codex could not finish sign-in. Start the connection again.' }
 }
 
 function antigravityFailure(failure: unknown): string {
@@ -535,14 +560,12 @@ export class WorkspaceAccounts {
     }
     const forward = codexCallbackForward(operation.authUrl, callbackUrl)
     if ('error' in forward) return forward
-    let response: { status: number; body: string }
-    try { response = await (this.dependencies.forwardCallback ?? forwardLoopbackCallback)(forward.url) }
-    catch { return { error: 'Codex is no longer listening for this sign-in. Start the connection again.' } }
-    if (response.status >= 400) {
-      const detail = response.body.replace(/\s+/g, ' ').trim().slice(0, 200)
-      return { error: `Codex rejected the address${detail ? `: ${detail}` : ''}. Copy the full address from the browser and try again.` }
-    }
-    return {}
+    if (operation.callbackSubmission) return operation.callbackSubmission
+    operation.callbackSubmission = forwardLoopbackCallback(forward.url)
+      .catch(() => ({ error: 'Could not reach Codex to finish sign-in. Start the connection again.' }))
+    const result = await operation.callbackSubmission
+    if (result.error) delete operation.callbackSubmission
+    return result
   }
 
   close(): Promise<void> {
