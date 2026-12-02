@@ -4,6 +4,7 @@ import type { DesignHandoffPlan } from '@anvil/protocol/design'
 import { useStore } from '../../state/store'
 import { useComposerPreferences } from '../../state/composer-preferences'
 import { btn, cn, modal } from '../../ui'
+import { ComposerModelPicker } from '../ComposerModelPicker'
 
 const NEW_PROJECT = ''
 const count = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? '' : 's'}`
@@ -29,7 +30,14 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
   const createProject = useStore((state) => state.createProject)
   const linkDesign = useStore((state) => state.linkDesign)
   const preferences = useComposerPreferences()
-  const agent = agents.find((entry) => entry.id === preferences.agentId) ?? agents[0]
+  const designTask = useStore((state) => state.tasks.reduce<typeof state.tasks[number] | undefined>(
+    (latest, task) => task.designId === designId && (!latest || task.startedAt > latest.startedAt) ? task : latest, undefined))
+  const [choice, setChoice] = useState<{ agentId: string; model: string } | null>(null)
+  const designAgent = agents.find((entry) => entry.id === designTask?.agentId)
+  const agent = agents.find((entry) => entry.id === choice?.agentId) ?? designAgent ?? agents.find((entry) => entry.id === preferences.agentId) ?? agents[0]
+  const model = choice && choice.agentId === agent?.id ? choice.model
+    : designAgent && designAgent === agent ? designTask?.model ?? ''
+    : agent ? preferences.modelsByAgent[agent.id] ?? '' : ''
   const linked = projects.find((project) => project.id === design?.projectId)?.id
   const [projectId, setProjectId] = useState<string>(linked ?? NEW_PROJECT)
   const [name, setName] = useState(() => (design?.name ?? '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+|-+$/g, '').slice(0, 64) || 'app')
@@ -66,8 +74,9 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
       const target = creating ? (await createProject(name.trim())).id : projectId
       if (creating) setProjectId(target)
       if (target !== linked) await linkDesign(designId, target)
-      const model = preferences.modelsByAgent[agent.id]
-      const reasoningEffort = model ? preferences.reasoningByAgentModel[JSON.stringify([agent.id, model])] : undefined
+      const reasoningEffort = !model ? undefined
+        : designTask?.agentId === agent.id && designTask.model === model ? designTask.reasoningEffort
+        : preferences.reasoningByAgentModel[JSON.stringify([agent.id, model])]
       const task = await window.anvil.designs.handoff({
         workspaceId, designId, projectId: target, ...(full ? { full } : {}),
         agentId: agent.id, ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -116,8 +125,12 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
       </label>
       {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
       <div className={modal.actions}>
-        <span className="truncate font-mono text-[11px] text-faint">{agent ? `${agent.label}${preferences.modelsByAgent[agent.id] ? ` · ${preferences.modelsByAgent[agent.id]}` : ''}` : 'no agent available'}</span>
-        <span className="flex gap-2">
+        <span className="flex min-w-0">
+          <ComposerModelPicker agentId={agent?.id ?? ''} agents={agents} value={model}
+            selectedModels={agent ? { ...preferences.modelsByAgent, [agent.id]: model } : preferences.modelsByAgent}
+            onChange={(agentId, next) => setChoice({ agentId, model: next })} />
+        </span>
+        <span className="flex shrink-0 gap-2">
           <button type="button" className={btn.ghost} disabled={busy} onClick={onClose}>Cancel</button>
           <button type="button" className={btn.primary} disabled={!ready} onClick={() => void handOff()}>
             {busy ? 'Starting…' : plan?.update && !full ? 'Send update' : creating ? 'Create app' : 'Hand off'}
