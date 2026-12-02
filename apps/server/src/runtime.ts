@@ -50,7 +50,7 @@ import { TaskBranches } from './tasks/task-branch'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
 import { DesignToolServer, type DesignToolConnection } from './design-tools/server'
-import type { DesignCaptureRequest, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
+import type { DesignCaptureRequest, DesignPdfRequest, DesignPdfResult, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
 import { RemoteBrowserHostTransport } from './remote-browser-host'
 import { createServerUpdates, type ServerInstaller } from './server-update'
@@ -60,6 +60,7 @@ export interface BrowserCapabilityProvider {
   open(taskId: string, title: string): Promise<BrowserCapabilityConnection>
   render?(taskId: string, request: DesignRenderRequest): Promise<DesignRenderResult>
   capture?(taskId: string, request: DesignCaptureRequest): Promise<DesignRenderResult>
+  pdf?(taskId: string, request: DesignPdfRequest): Promise<DesignPdfResult>
   close(): void
 }
 
@@ -279,6 +280,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     renderer.capture ? (taskId, request) => renderer.capture!(taskId, request) : undefined)
   registerDesignHandlers(ipc, designs, {
     ...(renderer.render ? { render: (taskId, request) => renderer.render!(taskId, request) } : {}),
+    ...(renderer.pdf ? { pdf: (taskId, request) => renderer.pdf!(taskId, request) } : {}),
     startTask: async (input, context) => await ipc.invoke('tasks:start', input, context) as Task
   })
   const accounts = new WorkspaceAccounts(store, {

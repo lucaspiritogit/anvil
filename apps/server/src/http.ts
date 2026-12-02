@@ -7,6 +7,7 @@ import { HTTPException } from 'hono/http-exception'
 import { getMimeType } from 'hono/utils/mime'
 import { readFile } from 'node:fs/promises'
 import { decodeRpcInput } from '@anvil/protocol/rpc-codec'
+import { DESIGN_BUNDLE_MAX_BYTES, type DesignBundleExport } from '@anvil/protocol/design'
 import type { HandlerContext } from './handler-registry'
 import { FRAME_BOOTSTRAP, FRAME_BOOTSTRAP_PATH } from './design/frame-runtime'
 
@@ -126,6 +127,11 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   app.options('/project-import/:importId/:index', (context) => {
     context.header('Access-Control-Allow-Methods', 'POST')
     context.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Import-Offset')
+    return context.body(null, 204)
+  })
+  app.options('/design-import/:workspaceId', (context) => {
+    context.header('Access-Control-Allow-Methods', 'POST')
+    context.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Design-Name')
     return context.body(null, 204)
   })
   app.get('/health', (context) => context.json({
@@ -266,6 +272,39 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
           await runtime.invoke('projects:import-cancel', importId)
         } catch {}
         throw error
+      }
+    }
+  )
+  app.get('/design-export/:workspaceId/:designId', async (context) => {
+    const { workspaceId, designId } = context.req.param()
+    const { filename, bytes } = await runtime.invoke('designs:export', { workspaceId, designId }, {
+      deferUntilResponse: () => {}, remoteAddress: getConnInfo(context).remote.address
+    }) as DesignBundleExport
+    context.header('Content-Type', 'application/zip')
+    context.header('Content-Disposition', `attachment; filename="${filename.replace(/["\\]/g, '')}"; filename*=UTF-8''${encodeURIComponent(filename)}`)
+    context.header('X-Content-Type-Options', 'nosniff')
+    return context.body(new Uint8Array(bytes))
+  })
+  app.post('/design-import/:workspaceId',
+    bodyLimit({ maxSize: DESIGN_BUNDLE_MAX_BYTES, onError: (context) => context.json({ error: 'Design bundles can be at most 200 MB' }, 413) }),
+    async (context) => {
+      const type = context.req.header('content-type')
+      if (type !== 'application/octet-stream' && type !== 'application/zip') throw new HTTPException(415, { message: 'Expected application/zip' })
+      const header = context.req.header('x-design-name')
+      let name: string | undefined
+      try {
+        name = header ? decodeURIComponent(header) : undefined
+      } catch {
+        throw new HTTPException(400, { message: 'Invalid X-Design-Name header' })
+      }
+      const bytes = new Uint8Array(await context.req.arrayBuffer())
+      try {
+        const design = await runtime.invoke('designs:import', { workspaceId: context.req.param('workspaceId'), bytes, ...(name ? { name } : {}) }, {
+          deferUntilResponse: () => {}, remoteAddress: getConnInfo(context).remote.address
+        })
+        return context.json(design)
+      } catch (error) {
+        throw new HTTPException(400, { message: error instanceof Error ? error.message : 'Design import failed' })
       }
     }
   )

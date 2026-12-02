@@ -4,13 +4,14 @@ import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
 import { createEventLatch } from '@anvil/protocol/event-latch'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
+import { DesignPdfUnavailableError, isDesignPdfUnavailable } from '@anvil/protocol/browser-host'
 import type { BrowserNavigationRequest, BrowserObservationLayout, BrowserObservationState, BrowserViewportRequest } from '@anvil/protocol/browser-observation'
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
-import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignSelection } from '@anvil/protocol/design'
+import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignPdfExport, DesignSelection } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -236,6 +237,19 @@ export function createAnvilApi(url: string, host: ClientHost) {
       renamePage: (workspaceId: string, designId: string, pageId: string, name: string): Promise<DesignCanvas> => invoke('designs:renamePage', { workspaceId, designId, pageId, name }),
       deletePage: (workspaceId: string, designId: string, pageId: string): Promise<DesignCanvas> => invoke('designs:deletePage', { workspaceId, designId, pageId }),
       viewPage: (workspaceId: string, designId: string, pageId: string): Promise<void> => invoke('designs:viewPage', { workspaceId, designId, pageId }),
+      exportBundle: (workspaceId: string, designId: string): Promise<{ filename: string; blob: Blob }> => client.downloadDesignBundle(workspaceId, designId),
+      importBundle: (workspaceId: string, file: Blob, name?: string): Promise<Design> => client.uploadDesignBundle(workspaceId, file, name),
+      exportPdf: async (workspaceId: string, designId: string, scope: { pageId?: string; frameIds?: string[] } = {}): Promise<{ filename: string; blob: Blob; pages: number }> => {
+        let result: DesignPdfExport
+        try {
+          result = await invoke('designs:exportPdf', { workspaceId, designId, ...scope })
+        } catch (error) {
+          if (isDesignPdfUnavailable(error)) throw new DesignPdfUnavailableError()
+          throw error
+        }
+        const binary = atob(result.pdf)
+        return { filename: result.filename, pages: result.pages, blob: new Blob([Uint8Array.from(binary, (character) => character.charCodeAt(0))], { type: 'application/pdf' }) }
+      },
       addReferences: (workspaceId: string, designId: string, images: TaskImageAttachment[], place: boolean): Promise<{ files: string[]; frameIds: string[] }> => invoke('designs:addReferences', { workspaceId, designId, images, place }),
       frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<DesignFrameContent> => invoke('designs:frame', { workspaceId, designId, frameId }),
       editElement: (input: IpcRequests['designs:editElement']): Promise<DesignElementEditResult> => invoke('designs:editElement', input),

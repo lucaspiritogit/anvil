@@ -1,9 +1,10 @@
-import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
+import type { DragEvent as ReactDragEvent, JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { DesignElementEdit, DesignFrame, DesignFramePatch, DesignHistoryState } from '@anvil/protocol/design'
 import type { TaskImageAttachment } from '@anvil/protocol/types'
 import { useStore } from '../../state/store'
+import { draggingFiles, droppedDesignBundle } from '../../state/design-bundle-file'
 import { StatusGlyph } from '../StatusGlyph'
 import { cn } from '../../ui'
 import { DeleteConfirmationDialog } from '../DeleteConfirmationDialog'
@@ -52,6 +53,8 @@ export function DesignCanvas(): JSX.Element {
   const focusDesignFrame = useStore((state) => state.focusDesignFrame)
   const activity = useStore((state) => state.designActivity)
   const setActivity = useStore((state) => state.setDesignActivity)
+  const importDesign = useStore((state) => state.importDesign)
+  const importBlocked = useStore((state) => state.designTransfer.busy !== null || Boolean(state.designActivity))
   const drafts = activity?.drafts
   const frames = useMemo(() => canvas ? canvas.frames.filter((frame) => frame.page === pageId && !drafts?.includes(frame.id)) : null, [canvas, pageId, drafts])
   const draftFrames = canvas?.frames.filter((frame) => frame.page === pageId && drafts?.includes(frame.id)) ?? []
@@ -64,6 +67,9 @@ export function DesignCanvas(): JSX.Element {
   const [failures, setFailures] = useState<Record<string, string>>({})
   const [assetRevision, setAssetRevision] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const setDesignFrameId = useStore((state) => state.setDesignFrameId)
+  useEffect(() => { setDesignFrameId(selectedId) }, [selectedId, setDesignFrameId])
+  useEffect(() => () => setDesignFrameId(null), [setDesignFrameId])
   const [flashes, setFlashes] = useState<Record<string, number>>({})
   const [tool, setTool] = useState<CanvasTool>('design')
   const [escape, setEscape] = useState(0)
@@ -480,25 +486,46 @@ export function DesignCanvas(): JSX.Element {
     if (!paths.length || paths.some((path) => path !== 'canvas.json' && path !== 'tokens.json' && !path.startsWith('components/'))) setAssetRevision((revision) => revision + 1)
   }), [designId, loadCanvas])
 
-  useEffect(() => {
+  const addReferenceImages = useCallback((files: File[]): void => {
     if (!workspaceId || !designId) return
+    void (async () => {
+      const images = await Promise.all(files.map(async (file, index) => ({
+        filename: file.name || `pasted-${index + 1}`, mimeType: file.type as TaskImageAttachment['mimeType'], bytes: new Uint8Array(await file.arrayBuffer())
+      })))
+      const { frameIds } = await window.anvil.designs.addReferences(workspaceId, designId, images, true)
+      setError(null)
+      if (frameIds[0]) focusDesignFrame(frameIds[0])
+    })().catch((cause: Error) => setError(cause.message))
+  }, [workspaceId, designId, focusDesignFrame])
+
+  useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
       if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
       const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
-      if (!files.length) return
+      if (!files.length || !workspaceId || !designId) return
       event.preventDefault()
-      void (async () => {
-        const images = await Promise.all(files.map(async (file, index) => ({
-          filename: file.name || `pasted-${index + 1}`, mimeType: file.type as TaskImageAttachment['mimeType'], bytes: new Uint8Array(await file.arrayBuffer())
-        })))
-        const { frameIds } = await window.anvil.designs.addReferences(workspaceId, designId, images, true)
-        setError(null)
-        if (frameIds[0]) focusDesignFrame(frameIds[0])
-      })().catch((cause: Error) => setError(cause.message))
+      addReferenceImages(files)
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [workspaceId, designId, focusDesignFrame])
+  }, [workspaceId, designId, addReferenceImages])
+
+  const onDragOver = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!draggingFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  const onDrop = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!draggingFiles(event.dataTransfer)) return
+    event.preventDefault()
+    const bundle = droppedDesignBundle(event.dataTransfer)
+    if (bundle) {
+      if (!importBlocked) void importDesign(bundle)
+      return
+    }
+    const images = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'))
+    if (images.length) addReferenceImages(images)
+  }
 
   useEffect(() => {
     const element = surface.current
@@ -648,7 +675,8 @@ export function DesignCanvas(): JSX.Element {
           backgroundSize: `${grid}px ${grid}px`,
           backgroundPosition: `${view.x}px ${view.y}px`
         }}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+        onDragOver={onDragOver} onDrop={onDrop}>
         {base && frames && (
           <div className="absolute top-0 left-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
             {frames.map((frame) => (
@@ -677,7 +705,7 @@ export function DesignCanvas(): JSX.Element {
           </div>
         )}
         {spaceHeld && <div aria-hidden="true" data-pan-overlay="" className="absolute inset-0" />}
-        {!designId && <p className="absolute inset-0 grid place-items-center font-mono text-xs text-faint">no design selected · create one in the sidebar</p>}
+        {!designId && <p className="absolute inset-0 grid place-items-center font-mono text-xs text-faint">no design selected · create one in the sidebar or drop an .anvil-design file</p>}
         {frames?.length === 0 && !draftFrames.length && !(activity?.ghost?.page === pageId) && !error && <p className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-xs text-faint">blank page · describe what to design, or paste a reference image</p>}
         {designId && !frames && !error && <p role="status" className="absolute inset-0 grid place-items-center font-mono text-xs text-dim"><span><StatusGlyph glyph="running" /> loading design</span></p>}
         {error && <p role="alert" className="absolute inset-x-0 top-4 text-center font-mono text-xs text-danger">✕ {error}</p>}

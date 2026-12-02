@@ -1,6 +1,8 @@
 import type { HandlerContext, HandlerRegistry } from '../handler-registry'
 import type { createDesigns } from '../design/designs'
-import type { DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
+import { createDesignBundles } from '../design/bundle'
+import { DesignPdfUnavailableError, type DesignPdfRequest, type DesignPdfResult, type DesignRenderRequest, type DesignRenderResult } from '@anvil/protocol/browser-host'
+import type { DesignPdfExport } from '@anvil/protocol/design'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { Task, TaskImageAttachment } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
@@ -12,10 +14,31 @@ const MAX_HANDOFF_SCREENSHOTS = 6
 
 export interface DesignHandlerDependencies {
   render?: (taskId: string, request: DesignRenderRequest) => Promise<DesignRenderResult>
+  pdf?: (taskId: string, request: DesignPdfRequest) => Promise<DesignPdfResult>
   startTask(input: IpcRequests['tasks:start'], context: HandlerContext): Promise<Task>
 }
 
-export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType<typeof createDesigns>, { render, startTask }: DesignHandlerDependencies): void {
+export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType<typeof createDesigns>, { render, pdf, startTask }: DesignHandlerDependencies): void {
+  const bundles = createDesignBundles(designs)
+  ipc.handle('designs:export', ({ workspaceId, designId }) => bundles.exportBundle(workspaceId, designId))
+  ipc.handle('designs:exportPdf', async ({ workspaceId, designId, pageId, frameIds }): Promise<DesignPdfExport> => {
+    const design = designs.list(workspaceId).find((entry) => entry.id === designId)
+    if (!design) throw new Error('Design not found')
+    const request = await designs.pdfRequest(workspaceId, designId, { ...(pageId ? { pageId } : {}), ...(frameIds ? { frameIds } : {}) })
+    if (!pdf) throw new DesignPdfUnavailableError()
+    let result: DesignPdfResult
+    try {
+      result = await pdf(`pdf-${designId}`, request)
+    } catch (error) {
+      if (error instanceof Error && /browser host is unavailable|PDF rendering is unavailable/.test(error.message)) throw new DesignPdfUnavailableError()
+      throw error
+    }
+    const clean = (value: string): string => value.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim()
+    const stem = clean(design.name) || 'design'
+    const page = pageId ? clean((await designs.canvas(workspaceId, designId)).pages.find((entry) => entry.id === pageId)?.name ?? '') : ''
+    return { filename: `${stem}${page ? `-${page}` : ''}.pdf`, pdf: result.pdf, pages: request.frames.length }
+  })
+  ipc.handle('designs:import', ({ workspaceId, bytes, name }) => bundles.importBundle(workspaceId, bytes, name))
   ipc.handle('designs:list', (workspaceId) => designs.list(workspaceId))
   ipc.handle('designs:create', ({ workspaceId, name }) => designs.create(workspaceId, name))
   ipc.handle('designs:rename', ({ workspaceId, designId, name }) => designs.rename(workspaceId, designId, name))

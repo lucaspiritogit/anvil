@@ -61,6 +61,7 @@ function frameRuntime(): void {
   let edit: { host: HTMLElement; wrapped: boolean; source: string; revision: string | null; child?: number; slot?: string; original: string; multiline: boolean } | null = null
   let awaiting = false
   let deferred: { html: string; base: unknown; revision: unknown } | null = null
+  let printing: CSSStyleSheet | undefined
   const post = (message: Record<string, unknown>): void => window.parent.postMessage(message, '*')
 
   const linkOf = (event: Event): Element | null => {
@@ -1010,9 +1011,9 @@ function frameRuntime(): void {
   window.addEventListener('resize', () => { if (selected.length) report() })
 
   window.addEventListener('message', (event) => {
-    if (event.source !== window.parent) return
+    if (event.source !== window.parent && event.source !== window.top) return
     const data = event.data as {
-      type?: unknown; html?: unknown; base?: unknown; revision?: unknown; mode?: unknown; editable?: unknown; targets?: unknown; select?: unknown
+      type?: unknown; html?: unknown; base?: unknown; revision?: unknown; mode?: unknown; editable?: unknown; targets?: unknown; select?: unknown; print?: unknown
       command?: unknown; phase?: unknown; handle?: unknown; dx?: unknown; dy?: unknown; shiftKey?: unknown; styles?: unknown; name?: unknown; value?: unknown
     } | null
     if (data?.type === 'anvil:mode') {
@@ -1092,6 +1093,21 @@ function frameRuntime(): void {
     awaiting = false
     revision = typeof data.revision === 'string' ? data.revision : null
     applyFrame(data.html, data.base)
+    if (typeof data.print === 'number') {
+      printing ??= (() => {
+        const sheet = new CSSStyleSheet()
+        sheet.replaceSync('*,*::before,*::after{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}')
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+        return sheet
+      })()
+      void Promise.race([
+        new Promise((done) => setTimeout(done, 5_000)),
+        document.fonts.ready.then(() => Promise.all(Array.from(document.images).map((image) => image.complete ? null : new Promise((done) => { image.onload = image.onerror = done }))))
+      ]).then(() => new Promise((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(done))
+        setTimeout(done, 250)
+      })).then(() => post({ type: 'anvil:settled', print: data.print }))
+    }
     if (Array.isArray(data.select)) {
       selected = data.select.flatMap((source) => {
         const element = typeof source === 'string' && /^\d+$/.test(source) ? document.querySelector(`[data-anvil-s="${source}"]`) : null

@@ -4,7 +4,8 @@ import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
 import { isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
-import { DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
+import { DESIGN_BUNDLE_MAX_BYTES, DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
+import { DESIGN_PDF_MAX_FRAMES } from '@anvil/protocol/browser-host'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
 type Check<T> = (value: unknown, field: string) => T
@@ -161,7 +162,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     const base = { type: oneOf('anvil-browser-host-response'), requestId: id, ok: boolean }
     return response.ok === true
       ? object({ ...base, connection: optional(object({ url: text(2048), headers: stringRecord })),
-        render: optional(object({ png: optional(text(30_000_000, true)), result: optional(text(2_000_000, true)) })) })(value, field) as IpcRequests['browser-host:response']
+        render: optional(object({ png: optional(text(30_000_000, true)), result: optional(text(2_000_000, true)) })),
+        pdf: optional(object({ pdf: text(30_000_000, true) })) })(value, field) as IpcRequests['browser-host:response']
       : object({ ...base, error: text(4096) })(value, field) as IpcRequests['browser-host:response']
   },
   'wallpapers:directory': optional(workspaceId),
@@ -214,6 +216,9 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:renamePage': object({ workspaceId, designId: id, pageId: id, name: workspaceName }),
   'designs:deletePage': object({ workspaceId, designId: id, pageId: id }),
   'designs:viewPage': object({ workspaceId, designId: id, pageId: id }),
+  'designs:export': object({ workspaceId, designId: id }),
+  'designs:exportPdf': object({ workspaceId, designId: id, pageId: optional(id), frameIds: optional(array(id, DESIGN_PDF_MAX_FRAMES)) }),
+  'designs:import': object({ workspaceId, bytes: bytes(DESIGN_BUNDLE_MAX_BYTES), name: optional(workspaceName) }),
   'designs:addReferences': object({ workspaceId, designId: id, images: parseTaskImages, place: boolean }),
   'workspaces:preferences:set': object({ workspaceId, patch: object({ composer: optional(composer), lastProjectId: optional(nullable(id)) }) }),
   'settings:get': optional(workspaceId),

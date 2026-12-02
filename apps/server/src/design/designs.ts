@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join, resolve, sep } from 'node:path'
 import type { Design, DesignCanvas, DesignComponentSummary, DesignElementEdit, DesignElementEditResult, DesignFrame, DesignFrameContent, DesignFrameEditResult, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignPage, DesignSelection, DesignTokens } from '@anvil/protocol/design'
 import type { Store } from '../store'
-import type { DesignRenderRequest } from '@anvil/protocol/browser-host'
+import { DESIGN_PDF_MAX_FRAMES, type DesignPdfRequest, type DesignRenderRequest } from '@anvil/protocol/browser-host'
 import { readImageHeaders } from '@anvil/protocol/image-headers'
 import { TASK_IMAGE_FORMATS } from '@anvil/protocol/task-images'
 import type { TaskImageAttachment } from '@anvil/protocol/types'
@@ -371,6 +371,29 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
         base: frame.file.includes('/') ? frame.file.slice(0, frame.file.lastIndexOf('/') + 1) : './',
         width: size(frame.width), height: size(frame.height), scale: options.scale ?? 1, capture: options.capture,
         ...(options.script === undefined ? {} : { script: options.script })
+      }
+    },
+    async pdfRequest(workspaceId: string, designId: string, scope: { pageId?: string; frameIds?: string[] } = {}): Promise<DesignPdfRequest> {
+      requireDesign(workspaceId, designId)
+      const canvas = await readCanvas(workspaceId, designId)
+      if (scope.pageId !== undefined && !canvas.pages.some((page) => page.id === scope.pageId)) throw new Error('Page not found')
+      const wanted = scope.frameIds ? new Set(scope.frameIds) : undefined
+      if (wanted) for (const frameId of wanted) if (!canvas.frames.some((frame) => frame.id === frameId)) throw new Error(`Frame ${frameId} not found`)
+      const pageOrder = new Map(canvas.pages.map((page, index) => [page.id, index]))
+      const selected = canvas.frames
+        .filter((frame) => (scope.pageId === undefined || frame.page === scope.pageId) && (!wanted || wanted.has(frame.id)))
+        .sort((a, b) => pageOrder.get(a.page)! - pageOrder.get(b.page)! || a.y - b.y || a.x - b.x)
+      if (!selected.length) throw new Error('There are no frames to export')
+      if (selected.length > DESIGN_PDF_MAX_FRAMES) throw new Error(`A PDF can include at most ${DESIGN_PDF_MAX_FRAMES} frames`)
+      const library = await ensureLibrary(workspaceId, designId)
+      const path = `/design-files/${this.open(workspaceId, designId)}/${designId}/${FRAME_BOOTSTRAP_PATH}`
+      const size = (value: number): number => Math.min(8_000, Math.max(1, Math.round(value)))
+      return {
+        frames: await Promise.all(selected.map(async (frame) => ({
+          name: frame.name.slice(0, 200), path, html: composeFrame(await readFrame(workspaceId, designId, frame), library),
+          base: frame.file.includes('/') ? frame.file.slice(0, frame.file.lastIndexOf('/') + 1) : './',
+          width: size(frame.width), height: size(frame.height)
+        })))
       }
     },
     select(workspaceId: string, designId: string, selection: DesignSelection[]): void {

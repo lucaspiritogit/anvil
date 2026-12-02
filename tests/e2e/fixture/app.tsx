@@ -8,6 +8,7 @@ import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import { canSettleTask } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
+import { DesignPdfUnavailableError } from '@anvil/protocol/browser-host'
 import type { Design, DesignCanvas, DesignFrame, DesignFramePatch, DesignSelection } from '@anvil/protocol/design'
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
@@ -248,7 +249,7 @@ let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-em
 const fixtureDesign: { design: Design; canvas: DesignCanvas; html: Record<string, string> } | null = query.has('design') ? {
   design: { id: 'design-1', workspaceId: 'default', projectId: null, name: 'Fixture design', createdAt: 0 },
   canvas: {
-    pages: [{ id: 'page-1', name: 'Page 1' }],
+    pages: [{ id: 'page-1', name: 'Page 1' }, ...(query.get('design') === 'transfer' ? [{ id: 'page-2', name: 'Settings page' }] : [])],
     frames: query.get('design') === 'layout' ? [
       { id: 'layout', name: 'Layout', page: 'page-1', file: 'frames/layout.html', width: 400, height: 320, x: 0, y: 0 },
       { id: 'baseline', name: 'Baseline', page: 'page-1', file: 'frames/baseline.html', width: 400, height: 320, x: 480, y: 0, locked: true }
@@ -258,7 +259,8 @@ const fixtureDesign: { design: Design; canvas: DesignCanvas; html: Record<string
     ] : [
       { id: 'home', name: 'Home', page: 'page-1', file: 'frames/home.html', width: 400, height: 320, x: 0, y: 0 },
       { id: 'pricing', name: 'Pricing', page: 'page-1', file: 'frames/pricing.html', width: 400, height: 320, x: 480, y: 0 },
-      ...(query.get('design') === 'restricted' ? [{ id: 'baseline', name: 'Baseline', page: 'page-1', file: 'frames/baseline.html', width: 400, height: 200, x: 0, y: 420, locked: true }] : [])
+      ...(query.get('design') === 'restricted' ? [{ id: 'baseline', name: 'Baseline', page: 'page-1', file: 'frames/baseline.html', width: 400, height: 200, x: 0, y: 420, locked: true }] : []),
+      ...(query.get('design') === 'transfer' ? [{ id: 'settings', name: 'Settings', page: 'page-2', file: 'frames/app/settings.html', width: 390, height: 600, x: 40, y: -60 }] : [])
     ]
   },
   html: {
@@ -334,9 +336,17 @@ const fixtureDesign: { design: Design; canvas: DesignCanvas; html: Record<string
       <h1 id="title">Fixture pricing</h1>
       <p><a id="back" href="home.html">Back home</a></p>
     </body></html>`,
-    baseline: '<!doctype html><html><body><h1 id="title">Fixture baseline</h1></body></html>'
+    baseline: '<!doctype html><html><body><h1 id="title">Fixture baseline</h1></body></html>',
+    settings: '<!doctype html><html><body><h1 id="title">Fixture settings</h1></body></html>'
   }
 } : null
+type FixtureDesign = NonNullable<typeof fixtureDesign>
+const fixtureDesigns = new Map<string, FixtureDesign>(fixtureDesign ? [[fixtureDesign.design.id, fixtureDesign]] : [])
+const fixtureDesignById = (designId: string): FixtureDesign => {
+  const entry = fixtureDesigns.get(designId)
+  if (!entry) throw new Error('Designs are unavailable in this fixture')
+  return entry
+}
 
 declare global {
   interface Window {
@@ -344,6 +354,10 @@ declare global {
       selections: DesignSelection[][]
       frameCalls: Array<{ type: 'update' | 'delete' | 'duplicate'; frameId: string; patch?: DesignFramePatch }>
       edits: Array<IpcRequests['designs:editElement']>
+      transfers: Array<{ type: 'export' | 'import'; designId?: string }>
+      pdfExports: Array<{ designId: string; pageId?: string; frameIds?: string[] }>
+      releasePdf?: () => void
+      releaseImport?: () => void
       steps: Array<'undo' | 'redo'>
       sources: Record<string, string>
       reload: () => void
@@ -660,7 +674,7 @@ const stepHistory = async (direction: 'undo' | 'redo') => {
   return { applied: true, frameId: entry.frameId, history: historyState(), ...await designFixture('present', { source: entry.html }).then(({ html, revision }) => ({ html, revision })) }
 }
 window.designTest = {
-  selections: [], frameCalls: [], edits: [], steps: [], sources: fixtureDesign?.html ?? {},
+  selections: [], frameCalls: [], edits: [], steps: [], transfers: [], pdfExports: [], sources: fixtureDesign?.html ?? {},
   reload: () => { for (const handler of designChangedHandlers) handler({ designId: 'design-1', paths: ['canvas.json'] }) }
 }
 window.anvil = {
@@ -852,20 +866,44 @@ window.anvil = {
     }
   },
   designs: {
-    list: async () => fixtureDesign ? [fixtureDesign.design] : [],
+    list: async () => [...fixtureDesigns.values()].map((entry) => structuredClone(entry.design)),
     create: async () => { throw new Error('Designs are unavailable in this fixture') },
     rename: async () => { throw new Error('Designs are unavailable in this fixture') },
     remove: async () => {},
-    open: async () => {
-      if (!fixtureDesign) throw new Error('Designs are unavailable in this fixture')
-      return `${location.origin}/design-files/fixture/${fixtureDesign.design.id}/`
+    exportBundle: async (_workspaceId: string, designId: string) => {
+      const { design, canvas, html } = fixtureDesignById(designId)
+      window.designTest.transfers.push({ type: 'export', designId })
+      const response = await fetch('/design-fixture/export', { method: 'POST', body: JSON.stringify({ name: design.name, canvas, html }) })
+      if (!response.ok) throw new Error((await response.json()).error)
+      return { filename: decodeURIComponent(response.headers.get('x-filename') ?? 'design.anvil-design'), blob: await response.blob() }
     },
-    canvas: async () => {
-      if (!fixtureDesign) throw new Error('Designs are unavailable in this fixture')
-      return structuredClone(fixtureDesign.canvas)
+    exportPdf: async (_workspaceId: string, designId: string, scope: { pageId?: string; frameIds?: string[] } = {}) => {
+      const { design, canvas } = fixtureDesignById(designId)
+      window.designTest.pdfExports.push({ designId, ...scope })
+      if (query.get('pdf') === 'timeout') throw new Error('Rendering the PDF timed out')
+      if (query.get('pdf') !== 'render') throw new DesignPdfUnavailableError()
+      await new Promise<void>((resolve) => { window.designTest.releasePdf = resolve })
+      const page = scope.pageId ? canvas.pages.find((entry) => entry.id === scope.pageId)?.name : undefined
+      return { filename: `${design.name}${page ? `-${page}` : ''}.pdf`, pages: 1, blob: new Blob(['%PDF-1.7\n'], { type: 'application/pdf' }) }
     },
-    frameHtml: async (_workspaceId: string, _designId: string, frameId: string) => {
-      const source = fixtureDesign?.html[frameId]
+    importBundle: async (_workspaceId: string, file: Blob) => {
+      window.designTest.transfers.push({ type: 'import' })
+      if (query.has('importHold')) await new Promise<void>((resolve) => { window.designTest.releaseImport = resolve })
+      const taken = [...fixtureDesigns.values()].map((entry) => entry.design.name)
+      const response = await fetch('/design-fixture/import', { method: 'POST', headers: { 'X-Taken-Names': encodeURIComponent(JSON.stringify(taken)) }, body: file })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error)
+      const imported = result as FixtureDesign
+      fixtureDesigns.set(imported.design.id, imported)
+      return structuredClone(imported.design)
+    },
+    open: async (_workspaceId: string, designId: string) => {
+      fixtureDesignById(designId)
+      return `${location.origin}/design-files/fixture/${designId}/`
+    },
+    canvas: async (_workspaceId: string, designId: string) => structuredClone(fixtureDesignById(designId).canvas),
+    frameHtml: async (_workspaceId: string, designId: string, frameId: string) => {
+      const source = fixtureDesigns.get(designId)?.html[frameId]
       if (source === undefined) throw new Error('Designs are unavailable in this fixture')
       const { html, revision } = await designFixture('present', { source })
       return { html, revision }

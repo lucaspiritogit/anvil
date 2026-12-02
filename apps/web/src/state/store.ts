@@ -6,7 +6,9 @@ import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
 import { queueApi } from './queue-api'
 import type { SettingsSectionId } from '../settings-sections'
-import type { AppMode, Design, DesignActivity, DesignCanvas, DesignSelection } from '@anvil/protocol/design'
+import { DESIGN_BUNDLE_EXTENSION, type AppMode, type Design, type DesignActivity, type DesignCanvas, type DesignSelection } from '@anvil/protocol/design'
+import { isDesignBundleFile } from './design-bundle-file'
+import { downloadBlob } from './download'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -193,12 +195,18 @@ interface AnvilState {
   focusDesignProject: () => void
   designSelection: DesignSelection[]
   setDesignSelection: (selection: DesignSelection[]) => void
+  designFrameId: string | null
+  setDesignFrameId: (frameId: string | null) => void
   designCanvas: DesignCanvas | null
   setDesignCanvas: (canvas: DesignCanvas | null) => void
   designPageId: string | null
   setDesignPage: (pageId: string) => void
   designActivity: DesignActivity | null
   setDesignActivity: (activity: DesignActivity | null) => void
+  designTransfer: { busy: 'importing' | 'exporting' | null; error: string | null }
+  exportDesign: (designId: string) => Promise<void>
+  importDesign: (file: File) => Promise<void>
+  dismissDesignTransferError: () => void
   designFocus: { frameId: string; nonce: number } | null
   focusDesignFrame: (frameId: string) => void
   designHtml: Record<string, string>
@@ -469,7 +477,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     if (mode === 'code' && view.kind === 'task' && get().tasks.find((task) => task.id === view.taskId)?.designId) get().showHome()
   },
   activeDesignId: null,
-  setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designCanvas: null, designPageId: null, designActivity: null, designFocus: null, designHtml: {} }),
+  setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designFrameId: null, designCanvas: null, designPageId: null, designActivity: null, designFocus: null, designHtml: {} }),
   designs: [],
   setDesigns: (update) => set((state) => ({ designs: typeof update === 'function' ? update(state.designs) : update })),
   linkDesign: async (designId, projectId) => {
@@ -494,6 +502,8 @@ export const useStore = create<AnvilState>((set, get) => ({
   }),
   designProjectFocusRequest: 0,
   focusDesignProject: () => set((state) => ({ designProjectFocusRequest: state.designProjectFocusRequest + 1 })),
+  designFrameId: null,
+  setDesignFrameId: (designFrameId) => set({ designFrameId }),
   designSelection: [],
   setDesignSelection: (designSelection) => {
     const { activeWorkspaceId, activeDesignId } = get()
@@ -516,6 +526,41 @@ export const useStore = create<AnvilState>((set, get) => ({
   },
   designActivity: null,
   setDesignActivity: (designActivity) => set({ designActivity }),
+  designTransfer: { busy: null, error: null },
+  exportDesign: async (designId) => {
+    const { activeWorkspaceId: workspaceId, designs, designTransfer } = get()
+    const design = designs.find((entry) => entry.id === designId)
+    if (!workspaceId || !design || designTransfer.busy) return
+    set({ designTransfer: { busy: 'exporting', error: null } })
+    try {
+      const { filename, blob } = await window.anvil.designs.exportBundle(workspaceId, designId)
+      downloadBlob(blob, filename)
+      set({ designTransfer: { busy: null, error: null } })
+    } catch (cause) {
+      set({ designTransfer: { busy: null, error: `Could not export ${design.name}: ${cause instanceof Error ? cause.message : String(cause)}` } })
+    }
+  },
+  importDesign: async (file) => {
+    const { activeWorkspaceId: workspaceId, designTransfer } = get()
+    if (!workspaceId || designTransfer.busy) return
+    if (!isDesignBundleFile(file)) {
+      set({ designTransfer: { busy: null, error: `${file.name} is not a design bundle. Choose an ${DESIGN_BUNDLE_EXTENSION} file.` } })
+      return
+    }
+    set({ designTransfer: { busy: 'importing', error: null } })
+    try {
+      const design = await window.anvil.designs.importBundle(workspaceId, file)
+      const list = await window.anvil.designs.list(workspaceId).catch(() => [...get().designs.filter((entry) => entry.id !== design.id), design])
+      if (get().activeWorkspaceId === workspaceId) {
+        set({ designs: list.some((entry) => entry.id === design.id) ? list : [...list, design] })
+        get().setActiveDesign(design.id)
+      }
+      set({ designTransfer: { busy: null, error: null } })
+    } catch (cause) {
+      set({ designTransfer: { busy: null, error: `Could not import ${file.name}: ${cause instanceof Error ? cause.message : String(cause)}` } })
+    }
+  },
+  dismissDesignTransferError: () => set((state) => ({ designTransfer: { ...state.designTransfer, error: null } })),
   designFocus: null,
   focusDesignFrame: (frameId) => set((state) => ({ designFocus: { frameId, nonce: (state.designFocus?.nonce ?? 0) + 1 } })),
   designHtml: {},

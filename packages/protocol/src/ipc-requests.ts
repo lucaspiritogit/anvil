@@ -50,6 +50,9 @@ export interface IpcRequests {
   'designs:renamePage': { workspaceId: string; designId: string; pageId: string; name: string }
   'designs:deletePage': { workspaceId: string; designId: string; pageId: string }
   'designs:viewPage': { workspaceId: string; designId: string; pageId: string }
+  'designs:export': { workspaceId: string; designId: string }
+  'designs:exportPdf': { workspaceId: string; designId: string; pageId?: string; frameIds?: string[] }
+  'designs:import': { workspaceId: string; bytes: Uint8Array; name?: string }
   'designs:addReferences': { workspaceId: string; designId: string; images: import('./types').TaskImageAttachment[]; place: boolean }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget

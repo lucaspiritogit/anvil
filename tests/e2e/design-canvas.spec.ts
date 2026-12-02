@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 const fixture = '/tests/e2e/fixture/?design'
@@ -929,4 +930,189 @@ test('the properties panel edits a link target as an attribute', async ({ page }
   await expect.poll(() => frameSource(page, 'home')).toContain('<a id="link" href="about.html">Pricing</a>')
   await expect(link).toHaveValue('about.html')
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Design sidebar' })
+const designRow = (page: Page, name: string) => sidebar(page).getByRole('navigation', { name: 'Designs' }).getByRole('button', { name, exact: true })
+async function dropFile(page: Page, target: ReturnType<Page['locator']>, name: string, bytes: number[], type = '') {
+  const dataTransfer = await page.evaluateHandle(({ name, bytes, type }) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([new Uint8Array(bytes)], name, { type }))
+    return transfer
+  }, { name, bytes, type })
+  await target.dispatchEvent('dragover', { dataTransfer })
+  await target.dispatchEvent('drop', { dataTransfer })
+}
+async function exportFixture(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
+  await page.goto('/tests/e2e/fixture/?design=transfer')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+  const downloading = page.waitForEvent('download')
+  await sidebar(page).getByRole('button', { name: 'Export Fixture design' }).click()
+  await page.getByRole('menu', { name: 'Export Fixture design' }).getByRole('menuitem', { name: 'Export design…' }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toBe('Fixture design.anvil-design')
+  return download
+}
+
+test('a design exports to an .anvil-design file that imports with the same pages and frames', async ({ page }, testInfo) => {
+  const download = await exportFixture(page)
+  const file = testInfo.outputPath('Fixture design.anvil-design')
+  await download.saveAs(file)
+  expect(await page.evaluate(() => window.designTest.transfers)).toEqual([{ type: 'export', designId: 'design-1' }])
+
+  await sidebar(page).getByLabel('Design bundle file').setInputFiles(file)
+  await expect(designRow(page, 'Fixture design (imported)')).toHaveAttribute('aria-current', 'page')
+  await expect(designRow(page, 'Fixture design')).not.toHaveAttribute('aria-current', 'page')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+  await expect(page.frameLocator('iframe[title^="Pricing"]').getByRole('heading', { name: 'Fixture pricing' })).toBeVisible()
+  const pages = sidebar(page).getByRole('region', { name: 'Pages' })
+  await pages.getByRole('button', { name: 'Settings page', exact: true }).click()
+  await expect(page.frameLocator('iframe[title^="Settings"]').getByRole('heading', { name: 'Fixture settings' })).toBeVisible()
+
+  const [original, imported] = await page.evaluate(async () => {
+    const designs = await window.anvil.designs.list('default')
+    return Promise.all(['Fixture design', 'Fixture design (imported)'].map(async (name) => {
+      const design = designs.find((entry) => entry.name === name)!
+      return { canvas: await window.anvil.designs.canvas('default', design.id), html: await Promise.all(['home', 'pricing', 'settings'].map((id) => window.anvil.designs.frameHtml('default', design.id, id).then((frame) => frame.html))) }
+    }))
+  })
+  expect(imported.canvas.pages).toEqual(original.canvas.pages)
+  expect(imported.canvas.frames).toEqual(original.canvas.frames)
+  expect(imported.html).toEqual(original.html)
+  await expect(sidebar(page).getByRole('alert')).toHaveCount(0)
+})
+
+test('dropping a design bundle imports it while dropped images still become references', async ({ page }, testInfo) => {
+  const download = await exportFixture(page)
+  const file = testInfo.outputPath('bundle.anvil-design')
+  await download.saveAs(file)
+  const bytes = [...readFileSync(file)]
+
+  await dropFile(page, sidebar(page), 'broken.anvil-design', [1, 2, 3, 4])
+  await expect(sidebar(page).getByRole('alert')).toContainText('Could not import broken.anvil-design: This file is not a zip archive')
+  await sidebar(page).getByRole('button', { name: 'Dismiss error' }).click()
+  await expect(sidebar(page).getByRole('alert')).toHaveCount(0)
+
+  const surface = page.locator('main > div').first()
+  await dropFile(page, surface, 'logo.png', [137, 80, 78, 71], 'image/png')
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Designs are unavailable in this fixture')
+  expect(await page.evaluate(() => window.designTest.transfers.filter((entry) => entry.type === 'import'))).toHaveLength(1)
+
+  await dropFile(page, surface, 'Dropped.anvil-design', bytes)
+  await expect(designRow(page, 'Fixture design (imported)')).toHaveAttribute('aria-current', 'page')
+  await dropFile(page, sidebar(page), 'Again.anvil-design', bytes)
+  await expect(designRow(page, 'Fixture design (imported 2)')).toHaveAttribute('aria-current', 'page')
+})
+
+test('import shows a busy state and transfer controls are off while the design agent writes', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
+  await page.goto('/tests/e2e/fixture/?design&importHold')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+  const exported = await page.evaluate(async () => [...new Uint8Array(await (await window.anvil.designs.exportBundle('default', 'design-1')).blob.arrayBuffer())])
+  await sidebar(page).getByLabel('Design bundle file').setInputFiles({ name: 'Held.anvil-design', mimeType: 'application/zip', buffer: Buffer.from(exported) })
+  await expect(sidebar(page).getByRole('status')).toHaveText('Importing design…')
+  await expect(sidebar(page)).toHaveAttribute('aria-busy', 'true')
+  await expect(sidebar(page).getByRole('button', { name: 'Import design…' })).toBeDisabled()
+  await expect(sidebar(page).getByRole('button', { name: 'Export Fixture design' })).toBeDisabled()
+  await page.evaluate(() => window.designTest.releaseImport?.())
+  await expect(designRow(page, 'Fixture design (imported)')).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar(page).getByRole('status')).toHaveCount(0)
+  await expect(sidebar(page).getByRole('button', { name: 'Import design…' })).toBeEnabled()
+
+  await page.goto('/tests/e2e/fixture/?design=restricted')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+  await expect(sidebar(page).getByRole('button', { name: 'Import design…' })).toBeDisabled()
+  await expect(sidebar(page).getByRole('button', { name: 'Export Fixture design' })).toBeDisabled()
+})
+
+async function openPdfDialog(page: Page) {
+  await sidebar(page).getByRole('button', { name: 'Export Fixture design' }).click()
+  await page.getByRole('menu', { name: 'Export Fixture design' }).getByRole('menuitem', { name: 'Export PDF…' }).click()
+  return page.getByRole('dialog', { name: 'Export PDF' })
+}
+
+test('export PDF renders the chosen scope with progress and downloads a page-named file', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
+  await page.goto('/tests/e2e/fixture/?design=transfer&pdf=render')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+
+  let dialog = await openPdfDialog(page)
+  await expect(dialog.getByRole('radio', { name: /Current page \(Page 1\)/ })).toBeChecked()
+  await expect(dialog.getByRole('radio', { name: /All pages/ })).toBeVisible()
+  await expect(dialog.getByRole('radio', { name: /Selected frames/ })).toHaveCount(0)
+  await expect(dialog.getByText('3 pages')).toBeVisible()
+  const downloading = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Export PDF' }).click()
+  await expect(dialog.getByRole('status')).toContainText('Rendering 2 pages…')
+  await expect(dialog.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+  await page.evaluate(() => window.designTest.releasePdf?.())
+  expect((await downloading).suggestedFilename()).toBe('Fixture design-Page 1.pdf')
+  await expect(dialog).toHaveCount(0)
+
+  await label(page, 'Pricing').click()
+  dialog = await openPdfDialog(page)
+  await dialog.getByRole('radio', { name: /Selected frames/ }).check()
+  await dialog.getByRole('button', { name: 'Export PDF' }).click()
+  await expect(dialog.getByRole('status')).toContainText('Rendering 1 page…')
+  await page.evaluate(() => window.designTest.releasePdf?.())
+  await expect(dialog).toHaveCount(0)
+
+  dialog = await openPdfDialog(page)
+  await dialog.getByRole('radio', { name: /All pages/ }).check()
+  await dialog.getByRole('button', { name: 'Export PDF' }).click()
+  await page.evaluate(() => window.designTest.releasePdf?.())
+  await expect(dialog).toHaveCount(0)
+
+  expect(await page.evaluate(() => window.designTest.pdfExports)).toEqual([
+    { designId: 'design-1', pageId: 'page-1' },
+    { designId: 'design-1', frameIds: ['pricing'] },
+    { designId: 'design-1' }
+  ])
+})
+
+test('without a PDF renderer the export opens a print view with one page per frame', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
+  await page.goto('/tests/e2e/fixture/?design=transfer')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+
+  const dialog = await openPdfDialog(page)
+  await dialog.getByRole('radio', { name: /All pages/ }).check()
+  await dialog.getByRole('button', { name: 'Export PDF' }).click()
+  const view = page.getByRole('dialog', { name: 'Print view' })
+  await expect(view.getByRole('note')).toContainText('Save as PDF')
+  await expect(view.getByRole('status')).toHaveText('Print dialog opened')
+  expect(await page.evaluate(() => window.designTest.pdfExports)).toEqual([{ designId: 'design-1' }])
+
+  const print = page.frameLocator('iframe[title="Print view"]')
+  expect(await print.locator('body').evaluate(() => document.title)).toBe('Fixture design')
+  await expect(print.frameLocator('iframe[title="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+  await expect(print.frameLocator('iframe[title="Pricing"]').getByRole('heading', { name: 'Fixture pricing' })).toBeVisible()
+  await expect(print.frameLocator('iframe[title="Settings"]').getByRole('heading', { name: 'Fixture settings' })).toBeVisible()
+  const layout = await print.locator('section.anvil-print-page').evaluateAll((sections) => sections.map((section) => {
+    const style = getComputedStyle(section)
+    return { frame: section.getAttribute('data-frame-id'), page: style.getPropertyValue('page'), width: style.width, height: style.height, breakAfter: style.breakAfter }
+  }))
+  expect(layout).toEqual([
+    { frame: 'home', page: 'frame-0', width: '400px', height: '320px', breakAfter: 'page' },
+    { frame: 'pricing', page: 'frame-1', width: '400px', height: '320px', breakAfter: 'page' },
+    { frame: 'settings', page: 'frame-2', width: '390px', height: '600px', breakAfter: 'auto' }
+  ])
+  const rules = await print.locator('style').evaluate((style) => Array.from((style as HTMLStyleElement).sheet!.cssRules).filter((rule) => rule instanceof CSSPageRule).map((rule) => rule.cssText))
+  expect(rules).toHaveLength(3)
+  expect(rules[2]).toContain('390px 600px')
+
+  await view.getByRole('button', { name: 'Close' }).click()
+  await expect(view).toHaveCount(0)
+})
+
+test('a failed PDF render shows the error inline and keeps the dialog open', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('anvil-mode', 'design'))
+  await page.goto('/tests/e2e/fixture/?design=transfer&pdf=timeout')
+  await expect(page.frameLocator('iframe[title^="Home"]').getByRole('heading', { name: 'Fixture home' })).toBeVisible()
+  const dialog = await openPdfDialog(page)
+  await dialog.getByRole('button', { name: 'Export PDF' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('Could not export the PDF: Rendering the PDF timed out')
+  await expect(dialog.getByRole('button', { name: 'Export PDF' })).toBeEnabled()
+  await expect(page.getByRole('dialog', { name: 'Print view' })).toHaveCount(0)
 })

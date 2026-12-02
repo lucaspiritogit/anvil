@@ -108,6 +108,9 @@ async function handleBrowserRequest(url: string, browserHost: BrowserHost | unde
     } else if (request.operation === 'capture') {
       if (!browserHost.capture) throw new Error('Capturing is unavailable')
       response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true, render: await browserHost.capture(request.capture) }
+    } else if (request.operation === 'pdf') {
+      if (!browserHost.pdf) throw new Error('PDF rendering is unavailable')
+      response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true, pdf: await browserHost.pdf(url, request.pdf) }
     } else if (request.operation === 'render') {
       if (!browserHost.render) throw new Error('Rendering is unavailable')
       response = { type: 'anvil-browser-host-response', requestId: request.requestId, ok: true, render: await browserHost.render(url, request.render) }

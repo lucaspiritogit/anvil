@@ -152,3 +152,28 @@ export interface DesignFramePatch {
   width?: number
   height?: number
 }
+
+export const DESIGN_BUNDLE_FORMAT = 'anvil-design'
+export const DESIGN_BUNDLE_VERSION = 1
+export const DESIGN_BUNDLE_EXTENSION = '.anvil-design'
+export const DESIGN_BUNDLE_MAX_BYTES = 200 * 1024 * 1024
+export const DESIGN_BUNDLE_MAX_ENTRIES = 5_000
+
+export interface DesignBundleManifest {
+  format: typeof DESIGN_BUNDLE_FORMAT
+  version: number
+  name: string
+  exportedAt: string
+  anvilVersion: string
+}
+
+export interface DesignBundleExport {
+  filename: string
+  bytes: Uint8Array
+}
+
+export interface DesignPdfExport {
+  filename: string
+  pdf: string
+  pages: number
+}

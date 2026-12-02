@@ -17,6 +17,7 @@ import code from './icons/code.svg?raw'
 import coffee from './icons/coffee.svg?raw'
 import command from './icons/command.svg?raw'
 import copy from './icons/copy.svg?raw'
+import download from './icons/download.svg?raw'
 import folderGit2 from './icons/folder-git-2.svg?raw'
 import folderPlus from './icons/folder-plus.svg?raw'
 import folder from './icons/folder.svg?raw'
@@ -38,6 +39,7 @@ import chartNoAxesCombined from './icons/chart-no-axes-combined.svg?raw'
 import sparkles from './icons/sparkles.svg?raw'
 import terminal from './icons/terminal.svg?raw'
 import trash from './icons/trash.svg?raw'
+import upload from './icons/upload.svg?raw'
 import tableOfContents from './icons/table-of-contents.svg?raw'
 import waypoints from './icons/waypoints.svg?raw'
 import x from './icons/x.svg?raw'
@@ -73,6 +75,7 @@ const artwork = {
   coffee: body(coffee),
   command: body(command),
   copy: body(copy),
+  download: body(download),
   'folder-git-2': body(folderGit2),
   'folder-plus': body(folderPlus),
   folder: body(folder),
@@ -94,6 +97,7 @@ const artwork = {
   sparkles: body(sparkles),
   terminal: body(terminal),
   trash: body(trash),
+  upload: body(upload),
   'table-of-contents': body(tableOfContents),
   waypoints: body(waypoints),
   x: body(x)

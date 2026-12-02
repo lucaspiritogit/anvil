@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import type { BrowserToolConnectionData, DesignCaptureRequest, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
-import { captureDesignUrl, renderDesignFrame } from './design-renderer'
+import type { BrowserToolConnectionData, DesignCaptureRequest, DesignPdfRequest, DesignPdfResult, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
+import { captureDesignUrl, renderDesignFrame, renderDesignPdf } from './design-renderer'
 import type { BrowserSessionManager } from './browser-sessions'
 
 interface BrowserToolOwner {
@@ -188,6 +188,10 @@ export class BrowserToolServer {
 
   capture(request: DesignCaptureRequest): Promise<DesignRenderResult> {
     return captureDesignUrl(request)
+  }
+
+  pdf(serverUrl: string, request: DesignPdfRequest): Promise<DesignPdfResult> {
+    return renderDesignPdf(serverUrl, request)
   }
 
   release(taskId: string): void {

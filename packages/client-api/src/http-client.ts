@@ -1,5 +1,6 @@
 import { encodeRpcInput } from '@anvil/protocol/rpc-codec'
 import type { IpcArgs, IpcInvokeChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
+import { DESIGN_BUNDLE_EXTENSION, type Design } from '@anvil/protocol/design'
 
 type TerminalRequest = (
   | { channel: 'terminals:write'; input: IpcRequests['terminals:write'] }
@@ -76,6 +77,24 @@ export function createHttpClient(url: string, onReady: () => void, onFailure: (m
         const result = await response.json().catch(() => ({})) as { error?: string }
         throw new Error(result.error ?? `Project transfer failed (${response.status})`)
       }
+    },
+    async downloadDesignBundle(workspaceId: string, designId: string): Promise<{ filename: string; blob: Blob }> {
+      const response = await fetch(`${url}/design-export/${encodeURIComponent(workspaceId)}/${encodeURIComponent(designId)}`)
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(result.error ?? `Design export failed (${response.status})`)
+      }
+      const disposition = response.headers.get('content-disposition') ?? ''
+      const encoded = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1]
+      return { filename: encoded ? decodeURIComponent(encoded) : `design${DESIGN_BUNDLE_EXTENSION}`, blob: await response.blob() }
+    },
+    async uploadDesignBundle(workspaceId: string, file: Blob, name?: string): Promise<Design> {
+      const response = await fetch(`${url}/design-import/${encodeURIComponent(workspaceId)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/zip', ...(name ? { 'X-Design-Name': encodeURIComponent(name) } : {}) }, body: file
+      })
+      const result = await response.json().catch(() => ({})) as Design & { error?: string }
+      if (!response.ok) throw new Error(result.error ?? `Design import failed (${response.status})`)
+      return result
     },
     invoke<C extends IpcInvokeChannel, T>(channel: C, ...args: IpcArgs<C>): Promise<T> {
       const input = args[0]
