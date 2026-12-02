@@ -76,6 +76,7 @@ test('every tool validates its arguments', async () => {
   await expect(call('design_frame_create', { name: 'A', width: 0 })).rejects.toThrow('width must be a number from 1 to 20000')
   await expect(call('design_frame_get', { frame_id: 'missing' })).rejects.toThrow('Frame not found')
   expect(await call('design_guide')).toContain('design_frame_append')
+  expect(await call('design_guide')).toContain('Report progress through design_status, not chat messages')
 })
 
 test('creating a frame places it right of the others and reveals its HTML', async () => {

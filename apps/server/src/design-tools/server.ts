@@ -84,6 +84,12 @@ Research, build and review them fully before you finish, and delete scratch fram
    so re-read a frame with design_frame_get before editing it instead of relying on HTML you read earlier.
 4. Keep the status line current with design_status.
 
+## Talking to the user
+The user watches the canvas, so the frames speak for themselves. Report progress through design_status, not chat messages.
+Do not narrate steps, measurements or reasoning while you work, and do not describe in words what the frames already show.
+End with a short reply of a few sentences: which frames you created or changed, and only what the user needs to know,
+such as departures from their request or the app, things you could not check, or a question that blocks the next step.
+
 ## Frames
 - Sizes: desktop ${DEFAULT_FRAME_SIZE.width}x${DEFAULT_FRAME_SIZE.height}, mobile 390x844, tablet 834x1194, card 480x360.
 - One screen and viewport per frame. Put responsive variants in separate frames.

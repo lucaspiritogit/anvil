@@ -39,7 +39,7 @@ export function designTaskPrompt(request: string): string {
   return [
     'You are designing in Anvil design mode. The current directory is the design: each frame is an HTML document shown live on a canvas the user is watching.',
     'Work only through the anvil_design tools so the user sees your progress: call design_guide once per session, then create and edit frames with them. Do not write frame files or canvas.json with other tools.',
-    'Do not commit or push.',
+    'Do not commit or push. Keep chat brief: work quietly and end with a short summary of what changed and anything the user must know.',
     `Request: ${request}`
   ].join('\n')
 }
