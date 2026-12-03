@@ -11,7 +11,7 @@ import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
-import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHandoffPlan, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignPdfExport, DesignSelection } from '@anvil/protocol/design'
+import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignPdfExport, DesignSelection } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -260,7 +260,6 @@ export function createAnvilApi(url: string, host: ClientHost) {
       redo: (workspaceId: string, designId: string): Promise<DesignHistoryResult> => invoke('designs:redo', { workspaceId, designId }),
       history: (workspaceId: string, designId: string): Promise<DesignHistoryState> => invoke('designs:history', { workspaceId, designId }),
       select: (workspaceId: string, designId: string, selection: DesignSelection[], sent?: boolean): Promise<void> => invoke('designs:select', { workspaceId, designId, selection, ...(sent ? { sent } : {}) }),
-      handoffPlan: (workspaceId: string, designId: string, projectId?: string): Promise<DesignHandoffPlan> => invoke('designs:handoffPlan', { workspaceId, designId, ...(projectId ? { projectId } : {}) }),
       handoff: (input: IpcRequests['designs:handoff']): Promise<Task> => invoke('designs:handoff', input),
       link: (workspaceId: string, designId: string, projectId: string | null): Promise<Design> => invoke('designs:link', { workspaceId, designId, projectId }),
       library: (workspaceId: string, designId: string): Promise<DesignLibrary> => invoke('designs:library', { workspaceId, designId }),

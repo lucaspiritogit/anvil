@@ -525,7 +525,7 @@ test('coding tasks read designs by id and cannot change them', async () => {
   await connection.close()
 })
 
-test('handing off builds every frame first and then sends only what changed headlessly without screenshots', async () => {
+test('handing off sends only the user prompt without requiring design changes', async () => {
   const { service, design, call } = await fixture()
   const filler = '\n<!-- footer -->'.repeat(8)
   await call('design_frame_create', { name: 'Pricing', html: '<!doctype html>\n<body>\n<h1>Pricing</h1>\n<p>Monthly</p>\n</body>' + filler })
@@ -535,61 +535,23 @@ test('handing off builds every frame first and then sends only what changed head
     startTask: async (input) => { started.push(input as never); return { id: `task-${started.length}` } as Task }
   })
   const target = { workspaceId: 'default', designId: design.id, projectId: 'project' }
-  const input = { ...target, agentId: 'claude', instructions: ' Keep checkout ' }
-  expect(await registry.invoke('designs:handoffPlan', target)).toMatchObject({ update: false, added: expect.arrayContaining(['Pricing']) })
+  const input = { ...target, agentId: 'claude', prompt: ' Create the design of Pricing ' }
   expect(await registry.invoke('designs:handoff', input)).toEqual({ id: 'task-1' })
-  expect(started[0]).toMatchObject({ workspaceId: 'default', projectId: 'project', agentId: 'claude' })
+  expect(started[0]).toMatchObject({ workspaceId: 'default', projectId: 'project', agentId: 'claude', prompt: 'Create the design of Pricing' })
   expect(started[0].images).toBeUndefined()
-  expect(started[0].prompt).toContain('- Pricing (frame_id pricing, 1280x800)')
-  expect(started[0].prompt).toContain(`design_id ${JSON.stringify(design.id)}`)
-  expect(started[0].prompt).toContain('design_tokens')
-  expect(started[0].prompt).toContain('design_components')
-  expect(started[0].prompt).toContain('design_frame_get')
-  expect(started[0].prompt).toContain('view: "outline"')
-  expect(started[0].prompt).toContain('design_inspect')
-  expect(started[0].prompt).toContain('design_preview')
-  expect(started[0].prompt).toContain('Notes from the user: Keep checkout')
-  expect(started[0].prompt.toLowerCase()).not.toContain('screenshot')
-  expect(started[0].prompt).not.toContain('composed: true')
-  await expect(registry.invoke('designs:handoff', input)).rejects.toThrow('Nothing changed since the last handoff')
-  await expect(registry.invoke('designs:handoff', { ...input, agentId: 'nope', full: true })).rejects.toThrow('Unknown agent')
+
+  expect(await registry.invoke('designs:handoff', { ...target, agentId: 'claude', prompt: 'Create the design of Checkout' })).toEqual({ id: 'task-2' })
+  expect(started[1].prompt).toBe('Create the design of Checkout')
+
+  expect(() => registry.invoke('designs:handoff', { ...input, prompt: '   ' })).toThrow('designs:handoff.prompt must be nonempty')
+  await expect(registry.invoke('designs:handoff', { ...input, agentId: 'nope' })).rejects.toThrow('Unknown agent')
 
   await call('design_frame_set', { frame_id: 'pricing', html: '<!doctype html>\n<body>\n<h1>Pricing</h1>\n<p>Yearly</p>\n</body>' + filler })
   await call('design_frame_create', { name: 'Checkout' })
-  expect(await registry.invoke('designs:handoffPlan', target)).toEqual({ update: true, added: ['Checkout'], changed: ['Pricing'], removed: [], library: false })
-  expect(await registry.invoke('designs:handoffPlan', { ...target, projectId: 'other' })).toMatchObject({ update: false })
-  await registry.invoke('designs:handoff', input)
-  expect(started[1].images).toBeUndefined()
-  expect(started[1].prompt).toContain('Changed frames:\n- Pricing (frame_id pricing')
-  expect(started[1].prompt).toContain('New frames:\n- Checkout (frame_id checkout')
-  expect(started[1].prompt).toContain('view: "diff"')
-  expect(started[1].prompt).toContain('view: "source"')
-  expect(started[1].prompt).toContain('design_inspect')
-  expect(started[1].prompt).toContain('design_preview')
-  expect(started[1].prompt.toLowerCase()).not.toContain('screenshot')
-  expect(started[1].prompt).not.toContain('composed: true')
-  expect(started[1].prompt).not.toContain('frame_id home')
+  await registry.invoke('designs:handoff', { ...target, agentId: 'claude', prompt: 'Update pricing copy' })
+  expect(started[2].prompt).toBe('Update pricing copy')
   expect(await service.frameChanges('default', design.id, 'pricing')).toBe('@@ line 2 @@\n <body>\n <h1>Pricing</h1>\n-<p>Monthly</p>\n+<p>Yearly</p>\n </body>\n <!-- footer -->')
   expect(await service.frameChanges('default', design.id, 'checkout')).toBeNull()
-
-  await call('design_tokens_set', { tokens: { 'color-accent': { type: 'color', value: '#2563eb' } } })
-  expect(await registry.invoke('designs:handoffPlan', target)).toEqual({ update: true, added: [], changed: [], removed: [], library: true })
-  await registry.invoke('designs:handoff', input)
-  expect(started[2].images).toBeUndefined()
-  expect(started[2].prompt).toContain('Re-read shared tokens once with design_tokens')
-  expect(started[2].prompt).toContain('batch-read shared components once with design_components')
-  expect(started[2].prompt.toLowerCase()).not.toContain('screenshot')
-
-  const checkout = (await service.canvas('default', design.id)).frames.find((frame) => frame.id === 'checkout')!
-  await service.frames.replace('default', design.id, { ...checkout, locked: true })
-  expect(await registry.invoke('designs:handoffPlan', target)).toEqual({ update: true, added: [], changed: [], removed: [], library: false })
-  await service.deleteFrame('default', design.id, 'checkout')
-  expect(await registry.invoke('designs:handoffPlan', target)).toMatchObject({ removed: ['Checkout'] })
-
-  await registry.invoke('designs:handoff', { ...input, full: true })
-  expect(started[3].images).toBeUndefined()
-  expect(started[3].prompt).toContain('Implement the design')
-  expect(started[3].prompt.toLowerCase()).not.toContain('screenshot')
 
   const designPrompt = designTaskPrompt('Build a pricing page')
   expect(designPrompt).toContain('HTML/CSS/JS')

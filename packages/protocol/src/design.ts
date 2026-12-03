@@ -160,14 +160,6 @@ export interface DesignFramePatch {
   height?: number
 }
 
-export interface DesignHandoffPlan {
-  update: boolean
-  added: string[]
-  changed: string[]
-  removed: string[]
-  library: boolean
-}
-
 export const DESIGN_BUNDLE_FORMAT = 'anvil-design'
 export const DESIGN_BUNDLE_VERSION = 1
 export const DESIGN_BUNDLE_EXTENSION = '.anvil-design'

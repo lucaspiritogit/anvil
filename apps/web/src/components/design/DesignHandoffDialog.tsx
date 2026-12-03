@@ -1,24 +1,11 @@
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import type { DesignHandoffPlan } from '@anvil/protocol/design'
 import { useStore } from '../../state/store'
 import { useComposerPreferences } from '../../state/composer-preferences'
 import { btn, cn, modal } from '../../ui'
 import { ComposerModelPicker } from '../ComposerModelPicker'
 
 const NEW_PROJECT = ''
-const count = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? '' : 's'}`
-
-function summary(plan: DesignHandoffPlan): string {
-  if (!plan.update) return plan.added.length ? `Builds ${count(plan.added.length, 'frame')}: ${plan.added.join(', ')}` : 'This design has no frames to build yet.'
-  const parts = [
-    plan.changed.length ? `${plan.changed.length} changed (${plan.changed.join(', ')})` : '',
-    plan.added.length ? `${plan.added.length} new (${plan.added.join(', ')})` : '',
-    plan.removed.length ? `${plan.removed.length} removed (${plan.removed.join(', ')})` : '',
-    plan.library ? 'tokens or components changed' : ''
-  ].filter(Boolean)
-  return parts.length ? `Sends only what changed since the last handoff: ${parts.join(', ')}.` : 'Nothing changed since the last handoff.'
-}
 
 export function DesignHandoffDialog({ workspaceId, designId, onClose }: { workspaceId: string; designId: string; onClose: () => void }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -41,9 +28,7 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
   const linked = projects.find((project) => project.id === design?.projectId)?.id
   const [projectId, setProjectId] = useState<string>(linked ?? NEW_PROJECT)
   const [name, setName] = useState(() => (design?.name ?? '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+|-+$/g, '').slice(0, 64) || 'app')
-  const [plan, setPlan] = useState<DesignHandoffPlan | null>(null)
-  const [full, setFull] = useState(false)
-  const [instructions, setInstructions] = useState('')
+  const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const creating = projectId === NEW_PROJECT
@@ -53,18 +38,7 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
     return () => dialog.current?.close()
   }, [])
 
-  useEffect(() => {
-    let current = true
-    setPlan(null)
-    setFull(false)
-    void window.anvil.designs.handoffPlan(workspaceId, designId, creating ? undefined : projectId).then(
-      (next) => { if (current) setPlan(next) },
-      (cause: Error) => { if (current) setError(cause.message) })
-    return () => { current = false }
-  }, [workspaceId, designId, projectId, creating])
-
-  const sendable = Boolean(plan && (full || plan.added.length || plan.changed.length || plan.removed.length || plan.library))
-  const ready = Boolean(agent && sendable && (!creating || name.trim()) && !busy)
+  const ready = Boolean(agent && prompt.trim() && (!creating || name.trim()) && !busy)
 
   const handOff = async (): Promise<void> => {
     if (!agent || !ready) return
@@ -78,9 +52,8 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
         : designTask?.agentId === agent.id && designTask.model === model ? designTask.reasoningEffort
         : preferences.reasoningByAgentModel[JSON.stringify([agent.id, model])]
       const task = await window.anvil.designs.handoff({
-        workspaceId, designId, projectId: target, ...(full ? { full } : {}),
-        agentId: agent.id, ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
-        ...(instructions.trim() ? { instructions: instructions.trim() } : {})
+        workspaceId, designId, projectId: target, prompt: prompt.trim(),
+        agentId: agent.id, ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {})
       })
       onClose()
       setMode('code')
@@ -95,7 +68,7 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
     <dialog ref={dialog} aria-labelledby="design-handoff-title" className={cn(modal.panel, modal.width.normal, 'no-drag m-auto text-fg backdrop:bg-black/55')}
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}>
       <h2 id="design-handoff-title" className={modal.title}>Hand off to code</h2>
-      <p className={modal.copy}>Starts a coding task that builds this design with the project's own stack, or scaffolds a new app for it.</p>
+      <p className={modal.copy}>Starts a coding task in a project with your prompt, or scaffolds a new app first.</p>
       <label className="mb-3 flex flex-col gap-1 text-xs text-dim">
         Project
         <select value={projectId} disabled={busy} onChange={(event) => setProjectId(event.target.value)} className="h-8 border border-line-strong bg-void px-2 text-sm text-fg">
@@ -110,17 +83,16 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
             className="h-8 border border-line-strong bg-void px-2 font-mono text-sm text-fg" />
         </label>
       )}
-      <p className="mb-3 text-xs text-dim" aria-live="polite">{plan ? (full ? 'Sends the whole design again.' : summary(plan)) : 'Checking what changed…'}</p>
-      {plan?.update && (
-        <label className="mb-3 flex items-center gap-2 text-xs text-dim">
-          <input type="checkbox" checked={full} disabled={busy} onChange={(event) => setFull(event.target.checked)} />
-          Send the whole design again
-        </label>
-      )}
       <label className="flex flex-col gap-1 text-xs text-dim">
-        Notes for the agent (optional)
-        <textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={3}
-          placeholder={creating ? 'Use Next.js and Tailwind' : 'Replace the current pricing page; keep the existing checkout flow'}
+        Prompt
+        <textarea autoFocus value={prompt} disabled={busy} onChange={(event) => setPrompt(event.target.value)} rows={4}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && ready) {
+              event.preventDefault()
+              void handOff()
+            }
+          }}
+          placeholder={creating ? 'Build the pricing page with Next.js and Tailwind' : 'Create the design of the pricing page'}
           className="resize-none border border-line-strong bg-void p-2 text-sm text-fg placeholder:text-faint" />
       </label>
       {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
@@ -133,7 +105,7 @@ export function DesignHandoffDialog({ workspaceId, designId, onClose }: { worksp
         <span className="flex shrink-0 gap-2">
           <button type="button" className={btn.ghost} disabled={busy} onClick={onClose}>Cancel</button>
           <button type="button" className={btn.primary} disabled={!ready} onClick={() => void handOff()}>
-            {busy ? 'Starting…' : plan?.update && !full ? 'Send update' : creating ? 'Create app' : 'Hand off'}
+            {busy ? 'Starting…' : creating ? 'Create app' : 'Hand off'}
           </button>
         </span>
       </div>

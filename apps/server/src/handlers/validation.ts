@@ -194,8 +194,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'designs:activity': object({ workspaceId, designId: id }),
   'designs:library': object({ workspaceId, designId: id }),
   'designs:link': object({ workspaceId, designId: id, projectId: nullable(id) }),
-  'designs:handoffPlan': object({ workspaceId, designId: id, projectId: optional(id) }),
-  'designs:handoff': object({ workspaceId, designId: id, projectId: id, full: optional(boolean), instructions: optional(text(20_000, false)),
+  'designs:handoff': object({ workspaceId, designId: id, projectId: id, prompt: text(100_000),
     agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier) }),
   'designs:select': object({ workspaceId, designId: id, selection: array(object({
     frameId: id, frameName: text(200), selector: text(2_000), tag: text(64), text: text(500, false), html: text(4_000, false),

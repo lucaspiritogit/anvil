@@ -292,7 +292,7 @@ export function DesignAgentPanel(): JSX.Element {
           </span>
           {designId && workspaceId && <>
             <button type="button" className="ml-auto h-7 px-2 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
-              title="Start a coding task that builds these frames in a project" onClick={() => setHandingOff(true)}>Hand off to code</button>
+              title="Start a coding task in a project from this design" onClick={() => setHandingOff(true)}>Hand off to code</button>
             <button type="button" aria-label="New chat" title="New chat" disabled={!task}
               className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg disabled:opacity-40 focus-visible:outline focus-visible:outline-accent"
               onClick={() => setChosenId('new')}><Icon icon="pencil" size={13} aria-hidden="true" /></button>

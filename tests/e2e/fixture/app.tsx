@@ -959,7 +959,6 @@ window.anvil = {
         : null,
     select: async (_workspaceId: string, _designId: string, selection: DesignSelection[], sent?: boolean) => { if (!sent) window.designTest.selections.push(selection) },
     link: async () => { throw new Error('Designs are unavailable in this fixture') },
-    handoffPlan: async () => { throw new Error('Designs are unavailable in this fixture') },
     handoff: async () => { throw new Error('Designs are unavailable in this fixture') },
     library: async () => ({ tokens: { tokens: { brand: { type: 'color', value: '#2255cc' }, 'space-4': { type: 'spacing', value: '16px' } }, themes: {} }, components: [] }),
     onFrame: () => () => {},

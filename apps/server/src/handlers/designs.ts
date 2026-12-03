@@ -6,7 +6,6 @@ import type { DesignPdfExport } from '@anvil/protocol/design'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
-import { designHandoffPrompt, designHandoffUpdatePrompt } from '../agents/task-prompts'
 import { validateTaskImages } from '../task-images'
 
 export interface DesignHandlerDependencies {
@@ -59,23 +58,17 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
   ipc.handle('designs:undo', ({ workspaceId, designId }) => designs.undo(workspaceId, designId))
   ipc.handle('designs:redo', ({ workspaceId, designId }) => designs.redo(workspaceId, designId))
   ipc.handle('designs:history', ({ workspaceId, designId }) => designs.history(workspaceId, designId))
-  ipc.handle('designs:handoffPlan', async ({ workspaceId, designId, projectId }) => {
-    const plan = await designs.handoffPlan(workspaceId, designId, projectId)
-    return { update: plan.update, added: plan.added.map((frame) => frame.name), changed: plan.changed.map((frame) => frame.name), removed: plan.removed, library: plan.library }
-  })
   ipc.handle('designs:handoff', async (input, context) => {
     const design = designs.list(input.workspaceId).find((entry) => entry.id === input.designId)
     if (!design) throw new Error('Design not found')
-    const plan = await designs.handoffPlan(input.workspaceId, design.id, input.projectId, input.full)
-    const frames = [...plan.changed, ...plan.added]
-    if (!frames.length && !plan.removed.length && !plan.library) throw new Error(plan.update ? 'Nothing changed since the last handoff' : 'Add a frame before handing off')
+    const prompt = input.prompt.trim()
+    if (!prompt) throw new Error('Enter a prompt before handing off')
     const agent = getAgent(input.agentId)
     if (!agent) throw new Error(`Unknown agent: ${input.agentId}`)
+    const plan = await designs.handoffPlan(input.workspaceId, design.id, input.projectId)
     const task = await startTask({
       workspaceId: input.workspaceId, projectId: input.projectId, agentId: agent.id,
-      prompt: plan.update
-        ? designHandoffUpdatePrompt(design, plan, input.instructions)
-        : designHandoffPrompt(design, frames, input.instructions),
+      prompt,
       ...(input.model ? { model: input.model } : {}),
       ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
     }, context)

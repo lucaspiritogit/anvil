@@ -36,8 +36,7 @@ export interface IpcRequests {
   'designs:activity': { workspaceId: string; designId: string }
   'designs:library': { workspaceId: string; designId: string }
   'designs:link': { workspaceId: string; designId: string; projectId: string | null }
-  'designs:handoffPlan': { workspaceId: string; designId: string; projectId?: string }
-  'designs:handoff': { workspaceId: string; designId: string; projectId: string; full?: boolean; instructions?: string; agentId: string; model?: string; reasoningEffort?: string }
+  'designs:handoff': { workspaceId: string; designId: string; projectId: string; prompt: string; agentId: string; model?: string; reasoningEffort?: string }
   'designs:select': { workspaceId: string; designId: string; selection: import('./design').DesignSelection[]; sent?: boolean }
   'designs:frame': { workspaceId: string; designId: string; frameId: string }
   'designs:editElement': { workspaceId: string; designId: string; frameId: string; revision: string; operations: import('./design').DesignElementEdit[]; coalesce?: boolean }

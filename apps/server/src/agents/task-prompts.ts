@@ -44,49 +44,6 @@ export function designTaskPrompt(request: string): string {
   ].join('\n')
 }
 
-type HandoffFrame = { id: string; name: string; width: number; height: number }
-const handoffFrames = (frames: HandoffFrame[]): string[] => frames.map((frame) => `- ${frame.name} (frame_id ${frame.id}, ${frame.width}x${frame.height})`)
-
-export function designHandoffPrompt(design: { id: string; name: string }, frames: HandoffFrame[], instructions?: string): string {
-  const id = JSON.stringify(design.id)
-  return [
-    `Implement the design ${JSON.stringify(design.name)} from Anvil design mode in this project.`,
-    'Frames to implement:',
-    ...handoffFrames(frames),
-    `Use the anvil_design tools with design_id ${id} in a token-efficient HTML/CSS/JS workflow:`,
-    `- Read shared tokens once with design_tokens (design_id ${id}, format: "tailwind" or "css").`,
-    `- Batch-read shared components once with design_components (design_id ${id}, all: true or names: [...]).`,
-    `- Read each frame with design_frame_get (design_id ${id}, view: "source", or start with view: "outline" and slice by selector or start_line/end_line on large frames) instead of expanding composed HTML across every frame.`,
-    '- Verify structure, styles, tokens, and live HTML/CSS/JS output with design_inspect, design_preview, and the running app\'s HTML/CSS/JS preview.',
-    'If the project has no app yet, scaffold one first with a current, widely used stack that fits the design, unless the notes name one.',
-    'Build it with the project\'s existing stack, components and conventions rather than pasting raw HTML. Map the design tokens onto the project\'s theme.',
-    ...(instructions?.trim() ? ['', `Notes from the user: ${instructions.trim()}`] : [])
-  ].join('\n')
-}
-
-export function designHandoffUpdatePrompt(design: { id: string; name: string }, changes: { added: HandoffFrame[]; changed: HandoffFrame[]; removed: string[]; library: boolean }, instructions?: string): string {
-  const id = JSON.stringify(design.id)
-  return [
-    `The design ${JSON.stringify(design.name)} from Anvil design mode is already implemented in this project and has changed since. Update the implementation to match.`,
-    ...(changes.changed.length ? ['Changed frames:', ...handoffFrames(changes.changed)] : []),
-    ...(changes.added.length ? ['New frames:', ...handoffFrames(changes.added)] : []),
-    ...(changes.removed.length ? ['Removed frames, whose implementation should go unless something else uses it:', ...changes.removed.map((name) => `- ${name}`)] : []),
-    `Use the anvil_design tools with design_id ${id} in a token-efficient HTML/CSS/JS workflow:`,
-    ...(changes.library ? [
-      `- Re-read shared tokens once with design_tokens (design_id ${id}, format: "tailwind" or "css") and batch-read shared components once with design_components (design_id ${id}, all: true or names: [...]), then carry the differences into the project's theme and components.`
-    ] : []),
-    ...(changes.changed.length ? [
-      `- Read what changed in each changed frame with design_frame_get (design_id ${id}, view: "diff") to get only the diff against the version already implemented (read view: "outline" or sliced source only if more context is needed).`
-    ] : []),
-    ...(changes.added.length ? [
-      `- Read each new frame with design_frame_get (design_id ${id}, view: "source", or view: "outline" plus selector or line slices on large frames) instead of expanding composed HTML; batch-read referenced components with design_components (design_id ${id}, names: [...]) and tokens with design_tokens (design_id ${id}, format: "tailwind" or "css").`
-    ] : []),
-    '- Verify structure, styles, tokens, and live HTML/CSS/JS output with design_inspect, design_preview, and the running app\'s HTML/CSS/JS preview.',
-    'Apply only these changes with the project\'s existing stack, components and conventions, and leave the rest of the implementation as it is.',
-    ...(instructions?.trim() ? ['', `Notes from the user: ${instructions.trim()}`] : [])
-  ].join('\n')
-}
-
 export function taskFollowupPrompt(state: TaskExecutionState, message: string): string {
   if (!hasIssuePlan(state)) return localTaskPrompt(message)
   if (state.phase === 'complete') return message
