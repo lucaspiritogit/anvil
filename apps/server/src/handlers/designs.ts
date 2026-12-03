@@ -1,24 +1,20 @@
 import type { HandlerContext, HandlerRegistry } from '../handler-registry'
 import type { createDesigns } from '../design/designs'
 import { createDesignBundles } from '../design/bundle'
-import { DesignPdfUnavailableError, type DesignPdfRequest, type DesignPdfResult, type DesignRenderRequest, type DesignRenderResult } from '@anvil/protocol/browser-host'
+import { DesignPdfUnavailableError, type DesignPdfRequest, type DesignPdfResult } from '@anvil/protocol/browser-host'
 import type { DesignPdfExport } from '@anvil/protocol/design'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
-import type { Task, TaskImageAttachment } from '@anvil/protocol/types'
+import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
 import { designHandoffPrompt, designHandoffUpdatePrompt } from '../agents/task-prompts'
 import { validateTaskImages } from '../task-images'
 
-const IMAGE_PROTOCOLS = ['acp', 'codex-app-server', 'claude-code']
-const MAX_HANDOFF_SCREENSHOTS = 6
-
 export interface DesignHandlerDependencies {
-  render?: (taskId: string, request: DesignRenderRequest) => Promise<DesignRenderResult>
   pdf?: (taskId: string, request: DesignPdfRequest) => Promise<DesignPdfResult>
   startTask(input: IpcRequests['tasks:start'], context: HandlerContext): Promise<Task>
 }
 
-export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType<typeof createDesigns>, { render, pdf, startTask }: DesignHandlerDependencies): void {
+export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType<typeof createDesigns>, { pdf, startTask }: DesignHandlerDependencies): void {
   const bundles = createDesignBundles(designs)
   ipc.handle('designs:export', ({ workspaceId, designId }) => bundles.exportBundle(workspaceId, designId))
   ipc.handle('designs:exportPdf', async ({ workspaceId, designId, pageId, frameIds }): Promise<DesignPdfExport> => {
@@ -75,25 +71,13 @@ export function registerDesignHandlers(ipc: HandlerRegistry, designs: ReturnType
     if (!frames.length && !plan.removed.length && !plan.library) throw new Error(plan.update ? 'Nothing changed since the last handoff' : 'Add a frame before handing off')
     const agent = getAgent(input.agentId)
     if (!agent) throw new Error(`Unknown agent: ${input.agentId}`)
-    const images: TaskImageAttachment[] = []
-    if (render && IMAGE_PROTOCOLS.includes(agent.executionProtocol ?? '')) {
-      for (const frame of frames.slice(0, MAX_HANDOFF_SCREENSHOTS)) {
-        try {
-          const { png } = await render(`handoff-${design.id}`, await designs.renderRequest(input.workspaceId, design.id, frame.id, { capture: true }))
-          if (png) images.push({ filename: `${frame.id}.png`, mimeType: 'image/png', bytes: new Uint8Array(Buffer.from(png, 'base64')) })
-        } catch {
-          break
-        }
-      }
-    }
     const task = await startTask({
       workspaceId: input.workspaceId, projectId: input.projectId, agentId: agent.id,
       prompt: plan.update
-        ? designHandoffUpdatePrompt(design, plan, images.length > 0, input.instructions)
-        : designHandoffPrompt(design, frames, images.length > 0, input.instructions),
+        ? designHandoffUpdatePrompt(design, plan, input.instructions)
+        : designHandoffPrompt(design, frames, input.instructions),
       ...(input.model ? { model: input.model } : {}),
-      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
-      ...(images.length ? { images } : {})
+      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
     }, context)
     await designs.recordHandoff(input.workspaceId, design.id, plan.baseline, task.id)
     return task

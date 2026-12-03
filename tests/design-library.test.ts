@@ -98,20 +98,63 @@ async function fixture() {
   return { service, design, call, pushes, sent, home }
 }
 
-test('token and component tools recompose every frame that uses them', async () => {
+test('token and component tools recompose every frame, report inline diagnostics, and support batching/filtering', async () => {
   const { call, pushes, sent } = await fixture()
-  await call('design_frame_append', { frame_id: 'home', html_chunk: '<html><head></head><body><anvil-use component="badge">New</anvil-use></body></html>', start: true, done: true })
+  const appended = await call('design_frame_append', { frame_id: 'home', html_chunk: '<html><head></head><body><anvil-use component="badge">New</anvil-use></body></html>', start: true, done: true }) as { problems?: Array<{ kind: string }> }
+  expect(appended).not.toHaveProperty('review')
+  expect(appended.problems?.map((problem) => problem.kind)).toContain('missing-component')
   expect(pushes().at(-1)!.html).toContain('missing component: badge')
-  const component = await call('design_component_set', { name: 'badge', html: '<!-- Small label --><style>.badge{color:var(--color-ink)}</style><span class="badge"><slot></slot></span>' })
-  expect(component).toMatchObject({ name: 'badge', description: 'Small label', slots: ['default'], review: expect.any(String) })
+  const component = await call('design_component_set', { name: 'badge', html: '<!-- Small label --><style>.badge{color:var(--color-ink)}</style><span class="badge"><slot></slot></span>' }) as { name: string; description: string; slots: string[]; problems?: Array<{ kind: string; frame_id?: string }> }
+  expect(component).toMatchObject({ name: 'badge', description: 'Small label', slots: ['default'] })
+  expect(component).not.toHaveProperty('review')
+  expect(component.problems).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'undefined-token', frame_id: 'home' })]))
   expect(pushes().at(-1)).toMatchObject({ frameId: 'home', phase: 'final', html: expect.stringContaining('<span class="badge" data-anvil-component="badge"><!--anvil-slot:default-->New<!--/anvil-slot--></span>') })
-  await call('design_tokens_set', { tokens: { 'color-ink': { type: 'color', value: '#111' } } })
+  const tokenUpdate = await call('design_tokens_set', {
+    tokens: {
+      'color-ink': { type: 'color', value: '#111' },
+      'color-unused': { type: 'color', value: '#999' }
+    }
+  }) as Record<string, unknown>
+  expect(tokenUpdate).not.toHaveProperty('review')
+  expect(tokenUpdate).not.toHaveProperty('problems')
   expect(pushes().at(-1)!.html).toContain('--color-ink: #111;')
   expect(sent.filter((entry) => entry.channel === 'design:changed').map((entry) => entry.payload.paths[0])).toEqual(['components/badge.html', 'tokens.json'])
-  expect(await call('design_tokens', { format: 'tailwind' })).toBe('@theme {\n  --color-ink: #111;\n}')
-  expect(await call('design_components')).toEqual([{ name: 'badge', description: 'Small label', slots: ['default'] }])
+
+  expect(await call('design_tokens')).toBe(':root {\n  --color-ink: #111;\n  --color-unused: #999;\n}')
+  expect(await call('design_tokens', { used_by: 'home' })).toBe(':root {\n  --color-ink: #111;\n}')
+  expect(await call('design_tokens', { format: 'tailwind', used_by: 'home' })).toBe('@theme {\n  --color-ink: #111;\n}')
+  expect(await call('design_tokens', { format: 'json', used_by: 'home' })).toEqual({
+    tokens: { 'color-ink': { type: 'color', value: '#111' } },
+    themes: {}
+  })
+  await expect(call('design_tokens', { used_by: 'missing' })).rejects.toThrow('Frame not found')
+
+  await call('design_component_set', { name: 'pill', html: '<span class="pill"><slot>Tag</slot></span>' })
+  expect(await call('design_components')).toEqual([
+    { name: 'badge', description: 'Small label', slots: ['default'] },
+    { name: 'pill', description: '', slots: ['default'] }
+  ])
   expect(await call('design_components', { name: 'badge' })).toMatchObject({ html: expect.stringContaining('<span class="badge">') })
-  expect(await call('design_frame_get', { frame_id: 'home' })).toMatchObject({ html: expect.stringContaining('<anvil-use component="badge">') })
+  expect(await call('design_components', { names: ['pill', 'badge'] })).toEqual({
+    components: [
+      { name: 'pill', slots: ['default'], html: '<span class="pill"><slot>Tag</slot></span>' },
+      { name: 'badge', description: 'Small label', slots: ['default'], html: '<!-- Small label --><style>.badge{color:var(--color-ink)}</style><span class="badge"><slot></slot></span>' }
+    ]
+  })
+  expect(await call('design_components', { names: ['pill', 'missing'] })).toEqual({
+    components: [{ name: 'pill', slots: ['default'], html: '<span class="pill"><slot>Tag</slot></span>' }],
+    missing: ['missing']
+  })
+  expect(await call('design_components', { all: true })).toEqual({
+    components: [
+      { name: 'badge', description: 'Small label', slots: ['default'], html: '<!-- Small label --><style>.badge{color:var(--color-ink)}</style><span class="badge"><slot></slot></span>' },
+      { name: 'pill', slots: ['default'], html: '<span class="pill"><slot>Tag</slot></span>' }
+    ]
+  })
+  await expect(call('design_components', { name: 'badge', all: true })).rejects.toThrow('Pass only one')
+  await expect(call('design_components', { names: [] })).rejects.toThrow('names must be an array')
+
+  expect(await call('design_frame_get', { frame_id: 'home' })).toMatchObject({ html: expect.stringContaining('<anvil-use component="badge">'), componentsUsed: ['badge'], tokensUsed: ['color-ink'] })
   expect(await call('design_frame_get', { frame_id: 'home', composed: true })).toMatchObject({ html: expect.stringContaining('data-anvil-component="badge"') })
   await expect(call('design_component_set', { name: 'Bad', html: '<b></b>' })).rejects.toThrow('lowercase')
   await expect(call('design_component_set', { name: 'loop', html: '<div><anvil-use component="loop"></anvil-use></div>' })).rejects.toThrow('cannot use itself')

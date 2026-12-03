@@ -55,18 +55,53 @@ function inspectFrame(selectors: string[]): unknown {
     }
     return [255, 255, 255, 1]
   }
-  const describe = (element: Element) => {
+  const isZeroLength = (value: string): boolean => /^0(?:px|em|rem|%|pt|vw|vh)?(?:\s+0(?:px|em|rem|%|pt|vw|vh)?)*$/i.test(value.trim())
+  const isTransparent = (value: string): boolean => {
+    const trimmed = value.trim().toLowerCase()
+    if (!trimmed || trimmed === 'transparent') return true
+    const parsed = parseColor(trimmed)
+    return Boolean(parsed && parsed[3] === 0)
+  }
+  const describe = (element: Element, detailed: boolean) => {
     const style = getComputedStyle(element)
+    const text = (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+    const compactStyle: Record<string, string> = {}
+    const put = (key: string, value: string): void => {
+      const trimmed = value.trim()
+      if (!trimmed) return
+      const lower = trimmed.toLowerCase()
+      if (lower === 'none' || lower === 'auto' || lower === 'initial' || lower === 'unset') return
+      if ((key === 'padding' || key === 'margin' || key === 'borderRadius' || key === 'gap') && (isZeroLength(trimmed) || lower === 'normal')) return
+      if (key === 'background' && isTransparent(trimmed)) return
+      if (key === 'fontWeight' && (lower === '400' || lower === 'normal')) return
+      if (key === 'lineHeight' && lower === 'normal') return
+      compactStyle[key] = trimmed
+    }
+    const display = style.display.trim().toLowerCase()
+    if (detailed) {
+      if (display && display !== 'block' && display !== 'inline') compactStyle.display = display
+      put('fontFamily', style.fontFamily.split(',')[0] ?? '')
+      put('fontSize', style.fontSize)
+      put('fontWeight', style.fontWeight)
+      put('lineHeight', style.lineHeight)
+      put('color', style.color)
+      put('background', style.backgroundColor)
+      put('padding', style.padding)
+      put('margin', style.margin)
+      put('gap', style.gap)
+      put('borderRadius', style.borderRadius)
+    } else {
+      if (['flex', 'inline-flex', 'grid', 'inline-grid', 'table', 'contents', 'none'].includes(display)) compactStyle.display = display
+      put('fontSize', style.fontSize)
+      put('color', style.color)
+      put('background', style.backgroundColor)
+    }
     return {
       selector: selectorFor(element),
       tag: element.tagName.toLowerCase(),
-      text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      ...(text ? { text } : {}),
       box: box(element),
-      style: {
-        display: style.display, fontFamily: style.fontFamily.split(',')[0], fontSize: style.fontSize, fontWeight: style.fontWeight,
-        lineHeight: style.lineHeight, color: style.color, background: style.backgroundColor, padding: style.padding,
-        margin: style.margin, gap: style.gap, borderRadius: style.borderRadius
-      }
+      ...(Object.keys(compactStyle).length ? { style: compactStyle } : {})
     }
   }
 
@@ -118,13 +153,13 @@ function inspectFrame(selectors: string[]): unknown {
   const elements = selectors.length
     ? selectors.flatMap((selector): unknown[] => {
       try {
-        return Array.from(document.querySelectorAll(selector)).slice(0, 20).map(describe)
+        return Array.from(document.querySelectorAll(selector)).slice(0, 20).map((element) => describe(element, true))
       } catch {
         return [{ selector, error: 'Invalid selector' }]
       }
     })
     : Array.from(document.body.querySelectorAll('h1, h2, h3, h4, p, a, button, input, select, textarea, img, nav, header, main, section, footer'))
-      .filter(visible).slice(0, 60).map(describe)
+      .filter(visible).slice(0, 60).map((element) => describe(element, false))
   return { viewport: { width: innerWidth, height: innerHeight }, document: { width: root.scrollWidth, height: root.scrollHeight }, problems, elements }
 }
 

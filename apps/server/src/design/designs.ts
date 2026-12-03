@@ -15,9 +15,134 @@ import { lineDiff, type DesignHandoffBaseline } from './handoff'
 import { createDesignHistory } from './history'
 import { composeFrame, emptyTokens, exportTokens, mergeTokens, NAME, parseComponent, parseTokens, type Library } from './library'
 
+export const DESIGN_PREVIEW_PATH = '__preview'
+
 const FIRST_PAGE: DesignPage = { id: 'page-1', name: 'Page 1' }
 const STARTER_CANVAS: DesignCanvas = { pages: [FIRST_PAGE], frames: [] }
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function clampFrameSize(value: number): number {
+  return Math.min(8_000, Math.max(1, Math.round(value)))
+}
+
+function frameBaseHref(token: string, designId: string, file: string): string {
+  const prefix = `/design-files/${token}/${designId}/`
+  const parts = file.split('/').slice(0, -1).filter((part) => part && part !== '.' && part !== '..')
+  return parts.length ? `${prefix}${parts.map(encodeURIComponent).join('/')}/` : prefix
+}
+
+function injectBaseHref(html: string, baseHref: string): string {
+  const baseTag = `<base href="${escapeHtml(baseHref)}">`
+  if (!html.trim()) return `<!doctype html>\n<html><head><meta charset="utf-8">${baseTag}</head><body></body></html>\n`
+  const stripped = html.replace(/(<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>)|<base\b[^>]*>/gi, (_match, kept: string | undefined) => kept ?? '')
+  const head = /<head\b[^>]*>/i.exec(stripped)
+  if (head) return stripped.slice(0, head.index + head[0].length) + baseTag + stripped.slice(head.index + head[0].length)
+  const root = /<html\b[^>]*>/i.exec(stripped)
+  if (root) return stripped.slice(0, root.index + root[0].length) + `<head>${baseTag}</head>` + stripped.slice(root.index + root[0].length)
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(stripped)
+  return doctype ? doctype[0] + `<head>${baseTag}</head>` + stripped.slice(doctype[0].length) : `${baseTag}${stripped}`
+}
+
+function renderPreviewIndex(design: Design, canvas: DesignCanvas, token: string, activePageId?: string): string {
+  const pageOrder = new Map(canvas.pages.map((page, index) => [page.id, index]))
+  const pageNames = new Map(canvas.pages.map((page) => [page.id, page.name]))
+  const ordered = [...canvas.frames].sort((a, b) => pageOrder.get(a.page)! - pageOrder.get(b.page)! || a.y - b.y || a.x - b.x)
+  const previewBase = `/design-files/${token}/${design.id}/${DESIGN_PREVIEW_PATH}`
+  const initialPage = activePageId && canvas.pages.some((page) => page.id === activePageId) ? activePageId : 'all'
+  const showTabs = canvas.pages.length > 1
+  const tabs = showTabs
+    ? `<nav class="tabs" aria-label="Pages"><button type="button" data-page-tab="all"${initialPage === 'all' ? ' aria-pressed="true"' : ' aria-pressed="false"'}>All (${ordered.length})</button>${canvas.pages.map((page) => {
+      const count = ordered.filter((frame) => frame.page === page.id).length
+      const pressed = initialPage === page.id ? 'true' : 'false'
+      return `<button type="button" data-page-tab="${escapeHtml(page.id)}" aria-pressed="${pressed}">${escapeHtml(page.name)} (${count})</button>`
+    }).join('')}</nav>`
+    : ''
+  const cards = ordered.length
+    ? ordered.map((frame) => {
+      const width = clampFrameSize(frame.width)
+      const height = clampFrameSize(frame.height)
+      const src = `${previewBase}/${encodeURIComponent(frame.id)}`
+      const pageLabel = showTabs ? `<span class="badge">${escapeHtml(pageNames.get(frame.page) ?? frame.page)}</span>` : ''
+      const lockedBadge = frame.locked ? '<span class="badge">Locked</span>' : ''
+      const hidden = showTabs && initialPage !== 'all' && frame.page !== initialPage ? ' hidden' : ''
+      return `<section class="card" data-frame-id="${escapeHtml(frame.id)}" data-page="${escapeHtml(frame.page)}"${hidden}><header class="card-head"><div class="card-title"><strong>${escapeHtml(frame.name)}</strong>${pageLabel}${lockedBadge}</div><div class="card-meta"><span>${width}×${height}</span><a href="${escapeHtml(src)}">Open</a></div></header><div class="viewport" data-width="${width}" data-height="${height}"><iframe src="${escapeHtml(src)}" title="${escapeHtml(frame.name)}" width="${width}" height="${height}" loading="lazy" sandbox="allow-scripts"></iframe></div></section>`
+    }).join('')
+    : '<p class="empty">No frames in this design yet.</p>'
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(design.name)} — Anvil Preview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0f1115;color:#e5e7eb}
+.bar{position:sticky;top:0;z-index:10;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;background:#161922;border-bottom:1px solid #262b38}
+.bar h1{margin:0;font-size:15px;font-weight:600}
+.bar .meta{color:#9ca3af;font-size:12px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tabs button{appearance:none;border:1px solid #2e3445;background:#1d2230;color:#d1d5db;border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:20px;padding:20px}
+.card{background:#161922;border:1px solid #262b38;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.card[hidden]{display:none}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid #262b38;font-size:12px}
+.card-title{display:flex;align-items:center;gap:6px;min-width:0}
+.card-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-meta{display:flex;align-items:center;gap:10px;color:#9ca3af;flex-shrink:0}
+.card-meta a{color:#60a5fa;text-decoration:none}
+.card-meta a:hover{text-decoration:underline}
+.badge{padding:1px 6px;border-radius:999px;background:#23293a;color:#cbd5e1;font-size:11px}
+.viewport{position:relative;width:100%;overflow:hidden;background:#ffffff}
+.viewport iframe{position:absolute;top:0;left:0;border:0;transform-origin:0 0;background:#ffffff}
+.empty{grid-column:1/-1;margin:40px auto;color:#9ca3af}
+</style>
+</head>
+<body>
+<header class="bar">
+<div><h1>${escapeHtml(design.name)}</h1><div class="meta">${ordered.length} ${ordered.length === 1 ? 'frame' : 'frames'}</div></div>
+${tabs}
+</header>
+<main class="grid">${cards}</main>
+<script>
+(() => {
+  const fit = () => {
+    for (const box of document.querySelectorAll('.viewport')) {
+      const iframe = box.querySelector('iframe')
+      if (!iframe) continue
+      const w = Number(box.getAttribute('data-width')) || 1
+      const h = Number(box.getAttribute('data-height')) || 1
+      const available = box.clientWidth || w
+      const scale = Math.min(1, available / w)
+      iframe.style.transform = 'scale(' + scale + ')'
+      box.style.height = Math.max(1, Math.round(h * scale)) + 'px'
+    }
+  }
+  for (const button of document.querySelectorAll('[data-page-tab]')) {
+    button.addEventListener('click', () => {
+      const target = button.getAttribute('data-page-tab')
+      for (const other of document.querySelectorAll('[data-page-tab]')) {
+        other.setAttribute('aria-pressed', other === button ? 'true' : 'false')
+      }
+      for (const card of document.querySelectorAll('.card')) {
+        card.hidden = target !== 'all' && card.getAttribute('data-page') !== target
+      }
+      fit()
+    })
+  }
+  window.addEventListener('resize', fit)
+  fit()
+})()
+</script>
+</body>
+</html>
+`
+}
 
 export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getDesigns' | 'addDesign' | 'renameDesign' | 'removeDesign' | 'getTasks' | 'setDesignProject' | 'getProjects'>, send: (channel: string, payload: unknown) => void, now: () => number = Date.now) {
   const tokens = new Map<string, { workspaceId: string; designId: string }>()
@@ -190,6 +315,17 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
   const history = createDesignHistory({ frames, readCanvas, readFrame, present, now })
   const summaries = (library: Library): DesignComponentSummary[] =>
     [...library.components.values()].map(({ name, description, slots }) => ({ name, description, slots }))
+  const renderPreviewHtml = async (workspaceId: string, designId: string, token: string, frameId?: string): Promise<string> => {
+    const design = requireDesign(workspaceId, designId)
+    const canvas = await readCanvas(workspaceId, designId)
+    if (frameId === undefined) return renderPreviewIndex(design, canvas, token, viewing.get(designId))
+    if (!ID.test(frameId)) throw new Error('Frame not found')
+    const frame = canvas.frames.find((entry) => entry.id === frameId)
+    if (!frame) throw new Error('Frame not found')
+    const html = await readFrame(workspaceId, designId, frame)
+    const composed = composeFrame(html, await ensureLibrary(workspaceId, designId))
+    return injectBaseHref(composed, frameBaseHref(token, designId, frame.file))
+  }
 
   return {
     frames,
@@ -316,6 +452,16 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       const html = await this.frameHtml(workspaceId, designId, frameId, false)
       await ensureLibrary(workspaceId, designId)
       return present(designId, html)
+    },
+    previewPath(workspaceId: string, designId: string, frameId?: string): string {
+      const token = this.open(workspaceId, designId)
+      if (frameId === undefined) return `/design-files/${token}/${designId}/${DESIGN_PREVIEW_PATH}`
+      if (!ID.test(frameId)) throw new Error('Frame not found')
+      return `/design-files/${token}/${designId}/${DESIGN_PREVIEW_PATH}/${frameId}`
+    },
+    async previewHtml(workspaceId: string, designId: string, frameId?: string): Promise<string> {
+      const token = this.open(workspaceId, designId)
+      return renderPreviewHtml(workspaceId, designId, token, frameId)
     },
     editElement(workspaceId: string, designId: string, frameId: string, revision: string, operations: DesignElementEdit[], coalesce = false): Promise<DesignElementEditResult> {
       requireDesign(workspaceId, designId)
@@ -468,6 +614,10 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       const library = await ensureLibrary(workspaceId, designId)
       return { tokens: library.tokens, components: summaries(library) }
     },
+    async resolvedLibrary(workspaceId: string, designId: string): Promise<Library> {
+      requireDesign(workspaceId, designId)
+      return ensureLibrary(workspaceId, designId)
+    },
     async exportTokens(workspaceId: string, designId: string, format: 'json' | 'css' | 'tailwind' | 'markdown'): Promise<unknown> {
       requireDesign(workspaceId, designId)
       return exportTokens((await ensureLibrary(workspaceId, designId)).tokens, format)
@@ -512,6 +662,15 @@ export function createDesigns(store: Pick<Store, 'getWorkspaceDirectory' | 'getD
       const entry = tokens.get(token)
       if (!entry || entry.designId !== designId) return undefined
       return inside(entry.workspaceId, designId, path)
+    },
+    async preview(token: string, designId: string, frameId?: string): Promise<string | undefined> {
+      const entry = tokens.get(token)
+      if (!entry || entry.designId !== designId) return undefined
+      try {
+        return await renderPreviewHtml(entry.workspaceId, designId, token, frameId)
+      } catch {
+        return undefined
+      }
     },
     close(): void {
       frames.close()

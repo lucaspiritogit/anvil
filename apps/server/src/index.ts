@@ -43,6 +43,7 @@ async function main(): Promise<void> {
     },
     designFile: async (token, designId, path) => runtime?.designFile(token, designId, path),
     designAuthorized: (token, designId) => runtime?.designAuthorized(token, designId) ?? false,
+    designPreview: async (token, designId, frameId) => runtime?.designPreview(token, designId, frameId),
     subscribeAll: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

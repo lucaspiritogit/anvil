@@ -301,7 +301,14 @@ test('canvas html is stamped and versioned while agent reads, renders and disk s
   expect(content.html).toContain('<style data-anvil-components>')
 
   expect(readFileSync(file, 'utf8')).toBe(source)
-  expect(await callDesignTool(service, owner, 'design_frame_get', { frame_id: 'home' })).toEqual({ frame_id: 'home', html: source })
+  expect(await callDesignTool(service, owner, 'design_frame_get', { frame_id: 'home' })).toEqual({
+    frame_id: 'home',
+    html: source,
+    lines: 5,
+    bytes: Buffer.byteLength(source, 'utf8'),
+    tokensUsed: [],
+    componentsUsed: ['card']
+  })
   expect(JSON.stringify(await callDesignTool(service, owner, 'design_frame_get', { frame_id: 'home', composed: true }))).not.toContain('data-anvil-s')
   expect((await service.renderRequest('default', design.id, 'home', { capture: true })).html).not.toContain('data-anvil-s')
 
@@ -578,4 +585,59 @@ test('undo, redo and history requests are validated', () => {
   expect(validateIpcRequest('designs:updateFrame', [{ ...base, frameId: 'home', patch: { x: 1 }, coalesce: true }])).toMatchObject({ coalesce: true })
   expect(validateIpcRequest('designs:editElement', [{ ...base, frameId: 'home', revision: 'abc123', operations: [{ type: 'remove', target: '1' }], coalesce: true }])).toMatchObject({ coalesce: true })
   expect(() => validateIpcRequest('designs:updateFrame', [{ ...base, frameId: 'home', patch: { x: 1 }, coalesce: 'yes' }])).toThrow('Invalid IPC request')
+})
+
+test('design_frame_edit supports atomic batch edits with a single canvas push and inline validation', async () => {
+  const { home, service, sent } = fixture()
+  const design = await service.create('default', 'BatchEdits')
+  const directory = join(home, 'designs', design.id)
+  seedHomeFrame(directory)
+  const file = join(directory, 'frames', 'home.html')
+  const owner = { workspaceId: 'default', designId: design.id, taskId: 'task' }
+  const initial = '<!doctype html>\n<html><body>\n  <h1>Hello</h1>\n  <p>First copy</p>\n  <footer>Old footer</footer>\n</body></html>\n'
+  writeFileSync(file, initial)
+
+  const beforePushes = sent.filter((entry) => entry.channel === 'design:frame').length
+  const edited = await callDesignTool(service, owner, 'design_frame_edit', {
+    frame_id: 'home',
+    edits: [
+      { old_str: '<h1>Hello</h1>', new_str: '<h1>Welcome</h1>' },
+      { old_str: '<p>First copy</p>', new_str: '<p>Updated copy</p>' },
+      { old_str: '<footer>Old footer</footer>', new_str: '<footer>New footer</footer>' }
+    ]
+  }) as Record<string, unknown>
+  expect(edited).toMatchObject({ id: 'home' })
+  expect(edited).not.toHaveProperty('review')
+  expect(edited).not.toHaveProperty('problems')
+  const afterPushes = sent.filter((entry) => entry.channel === 'design:frame').length
+  expect(afterPushes - beforePushes).toBe(1)
+  const persisted = readFileSync(file, 'utf8')
+  expect(persisted).toContain('<h1>Welcome</h1>')
+  expect(persisted).toContain('<p>Updated copy</p>')
+  expect(persisted).toContain('<footer>New footer</footer>')
+
+  const pushesBeforeFail = sent.filter((entry) => entry.channel === 'design:frame').length
+  await expect(callDesignTool(service, owner, 'design_frame_edit', {
+    frame_id: 'home',
+    edits: [
+      { old_str: '<h1>Welcome</h1>', new_str: '<h1>Should Roll Back</h1>' },
+      { old_str: '<p>Does not exist</p>', new_str: '<p>Nope</p>' }
+    ]
+  })).rejects.toThrow('edits[1].old_str must match exactly once; it matched 0 times')
+  expect(readFileSync(file, 'utf8')).toBe(persisted)
+  expect(sent.filter((entry) => entry.channel === 'design:frame').length).toBe(pushesBeforeFail)
+
+  await expect(callDesignTool(service, owner, 'design_frame_edit', {
+    frame_id: 'home',
+    old_str: '<h1>Welcome</h1>',
+    new_str: '<h1>X</h1>',
+    edits: [{ old_str: '<h1>Welcome</h1>', new_str: '<h1>Y</h1>' }]
+  })).rejects.toThrow('Pass either edits or old_str/new_str')
+  await expect(callDesignTool(service, owner, 'design_frame_edit', { frame_id: 'home', edits: [] })).rejects.toThrow('edits must be an array')
+
+  const badContrast = await callDesignTool(service, owner, 'design_frame_edit', {
+    frame_id: 'home',
+    edits: [{ old_str: '<p>Updated copy</p>', new_str: '<p style="color:#f5f5f5;background:#ffffff">Faint</p>' }]
+  }) as { problems?: Array<{ kind: string }> }
+  expect(badContrast.problems?.map((problem) => problem.kind)).toContain('low-contrast')
 })

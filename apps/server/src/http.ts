@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { decodeRpcInput } from '@anvil/protocol/rpc-codec'
 import { DESIGN_BUNDLE_MAX_BYTES, type DesignBundleExport } from '@anvil/protocol/design'
 import type { HandlerContext } from './handler-registry'
+import { DESIGN_PREVIEW_PATH } from './design/designs'
 import { FRAME_BOOTSTRAP, FRAME_BOOTSTRAP_PATH } from './design/frame-runtime'
 
 export interface HttpRuntime {
@@ -16,6 +17,7 @@ export interface HttpRuntime {
   subscribeAll(listener: (channel: string, payload: unknown) => void): () => void
   designFile(token: string, designId: string, path: string): Promise<string | undefined>
   designAuthorized(token: string, designId: string): boolean
+  designPreview?(token: string, designId: string, frameId?: string): Promise<string | undefined>
 }
 
 export interface HttpServerAuth {
@@ -197,13 +199,24 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       throw new HTTPException(404, { message: 'Not found' })
     }
     const bootstrap = path.length === 1 && path[0] === FRAME_BOOTSTRAP_PATH
-    const file = bootstrap ? undefined : await runtime.designFile(token, designId, path.join('/'))
-    const body = bootstrap
-      ? runtime.designAuthorized(token, designId) ? new TextEncoder().encode(FRAME_BOOTSTRAP) : undefined
-      : file ? await readFile(file).catch(() => undefined) : undefined
+    const preview = path[0] === DESIGN_PREVIEW_PATH
+    if (preview && path.length > 2) throw new HTTPException(404, { message: 'Not found' })
+    let body: Uint8Array | undefined
+    let contentType = 'text/html; charset=utf-8'
+    if (bootstrap) {
+      body = runtime.designAuthorized(token, designId) ? new TextEncoder().encode(FRAME_BOOTSTRAP) : undefined
+    } else if (preview) {
+      const frameId = path.length === 2 ? path[1] : undefined
+      const html = runtime.designAuthorized(token, designId) ? await runtime.designPreview?.(token, designId, frameId) : undefined
+      body = html !== undefined ? new TextEncoder().encode(html) : undefined
+    } else {
+      const file = await runtime.designFile(token, designId, path.join('/'))
+      body = file ? await readFile(file).catch(() => undefined) : undefined
+      contentType = file ? getMimeType(file) ?? 'application/octet-stream' : 'application/octet-stream'
+    }
     if (!body) throw new HTTPException(404, { message: 'Not found' })
     const base = `${options.externalOrigin ?? new URL(context.req.url).origin}/design-files/${token}/${designId}/`
-    context.header('Content-Type', bootstrap ? 'text/html; charset=utf-8' : getMimeType(file!) ?? 'application/octet-stream')
+    context.header('Content-Type', contentType)
     context.header('Content-Security-Policy', [
       "default-src 'none'", `script-src ${base} 'unsafe-inline'`, `style-src ${base} 'unsafe-inline'`,
       `img-src ${base} data: blob:`, `font-src ${base} data:`, `media-src ${base} data: blob:`,

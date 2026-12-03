@@ -279,7 +279,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const designTools = new DesignToolServer(store, designs, renderer.render ? (taskId, request) => renderer.render!(taskId, request) : undefined,
     renderer.capture ? (taskId, request) => renderer.capture!(taskId, request) : undefined)
   registerDesignHandlers(ipc, designs, {
-    ...(renderer.render ? { render: (taskId, request) => renderer.render!(taskId, request) } : {}),
     ...(renderer.pdf ? { pdf: (taskId, request) => renderer.pdf!(taskId, request) } : {}),
     startTask: async (input, context) => await ipc.invoke('tasks:start', input, context) as Task
   })
@@ -436,6 +435,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     channels: ipc.channels,
     designFile: designs.file,
     designAuthorized: designs.authorized,
+    designPreview: designs.preview,
     subscribe(channel: string, listener: (payload: unknown) => void): () => void {
       const receive = (name: string, payload: unknown): void => { if (name === channel) listener(payload) }
       events.on('event', receive)

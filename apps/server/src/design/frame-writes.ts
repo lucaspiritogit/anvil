@@ -18,6 +18,11 @@ export interface FrameInput {
   y?: number
 }
 
+export interface FrameEdit {
+  old_str: string
+  new_str: string
+}
+
 export type FramePatch = Omit<FrameInput, 'html'>
 
 export const slug = (name: string, fallback: string): string =>
@@ -206,12 +211,23 @@ export function createFrameWrites({ directory, readCanvas, viewedPage, remember,
     },
 
     async edit(workspaceId: string, designId: string, taskId: string, frameId: string, find: string, replace: string): Promise<DesignFrame> {
-      if (!find) throw new Error('old_str must not be empty')
-      const frame = requireFrame((await readCanvas(workspaceId, designId)).frames, frameId)
+      return this.editBatch(workspaceId, designId, taskId, frameId, [{ old_str: find, new_str: replace }])
+    },
+
+    async editBatch(workspaceId: string, designId: string, taskId: string, frameId: string, replacements: FrameEdit[]): Promise<DesignFrame> {
+      if (!replacements.length) throw new Error('edits must contain at least one edit')
+      const frame = unlocked(requireFrame((await readCanvas(workspaceId, designId)).frames, frameId))
       const before = await readHtml(workspaceId, designId, frame)
-      const matches = before.split(find).length - 1
-      if (matches !== 1) throw new Error(`old_str must match exactly once; it matched ${matches} times. Include more surrounding text.`)
-      return this.set(workspaceId, designId, taskId, frameId, before.replace(find, () => replace))
+      let current = before
+      for (let index = 0; index < replacements.length; index++) {
+        const { old_str: find, new_str: replace } = replacements[index]
+        const label = replacements.length > 1 ? `edits[${index}].old_str` : 'old_str'
+        if (!find) throw new Error(`${label} must not be empty`)
+        const matches = current.split(find).length - 1
+        if (matches !== 1) throw new Error(`${label} must match exactly once; it matched ${matches} times. Include more surrounding text.`)
+        current = current.replace(find, () => replace)
+      }
+      return this.set(workspaceId, designId, taskId, frameId, current)
     },
 
     async append(workspaceId: string, designId: string, taskId: string, frameId: string, chunk: string, start: boolean, done: boolean): Promise<{ frameId: string; length: number; open: boolean }> {

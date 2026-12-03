@@ -3,11 +3,22 @@ import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/n
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import type { DesignCaptureRequest, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
+import type { DesignTokens } from '@anvil/protocol/design'
 import type { Store } from '../store'
 import type { createDesigns } from '../design/designs'
-import { DEFAULT_FRAME_SIZE } from '../design/frame-writes'
-import { inspectScript } from '../design/inspect'
+import { capturePageHeadless } from '../design/capture-headless'
 import { captureScript } from '../design/capture'
+import { DEFAULT_FRAME_SIZE, type FrameEdit } from '../design/frame-writes'
+import { inspectScript } from '../design/inspect'
+import {
+  extractFrameSection,
+  inspectFrameHeadless,
+  outlineFrame,
+  type CompactElementDescriptor,
+  type HeadlessInspectResult,
+  type HeadlessProblem
+} from '../design/inspect-headless'
+import { composeFrame, exportTokens } from '../design/library'
 
 type Designs = ReturnType<typeof createDesigns>
 export type FrameRenderer = (taskId: string, request: DesignRenderRequest) => Promise<DesignRenderResult>
@@ -17,50 +28,150 @@ export class DesignImage {
   constructor(readonly data: string, readonly note: string, readonly mimeType = 'image/png') {}
 }
 
-const REVIEW_NUDGE = 'You have not seen this yet. Call design_screenshot to look at it and design_inspect to find layout problems, then fix what you find before moving on.'
-const REVIEWED_WRITES = new Set(['design_frame_create', 'design_frame_set', 'design_frame_edit', 'design_tokens_set', 'design_component_set', 'design_capture'])
-
 export interface DesignToolConnection {
   url: string
   headers: Record<string, string>
   close(): Promise<void>
 }
 
-const frameId = { type: 'string', description: 'Frame id from design_canvas or design_frame_create.' }
+interface LiveBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+interface LiveElement {
+  selector?: string
+  tag?: string
+  text?: string
+  box?: LiveBox
+  style?: Record<string, string>
+  error?: string
+}
+
+interface LiveInspectPayload {
+  document?: { width: number; height: number }
+  problems?: Array<{ kind?: string; selector?: string | null; detail?: string }>
+  elements?: LiveElement[]
+}
+
+type DiagnosticProblem = HeadlessProblem & { frame_id?: string }
+
+const COMPONENT_STANDALONE_KINDS = new Set(['undefined-token', 'external-url', 'iframe-embed', 'script-syntax-error', 'missing-component'])
+
+const frameId = { type: 'string', description: 'Frame id.' }
 const size = { type: 'number', minimum: 1, maximum: 20000 }
 const position = { type: 'number' }
-const page = { type: 'string', description: 'Page id or name from design_canvas. A new name creates that page. Defaults to the page the user is viewing.' }
+const page = { type: 'string', description: 'Page id or name (creates if new; defaults to viewed page).' }
 const object = (properties: Record<string, object>, required: string[] = []): Tool['inputSchema'] =>
   ({ type: 'object', properties, required, additionalProperties: false })
 
 export const DESIGN_TOOLS: Tool[] = [
-  { name: 'design_guide', description: 'How to design in Anvil: workflow, frame sizes, streaming rules. Read once per session before designing.', inputSchema: object({}) },
-  { name: 'design_canvas', description: 'List the pages of the design and the frames on each, with id, name, file, size and position. viewing is the page the user has open.', inputSchema: object({}) },
-  { name: 'design_frame_get', description: 'Read the HTML of one frame as written. composed: true returns it with component instances expanded and token styles inserted, as rendered. changes: true returns only a line diff of the frame as written against the version last handed off to code, or the full HTML when there is none.', inputSchema: object({ frame_id: frameId, composed: { type: 'boolean' }, changes: { type: 'boolean' } }, ['frame_id']) },
-  { name: 'design_frame_create', description: 'Create a frame on a page. Without html it starts empty, ready for design_frame_append. Placed right of the page\'s frames unless x and y are given.', inputSchema: object({ name: { type: 'string' }, page, html: { type: 'string', description: 'A complete HTML document.' }, width: size, height: size, x: position, y: position }, ['name']) },
-  { name: 'design_frame_append', description: 'Write a frame section by section. Send one complete section (1-4 KB) per call in document order. start: true clears the frame and opens the stream; done: true closes it and saves the file.', inputSchema: object({ frame_id: frameId, html_chunk: { type: 'string' }, start: { type: 'boolean' }, done: { type: 'boolean' } }, ['frame_id', 'html_chunk']) },
-  { name: 'design_frame_set', description: 'Replace a frame with a complete HTML document. Large rewrites play back as a reveal; prefer design_frame_edit for small changes.', inputSchema: object({ frame_id: frameId, html: { type: 'string' } }, ['frame_id', 'html']) },
-  { name: 'design_frame_edit', description: 'Replace one exact snippet in a frame. old_str must match exactly once.', inputSchema: object({ frame_id: frameId, old_str: { type: 'string' }, new_str: { type: 'string' } }, ['frame_id', 'old_str', 'new_str']) },
-  { name: 'design_frame_update', description: 'Rename, move, resize a frame or move it to another page.', inputSchema: object({ frame_id: frameId, name: { type: 'string' }, page: { ...page, description: 'Page id or name to move the frame to. A new name creates that page.' }, width: size, height: size, x: position, y: position }, ['frame_id']) },
-  { name: 'design_frame_delete', description: 'Delete a frame and its file, including a locked baseline or reference that is wrong.', inputSchema: object({ frame_id: frameId }, ['frame_id']) },
-  { name: 'design_screenshot', description: 'PNG of a frame exactly as the canvas renders it. Use it to check your own work after every change.', inputSchema: object({ frame_id: frameId, scale: { type: 'number', enum: [1, 2] } }, ['frame_id']) },
-  { name: 'design_inspect', description: 'Measure a rendered frame: problems (overflow past the frame, content taller than the frame, clipped text, small text, low contrast, overlapping text) plus boxes and key styles of the main elements, or of the given CSS selectors.', inputSchema: object({ frame_id: frameId, selectors: { type: 'array', items: { type: 'string' }, maxItems: 20 } }, ['frame_id']) },
-  { name: 'design_reference', description: 'See a reference image the user pasted, such as references/moodboard.png. The user\'s message names the files; pasted canvas references are also locked frames named "Reference · ...".', inputSchema: object({ file: { type: 'string' } }, ['file']) },
-  { name: 'design_selection', description: 'The elements the user selected on the canvas: frame, CSS selector, text, an HTML excerpt and the box. When the user says "this" or "here", start here and change only what they selected.', inputSchema: object({}) },
-  { name: 'design_capture', description: 'Capture a screen of the running app (http or https URL, such as http://localhost:3000/pricing) as a locked baseline frame: the DOM with its computed styles inlined, images as placeholders. Design the new version in a separate frame beside it.', inputSchema: object({ url: { type: 'string' }, name: { type: 'string' }, width: size, height: size }, ['url']) },
-  { name: 'design_tokens', description: 'Read the design tokens (shared colors, type, spacing, radii...). format: json (default), css, tailwind (@theme block) or markdown.', inputSchema: object({ format: { type: 'string', enum: ['json', 'css', 'tailwind', 'markdown'] } }) },
-  { name: 'design_tokens_set', description: 'Create, change or delete tokens. tokens maps names like color-primary to { type, value, description? } or null to delete; a value of {other-token} aliases another token. themes maps a theme name to token overrides (null deletes). Frames use tokens as var(--name).', inputSchema: object({ tokens: { type: 'object' }, themes: { type: 'object' } }) },
-  { name: 'design_components', description: 'List reusable components, or read one by name.', inputSchema: object({ name: { type: 'string' } }) },
-  { name: 'design_component_set', description: 'Create or replace a component: an optional <!-- description -->, an optional <style>, then one root element. Mark replaceable content with <slot name="x">default</slot>. Every frame using it updates.', inputSchema: object({ name: { type: 'string' }, html: { type: 'string' } }, ['name', 'html']) },
-  { name: 'design_component_delete', description: 'Delete a component. Frames that still use it show a missing-component marker.', inputSchema: object({ name: { type: 'string' } }, ['name']) },
-  { name: 'design_status', description: 'Show a short status line on the canvas, such as "Laying out the pricing grid". Update it as you move between steps.', inputSchema: object({ text: { type: 'string' } }, ['text']) }
+  { name: 'design_guide', description: 'Workflow, frame sizes, tokens, components, and HTML/CSS/JS rules. Read once before designing.', inputSchema: object({}) },
+  { name: 'design_canvas', description: 'List pages and frames (id, name, file, size, position) plus the viewed page.', inputSchema: object({}) },
+  {
+    name: 'design_frame_get',
+    description: 'Read a frame. view: source (default), outline (structure + lines), composed (expanded components/tokens), or diff (changes since handoff). Slice with selector or start_line/end_line.',
+    inputSchema: object({
+      frame_id: frameId,
+      view: { type: 'string', enum: ['source', 'outline', 'composed', 'diff'] },
+      selector: { type: 'string' },
+      start_line: { type: 'integer', minimum: 1 },
+      end_line: { type: 'integer', minimum: 1 },
+      composed: { type: 'boolean' },
+      changes: { type: 'boolean' }
+    }, ['frame_id'])
+  },
+  {
+    name: 'design_frame_create',
+    description: 'Create a frame on a page (empty without html for design_frame_append). Returns inline problems if any.',
+    inputSchema: object({ name: { type: 'string' }, page, html: { type: 'string' }, width: size, height: size, x: position, y: position }, ['name'])
+  },
+  {
+    name: 'design_frame_append',
+    description: 'Stream a frame in 1-4 KB sections in document order. start: true opens/clears; done: true saves and validates.',
+    inputSchema: object({ frame_id: frameId, html_chunk: { type: 'string' }, start: { type: 'boolean' }, done: { type: 'boolean' } }, ['frame_id', 'html_chunk'])
+  },
+  {
+    name: 'design_frame_set',
+    description: 'Replace a frame with a complete HTML document. Prefer design_frame_edit for small changes.',
+    inputSchema: object({ frame_id: frameId, html: { type: 'string' } }, ['frame_id', 'html'])
+  },
+  {
+    name: 'design_frame_edit',
+    description: 'Replace one exact snippet (old_str, new_str) or an atomic batch (edits) in a frame. Each old_str must match once.',
+    inputSchema: object({
+      frame_id: frameId,
+      old_str: { type: 'string' },
+      new_str: { type: 'string' },
+      edits: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 50,
+        items: object({ old_str: { type: 'string' }, new_str: { type: 'string' } }, ['old_str', 'new_str'])
+      }
+    }, ['frame_id'])
+  },
+  {
+    name: 'design_frame_update',
+    description: 'Rename, resize, reposition, or move a frame to another page.',
+    inputSchema: object({ frame_id: frameId, name: { type: 'string' }, page, width: size, height: size, x: position, y: position }, ['frame_id'])
+  },
+  { name: 'design_frame_delete', description: 'Delete a frame and its HTML file.', inputSchema: object({ frame_id: frameId }, ['frame_id']) },
+  {
+    name: 'design_preview',
+    description: 'Return the live composed HTML/CSS/JS preview path, frame size, used tokens/components, and static validation problems.',
+    inputSchema: object({ frame_id: frameId })
+  },
+  {
+    name: 'design_inspect',
+    description: 'Inspect a frame via headless HTML/CSS/JS analysis (tokens, components, contrast, widths, syntax, a11y) plus live layout checks when a renderer is connected.',
+    inputSchema: object({ frame_id: frameId, selectors: { type: 'array', items: { type: 'string' }, maxItems: 20 } }, ['frame_id'])
+  },
+  { name: 'design_reference', description: 'View a user-pasted reference image (e.g. references/moodboard.png).', inputSchema: object({ file: { type: 'string' } }, ['file']) },
+  { name: 'design_selection', description: 'Read elements selected by the user on the canvas (frame, selector, text, HTML, box).', inputSchema: object({}) },
+  {
+    name: 'design_capture',
+    description: 'Capture a running http/https page as a locked baseline frame (works in headless mode). Redesign in a separate frame.',
+    inputSchema: object({ url: { type: 'string' }, name: { type: 'string' }, width: size, height: size }, ['url'])
+  },
+  {
+    name: 'design_tokens',
+    description: 'Read design tokens. format: css (default), tailwind, json, or markdown. Filter to one frame with used_by.',
+    inputSchema: object({
+      format: { type: 'string', enum: ['css', 'tailwind', 'json', 'markdown'] },
+      used_by: { type: 'string', description: 'Frame id to include only tokens used by that frame.' }
+    })
+  },
+  {
+    name: 'design_tokens_set',
+    description: 'Set or delete (null) tokens ({ type, value, description? }; alias with {other-token}) and theme overrides. Frames use var(--name).',
+    inputSchema: object({ tokens: { type: 'object' }, themes: { type: 'object' } })
+  },
+  {
+    name: 'design_components',
+    description: 'List component summaries, or read HTML via name, names (batch), or all: true.',
+    inputSchema: object({
+      name: { type: 'string' },
+      names: { type: 'array', items: { type: 'string' }, maxItems: 50 },
+      all: { type: 'boolean' }
+    })
+  },
+  {
+    name: 'design_component_set',
+    description: 'Create or update a component: optional <!-- desc -->, optional <style>, one root element, <slot name="x">default</slot>.',
+    inputSchema: object({ name: { type: 'string' }, html: { type: 'string' } }, ['name', 'html'])
+  },
+  { name: 'design_component_delete', description: 'Delete a component by name.', inputSchema: object({ name: { type: 'string' } }, ['name']) },
+  { name: 'design_status', description: 'Show a short progress status line on the canvas.', inputSchema: object({ text: { type: 'string' } }, ['text']) }
 ]
 
-const READ_TOOLS = new Set(['design_reference', 'design_canvas', 'design_frame_get', 'design_screenshot', 'design_inspect', 'design_tokens', 'design_components', 'design_selection'])
+const READ_TOOLS = new Set(['design_reference', 'design_canvas', 'design_frame_get', 'design_preview', 'design_inspect', 'design_tokens', 'design_components'])
 const designIdProperty = { type: 'string', description: 'Design id from design_list.' }
 
 export const CODE_DESIGN_TOOLS: Tool[] = [
-  { name: 'design_list', description: 'List the designs in this workspace made in Anvil design mode, with their frames. Read them to implement a design.', inputSchema: object({}) },
+  { name: 'design_list', description: 'List workspace designs and their frames.', inputSchema: object({}) },
   ...DESIGN_TOOLS.filter((tool) => READ_TOOLS.has(tool.name)).map((tool): Tool => ({
     ...tool,
     inputSchema: { ...tool.inputSchema, properties: { design_id: designIdProperty, ...tool.inputSchema.properties }, required: ['design_id', ...(tool.inputSchema.required ?? [])] }
@@ -69,52 +180,28 @@ export const CODE_DESIGN_TOOLS: Tool[] = [
 
 export const DESIGN_GUIDE = `# Designing in Anvil
 
-Frames you create stay hidden behind a placeholder until your turn ends, so the user sees only the finished result.
-Research, build and review them fully before you finish, and delete scratch frames you do not keep. Each frame is one complete HTML document.
+Each frame is a standalone HTML/CSS/JS document. New frames stay hidden behind a placeholder until your turn ends; delete scratch frames before finishing.
 
 ## Workflow
-1. design_canvas to see the pages and their frames. design_status to say what you are doing.
-   Reference images the user pasted live under references/. Look at each with design_reference before designing.
-   Pages group frames, such as Web, Mobile and Components. New frames go on the page the user is viewing unless you pass page.
-2. New screen: design_frame_create with a name and size, then stream it with design_frame_append:
-   the first section with start: true, one complete section (1-4 KB) per call in document order, done: true on the last.
-   Begin with <!doctype html>, <head> and a <style> block, then the sections of <body> in order.
-3. Small changes: design_frame_edit with an exact snippet. Whole rewrites: design_frame_set.
-   The user can edit frames directly on the canvas (text, styles, moving, removing or duplicating elements),
-   so re-read a frame with design_frame_get before editing it instead of relying on HTML you read earlier.
-4. Keep the status line current with design_status.
+1. Call design_canvas to inspect pages and frames, and update design_status as you move between steps.
+   Check user-pasted references/ with design_reference before designing. New frames go on the viewed page unless page is passed.
+2. New screen: create with design_frame_create (name + size) and stream via design_frame_append (1-4 KB sections in order; start: true first, done: true last), starting with <!doctype html>, <head>/<style>, then <body> sections.
+3. Edits: users can edit frames directly on the canvas, so inspect current HTML with design_frame_get first (use view: "outline" and selector or start_line/end_line slices to save tokens). Apply single or batched edits with design_frame_edit (edits: [...]); use design_frame_set only for full rewrites.
+4. Validation & preview: writes automatically return inline problems when static HTML/CSS/JS issues exist (missing components/slots, undefined tokens, external URLs, JS syntax errors, contrast, small text, fixed-width overflow, a11y). Fix every reported problem. Use design_inspect for element styles and live layout checks when connected, and design_preview for the live composed HTML/CSS/JS preview path.
 
 ## Talking to the user
-The user watches the canvas, so the frames speak for themselves. Report progress through design_status, not chat messages.
-Do not narrate steps, measurements or reasoning while you work, and do not describe in words what the frames already show.
-End with a short reply of a few sentences: which frames you created or changed, and only what the user needs to know,
-such as departures from their request or the app, things you could not check, or a question that blocks the next step.
+Report progress through design_status, not chat messages. Do not narrate steps or restate what frames show.
+End with a brief summary of created or updated frames and only essential notes or blocking questions.
 
 ## Frames
-- Sizes: desktop ${DEFAULT_FRAME_SIZE.width}x${DEFAULT_FRAME_SIZE.height}, mobile 390x844, tablet 834x1194, card 480x360.
-- One screen and viewport per frame. Put responsive variants in separate frames.
-- Never embed iframes, the running app or another frame. To start from an existing screen, use design_capture
-  and rebuild it as real HTML so the user can inspect each element.
-- Frames are sandboxed: no network access outside the design directory. Use system fonts, inline SVG,
-  CSS gradients or files saved under assets/. Do not link external fonts, images or scripts.
-- Write realistic content, not lorem ipsum. Style with a <style> block and CSS custom properties.
-- Scripts run once when they change; prefer CSS for states and layout.
+- Sizes: desktop ${DEFAULT_FRAME_SIZE.width}x${DEFAULT_FRAME_SIZE.height}, mobile 390x844, tablet 834x1194, card 480x360. One screen and viewport per frame.
+- Never embed iframes, the running app, or another frame. Capture existing screens with design_capture and redesign in a separate frame.
+- Sandboxed: no external network URLs. Use system fonts, inline SVG, CSS gradients, or files under assets/.
+- Use realistic copy, a <style> block with CSS custom properties, and prefer CSS over scripts.
 
-## Review (mandatory)
-After every change, call design_screenshot and look at the result, then design_inspect and fix every problem it lists.
-When streaming, screenshot after the first visible section before streaming the rest.
-Check: content fits the frame, consistent spacing, clear hierarchy, readable contrast, aligned edges, realistic content.
-If rendering is unavailable, re-read the HTML with design_frame_get and check it carefully instead.
-
-## Tokens and components
-- Put shared values in tokens with design_tokens_set (names follow Tailwind: color-primary, font-sans, text-lg,
-  spacing-4, radius-md, shadow-sm) and use them in frames as var(--color-primary). Anvil inserts the ones a frame uses.
-- Themes override token values; a frame opts in with <html data-theme="dark">.
-- Repeated pieces (buttons, cards, nav bars) become components with design_component_set. Use one with
-  <anvil-use component="pricing-card" data-variant="pro"><template slot="title">Pro</template></anvil-use>.
-  Attributes on anvil-use are copied to the component's root element; style variants with [data-variant="pro"].
-  Content outside templates fills the default <slot>. Prefix component classes with the component name.
-- design_frame_get returns frames as written; pass composed: true to see the expanded result.
+## Tokens & components
+- Store shared values via design_tokens_set (Tailwind-style names: color-primary, font-sans, text-lg, spacing-4, radius-md, shadow-sm) and reference them as var(--name). Themes override tokens via <html data-theme="dark">. Read compact CSS or frame-scoped tokens via design_tokens (used_by).
+- Extract repeated UI into components with design_component_set and instantiate via <anvil-use component="pricing-card" data-variant="pro"><template slot="title">Pro</template></anvil-use>. Prefix component classes with the component name. Batch-read components with design_components (names or all: true).
 `
 
 function text(args: Record<string, unknown>, name: string, required = true): string | undefined {
@@ -131,10 +218,135 @@ function number(args: Record<string, unknown>, name: string, minimum?: number): 
   }
   return Math.round(value)
 }
+function positiveInt(args: Record<string, unknown>, name: string): number | undefined {
+  const value = args[name]
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer`)
+  }
+  return value
+}
 function boolean(args: Record<string, unknown>, name: string): boolean {
   const value = args[name]
   if (value !== undefined && typeof value !== 'boolean') throw new Error(`${name} must be a boolean`)
   return value === true
+}
+
+function filterTokens(tokens: DesignTokens, names: Set<string>): DesignTokens {
+  const filteredTokens: DesignTokens['tokens'] = {}
+  for (const name of Object.keys(tokens.tokens)) {
+    if (names.has(name)) filteredTokens[name] = tokens.tokens[name]
+  }
+  const filteredThemes: DesignTokens['themes'] = {}
+  for (const [theme, values] of Object.entries(tokens.themes)) {
+    const entries = Object.entries(values).filter(([name]) => names.has(name))
+    if (entries.length) filteredThemes[theme] = Object.fromEntries(entries)
+  }
+  return { tokens: filteredTokens, themes: filteredThemes }
+}
+
+function isBrowserHostUnavailable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /desktop browser host|browser host is unavailable|not connected/i.test(message)
+}
+
+function mergeLiveInspection(headless: HeadlessInspectResult, live: LiveInspectPayload) {
+  const problems: HeadlessProblem[] = [...headless.problems]
+  const seen = new Set(problems.map((problem) => `${problem.kind}:${problem.selector ?? ''}`))
+  if (Array.isArray(live.problems)) {
+    for (const entry of live.problems) {
+      if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string') continue
+      const selector = typeof entry.selector === 'string' ? entry.selector : null
+      const key = `${entry.kind}:${selector ?? ''}`
+      if (seen.has(key) || problems.length >= 60) continue
+      seen.add(key)
+      problems.push({
+        kind: entry.kind,
+        selector,
+        detail: typeof entry.detail === 'string' ? entry.detail : ''
+      })
+    }
+  }
+
+  let elements: Array<CompactElementDescriptor & { box?: LiveBox }> = headless.elements
+  if (Array.isArray(live.elements) && live.elements.length) {
+    const bySelector = new Map<string, LiveElement[]>()
+    for (const entry of live.elements) {
+      if (!entry || typeof entry !== 'object' || typeof entry.selector !== 'string') continue
+      const bucket = bySelector.get(entry.selector) ?? []
+      bucket.push(entry)
+      bySelector.set(entry.selector, bucket)
+    }
+    if (headless.elements.length) {
+      elements = headless.elements.map((entry) => {
+        const match = bySelector.get(entry.selector)?.shift()
+        return match?.box ? { ...entry, box: match.box } : entry
+      })
+    } else {
+      elements = live.elements
+        .filter((entry): entry is LiveElement & { selector: string } => Boolean(entry && typeof entry === 'object' && typeof entry.selector === 'string'))
+        .map((entry) => ({
+          selector: entry.selector,
+          tag: typeof entry.tag === 'string' ? entry.tag : '',
+          ...(entry.text ? { text: entry.text } : {}),
+          ...(entry.box ? { box: entry.box } : {}),
+          ...(entry.style ? { style: entry.style } : {}),
+          ...(entry.error ? { error: entry.error } : {})
+        }))
+    }
+  }
+
+  return {
+    ...headless,
+    mode: 'live' as const,
+    ...(live.document && typeof live.document === 'object' ? { document: live.document } : {}),
+    problems,
+    elements
+  }
+}
+
+async function inspectFrameDiagnostics(designs: Designs, workspaceId: string, designId: string, frameId: string): Promise<HeadlessProblem[]> {
+  const [canvas, library] = await Promise.all([
+    designs.canvas(workspaceId, designId),
+    designs.resolvedLibrary(workspaceId, designId)
+  ])
+  const entry = canvas.frames.find((candidate) => candidate.id === frameId)
+  if (!entry) return []
+  const html = await designs.frameHtml(workspaceId, designId, entry.id, false).catch(() => '')
+  if (!html.trim()) return []
+  return inspectFrameHeadless(html, { width: entry.width, height: entry.height, library }).problems
+}
+
+async function inspectDesignDiagnostics(designs: Designs, workspaceId: string, designId: string, componentName?: string): Promise<DiagnosticProblem[]> {
+  const [canvas, library] = await Promise.all([
+    designs.canvas(workspaceId, designId),
+    designs.resolvedLibrary(workspaceId, designId)
+  ])
+  const problems: DiagnosticProblem[] = []
+  let matchedFrames = 0
+  for (const entry of canvas.frames) {
+    if (entry.locked || designs.frames.busy(designId, entry.id)) continue
+    const html = await designs.frameHtml(workspaceId, designId, entry.id, false).catch(() => '')
+    if (!html.trim()) continue
+    if (componentName !== undefined && !outlineFrame(html, library).componentsUsed.includes(componentName)) continue
+    matchedFrames++
+    const remaining = 40 - problems.length
+    if (remaining <= 0) break
+    const result = inspectFrameHeadless(html, { width: entry.width, height: entry.height, library, maxProblems: remaining })
+    for (const problem of result.problems) problems.push({ frame_id: entry.id, ...problem })
+  }
+  if (componentName !== undefined && matchedFrames === 0 && library.components.has(componentName)) {
+    const probe = `<!doctype html><html><body><anvil-use component="${componentName}"></anvil-use></body></html>`
+    const result = inspectFrameHeadless(probe, { width: DEFAULT_FRAME_SIZE.width, height: DEFAULT_FRAME_SIZE.height, library })
+    for (const problem of result.problems) {
+      if (COMPONENT_STANDALONE_KINDS.has(problem.kind)) problems.push(problem)
+    }
+  }
+  return problems
+}
+
+function attachProblems<T extends object>(result: T, problems: DiagnosticProblem[]): T & { problems?: DiagnosticProblem[] } {
+  return problems.length ? { ...result, problems } : result
 }
 
 export interface DesignToolOwner {
@@ -145,9 +357,7 @@ export interface DesignToolOwner {
 
 export async function callDesignTool(designs: Designs, owner: DesignToolOwner, name: string, input: unknown, render?: FrameRenderer, capture?: PageCapturer): Promise<unknown> {
   if (!owner.designId) return callReadOnlyDesignTool(designs, owner, name, input, render)
-  const result = await runDesignTool(designs, { ...owner, designId: owner.designId }, name, input, render, capture)
-  const reviewed = REVIEWED_WRITES.has(name) || name === 'design_frame_append' && (result as { open?: boolean }).open === false
-  return reviewed && result && typeof result === 'object' ? { ...result, review: REVIEW_NUDGE } : result
+  return runDesignTool(designs, { ...owner, designId: owner.designId }, name, input, render, capture)
 }
 
 async function callReadOnlyDesignTool(designs: Designs, owner: DesignToolOwner, name: string, input: unknown, render?: FrameRenderer): Promise<unknown> {
@@ -175,14 +385,10 @@ async function runDesignTool(designs: Designs, owner: { workspaceId: string; des
   const { workspaceId, designId, taskId } = owner
   const { frames } = designs
   const frame = (): string => text(args, 'frame_id')!
-  const renderFrame = async (capture: boolean, script?: string, scale: 1 | 2 = 1): Promise<DesignRenderResult> => {
-    const request = await designs.renderRequest(workspaceId, designId, frame(), { capture, script, scale })
-    if (!render) throw new Error('Rendering needs the Anvil desktop app, which is not connected. Read the HTML with design_frame_get instead.')
-    try {
-      return await render(taskId, request)
-    } catch (error) {
-      throw new Error(`Rendering is unavailable: ${error instanceof Error ? error.message : String(error)}. Read the HTML with design_frame_get instead.`)
-    }
+  const renderFrame = async (captureImage: boolean, script?: string, scale: 1 | 2 = 1): Promise<DesignRenderResult> => {
+    const request = await designs.renderRequest(workspaceId, designId, frame(), { capture: captureImage, script, scale })
+    if (!render) throw new Error('Renderer is unavailable')
+    return render(taskId, request)
   }
   const geometry = () => ({ width: number(args, 'width', 1), height: number(args, 'height', 1), x: number(args, 'x'), y: number(args, 'y') })
   switch (name) {
@@ -191,15 +397,11 @@ async function runDesignTool(designs: Designs, owner: { workspaceId: string; des
       return project ? `${DESIGN_GUIDE}
 ## Linked project
 This design is linked to the project ${JSON.stringify(project.name)} at ${project.path}.
-Read its components, styles and screens there to match or redesign it. Never change its source code, Git history or branches.
+Read its components, styles, and screens there to match or redesign it. Never modify its source code, Git history, or branches.
 
 ## Running the app
-To redesign an existing screen or match the design to the code, capture it from the running app with design_capture and design the new version beside the locked baseline.
-If the app is not running, start it yourself without asking: install dependencies with the project's package manager,
-create a local env file from its example with generated development secrets, start local services it needs (such as a database in Docker),
-apply migrations and seed development data, then run its dev server in the background and log its output to a file.
-Sign in with seeded or development accounts; read magic links or codes from the dev server log. Leave the app running when you finish
-and tell the user its URL and what you set up. Ask only when a step needs real credentials, paid services or production data.
+To redesign an existing screen, capture it from the running app with design_capture and design the new version beside the locked baseline.
+If the app is not running, start it yourself without asking: install dependencies, create a local env file from its example with development secrets, start needed local services, apply migrations and seed data, then run the dev server in the background logging to a file. Leave the app running when finished and share its URL. Ask only when real credentials, paid services, or production data are needed.
 ` : DESIGN_GUIDE
     }
     case 'design_canvas': {
@@ -207,32 +409,165 @@ and tell the user its URL and what you set up. Ask only when a step needs real c
       const viewed = designs.viewedPage(designId)
       return { ...canvas, viewing: canvas.pages.some((entry) => entry.id === viewed) ? viewed : canvas.pages[0].id }
     }
-    case 'design_frame_get':
+    case 'design_frame_get': {
+      const id = frame()
       if (args.composed !== undefined && typeof args.composed !== 'boolean') throw new Error('composed must be a boolean')
       if (args.changes !== undefined && typeof args.changes !== 'boolean') throw new Error('changes must be a boolean')
-      if (args.changes === true) {
-        const diff = await designs.frameChanges(workspaceId, designId, frame())
-        if (diff !== null) return { frame_id: frame(), diff }
+      const rawView = text(args, 'view', false)
+      if (rawView !== undefined && !['source', 'outline', 'composed', 'diff'].includes(rawView)) {
+        throw new Error('view must be source, outline, composed or diff')
       }
-      return { frame_id: frame(), html: await designs.frameHtml(workspaceId, designId, frame(), args.composed === true) }
+      const selector = text(args, 'selector', false)
+      if (selector !== undefined && !selector.trim()) throw new Error('selector must be a non-empty string')
+      const startLine = positiveInt(args, 'start_line')
+      const endLine = positiveInt(args, 'end_line')
+      if (startLine !== undefined && endLine !== undefined && startLine > endLine) {
+        throw new Error('start_line must be less than or equal to end_line')
+      }
+      const view = (rawView ?? (args.changes === true ? 'diff' : args.composed === true ? 'composed' : 'source')) as 'source' | 'outline' | 'composed' | 'diff'
+      if (view === 'outline' && (selector !== undefined || startLine !== undefined || endLine !== undefined)) {
+        throw new Error('selector, start_line and end_line cannot be used with view: outline')
+      }
+      const [sourceHtml, library] = await Promise.all([
+        designs.frameHtml(workspaceId, designId, id, false),
+        designs.resolvedLibrary(workspaceId, designId)
+      ])
+      const outline = outlineFrame(sourceHtml, library)
+      if (view === 'outline') {
+        return {
+          frame_id: id,
+          view: 'outline',
+          lines: outline.lines,
+          bytes: outline.bytes,
+          ...(outline.title ? { title: outline.title } : {}),
+          ...(outline.theme ? { theme: outline.theme } : {}),
+          tokensUsed: outline.tokensUsed,
+          componentsUsed: outline.componentsUsed,
+          outline: outline.outline
+        }
+      }
+      if (view === 'diff') {
+        const diff = await designs.frameChanges(workspaceId, designId, id)
+        if (diff !== null) {
+          return {
+            frame_id: id,
+            view: 'diff',
+            diff,
+            lines: outline.lines,
+            bytes: outline.bytes,
+            tokensUsed: outline.tokensUsed,
+            componentsUsed: outline.componentsUsed
+          }
+        }
+      }
+      const targetHtml = view === 'composed' ? composeFrame(sourceHtml, library) : sourceHtml
+      if (selector !== undefined || startLine !== undefined || endLine !== undefined) {
+        const section = extractFrameSection(targetHtml, { selector, startLine, endLine })
+        return {
+          frame_id: id,
+          html: section.html,
+          startLine: section.startLine,
+          endLine: section.endLine,
+          lines: section.totalLines,
+          bytes: section.totalBytes,
+          ...(section.selector !== undefined ? { selector: section.selector, matches: section.matches } : {}),
+          tokensUsed: outline.tokensUsed,
+          componentsUsed: outline.componentsUsed
+        }
+      }
+      const stats = view === 'composed' ? extractFrameSection(targetHtml, {}) : { totalLines: outline.lines, totalBytes: outline.bytes }
+      return {
+        frame_id: id,
+        html: targetHtml,
+        lines: stats.totalLines,
+        bytes: stats.totalBytes,
+        tokensUsed: outline.tokensUsed,
+        componentsUsed: outline.componentsUsed
+      }
+    }
+    case 'design_preview': {
+      const id = text(args, 'frame_id', false)
+      const [canvas, library] = await Promise.all([
+        designs.canvas(workspaceId, designId),
+        designs.resolvedLibrary(workspaceId, designId)
+      ])
+      if (id !== undefined) {
+        const entry = canvas.frames.find((candidate) => candidate.id === id)
+        if (!entry) throw new Error('Frame not found')
+        const html = await designs.frameHtml(workspaceId, designId, entry.id, false)
+        const inspection = inspectFrameHeadless(html, { width: entry.width, height: entry.height, library })
+        return {
+          frame_id: entry.id,
+          name: entry.name,
+          preview_path: designs.previewPath(workspaceId, designId, entry.id),
+          width: entry.width,
+          height: entry.height,
+          ...(inspection.theme ? { theme: inspection.theme } : {}),
+          tokensUsed: inspection.tokensUsed,
+          componentsUsed: inspection.componentsUsed,
+          problems: inspection.problems
+        }
+      }
+      const tokensUsed = new Set<string>()
+      const componentsUsed = new Set<string>()
+      const problems: DiagnosticProblem[] = []
+      const previews = await Promise.all(canvas.frames.map(async (entry) => {
+        const html = await designs.frameHtml(workspaceId, designId, entry.id, false).catch(() => '')
+        const inspection = inspectFrameHeadless(html, { width: entry.width, height: entry.height, library })
+        for (const token of inspection.tokensUsed) tokensUsed.add(token)
+        for (const component of inspection.componentsUsed) componentsUsed.add(component)
+        for (const problem of inspection.problems) {
+          if (problems.length < 40) problems.push({ frame_id: entry.id, ...problem })
+        }
+        return {
+          frame_id: entry.id,
+          name: entry.name,
+          page: entry.page,
+          width: entry.width,
+          height: entry.height,
+          preview_path: designs.previewPath(workspaceId, designId, entry.id)
+        }
+      }))
+      return {
+        preview_path: designs.previewPath(workspaceId, designId),
+        frames: previews,
+        tokensUsed: [...tokensUsed].sort(),
+        componentsUsed: [...componentsUsed].sort(),
+        problems
+      }
+    }
     case 'design_capture': {
       const url = text(args, 'url')!
       let parsed: URL
       try { parsed = new URL(url) } catch { throw new Error('url must be an absolute http or https URL') }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('url must be an absolute http or https URL')
-      if (!capture) throw new Error('Capturing needs the Anvil desktop app, which is not connected.')
       const width = number(args, 'width', 1) ?? DEFAULT_FRAME_SIZE.width
       const height = number(args, 'height', 1) ?? DEFAULT_FRAME_SIZE.height
-      let html: string
-      try {
-        const { result } = await capture(taskId, { url: parsed.href, width: Math.min(width, 8_000), height: Math.min(height, 8_000), script: captureScript() })
-        html = JSON.parse(result ?? 'null') as string
-      } catch (error) {
-        throw new Error(`Could not capture ${parsed.href}: ${error instanceof Error ? error.message : String(error)}`)
+      const clampedWidth = Math.min(width, 8_000)
+      const clampedHeight = Math.min(height, 8_000)
+      let html: string | undefined
+      if (capture) {
+        try {
+          const { result } = await capture(taskId, { url: parsed.href, width: clampedWidth, height: clampedHeight, script: captureScript() })
+          html = JSON.parse(result ?? 'null') as string
+        } catch (error) {
+          if (!isBrowserHostUnavailable(error)) {
+            throw new Error(`Could not capture ${parsed.href}: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      if (html === undefined) {
+        try {
+          html = await capturePageHeadless(parsed.href, { width: clampedWidth, height: clampedHeight })
+        } catch (error) {
+          throw new Error(`Could not capture ${parsed.href}: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
       if (typeof html !== 'string' || !html) throw new Error(`Could not capture ${parsed.href}: the page returned nothing`)
       const label = text(args, 'name', false)?.trim() || `${parsed.host}${parsed.pathname === '/' ? '' : parsed.pathname}`
-      return frames.create(workspaceId, designId, taskId, { name: `Baseline · ${label}`, html, width, height, locked: true })
+      const created = await frames.create(workspaceId, designId, taskId, { name: `Baseline · ${label}`, html, width, height, locked: true })
+      const problems = await inspectFrameDiagnostics(designs, workspaceId, designId, created.id)
+      return attachProblems(created, problems)
     }
     case 'design_reference': {
       const file = text(args, 'file')!
@@ -244,46 +579,149 @@ and tell the user its URL and what you set up. Ask only when a step needs real c
       return selection.length ? { selection } : { selection: [], note: 'Nothing is selected on the canvas.' }
     }
     case 'design_tokens': {
-      const format = args.format ?? 'json'
-      if (!['json', 'css', 'tailwind', 'markdown'].includes(format as string)) throw new Error('format must be json, css, tailwind or markdown')
-      return designs.exportTokens(workspaceId, designId, format as 'json')
+      const format = args.format ?? 'css'
+      if (!['json', 'css', 'tailwind', 'markdown'].includes(format as string)) throw new Error('format must be css, tailwind, json or markdown')
+      const usedBy = text(args, 'used_by', false)
+      if (usedBy === undefined) return designs.exportTokens(workspaceId, designId, format as 'json' | 'css' | 'tailwind' | 'markdown')
+      const [html, library] = await Promise.all([
+        designs.frameHtml(workspaceId, designId, usedBy, false),
+        designs.resolvedLibrary(workspaceId, designId)
+      ])
+      const used = new Set(outlineFrame(html, library).tokensUsed)
+      return exportTokens(filterTokens(library.tokens, used), format as 'json' | 'css' | 'tailwind' | 'markdown')
     }
-    case 'design_tokens_set':
+    case 'design_tokens_set': {
       if (args.tokens === undefined && args.themes === undefined) throw new Error('Pass tokens, themes or both')
-      return designs.setTokens(workspaceId, designId, { tokens: args.tokens, themes: args.themes })
-    case 'design_components': {
-      const name = text(args, 'name', false)
-      return name === undefined ? (await designs.library(workspaceId, designId)).components : designs.component(workspaceId, designId, name)
+      const updated = await designs.setTokens(workspaceId, designId, { tokens: args.tokens, themes: args.themes })
+      const problems = await inspectDesignDiagnostics(designs, workspaceId, designId)
+      return attachProblems(updated, problems)
     }
-    case 'design_component_set': return designs.setComponent(workspaceId, designId, text(args, 'name')!, text(args, 'html')!)
+    case 'design_components': {
+      const componentName = text(args, 'name', false)
+      const all = boolean(args, 'all')
+      const rawNames = args.names
+      let names: string[] | undefined
+      if (rawNames !== undefined) {
+        if (!Array.isArray(rawNames) || !rawNames.length || rawNames.length > 50 || rawNames.some((entry) => typeof entry !== 'string' || !entry.trim())) {
+          throw new Error('names must be an array of 1 to 50 component names')
+        }
+        names = rawNames.map((entry) => entry.trim())
+      }
+      const modeCount = Number(componentName !== undefined) + Number(names !== undefined) + Number(all)
+      if (modeCount > 1) throw new Error('Pass only one of name, names, or all')
+      if (componentName !== undefined) return designs.component(workspaceId, designId, componentName)
+      if (names !== undefined) {
+        const library = await designs.resolvedLibrary(workspaceId, designId)
+        const components: Array<{ name: string; description?: string; slots: string[]; html: string }> = []
+        const missing: string[] = []
+        for (const entry of new Set(names)) {
+          const component = library.components.get(entry)
+          if (!component) missing.push(entry)
+          else components.push({ name: component.name, ...(component.description ? { description: component.description } : {}), slots: component.slots, html: component.source })
+        }
+        return missing.length ? { components, missing } : { components }
+      }
+      if (all) {
+        const library = await designs.resolvedLibrary(workspaceId, designId)
+        return {
+          components: [...library.components.values()].map((component) => ({
+            name: component.name,
+            ...(component.description ? { description: component.description } : {}),
+            slots: component.slots,
+            html: component.source
+          }))
+        }
+      }
+      return (await designs.library(workspaceId, designId)).components
+    }
+    case 'design_component_set': {
+      const componentName = text(args, 'name')!
+      const summary = await designs.setComponent(workspaceId, designId, componentName, text(args, 'html')!)
+      const problems = await inspectDesignDiagnostics(designs, workspaceId, designId, componentName)
+      return attachProblems(summary, problems)
+    }
     case 'design_component_delete':
       await designs.deleteComponent(workspaceId, designId, text(args, 'name')!)
       return { deleted: text(args, 'name') }
-    case 'design_frame_create':
-      return frames.create(workspaceId, designId, taskId, { name: text(args, 'name'), page: text(args, 'page', false), html: text(args, 'html', false), ...geometry() })
-    case 'design_frame_append':
-      return frames.append(workspaceId, designId, taskId, frame(), text(args, 'html_chunk')!, boolean(args, 'start'), boolean(args, 'done'))
-    case 'design_frame_set': return frames.set(workspaceId, designId, taskId, frame(), text(args, 'html')!)
-    case 'design_frame_edit': return frames.edit(workspaceId, designId, taskId, frame(), text(args, 'old_str')!, text(args, 'new_str')!)
+    case 'design_frame_create': {
+      const html = text(args, 'html', false)
+      const created = await frames.create(workspaceId, designId, taskId, { name: text(args, 'name'), page: text(args, 'page', false), html, ...geometry() })
+      if (!html?.trim()) return created
+      const problems = await inspectFrameDiagnostics(designs, workspaceId, designId, created.id)
+      return attachProblems(created, problems)
+    }
+    case 'design_frame_append': {
+      const id = frame()
+      const appended = await frames.append(workspaceId, designId, taskId, id, text(args, 'html_chunk')!, boolean(args, 'start'), boolean(args, 'done'))
+      if (appended.open) return appended
+      const problems = await inspectFrameDiagnostics(designs, workspaceId, designId, id)
+      return attachProblems(appended, problems)
+    }
+    case 'design_frame_set': {
+      const id = frame()
+      const updated = await frames.set(workspaceId, designId, taskId, id, text(args, 'html')!)
+      const problems = await inspectFrameDiagnostics(designs, workspaceId, designId, id)
+      return attachProblems(updated, problems)
+    }
+    case 'design_frame_edit': {
+      const id = frame()
+      let updated
+      if (args.edits !== undefined) {
+        if (args.old_str !== undefined || args.new_str !== undefined) {
+          throw new Error('Pass either edits or old_str/new_str, not both')
+        }
+        if (!Array.isArray(args.edits) || !args.edits.length || args.edits.length > 50) {
+          throw new Error('edits must be an array of 1 to 50 { old_str, new_str } objects')
+        }
+        const batch: FrameEdit[] = args.edits.map((entry, index) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new Error(`edits[${index}] must be an object with old_str and new_str`)
+          }
+          const item = entry as Record<string, unknown>
+          for (const key of Object.keys(item)) {
+            if (key !== 'old_str' && key !== 'new_str') throw new Error(`Unsupported argument: edits[${index}].${key}`)
+          }
+          if (typeof item.old_str !== 'string') throw new Error(`edits[${index}].old_str must be a string`)
+          if (typeof item.new_str !== 'string') throw new Error(`edits[${index}].new_str must be a string`)
+          return { old_str: item.old_str, new_str: item.new_str }
+        })
+        updated = await frames.editBatch(workspaceId, designId, taskId, id, batch)
+      } else {
+        if (args.old_str === undefined) throw new Error('Missing argument: old_str')
+        if (args.new_str === undefined) throw new Error('Missing argument: new_str')
+        updated = await frames.edit(workspaceId, designId, taskId, id, text(args, 'old_str')!, text(args, 'new_str')!)
+      }
+      const problems = await inspectFrameDiagnostics(designs, workspaceId, designId, id)
+      return attachProblems(updated, problems)
+    }
     case 'design_frame_update': return frames.update(workspaceId, designId, taskId, frame(), { name: text(args, 'name', false), page: text(args, 'page', false), ...geometry() })
     case 'design_frame_delete':
       await frames.remove(workspaceId, designId, taskId, frame())
       return { deleted: frame() }
-    case 'design_screenshot': {
-      const scale = args.scale === undefined ? 1 : args.scale
-      if (scale !== 1 && scale !== 2) throw new Error('scale must be 1 or 2')
-      const { png } = await renderFrame(true, undefined, scale)
-      if (!png) throw new Error('The renderer returned no image')
-      return new DesignImage(png, `Screenshot of frame ${frame()} at ${scale}x.`)
-    }
     case 'design_inspect': {
       const selectors = args.selectors ?? []
       if (!Array.isArray(selectors) || selectors.length > 20 || selectors.some((selector) => typeof selector !== 'string' || !selector.trim())) {
         throw new Error('selectors must be up to 20 CSS selectors')
       }
-      const { result } = await renderFrame(false, inspectScript(selectors))
-      if (result === undefined) throw new Error('The renderer returned no inspection')
-      return JSON.parse(result) as unknown
+      const id = frame()
+      const [canvas, library] = await Promise.all([
+        designs.canvas(workspaceId, designId),
+        designs.resolvedLibrary(workspaceId, designId)
+      ])
+      const entry = canvas.frames.find((candidate) => candidate.id === id)
+      if (!entry) throw new Error('Frame not found')
+      const html = await designs.frameHtml(workspaceId, designId, entry.id, false)
+      const headless = inspectFrameHeadless(html, { width: entry.width, height: entry.height, library, selectors })
+      if (!render) return headless
+      try {
+        const { result } = await renderFrame(false, inspectScript(selectors))
+        if (result !== undefined) {
+          const live = JSON.parse(result) as LiveInspectPayload
+          if (live && typeof live === 'object') return mergeLiveInspection(headless, live)
+        }
+      } catch {
+      }
+      return headless
     }
     case 'design_status':
       frames.status(designId, taskId, text(args, 'text')!)
