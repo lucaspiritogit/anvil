@@ -18,6 +18,9 @@ import coffee from './icons/coffee.svg?raw'
 import command from './icons/command.svg?raw'
 import copy from './icons/copy.svg?raw'
 import download from './icons/download.svg?raw'
+import fileCode from './icons/file-code.svg?raw'
+import fileText from './icons/file-text.svg?raw'
+import file from './icons/file.svg?raw'
 import folderGit2 from './icons/folder-git-2.svg?raw'
 import folderPlus from './icons/folder-plus.svg?raw'
 import folder from './icons/folder.svg?raw'
@@ -76,6 +79,9 @@ const artwork = {
   command: body(command),
   copy: body(copy),
   download: body(download),
+  file: body(file),
+  'file-code': body(fileCode),
+  'file-text': body(fileText),
   'folder-git-2': body(folderGit2),
   'folder-plus': body(folderPlus),
   folder: body(folder),

@@ -131,7 +131,7 @@ function Conversation({ task, status }: { task: Task; status: string | null }): 
               {task.agentLabel}
             </p>
             <div className="flex min-w-0 flex-col gap-2 break-words [&_pre]:overflow-x-auto">
-              {entry.texts.map((text, index) => <div key={index}><MessageMarkdown text={text} /></div>)}
+              {entry.texts.map((text, index) => <div key={index}><MessageMarkdown text={text} cwd={task.cwd} /></div>)}
             </div>
           </div>
         ) : (

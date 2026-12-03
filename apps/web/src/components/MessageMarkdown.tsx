@@ -1,5 +1,7 @@
-import { memo, type JSX, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Icon } from '../icons'
 import { cn } from '../ui'
+import { parseFileLink, type ParsedFileLink } from './file-links'
 
 type Block =
   | { kind: 'paragraph'; text: string }
@@ -133,13 +135,46 @@ function parseBlocks(source: string): Block[] {
   return blocks
 }
 
-const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|\[([^\]\n]+)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|<?(https?:\/\/[^\s<>]*[^\s<>.,;:!?"')\]])>?|\\([\\`*_{}[\]()#+\-.!|~>])/g
+const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|\[([^\]\n]+)\]\(\s*(?:<([^>\n]+)>|([^)\s>]+))(?:\s+"[^"]*")?\s*\)|<?((?:https?:\/\/|file:\/\/)[^\s<>]*[^\s<>.,;:!?"')\]])>?|\\([\\`*_{}[\]()#+\-.!|~>])/g
 
 function safeHref(url: string): string | null {
   return /^(https?:|mailto:)/i.test(url) ? url : null
 }
 
-function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
+function FileBadge({ file }: { file: ParsedFileLink }): JSX.Element {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef(0)
+
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  const copy = (): void => {
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed) return
+    navigator.clipboard?.writeText(file.path).then(() => {
+      setCopied(true)
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setCopied(false), 1200)
+    }).catch(() => {})
+  }
+
+  return (
+    <button
+      type="button"
+      data-file-badge={file.path}
+      title={copied ? `Copied ${file.path}` : `${file.path} · Click to copy path`}
+      onClick={copy}
+      className="mx-px inline-flex max-w-full select-text items-center gap-1 align-baseline rounded-sm border border-line-strong bg-overlay px-1.5 py-px font-mono text-[0.86em] leading-[1.35] text-fg transition-colors hover:border-ember-800 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+    >
+      <Icon icon={copied ? 'check' : file.icon} size={12} className={cn('shrink-0', copied ? 'text-ok' : 'text-ember-400')} />
+      <span className="inline-flex min-w-0 items-baseline">
+        <span className="min-w-0 truncate">{file.name}</span>
+        {file.lines && <span className="shrink-0 text-dim">{file.lines}</span>}
+      </span>
+    </button>
+  )
+}
+
+function renderInline(text: string, keyPrefix = 'i', cwd?: string): ReactNode[] {
   const nodes: ReactNode[] = []
   let last = 0
   let count = 0
@@ -147,15 +182,27 @@ function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
     const start = match.index ?? 0
     if (start > last) nodes.push(text.slice(last, start))
     const key = `${keyPrefix}-${count++}`
-    const [, ticks, code, strong, strongAlt, strike, em, emAlt, label, url, autolink, escaped] = match
+    const [, ticks, code, strong, strongAlt, strike, em, emAlt, label, angleUrl, bareUrl, autolink, escaped] = match
     if (ticks) nodes.push(<code key={key} className="rounded-sm border border-line bg-raised px-1 py-px font-mono text-[0.88em] text-ember-300">{code.replace(/^ (.+) $/, '$1')}</code>)
-    else if (strong ?? strongAlt) nodes.push(<strong key={key} className="font-semibold text-fg">{renderInline(strong ?? strongAlt, key)}</strong>)
-    else if (strike) nodes.push(<del key={key} className="text-dim">{renderInline(strike, key)}</del>)
-    else if (em ?? emAlt) nodes.push(<em key={key} className="italic">{renderInline(em ?? emAlt, key)}</em>)
+    else if (strong ?? strongAlt) nodes.push(<strong key={key} className="font-semibold text-fg">{renderInline(strong ?? strongAlt, key, cwd)}</strong>)
+    else if (strike) nodes.push(<del key={key} className="text-dim">{renderInline(strike, key, cwd)}</del>)
+    else if (em ?? emAlt) nodes.push(<em key={key} className="italic">{renderInline(em ?? emAlt, key, cwd)}</em>)
     else if (label) {
-      const href = safeHref(url)
-      nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300">{renderInline(label, key)}</a> : match[0])
-    } else if (autolink) nodes.push(<a key={key} href={autolink} target="_blank" rel="noreferrer" className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{autolink}</a>)
+      const url = angleUrl ?? bareUrl
+      const file = parseFileLink(url, label, cwd)
+      if (file) nodes.push(<FileBadge key={key} file={file} />)
+      else {
+        const href = safeHref(url)
+        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300">{renderInline(label, key, cwd)}</a> : match[0])
+      }
+    } else if (autolink) {
+      const file = parseFileLink(autolink, undefined, cwd)
+      if (file) nodes.push(<FileBadge key={key} file={file} />)
+      else {
+        const href = safeHref(autolink)
+        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{autolink}</a> : match[0])
+      }
+    }
     else if (escaped) nodes.push(escaped)
     else nodes.push(match[0])
     last = start + match[0].length
@@ -180,36 +227,36 @@ const HEADING_CLASS: Record<number, string> = {
 
 const ALIGN_CLASS = { left: 'text-left', center: 'text-center', right: 'text-right' }
 
-function renderBlocks(blocks: Block[], keyPrefix: string): ReactNode[] {
+function renderBlocks(blocks: Block[], keyPrefix: string, cwd?: string): ReactNode[] {
   return blocks.map((block, index) => {
     const key = `${keyPrefix}-${index}`
     switch (block.kind) {
       case 'paragraph':
-        return <div key={key}>{renderInline(block.text, key)}</div>
+        return <div key={key}>{renderInline(block.text, key, cwd)}</div>
       case 'heading':
-        return <div key={key} role="heading" aria-level={block.level} className={cn('text-fg', HEADING_CLASS[block.level])}>{renderInline(block.text, key)}</div>
+        return <div key={key} role="heading" aria-level={block.level} className={cn('text-fg', HEADING_CLASS[block.level])}>{renderInline(block.text, key, cwd)}</div>
       case 'code':
         return <pre key={key} className="overflow-x-auto border border-line bg-raised px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-soft whitespace-pre">
           <code data-language={block.language || undefined}>{block.text}</code>
         </pre>
       case 'quote':
-        return <blockquote key={key} className="space-y-1.5 border-l-2 border-line-strong pl-3 text-dim">{renderBlocks(block.blocks, key)}</blockquote>
+        return <blockquote key={key} className="space-y-1.5 border-l-2 border-line-strong pl-3 text-dim">{renderBlocks(block.blocks, key, cwd)}</blockquote>
       case 'list': {
         const Tag = block.ordered ? 'ol' : 'ul'
         return <Tag key={key} start={block.ordered && block.start !== 1 ? block.start : undefined}
           className={cn('space-y-0.5 pl-5', block.ordered ? 'list-decimal marker:text-dim' : 'list-disc marker:text-faint')}>
-          {block.items.map((item, itemIndex) => <li key={`${key}-${itemIndex}`} className="space-y-1 pl-0.5">{renderBlocks(item, `${key}-${itemIndex}`)}</li>)}
+          {block.items.map((item, itemIndex) => <li key={`${key}-${itemIndex}`} className="space-y-1 pl-0.5">{renderBlocks(item, `${key}-${itemIndex}`, cwd)}</li>)}
         </Tag>
       }
       case 'table':
         return <div key={key} className="overflow-x-auto">
           <table className="border-collapse text-[12px]">
             <thead>
-              <tr>{block.header.map((cell, cellIndex) => <th key={cellIndex} className={cn('border border-line bg-raised px-2 py-1 font-semibold text-fg', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(cell, `${key}-h${cellIndex}`)}</th>)}</tr>
+              <tr>{block.header.map((cell, cellIndex) => <th key={cellIndex} className={cn('border border-line bg-raised px-2 py-1 font-semibold text-fg', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(cell, `${key}-h${cellIndex}`, cwd)}</th>)}</tr>
             </thead>
             <tbody>
               {block.rows.map((row, rowIndex) => <tr key={rowIndex}>
-                {block.header.map((_, cellIndex) => <td key={cellIndex} className={cn('border border-line px-2 py-1 align-top', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(row[cellIndex] ?? '', `${key}-${rowIndex}-${cellIndex}`)}</td>)}
+                {block.header.map((_, cellIndex) => <td key={cellIndex} className={cn('border border-line px-2 py-1 align-top', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(row[cellIndex] ?? '', `${key}-${rowIndex}-${cellIndex}`, cwd)}</td>)}
               </tr>)}
             </tbody>
           </table>
@@ -220,6 +267,6 @@ function renderBlocks(blocks: Block[], keyPrefix: string): ReactNode[] {
   })
 }
 
-export const MessageMarkdown = memo(function MessageMarkdown({ text }: { text: string }): JSX.Element {
-  return <>{renderBlocks(parseBlocks(text), 'm')}</>
+export const MessageMarkdown = memo(function MessageMarkdown({ text, cwd }: { text: string; cwd?: string }): JSX.Element {
+  return <>{renderBlocks(parseBlocks(text), 'm', cwd)}</>
 })

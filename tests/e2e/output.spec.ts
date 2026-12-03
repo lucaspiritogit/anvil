@@ -102,3 +102,48 @@ test('agent messages render markdown, start expanded and toggle on click', async
   await row.locator('strong').click()
   await expect(row).toHaveAttribute('aria-expanded', 'true')
 })
+
+test('file links render as file badges with icons and copy their path on click', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/tests/e2e/fixture/?scenario=output&running=1')
+  const output = page.getByRole('log', { name: 'Task output' })
+  await expect(output).toHaveAttribute('aria-busy', 'false')
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:output', { detail: {
+    id: 'file-links-message', taskId: 'output', ts: Date.now(), stream: 'stdout', kind: 'output', category: 'message',
+    text: [
+      'Updated [inspect-headless.ts](file:///tmp/anvil/apps/server/src/design/inspect-headless.ts) and [`notes.md`](file:///remote/worktree/docs/notes.md#L10-L24).',
+      'Also checked [design/](file:///tmp/anvil/apps/server/src/design/) and file:///remote/worktree/Makefile plus [bad](javascript:alert(1)).',
+      ...Array.from({ length: 16 }, (_, index) => `Detail ${index + 1}`)
+    ].join('\n')
+  } })))
+  const row = output.locator('[data-event-id="file-links-message"]')
+  await expect(row).toHaveAttribute('aria-expanded', 'true')
+  await expect(row).not.toContainText('file:///')
+
+  const badges = row.locator('[data-file-badge]')
+  await expect(badges).toHaveCount(4)
+
+  const inspectBadge = badges.nth(0)
+  await expect(inspectBadge).toHaveText('inspect-headless.ts')
+  await expect(inspectBadge).toHaveAttribute('data-file-badge', 'apps/server/src/design/inspect-headless.ts')
+  await expect(inspectBadge.locator('svg')).toHaveCount(1)
+
+  const notesBadge = badges.nth(1)
+  await expect(notesBadge).toHaveText('notes.md:10-24')
+  await expect(notesBadge).toHaveAttribute('data-file-badge', '/remote/worktree/docs/notes.md:10-24')
+
+  const dirBadge = badges.nth(2)
+  await expect(dirBadge).toHaveText('design/')
+  await expect(dirBadge).toHaveAttribute('data-file-badge', 'apps/server/src/design/')
+
+  const bareBadge = badges.nth(3)
+  await expect(bareBadge).toHaveText('Makefile')
+  await expect(bareBadge).toHaveAttribute('data-file-badge', '/remote/worktree/Makefile')
+
+  await expect(row).toContainText('[bad](javascript:alert(1))')
+  await expect(row.locator('a')).toHaveCount(0)
+
+  await inspectBadge.click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('apps/server/src/design/inspect-headless.ts')
+  await expect(row).toHaveAttribute('aria-expanded', 'true')
+})

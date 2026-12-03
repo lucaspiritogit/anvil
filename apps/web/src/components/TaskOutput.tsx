@@ -661,12 +661,13 @@ function Gutter({ event, label, glyph, tone }: {
 /* The clamp class is always applied while collapsed and the row measures whether
  * it actually bites, so the fade and expand affordances only appear on genuinely
  * truncated text — never on a single line that merely could wrap. */
-function ClampedText({ text, lines, expanded, className, markdown, showMoreLink, onToggle, onTruncated }: {
+function ClampedText({ text, lines, expanded, className, markdown, cwd, showMoreLink, onToggle, onTruncated }: {
   text: string
   lines: number
   expanded: boolean
   className?: string
   markdown?: boolean
+  cwd?: string
   showMoreLink?: boolean
   onToggle?: () => void
   onTruncated?: (truncated: boolean) => void
@@ -687,7 +688,7 @@ function ClampedText({ text, lines, expanded, className, markdown, showMoreLink,
     <span className="relative block min-w-0">
       {markdown
         ? <div ref={textRef} className={cn('break-words [overflow-wrap:anywhere] [&>*+*]:mt-2', expanded ? 'block' : LINE_CLAMP[lines], className)}>
-          {text ? <MessageMarkdown text={text} /> : ' '}
+          {text ? <MessageMarkdown text={text} cwd={cwd} /> : ' '}
         </div>
         : <div ref={textRef} className={cn('whitespace-pre-wrap break-words [overflow-wrap:anywhere]', expanded ? 'block' : LINE_CLAMP[lines], className)}>
           {text || ' '}
@@ -891,6 +892,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, h
           <ClampedText text={event.text} lines={lines} expanded={expanded}
             className={cn(prose, uncommitted ? 'text-warn' : TEXT_TONE[event.category])}
             markdown={event.category === 'message' || event.category === 'thinking'}
+            cwd={cwd}
             showMoreLink={event.category === 'message' || event.category === 'thinking'}
             onToggle={() => onToggle(event.id)} onTruncated={onTruncated} />
         </span>}
