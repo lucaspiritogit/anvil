@@ -1,5 +1,5 @@
 import type { UpdatableAgentId } from './agent-updates'
-import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskSteerMode } from './types'
+import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskFileAttachment, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskSteerMode } from './types'
 import type { BrowserHostResponse } from './browser-host'
 
 /** Shared domain request contracts for the runtime and HTTP clients. */
@@ -100,7 +100,7 @@ export interface IpcRequests {
   'tasks:events-page': TaskEventsRequest
   'tasks:diff': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }
+  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[] }
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }

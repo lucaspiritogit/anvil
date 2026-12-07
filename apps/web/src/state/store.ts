@@ -16,6 +16,7 @@ import type {
   ProjectGitStatus,
   Task,
   TaskComment,
+  TaskFileAttachment,
   TaskImageAttachment,
   TaskDiff,
   TaskEvent,
@@ -251,7 +252,7 @@ interface AnvilState {
   sendComments: (taskId: string) => Promise<void>
 
   loadAgentModels: (agentId: string) => Promise<void>
-  startTask: (input: { projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; fileReferences?: string[] }) => Promise<Task | undefined>
+  startTask: (input: { projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[] }) => Promise<Task | undefined>
   steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string }) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
@@ -746,7 +747,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ projectId: requestedProjectId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, fileReferences }) => {
+  startTask: async ({ projectId: requestedProjectId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
@@ -756,6 +757,7 @@ export const useStore = create<AnvilState>((set, get) => ({
       ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
       ...(startBase ? { startBase } : {}),
       ...(images?.length ? { images } : {}),
+      ...(attachments?.length ? { attachments } : {}),
       ...(fileReferences?.length ? { fileReferences } : {}),
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {})
     })

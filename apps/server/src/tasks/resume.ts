@@ -5,6 +5,7 @@ import type { Task, TaskExecutionState } from '@anvil/protocol/types'
 import type { TaskContext } from './context'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
+import { promptWithAttachments } from '../task-attachment-storage'
 
 interface ResumeOptions {
   check: (expected?: Task) => Task
@@ -46,6 +47,10 @@ export async function resumeTaskTurn(
   if (savedState?.hasImages && !images && !task.sessionId) {
     throw new Error('The original task images were cleared. Start a new task and attach the images again.')
   }
+  const attachments = savedState?.hasAttachments ? store.taskAttachments.read(task.id) : undefined
+  if (savedState?.hasAttachments && !attachments && !task.sessionId) {
+    throw new Error('The original task attachments were cleared. Start a new task and attach the original files again.')
+  }
   try {
     const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, task)
     if (!project && savedState && savedState.projectPath !== cwd) throw new Error('Task directory does not match its workspace')
@@ -77,7 +82,9 @@ export async function resumeTaskTurn(
       const message = prompt(current, state)
       const managed = usesManagedWorktree(current) && Boolean(location.branchName ?? current.branchName)
       const guidance = managed ? GIT_SYSTEM_PROMPT : ''
-      const executionPrompt = guidance && gitInstructions ? `${guidance}\n\n${message}` : message
+      const basePrompt = guidance && gitInstructions ? `${guidance}\n\n${message}` : message
+      const executionPrompt = current.sessionId ? basePrompt : promptWithAttachments(basePrompt, attachments)
+      const fallbackPrompt = promptWithAttachments(basePrompt, attachments)
       guard()
       running = store.updateTask(task.id, {
         ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), status: 'running', endedAt: undefined, exitCode: null, error: undefined,
@@ -97,8 +104,8 @@ export async function resumeTaskTurn(
         autoCompact: shouldCompactContext(current, store.getSettings(current.workspaceId)),
         prompt: executionPrompt,
         images,
-        resumeFallbackPrompt: resumeExecution && state?.phase !== 'complete' && (!state?.hasImages || images)
-          ? executionPrompt
+        resumeFallbackPrompt: resumeExecution && state?.phase !== 'complete' && (!state?.hasImages || images) && (!state?.hasAttachments || attachments)
+          ? fallbackPrompt
           : undefined
       })
       acceptExecution?.(task.id)

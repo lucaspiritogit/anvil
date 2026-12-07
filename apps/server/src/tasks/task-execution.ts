@@ -10,6 +10,7 @@ import { TaskIssues } from './task-issues'
 import type { TaskCompletion } from './completion'
 import type { TaskExecutionState } from '@anvil/protocol/types'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
+import { promptWithAttachments } from '../task-attachment-storage'
 
 const MAX_RECOVERY_ATTEMPTS = 3
 const RECOVERY_WINDOW_MS = 120_000
@@ -21,7 +22,7 @@ interface TaskRetry {
 }
 
 export interface TaskExecution {
-  initializeTask(taskId: string, projectPath: string, settings?: Pick<TaskExecutionState, 'reasoningEffort' | 'hasImages'>): TaskExecutionState
+  initializeTask(taskId: string, projectPath: string, settings?: Pick<TaskExecutionState, 'reasoningEffort' | 'hasImages' | 'hasAttachments'>): TaskExecutionState
   resumeTask(taskId: string): TaskExecutionState
   acceptTaskResume(taskId: string): void
   rollbackTaskResume(taskId: string, previousState: TaskExecutionState): void
@@ -147,6 +148,8 @@ export function registerTaskExecution(
       requireProjectCheckoutAvailable(store, task)
       const images = state.hasImages ? store.taskImages.read(taskId) : undefined
       if (state.hasImages && !images) throw new Error('The original task images were cleared. Start a new task and attach the images again.')
+      const attachments = state.hasAttachments ? store.taskAttachments.read(taskId) : undefined
+      if (state.hasAttachments && !attachments) throw new Error('The original task attachments were cleared. Start a new task and attach the original files again.')
       const issue = issues.claim(taskId, baseCommit)
       if (!issue) throw new Error('No task issue is ready in the Anvil issue tracker. Inspect dependencies and work claimed by other clients.')
       const running = store.updateTask(taskId, {
@@ -164,7 +167,7 @@ export function registerTaskExecution(
           if (current?.status !== 'running') throw new Error('Task stopped before dispatch')
           requireProjectCheckoutAvailable(store, current)
         },
-        prompt: `${GIT_SYSTEM_PROMPT}\n\n${implementationPrompt(task.prompt, issue, project.path)}`
+        prompt: `${GIT_SYSTEM_PROMPT}\n\n${implementationPrompt(promptWithAttachments(task.prompt, attachments), issue, project.path)}`
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

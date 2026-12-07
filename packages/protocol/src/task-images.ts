@@ -1,4 +1,4 @@
-import { TASK_IMAGE_LIMITS, type TaskImageAttachment } from './types'
+import { TASK_IMAGE_LIMITS, type TaskFileAttachment, type TaskImageAttachment } from './types'
 
 export const TASK_IMAGE_FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp' } as const
 
@@ -32,7 +32,11 @@ export function parseTaskImages(value: unknown, field = 'images'): TaskImageAtta
   })
 }
 
-/** Both the composer and IPC require text or at least one validated image. */
-export function hasTaskContent(prompt: string, images: readonly TaskImageAttachment[] = []): boolean {
-  return Boolean(prompt.trim() || images.length)
+/** Both the composer and IPC require text or at least one validated image or attachment. */
+export function hasTaskContent(
+  prompt: string,
+  images: readonly TaskImageAttachment[] = [],
+  attachments: readonly TaskFileAttachment[] = []
+): boolean {
+  return Boolean(prompt.trim() || images.length || attachments.length)
 }

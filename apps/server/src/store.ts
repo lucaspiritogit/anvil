@@ -4,6 +4,7 @@ import { sqliteTransaction } from './sqlite-transaction'
 import { moveWorkspaceDirectory, relocateTaskPaths } from './workspace-directories'
 import { resolveWorkspaceDirectory } from '@anvil/app-data'
 import { normalizeWorkspaceName, readRootConfig, writeRootConfig, type RootConfig } from './root-config'
+import { TaskAttachmentStorage } from './task-attachment-storage'
 import { TaskImageStorage } from './task-image-storage'
 import type { PullRequestMerged } from '@anvil/protocol/github-pull-request-state'
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
@@ -362,6 +363,7 @@ export class Store {
   }
 
   readonly taskImages: TaskImageStorage
+  readonly taskAttachments: TaskAttachmentStorage
 
   constructor(configFile: string, options: StoreOptions) {
     this.temporaryDirectory = configFile === ':memory:'
@@ -370,6 +372,11 @@ export class Store {
       const task = this.getTask(taskId)
       const workspaceId = task?.workspaceId ?? this.getActiveWorkspace().id
       return join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')
+    })
+    this.taskAttachments = new TaskAttachmentStorage((taskId) => {
+      const task = this.getTask(taskId)
+      const workspaceId = task?.workspaceId ?? this.getActiveWorkspace().id
+      return join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')
     })
     this.configFile = this.temporaryDirectory ? join(this.dataDirectory, 'config.json') : configFile
     if (existsSync(this.configFile)) {
@@ -664,7 +671,12 @@ export class Store {
     }
     const db = this.workspaceConnection(workspaceId).db
     const notices = db.select().from(taskResultNotices).where(eq(taskResultNotices.projectId, id)).all().map(toTaskResultNotice)
-    for (const task of this.getTasks(workspaceId)) if (task.projectId === id) this.taskImages.remove(task.id)
+    for (const task of this.getTasks(workspaceId)) {
+      if (task.projectId === id) {
+        this.taskImages.remove(task.id)
+        this.taskAttachments.remove(task.id)
+      }
+    }
     db.delete(projects).where(eq(projects.id, id)).run()
     for (const notice of notices) this.taskResultNoticeChanged({
       workspaceId: notice.workspaceId, projectId: notice.projectId, noticeId: notice.id
@@ -956,6 +968,7 @@ export class Store {
     const db = this.taskConnection(taskId).db
     const notices = db.select().from(taskResultNotices).where(eq(taskResultNotices.taskId, taskId)).all().map(toTaskResultNotice)
     this.taskImages.remove(taskId)
+    this.taskAttachments.remove(taskId)
     db.delete(tasks).where(eq(tasks.id, taskId)).run()
     for (const notice of notices) this.taskResultNoticeChanged({
       workspaceId: notice.workspaceId, projectId: notice.projectId, noticeId: notice.id
@@ -1275,9 +1288,9 @@ export class Store {
       // but never turn closed-app downtime into measured work during recovery.
       connection.db.update(tasks).set({ workingStartedAt: null }).where(isNotNull(tasks.workingStartedAt)).run()
       this.recoverInterruptedTasks(workspaceId)
-      new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(
-        new Set(this.getTasks(workspaceId).filter((task) => task.status !== 'cancelled' && task.deliveryStatus !== 'failed').map((task) => task.id))
-      )
+      const activeOwners = new Set(this.getTasks(workspaceId).filter((task) => task.status !== 'cancelled' && task.deliveryStatus !== 'failed').map((task) => task.id))
+      new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(activeOwners)
+      new TaskAttachmentStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')).prune(activeOwners)
       // Restart stops Anvil execution, not other clients sharing the Anvil issue tracker storage.
       for (const row of connection.db.select().from(schema.taskExecutions).all()) {
         if (row.state.phase === 'planning' || row.state.phase === 'working' || row.state.phase === 'recovering') {

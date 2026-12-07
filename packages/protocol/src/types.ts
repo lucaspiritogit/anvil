@@ -25,12 +25,19 @@ export interface TaskExecutionState {
   reasoningEffort?: string
   /** Originals are stored separately from task text for fresh-session recovery. */
   hasImages?: boolean
+  hasAttachments?: boolean
 }
 
 /** Encoded original image bytes, safe to send through Electron structured clone. */
 export interface TaskImageAttachment {
   filename: string
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+  bytes: Uint8Array
+}
+
+export interface TaskFileAttachment {
+  filename: string
+  mimeType: string
   bytes: Uint8Array
 }
 
@@ -45,6 +52,12 @@ export const TASK_IMAGE_LIMITS = {
   perImageBytes: 10 * 1024 * 1024,
   totalBytes: 20 * 1024 * 1024,
   pixels: 16_000_000
+} as const
+
+export const TASK_ATTACHMENT_LIMITS = {
+  count: 8,
+  perFileBytes: 10 * 1024 * 1024,
+  totalBytes: 20 * 1024 * 1024
 } as const
 
 export type TaskStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'

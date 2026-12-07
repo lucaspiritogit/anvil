@@ -50,12 +50,12 @@ test('overview submits the selected project, provider, model, image and path ref
   await expect(surface.getByRole('status', { name: 'Task created' })).toBeAttached()
   await expect.poll(() => page.evaluate(() => window.composerTest.starts.length)).toBe(2)
   const requests = await page.evaluate(() => window.composerTest.starts.map((input) => ({
-    ...input, images: input.images?.map((image) => ({ ...image, bytes: Array.from(image.bytes) }))
+    ...input, attachments: input.attachments?.map((entry) => ({ ...entry, bytes: Array.from(entry.bytes) }))
   })))
   expect(requests).toEqual([0, 1].map(() => ({
     workspaceId: 'default', projectId: 'project-1', agentId: 'opencode', model: 'provider/model', prompt: draft.trim(),
     checkoutMode: 'local',
-    fileReferences: ['workbench/OnlyHere.ts'], images: [{ ...image, bytes: Array.from(image.bytes) }]
+    fileReferences: ['workbench/OnlyHere.ts'], attachments: [{ ...image, bytes: Array.from(image.bytes) }]
   })))
   await expect.poll(async () => (await page.evaluate(() => window.anvil.tasks.list())).find((task) => task.id.startsWith('started-')))
     .toMatchObject({ checkoutMode: 'local', cwd: '/tmp/workbench', branchName: 'feature/composer', baseBranch: 'feature/composer' })

@@ -1,6 +1,9 @@
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
 import { promptWithFileReferences, validateTaskFileReferences } from '../task-file-references'
 import { validateTaskImages } from '../task-images'
+import { validateImageHeaders } from '@anvil/protocol/image-headers'
+import { parseTaskAttachments } from '@anvil/protocol/task-attachments'
+import { TASK_IMAGE_FORMATS } from '@anvil/protocol/task-images'
 import type { HandlerRegistry } from '../handler-registry'
 import { randomUUID } from 'node:crypto'
 import { getAgent } from '../agents/registry'
@@ -12,8 +15,29 @@ import type { TaskExecution } from '../tasks/task-execution'
 import { withTaskOperation, cancelTaskOperation, taskOperationKind } from '../tasks/operations'
 import { TaskIssues } from '../tasks/task-issues'
 import { titleFor } from '../tasks/task-title'
-import type { Task, TaskDiff, TaskIssueSnapshot, TaskEvent, TaskEventsPage } from '@anvil/protocol/types'
+import { TASK_IMAGE_LIMITS, type Task, type TaskDiff, type TaskFileAttachment, type TaskImageAttachment, type TaskIssueSnapshot, type TaskEvent, type TaskEventsPage } from '@anvil/protocol/types'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from '../tasks/checkout'
+
+function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskImageAttachment[] {
+  const images: TaskImageAttachment[] = []
+  for (const attachment of attachments) {
+    if (!Object.hasOwn(TASK_IMAGE_FORMATS, attachment.mimeType) || !attachment.bytes.byteLength) continue
+    try {
+      validateImageHeaders(attachment.bytes, {
+        mimeType: attachment.mimeType as TaskImageAttachment['mimeType'],
+        pixels: TASK_IMAGE_LIMITS.pixels
+      })
+      images.push({
+        filename: attachment.filename,
+        mimeType: attachment.mimeType as TaskImageAttachment['mimeType'],
+        bytes: new Uint8Array(attachment.bytes)
+      })
+    } catch {
+      continue
+    }
+  }
+  return images
+}
 
 interface TaskHandlerDependencies extends TaskContext, TaskEvents, TaskExecution {
   promptWithProjectMemory: TaskMemory['promptWithProjectMemory']
@@ -165,7 +189,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const workspaceId = store.getActiveWorkspace().id
       if (input.workspaceId !== undefined && input.workspaceId !== workspaceId) throw new Error('Workspace changed before task creation. Retry.')
       // Decode before task/Anvil issue tracker/worktree creation. Text-only calls keep their synchronous preparation.
-      const images = input.images?.length ? await validateTaskImages(input.images) : undefined
+      const explicitImages = input.images?.length ? await validateTaskImages(input.images) : undefined
+      const attachments = input.attachments?.length ? parseTaskAttachments(input.attachments) : undefined
       const project = store.getProjects(workspaceId).find((project) => project.id === input.projectId)
       if (input.projectId !== undefined && !project) throw new Error('Project not found')
       if (!project) {
@@ -186,9 +211,14 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const agent = getAgent(input.agentId)
       if (!agent) throw new Error(`Unknown agent: ${input.agentId}`)
 
-      if (images?.length && !['acp', 'codex-app-server', 'claude-code'].includes(agent.executionProtocol ?? '')) {
+      const supportsInlineImages = ['acp', 'codex-app-server', 'claude-code'].includes(agent.executionProtocol ?? '')
+      if (explicitImages?.length && !supportsInlineImages) {
         throw new Error(`${agent.label} does not support image attachments. Choose an agent with an image-capable model.`)
       }
+      const images = [
+        ...(explicitImages ?? []),
+        ...(attachments && supportsInlineImages ? extractVisionImages(attachments) : [])
+      ]
       const model = input.model || agent.defaultModel
       const checkoutMode = input.checkoutMode ?? (project ? 'worktree' : 'local')
       if (checkoutMode === 'local' && input.startBase !== undefined) throw new Error('Local checkout tasks cannot choose a worktree start base')
@@ -224,10 +254,16 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       requireProjectCheckoutAvailable(store, task)
       store.addTask(task)
       try {
-        if (images?.length) store.taskImages.save(task.id, images)
-        initializeTask(task.id, cwd, { reasoningEffort: input.reasoningEffort, ...(images?.length ? { hasImages: true } : {}) })
+        if (images.length) store.taskImages.save(task.id, images)
+        if (attachments?.length) store.taskAttachments.save(task.id, attachments)
+        initializeTask(task.id, cwd, {
+          reasoningEffort: input.reasoningEffort,
+          ...(images.length ? { hasImages: true } : {}),
+          ...(attachments?.length ? { hasAttachments: true } : {})
+        })
       } catch (error) {
         store.taskImages.remove(task.id)
+        store.taskAttachments.remove(task.id)
         const message = error instanceof Error ? error.message : String(error)
         const failed = store.updateTask(task.id, {
           status: 'pending', endedAt: Date.now(), error: message,
@@ -254,6 +290,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     }
     if (agentProcesses.isRunning(taskId)) {
       store.taskImages.remove(taskId)
+      store.taskAttachments.remove(taskId)
       recordSystemEvent(taskId, 'Stop requested by user.')
       return agentProcesses.cancel(taskId)
     }
@@ -261,6 +298,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     const state = store.getTaskExecution(taskId)
     if (!state || state.phase === 'complete' || store.getTask(taskId)?.status !== 'running') return cancelledOperation
     store.taskImages.remove(taskId)
+    store.taskAttachments.remove(taskId)
     recordSystemEvent(taskId, 'Stop requested by user.')
     void finishTaskTurn({ taskId, code: null, cancelled: true })
     return true

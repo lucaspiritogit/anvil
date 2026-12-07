@@ -8,7 +8,7 @@ import { createAnvilHttpServer, isLoopbackAddress, RPC_BODY_LIMIT } from '../app
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 import { createCredentialEncryption } from '../apps/server/src/credential-encryption'
 import { encodeRpcInput } from '@anvil/protocol/rpc-codec'
-import { TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
+import { TASK_ATTACHMENT_LIMITS, TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
 import { registerTestIpc } from './test-ipc'
 import { onTestCleanup } from './test-cleanup'
 import { pngWithDimensions } from './image-fixtures'
@@ -264,6 +264,43 @@ test('HTTP decodes base64 before validation, including the complete 20 MiB image
   encoded.images[0].bytes = '!invalid!'
   const invalid = await fetch(`${url}/rpc`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'tasks:start', input: encoded }) })
   expect(invalid.status).toBe(400)
+})
+
+test('HTTP decodes base64 task file attachments up to the 20 MiB budget', async () => {
+  const registry = createHandlerRegistry()
+  let received: Array<{ filename: string; mimeType: string; bytes: Uint8Array }> = []
+  registry.handle('tasks:start', (input) => {
+    received = input.attachments ?? []
+    return { count: received.length }
+  })
+  const events = new EventEmitter()
+  const http = createAnvilHttpServer({ invoke: registry.invoke, subscribeAll: (listener) => {
+    events.on('event', listener)
+    return () => { events.off('event', listener) }
+  }, designFile: async () => undefined, designAuthorized: () => false }, { version: 'test' })
+  const url = await http.listen(0)
+  onTestCleanup(() => http.close())
+  const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+  const largeBytes = new Uint8Array(TASK_ATTACHMENT_LIMITS.perFileBytes).fill(171)
+  const input = {
+    projectId: 'project',
+    agentId: 'codex',
+    prompt: '',
+    attachments: [
+      { filename: 'icon.svg', mimeType: 'image/svg+xml', bytes: svgBytes },
+      { filename: 'blob.bin', mimeType: '', bytes: largeBytes },
+      { filename: 'empty.txt', mimeType: 'text/plain', bytes: new Uint8Array(0) }
+    ]
+  }
+  const body = JSON.stringify({ channel: 'tasks:start', input: encodeRpcInput('tasks:start', input) })
+  expect(body.length).toBeLessThan(RPC_BODY_LIMIT)
+  const response = await fetch(`${url}/rpc`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+  expect(await response.json()).toEqual({ count: 3 })
+  expect(received[0]).toMatchObject({ filename: 'icon.svg', mimeType: 'image/svg+xml' })
+  expect(Buffer.from(received[0].bytes).equals(Buffer.from(svgBytes))).toBe(true)
+  expect(received[1]).toMatchObject({ filename: 'blob.bin', mimeType: 'application/octet-stream' })
+  expect(Buffer.from(received[1].bytes).equals(Buffer.from(largeBytes))).toBe(true)
+  expect(received[2].bytes.byteLength).toBe(0)
 })
 
 test('server credential encryption persists a private key and authenticates ciphertext', () => {

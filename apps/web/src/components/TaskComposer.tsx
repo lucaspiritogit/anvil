@@ -9,7 +9,7 @@ import { useComposerPreferences } from '../state/composer-preferences'
 import { ComposerFilePicker } from './ComposerFilePicker'
 import { useComposerFileMentions } from '../state/composer-file-mentions'
 import { useTaskComposerDraft } from '../state/task-composer-drafts'
-import { useComposerImages } from '../state/composer-images'
+import { useComposerAttachments } from '../state/composer-attachments'
 import { cn } from '../ui'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { ComposerOverflowOptions } from './ComposerOverflowOptions'
@@ -28,6 +28,21 @@ function readCheckoutMode(): TaskCheckoutMode {
   try { return window.localStorage.getItem(CHECKOUT_MODE_KEY) === 'local' ? 'local' : 'worktree' } catch { return 'worktree' }
 }
 
+const CODE_FILE_EXTENSION = /\.(ts|tsx|js|jsx|mjs|cjs|json|html|css|scss|xml|yml|yaml|toml|sh|py|rs|go|sql|rb|java|c|cpp|h|hpp)$/i
+const TEXT_FILE_EXTENSION = /\.(txt|md|markdown|csv|log|pdf|rtf)$/i
+
+function attachmentIcon(filename: string): 'file-code' | 'file-text' | 'file' {
+  if (CODE_FILE_EXTENSION.test(filename)) return 'file-code'
+  if (TEXT_FILE_EXTENSION.test(filename)) return 'file-text'
+  return 'file'
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes >= 10 * 1024 ? 0 : 1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 export function TaskComposer(): JSX.Element {
   const projectId = useStore((state) => state.activeProjectId)
   const workspaceId = useStore((state) => state.activeWorkspaceId)
@@ -41,15 +56,16 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   const taskComposerFocusRequest = useStore((state) => state.taskComposerFocusRequest)
   const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
   const promptRef = useRef<HTMLTextAreaElement>(null)
-  const imageInputRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const composerRef = useRef<HTMLFormElement>(null)
+  const dragDepth = useRef(0)
   const preferences = useComposerPreferences()
   const agent = agents.find((candidate) => candidate.id === preferences.agentId)
   const agentId = agent?.id ?? ''
   const model = preferences.modelsByAgent[agentId] ?? ''
   const draft = useTaskComposerDraft(draftKey)
   const { prompt, setPrompt } = draft
-  const attachments = useComposerImages()
+  const attachments = useComposerAttachments()
   const mentions = useComposerFileMentions(projectId, prompt, setPrompt, promptRef, draft)
   const mounted = useRef(true)
   useEffect(() => {
@@ -57,6 +73,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
     return () => { mounted.current = false }
   }, [])
   const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [switchingBranch, setSwitchingBranch] = useState(false)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
@@ -110,7 +127,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree'
   const submit = async (): Promise<void> => {
-    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || switchingBranch || (isolated && isRepository === false) || submitting.current) return
+    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || switchingBranch || (isolated && isRepository === false) || submitting.current) return
     submitting.current = true
     restorePromptFocus.current = document.activeElement === promptRef.current
     if (successTimer.current) clearTimeout(successTimer.current)
@@ -127,7 +144,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
         prompt: prompt.trim(),
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
         model: model.trim() || undefined,
-        ...(attachments.ready.length ? { images: attachments.ready } : {}),
+        ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
         ...(reasoningEffort !== undefined ? { reasoningEffort } : {})
       })
       draft.clearSubmitted()
@@ -179,7 +196,33 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
       <form
         ref={composerRef}
         aria-label="Start a task"
-        className={cn('@container/composer relative overflow-hidden border border-line-strong bg-raised focus-within:border-accent/60 transition-colors', showSuccess && 'task-composer-success')}
+        className={cn(
+          '@container/composer relative overflow-hidden border border-line-strong bg-raised focus-within:border-accent/60 transition-colors',
+          dragging && 'border-accent bg-accent/5',
+          showSuccess && 'task-composer-success'
+        )}
+        onDragEnter={(event) => {
+          if (busy || !Array.from(event.dataTransfer.types).includes('Files')) return
+          dragDepth.current += 1
+          setDragging(true)
+        }}
+        onDragOver={(event) => {
+          if (busy || !Array.from(event.dataTransfer.types).includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+        }}
+        onDragLeave={() => {
+          if (dragDepth.current <= 0) return
+          dragDepth.current -= 1
+          if (dragDepth.current === 0) setDragging(false)
+        }}
+        onDrop={(event) => {
+          dragDepth.current = 0
+          setDragging(false)
+          if (busy || !event.dataTransfer.files.length) return
+          event.preventDefault()
+          attachments.attach(Array.from(event.dataTransfer.files))
+        }}
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
@@ -215,15 +258,22 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
             }}
           />
           {mentions.open && <ComposerFilePicker id={mentions.id} paths={mentions.paths} selected={mentions.selected} loading={mentions.loading} result={mentions.result} onChoose={mentions.choose} onRetry={mentions.retry} />}
-          {attachments.images.length > 0 && (
-            <ul aria-label="Image attachments" className="flex flex-wrap gap-3 px-5 pb-3 max-[700px]:px-4">
-              {attachments.images.map((image) => (
-                <li key={image.id} className="w-36 border border-line-strong bg-overlay p-2 text-xs">
-                  {image.preview && <img src={image.preview} alt={`Preview of ${image.filename}`} className="h-20 w-full object-contain" />}
-                  <p className="truncate" title={image.filename}>{image.filename}</p>
-                  {image.status === 'reading' && <p role="status">Reading {image.filename}…</p>}
-                  {image.error && <p role="alert" className="text-danger">{image.error}</p>}
-                  <button type="button" aria-label={`Remove ${image.filename}`} className="mt-1 text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" onClick={() => attachments.remove(image.id)}>Remove</button>
+          {attachments.attachments.length > 0 && (
+            <ul aria-label="File attachments" className="flex flex-wrap gap-3 px-5 pb-3 max-[700px]:px-4">
+              {attachments.attachments.map((item) => (
+                <li key={item.id} className="w-36 border border-line-strong bg-overlay p-2 text-xs">
+                  {item.preview ? (
+                    <img src={item.preview} alt={`Preview of ${item.filename}`} className="h-20 w-full object-contain" />
+                  ) : item.status === 'ready' ? (
+                    <div className="flex h-20 w-full flex-col items-center justify-center gap-1 bg-canvas/50 text-dim">
+                      <Icon icon={attachmentIcon(item.filename)} size={20} aria-hidden="true" />
+                      <span className="font-mono text-[10px] text-faint">{formatBytes(item.size)}</span>
+                    </div>
+                  ) : null}
+                  <p className="mt-1 truncate" title={item.filename}>{item.filename}</p>
+                  {item.status === 'reading' && <p role="status">Reading {item.filename}…</p>}
+                  {item.error && <p role="alert" className="text-danger">{item.error}</p>}
+                  <button type="button" aria-label={`Remove ${item.filename}`} className="mt-1 text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" onClick={() => attachments.remove(item.id)}>Remove</button>
                 </li>
               ))}
             </ul>
@@ -231,9 +281,8 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
           {attachments.attachmentError && <p role="alert" className="px-5 pb-3 text-xs text-danger max-[700px]:px-4">{attachments.attachmentError}</p>}
           <div className="flex min-w-0 items-center gap-1.5 border-t border-dashed border-line px-3 py-2.5 max-[700px]:px-2">
             <input
-              ref={imageInputRef}
+              ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
               multiple
               className="sr-only"
               tabIndex={-1}
@@ -268,11 +317,11 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
               <button
                 type="button"
-                aria-label="Attach image"
-                title="Attach image"
+                aria-label="Attach file"
+                title="Attach file"
                 className="grid h-8 w-9 shrink-0 place-items-center border border-line-strong text-dim transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-faint"
                 disabled={busy}
-                onClick={() => imageInputRef.current?.click()}
+                onClick={() => fileInputRef.current?.click()}
               >
                 <Icon icon="paperclip" size={17} aria-hidden="true" />
               </button>
@@ -281,7 +330,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
                 aria-label={busy ? 'Starting…' : 'Send'}
                 title={busy ? 'Starting…' : 'Send'}
                 className="flex h-8 shrink-0 items-center gap-2 bg-accent px-2.5 text-[13px] font-semibold text-canvas transition-[filter,background-color] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-overlay disabled:text-faint @max-[420px]/composer:px-2"
-                disabled={!hasTaskContent(prompt, attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || busy || switchingBranch || (isolated && isRepository === false)}
+                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || busy || switchingBranch || (isolated && isRepository === false)}
               >
                 <span aria-hidden="true" className="@max-[420px]/composer:hidden">Start</span>
                 <span aria-hidden="true" className="bg-canvas/20 px-1 font-mono text-[11px] font-medium">↵</span>

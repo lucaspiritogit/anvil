@@ -6,6 +6,7 @@ import type { TaskMemory } from '../memory/task-memory'
 import type { RecordSystemEvent, TaskContext } from './context'
 import type { TaskExecution } from './task-execution'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
+import { promptWithAttachments } from '../task-attachment-storage'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 
 interface TaskStartContext extends TaskContext {
@@ -42,6 +43,8 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         if (!state) throw new Error('Task execution not found')
         const images = state.hasImages ? store.taskImages.read(task.id) : undefined
         if (state.hasImages && !images) throw new Error('The original task images were cleared')
+        const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
+        if (state.hasAttachments && !attachments) throw new Error('The original task attachments were cleared')
         const workspace = resolveWorkspaceExecution(store, task.workspaceId)
         if (!project) {
           if (!isLocalTask(task)) throw new Error('Tasks without a project run in a local directory')
@@ -50,11 +53,12 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           requireRunningTask()
           const preparedTask = store.updateTask(task.id, { cwd, deliveryStatus: 'unavailable' })!
           send('task:updated', preparedTask)
+          const taskPrompt = promptWithAttachments(task.prompt, attachments)
           agentProcesses.start({
             workspace,
             taskId: task.id,
             agent,
-            prompt: task.designId ? designTaskPrompt(task.prompt) : localTaskPrompt(task.prompt),
+            prompt: task.designId ? designTaskPrompt(taskPrompt) : localTaskPrompt(taskPrompt),
             images,
             model: task.model,
             reasoningEffort: state.reasoningEffort,
@@ -74,7 +78,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           send('task:updated', localTask)
           recordSystemEvent(task.id, `Using local checkout: ${project.path}`)
           const enrichedPrompt = await promptWithProjectMemory(project.id, task.prompt, task.workspaceId)
-          const prompt = localTaskPrompt(enrichedPrompt)
+          const prompt = localTaskPrompt(promptWithAttachments(enrichedPrompt, attachments))
           if (git.isRepository) await gitDelivery.captureWorkingTree(task.id, project.path)
           requireRunningTask()
           agentProcesses.start({
@@ -113,7 +117,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         }
         // Memory enriches agent input; it must not hold up branch creation.
         const enrichedPrompt = await promptWithProjectMemory(project.id, task.prompt, task.workspaceId)
-        const prompt = planningPrompt(enrichedPrompt, state)
+        const prompt = planningPrompt(promptWithAttachments(enrichedPrompt, attachments), state)
         requireRunningTask()
         agentProcesses.start({
           workspace,
@@ -131,6 +135,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         return preparedTask
       } catch (error) {
         store.taskImages.remove(task.id)
+        store.taskAttachments.remove(task.id)
         const current = store.getTask(task.id)
         if (!current) {
           if (usesManagedWorktree(task)) await gitDelivery.releaseWorktree(task.id)

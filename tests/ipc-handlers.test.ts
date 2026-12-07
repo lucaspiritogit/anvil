@@ -1107,6 +1107,62 @@ test('reloads original image bytes when the app restarts during planning', async
   expect(store.taskImages.read(task.id)).toBeUndefined()
 })
 
+test('stores arbitrary file attachments outside the repo, routes valid raster images inline, and cleans up on cancel and delete', async () => {
+  const { call, project, store, databaseFile, tick, agentProcesses } = setupIpc()
+  const [png] = await taskImages()
+  const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h10v10H0z"/></svg>')
+  const jsonBytes = new TextEncoder().encode('{"hello":"world"}')
+  const attachments = [
+    { filename: 'logo.svg', mimeType: 'image/svg+xml', bytes: svgBytes },
+    { filename: 'config.json', mimeType: 'application/json', bytes: jsonBytes },
+    { filename: png.filename, mimeType: png.mimeType, bytes: png.bytes }
+  ]
+
+  const task: Task = await call('tasks:start', {
+    projectId: project.id,
+    agentId: 'codex',
+    prompt: 'Use these files',
+    attachments
+  })
+  await tick()
+
+  const stored = store.taskAttachments.read(task.id)
+  expect(stored?.map((entry) => entry.filename)).toEqual(['logo.svg', 'config.json', png.filename])
+  expect(readFileSync(stored![0].path, 'utf8')).toContain('<path d="M0 0h10v10H0z"/>')
+
+  const dispatched = agentProcesses.starts.find((start) => start.taskId === task.id)
+  expect(stored![0].path).toContain(join('task-attachments', task.id, 'logo.svg'))
+  expect(dispatched.prompt).toContain(stored![0].path)
+  expect(dispatched.prompt).toContain(stored![1].path)
+  expect(dispatched.images).toEqual([png])
+  expect(task.prompt).toBe('Use these files')
+  expect(JSON.stringify(store.readEvents(task.id))).not.toContain(Buffer.from(svgBytes).toString('base64'))
+
+  const reopened = new Store(databaseFile, { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') })
+  onTestCleanup(() => reopened.close())
+  expect(reopened.getTaskExecution(task.id)?.hasAttachments).toBe(true)
+  expect(reopened.taskAttachments.read(task.id)).toEqual(stored)
+
+  const svgOnlyTask: Task = await call('tasks:start', {
+    projectId: project.id,
+    agentId: 'codex',
+    prompt: '',
+    attachments: [{ filename: 'icon.svg', mimeType: 'image/svg+xml', bytes: svgBytes }]
+  })
+  await tick()
+  const svgOnlyDispatched = agentProcesses.starts.find((start) => start.taskId === svgOnlyTask.id)
+  expect(svgOnlyDispatched.images).toBeUndefined()
+  expect(svgOnlyDispatched.prompt).toContain('icon.svg')
+
+  call('tasks:cancel', svgOnlyTask.id)
+  await tick()
+  expect(store.taskAttachments.read(svgOnlyTask.id)).toBeUndefined()
+
+  call('tasks:delete', task.id)
+  await tick()
+  expect(store.taskAttachments.read(task.id)).toBeUndefined()
+})
+
 test('project file IPC returns paths only with registered identity and fresh results', async () => {
   const { call, store, project } = setupIpc()
   const root = mkdtempSync(join(testHome, 'project-files-'))
