@@ -93,6 +93,12 @@ if (query.has('openPr')) {
     ? { ...task, pullRequest: { number: 42, url: 'https://github.com/developer/anvil/pull/42' } }
     : task)
 }
+if (query.has('multiArchived')) {
+  tasks = [
+    ...tasks,
+    { ...base, id: 'settled-workbench', projectId: projects[1].id, title: 'Trim workbench cache', prompt: 'Trim workbench cache', settledAt: now - 30000 }
+  ]
+}
 tasks = tasks.map((task) => ({ ...task, branchName: `anvil/${task.id === 'approved' ? 'polish-task-cards' : task.id}` }))
 if (query.has('demo')) tasks = []
 const issueSnapshots: Record<string, TaskIssueSnapshot | null> = {}
@@ -794,7 +800,7 @@ window.anvil = {
     reveal: async () => '',
     gitStatus: async (id) => ({ isRepository: true, repoRoot: projects.find((project) => project.id === id)!.path, gitAvailable: true, pathExists: true }),
     gitInit: async (id) => window.anvil.projects.gitStatus(id),
-    githubOwner: async () => null,
+    githubOwner: async (projectId: string) => query.has('githubAvatars') && projectId === projects[0]?.id ? 'anvil-org' : null,
     branches: async (projectId) => ({ currentBranch: projectBranches[projectId] ?? 'main', branches: [
       { name: 'main', checkedOut: (projectBranches[projectId] ?? 'main') === 'main' },
       { name: 'feature/composer', checkedOut: projectBranches[projectId] === 'feature/composer' },

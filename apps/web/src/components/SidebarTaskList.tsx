@@ -1,108 +1,178 @@
 import type { JSX } from 'react'
-import { useCallback, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useCallback, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { TaskIssueSnapshot } from '@anvil/protocol/types'
 import type { CenterView } from '../state/store'
 import { Icon } from '../icons'
 import { cn } from '../ui'
-import type { SidebarTaskEntry } from './sidebar-task-projects'
+import type { SidebarTaskItem } from './sidebar-tasks'
 import { SidebarTask } from './SidebarTask'
-import { ProjectAvatar } from './ProjectAvatar'
-import { ProjectContextMenu, type ProjectMenuState } from './ProjectContextMenu'
 
 interface Props {
-  entries: SidebarTaskEntry[]
+  active: SidebarTaskItem[]
+  archived: SidebarTaskItem[]
+  hasSearch: boolean
+  archivedExpanded: boolean
+  onToggleArchived: () => void
   snapshots: Map<string, TaskIssueSnapshot | null>
   now: number
   view: CenterView
-  activeProjectId: string | null
-  onSelectProject: (projectId: string) => void
-  onToggleProject: (projectId: string, expanded: boolean) => void
-  onToggleSettled: (groupId: string, expanded: boolean) => void
   onNavigate?: () => void
 }
 
-export function SidebarTaskList({ entries, snapshots, now, view, activeProjectId, onSelectProject, onToggleProject, onToggleSettled, onNavigate }: Props): JSX.Element {
+function SidebarArchivedList({ items, snapshots, now, view, onNavigate }: {
+  items: SidebarTaskItem[]
+  snapshots: Map<string, TaskIssueSnapshot | null>
+  now: number
+  view: CenterView
+  onNavigate?: () => void
+}): JSX.Element {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [projectMenu, setProjectMenu] = useState<ProjectMenuState | null>(null)
-  const getItemKey = useCallback((index: number) => entries[index].key, [entries])
+  const getItemKey = useCallback((index: number) => items[index].task.id, [items])
   const virtualizer = useVirtualizer({
-    count: entries.length,
+    count: items.length,
     getScrollElement: () => scrollRef.current,
     getItemKey,
-    estimateSize: (index) => {
-      const entry = entries[index]
-      if (entry.kind !== 'task') return entry.kind === 'empty' ? 44 : 36
-      const { task, compact } = entry
-      return compact ? 36 + (snapshots.get(task.id)?.children.length ?? 0) * 32 : 64
-    },
+    estimateSize: (index) => 36 + (snapshots.get(items[index].task.id)?.children.length ?? 0) * 32,
     overscan: 3,
     gap: 0
   })
 
   return (
-    <div ref={scrollRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1" style={{ overflowAnchor: 'none' }}>
+    <div
+      id="sidebar-archived-tasks"
+      ref={scrollRef}
+      className="min-h-0 overflow-y-auto overscroll-contain border-t border-line/60 pb-1"
+      style={{ overflowAnchor: 'none' }}
+    >
       <ul className="relative" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((row) => {
-          const entry = entries[row.index]
-          const rowProps = {
-            ref: virtualizer.measureElement,
-            'data-index': row.index,
-            'aria-posinset': row.index + 1,
-            'aria-setsize': entries.length,
-            className: 'absolute left-0 top-0 w-full flow-root',
-            style: { transformOrigin: 'top center', transform: `translateY(${row.start}px)` }
-          }
-          if (entry.kind === 'task') {
-            const { task, project, compact } = entry
-            return <SidebarTask key={entry.key} task={task} snapshot={snapshots.get(task.id)} project={project}
-              now={now} compact={compact} active={view.kind === 'task' && view.taskId === task.id}
+          const { task, project } = items[row.index]
+          return (
+            <SidebarTask
+              key={task.id}
+              task={task}
+              snapshot={snapshots.get(task.id)}
+              project={project}
+              now={now}
+              compact
+              active={view.kind === 'task' && view.taskId === task.id}
               onNavigate={onNavigate}
-              rowProps={{ ...rowProps, 'data-task-id': task.id }} />
-          }
-          if (entry.kind === 'project') {
-            const { project, expanded, taskCount } = entry
-            return <li key={entry.key} {...rowProps}>
-              <div className={cn('flex min-h-9 items-center px-2 pt-1 font-mono text-[11px] tracking-[0.12em]', activeProjectId === project.id ? 'text-fg' : 'text-dim')}
-                onContextMenu={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  const bounds = event.currentTarget.getBoundingClientRect()
-                  setProjectMenu({ project, x: event.clientX || bounds.left, y: event.clientY || bounds.bottom })
-                }}>
-                <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} project: ${project.name}`}
-                  aria-expanded={expanded} onClick={() => onToggleProject(project.id, expanded)}
-                  className="grid size-7 shrink-0 place-items-center hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent">
-                  <Icon icon="chevron-down" size={12} className={cn('transition-transform', !expanded && '-rotate-90')} aria-hidden="true" />
-                </button>
-                <button type="button" aria-label={`Select project: ${project.name}`}
-                  aria-current={activeProjectId === project.id && view.kind === 'home' ? 'page' : undefined}
-                  onClick={() => onSelectProject(project.id)} title={project.path}
-                  className="flex min-w-0 flex-1 items-center gap-2 self-stretch px-1 pr-2 text-left hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent">
-                  <ProjectAvatar project={project} />
-                  <span className="min-w-0 flex-1 truncate font-medium uppercase">{project.name}</span>
-                  <span className="shrink-0 text-[11px] text-dim tabular-nums">{taskCount}</span>
-                </button>
-              </div>
-            </li>
-          }
-          if (entry.kind === 'settled') {
-            return <li key={entry.key} {...rowProps}>
-              <button type="button" aria-label={entry.project ? `Archived tasks in ${entry.project.name}` : 'Archived tasks with no project'}
-                aria-expanded={entry.expanded} onClick={() => onToggleSettled(entry.groupId, entry.expanded)}
-                className="flex min-h-9 w-full items-center gap-2 px-4 font-mono text-[11px] text-dim hover:text-fg focus-visible:outline focus-visible:outline-accent">
-                <Icon icon="chevron-down" size={13} className={cn('transition-transform', !entry.expanded && '-rotate-90')} aria-hidden="true" />
-                <span>Archived</span>
-                <span>{entry.taskCount}</span>
-                <span className="h-px flex-1 border-t border-dashed border-line-strong" />
-              </button>
-            </li>
-          }
-          return <li key={entry.key} {...rowProps}><p className="px-4 py-3 font-mono text-[11px] text-faint">{entry.message}</p></li>
+              rowProps={{
+                ref: virtualizer.measureElement,
+                'data-index': row.index,
+                'data-task-id': task.id,
+                'aria-posinset': row.index + 1,
+                'aria-setsize': items.length,
+                className: 'absolute left-0 top-0 w-full flow-root',
+                style: { transformOrigin: 'top center', transform: `translateY(${row.start}px)` }
+              }}
+            />
+          )
         })}
       </ul>
-      {projectMenu && createPortal(<ProjectContextMenu key={projectMenu.project.id} menu={projectMenu} onClose={() => setProjectMenu(null)} />, document.body)}
     </div>
+  )
+}
+
+export function SidebarTaskList({
+  active,
+  archived,
+  hasSearch,
+  archivedExpanded,
+  onToggleArchived,
+  snapshots,
+  now,
+  view,
+  onNavigate
+}: Props): JSX.Element {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const getItemKey = useCallback((index: number) => active[index].task.id, [active])
+  const virtualizer = useVirtualizer({
+    count: active.length,
+    getScrollElement: () => scrollRef.current,
+    getItemKey,
+    estimateSize: () => 88,
+    overscan: 3,
+    gap: 8
+  })
+
+  return (
+    <>
+      <div
+        ref={scrollRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-1.5 pb-2.5"
+        style={{ overflowAnchor: 'none' }}
+      >
+        {active.length > 0 ? (
+          <ul className="relative" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((row) => {
+              const { task, project } = active[row.index]
+              return (
+                <SidebarTask
+                  key={task.id}
+                  task={task}
+                  snapshot={snapshots.get(task.id)}
+                  project={project}
+                  now={now}
+                  compact={false}
+                  active={view.kind === 'task' && view.taskId === task.id}
+                  onNavigate={onNavigate}
+                  rowProps={{
+                    ref: virtualizer.measureElement,
+                    'data-index': row.index,
+                    'data-task-id': task.id,
+                    'aria-posinset': row.index + 1,
+                    'aria-setsize': active.length,
+                    className: 'absolute left-0 top-0 w-full flow-root px-2.5',
+                    style: { transformOrigin: 'top center', transform: `translateY(${row.start}px)` }
+                  }}
+                />
+              )
+            })}
+          </ul>
+        ) : archived.length === 0 ? (
+          <p className="px-4 py-3 font-mono text-[11px] text-faint">
+            {hasSearch ? 'No matching tasks.' : 'No tasks yet.'}
+          </p>
+        ) : null}
+      </div>
+      {archived.length > 0 && (
+        <section
+          aria-label="Archived tasks"
+          className={cn(
+            'flex shrink-0 flex-col border-t border-line bg-canvas',
+            active.length > 0 ? 'max-h-[45%]' : 'max-h-full'
+          )}
+        >
+          <button
+            type="button"
+            aria-expanded={archivedExpanded}
+            aria-controls="sidebar-archived-tasks"
+            onClick={onToggleArchived}
+            className="flex min-h-9 w-full shrink-0 items-center gap-2 px-4 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          >
+            <Icon
+              icon="chevron-down"
+              size={13}
+              className={cn('shrink-0 transition-transform', !archivedExpanded && '-rotate-90')}
+              aria-hidden="true"
+            />
+            <span>Archived</span>
+            <span className="tabular-nums">{archived.length}</span>
+            <span className="h-px flex-1 border-t border-dashed border-line-strong" />
+          </button>
+          {archivedExpanded && (
+            <SidebarArchivedList
+              items={archived}
+              snapshots={snapshots}
+              now={now}
+              view={view}
+              onNavigate={onNavigate}
+            />
+          )}
+        </section>
+      )}
+    </>
   )
 }

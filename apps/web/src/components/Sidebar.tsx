@@ -10,23 +10,11 @@ import { isShipQueueTask } from './ShipQueue'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
 import { SidebarTaskList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
-import { sidebarTaskProjects } from './sidebar-task-projects'
+import { sidebarTasks } from './sidebar-tasks'
 import { AnvilBrand, ModeSwitch, WindowTitlebar } from './WindowTitlebar'
 import { DesignSidebar } from './design/DesignSidebar'
 
 const ICON_BUTTON = 'grid size-8 shrink-0 place-items-center text-dim hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent'
-const COLLAPSED_PROJECTS_STORAGE_KEY = 'anvil-sidebar-collapsed-projects'
-
-function loadCollapsedProjects(): Record<string, string[]> {
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(COLLAPSED_PROJECTS_STORAGE_KEY) ?? '{}')
-    if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return {}
-    return Object.fromEntries(Object.entries(stored).filter((entry): entry is [string, string[]] =>
-      Array.isArray(entry[1]) && entry[1].every((projectId: unknown) => typeof projectId === 'string')))
-  } catch {
-    return {}
-  }
-}
 
 export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   mobileNavigationCloseRef, onCloseMobileNavigation, onNavigate }: {
@@ -40,8 +28,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const projects = useStore((state) => state.projects)
   const tasks = useStore((state) => state.tasks)
   const taskSeenAt = useStore((state) => state.taskSeenAt)
-  const activeProjectId = useStore((state) => state.activeProjectId)
-  const selectProject = useStore((state) => state.selectProject)
   const view = useStore((state) => state.view)
   const settingsOpen = useStore((state) => state.settingsOpen)
   const mode = useStore((state) => state.mode)
@@ -55,8 +41,8 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const toggleSidebar = useStore((state) => state.toggleSidebar)
   const newTaskShortcut = useStore((state) => state.settings?.keybindings.focusTaskComposer) ?? DEFAULT_KEYBINDINGS.focusTaskComposer
   const [search, setSearch] = useState('')
-  const [collapsedProjectsByWorkspace, setCollapsedProjectsByWorkspace] = useState(loadCollapsedProjects)
-  const [expandedSettledGroups, setExpandedSettledGroups] = useState<Set<string>>(() => new Set())
+  const [archivedExpanded, setArchivedExpanded] = useState(false)
+  const [archivedCollapsedInSearch, setArchivedCollapsedInSearch] = useState(false)
   const [now, setNow] = useState(Date.now())
 
   useEffect(() => {
@@ -66,43 +52,27 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
 
   useEffect(() => {
     setSearch('')
-    setExpandedSettledGroups(new Set())
+    setArchivedExpanded(false)
+    setArchivedCollapsedInSearch(false)
   }, [workspaceId])
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(COLLAPSED_PROJECTS_STORAGE_KEY, JSON.stringify(collapsedProjectsByWorkspace))
-    } catch {}
-  }, [collapsedProjectsByWorkspace])
-
-  const collapsedProjects = useMemo(() => new Set(workspaceId ? collapsedProjectsByWorkspace[workspaceId] ?? [] : []),
-    [workspaceId, collapsedProjectsByWorkspace])
   const query = search.trim().toLowerCase()
-  const snapshots = useSidebarIssueSnapshots(Boolean(query))
-  const entries = useMemo(() => sidebarTaskProjects({
-    workspaceId, projects, tasks, query, snapshots, taskSeenAt, collapsedProjects, expandedSettledGroups
-  }), [workspaceId, projects, tasks, query, snapshots, taskSeenAt, collapsedProjects, expandedSettledGroups])
+
+  useEffect(() => {
+    setArchivedCollapsedInSearch(false)
+  }, [query])
+
+  const isArchivedExpanded = query ? !archivedCollapsedInSearch : archivedExpanded
+  const snapshots = useSidebarIssueSnapshots(Boolean(query) || isArchivedExpanded)
+  const { active, archived } = useMemo(() => sidebarTasks({
+    workspaceId, projects, tasks, query, snapshots, taskSeenAt
+  }), [workspaceId, projects, tasks, query, snapshots, taskSeenAt])
   const reviewCount = useMemo(() => tasks.filter(isShipQueueTask).length, [tasks])
   const listKey = JSON.stringify([workspaceId, search])
   const sidebarHidden = mobileNavigation ? !mobileNavigationOpen : sidebarCollapsed
-  const toggleProject = (projectId: string, expanded: boolean): void => {
-    if (!workspaceId) return
-    if (query) setSearch('')
-    setCollapsedProjectsByWorkspace((previous) => {
-      const collapsed = new Set(previous[workspaceId] ?? [])
-      if (expanded) collapsed.add(projectId)
-      else collapsed.delete(projectId)
-      return { ...previous, [workspaceId]: [...collapsed] }
-    })
-  }
-  const toggleSettled = (groupId: string, expanded: boolean): void => {
-    if (query) setSearch('')
-    setExpandedSettledGroups((previous) => {
-      const next = new Set(previous)
-      if (expanded) next.delete(groupId)
-      else next.add(groupId)
-      return next
-    })
+  const toggleArchived = (): void => {
+    if (query) setArchivedCollapsedInSearch((previous) => !previous)
+    else setArchivedExpanded((previous) => !previous)
   }
 
   if (settingsOpen) return (
@@ -210,15 +180,22 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         </div>
       </div>
 
-      <nav aria-label="Projects and tasks" className="flex flex-1 min-h-0 flex-col border-t border-line pt-1 pb-2">
-        <SidebarTaskList key={listKey} entries={entries} snapshots={snapshots} now={now} view={view}
-          activeProjectId={activeProjectId} onToggleProject={toggleProject} onToggleSettled={toggleSettled}
-          onSelectProject={(projectId) => { selectProject(projectId); if (mobileNavigation) onNavigate() }}
-          onNavigate={mobileNavigation ? onNavigate : undefined} />
+      <nav aria-label="Tasks" className="flex flex-1 min-h-0 flex-col border-t border-line pt-1">
+        <SidebarTaskList
+          key={listKey}
+          active={active}
+          archived={archived}
+          hasSearch={Boolean(query)}
+          archivedExpanded={isArchivedExpanded}
+          onToggleArchived={toggleArchived}
+          snapshots={snapshots}
+          now={now}
+          view={view}
+          onNavigate={mobileNavigation ? onNavigate : undefined}
+        />
       </nav>
 
-
-      <div className="mx-2.5 mt-2 mb-1.5 flex shrink-0 gap-1 border-t border-line pt-2">
+      <div className="mx-2.5 mb-1.5 flex shrink-0 gap-1 border-t border-line pt-2">
         <button
           aria-current={view.kind === 'analytics' ? 'page' : undefined}
           className={cn('flex h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs hover:bg-hover focus-visible:outline focus-visible:outline-accent',

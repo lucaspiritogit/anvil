@@ -150,3 +150,185 @@ test('New Task shows its shortcut and / focuses search without stealing typing',
   await expect(search).toHaveValue('a/b')
   await expect(sidebar.getByRole('button', { name: 'Clear search' })).toBeVisible()
 })
+
+test('sidebar renders a flat cross-project task list without per-project headers or collapse arrows', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto(fixture)
+  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
+  const nav = sidebar.getByRole('navigation', { name: 'Tasks' })
+  const activeItems = nav.locator('ul').first().locator(':scope > li[data-task-id]')
+
+  await expect(activeItems).toHaveCount(5)
+  await expect(nav.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true })).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Open task: Layout test task', exact: true })).toBeVisible()
+  await expect(nav.getByRole('heading')).toHaveCount(0)
+  await expect(nav.getByRole('button', { name: /^(Anvil|Workbench)$/i })).toHaveCount(0)
+  await expect(nav.getByRole('button', { name: /collapse|expand/i })).toHaveCount(0)
+
+  const expandables = nav.locator('button[aria-expanded]')
+  await expect(expandables).toHaveCount(1)
+  await expect(expandables.first()).toContainText('Archived')
+})
+
+test('inbox ordering keeps unseen finished and working tasks on top and moves opened tasks into the idle region', async ({ page }) => {
+  await page.addInitScript(() => {
+    const seenAt = Date.now() - 5 * 60 * 1000
+    window.localStorage.setItem('anvil-task-seen-at', JSON.stringify({
+      approved: seenAt,
+      output: seenAt,
+      failed: seenAt
+    }))
+  })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto(fixture)
+  const nav = page.locator('aside[aria-label="Task sidebar"]').getByRole('navigation', { name: 'Tasks' })
+  const activeOrder = () => nav.locator('ul').first().locator(':scope > li[data-task-id]').evaluateAll((items) =>
+    items
+      .map((item) => ({ id: item.getAttribute('data-task-id')!, index: Number(item.getAttribute('data-index')) }))
+      .sort((a, b) => a.index - b.index)
+      .map((item) => item.id)
+  )
+
+  await expect.poll(activeOrder).toEqual(['review', 'running', 'approved', 'output', 'failed'])
+  const reviewBefore = (await nav.locator('li[data-task-id="review"]').boundingBox())!
+  const runningBefore = (await nav.locator('li[data-task-id="running"]').boundingBox())!
+  const approvedBefore = (await nav.locator('li[data-task-id="approved"]').boundingBox())!
+  expect(reviewBefore.y).toBeLessThan(runningBefore.y)
+  expect(runningBefore.y).toBeLessThan(approvedBefore.y)
+
+  await nav.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true }).click()
+  await expect(nav.locator('li[data-task-id="review"] button[aria-current="page"]')).toBeVisible()
+  await expect.poll(activeOrder).toEqual(['running', 'review', 'approved', 'output', 'failed'])
+  const runningAfter = (await nav.locator('li[data-task-id="running"]').boundingBox())!
+  const reviewAfter = (await nav.locator('li[data-task-id="review"]').boundingBox())!
+  expect(runningAfter.y).toBeLessThan(reviewAfter.y)
+
+  await page.evaluate(async () => {
+    const current = (await window.anvil.tasks.list()).find((task) => task.id === 'output')!
+    window.dispatchEvent(new CustomEvent('fixture:task-updated', {
+      detail: { ...current, status: 'succeeded', deliveryStatus: 'reviewable', endedAt: Date.now() - 1000 }
+    }))
+  })
+  await expect.poll(activeOrder).toEqual(['output', 'running', 'review', 'approved', 'failed'])
+
+  await nav.getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
+  await expect.poll(activeOrder).toEqual(['running', 'output', 'review', 'approved', 'failed'])
+})
+
+test('sticky Archived section stays anchored at the bottom, holds cross-project archived tasks, toggles, and auto-expands on search', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 })
+  await page.goto(`${fixture}?multiArchived`)
+  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
+  const nav = sidebar.getByRole('navigation', { name: 'Tasks' })
+  const archivedSection = nav.locator('section[aria-label="Archived tasks"]')
+  const archivedToggle = archivedSection.getByRole('button', { name: /Archived/ })
+
+  await expect(archivedSection).toBeVisible()
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(archivedToggle).toContainText('2')
+  await expect(nav.locator('#sidebar-archived-tasks')).toHaveCount(0)
+
+  const navBox = (await nav.boundingBox())!
+  const collapsedBox = (await archivedSection.boundingBox())!
+  expect(Math.abs((collapsedBox.y + collapsedBox.height) - (navBox.y + navBox.height))).toBeLessThanOrEqual(1)
+
+  await archivedToggle.click()
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true')
+  const archivedOrder = () => nav.locator('#sidebar-archived-tasks li[data-task-id]').evaluateAll((items) =>
+    items
+      .map((item) => ({ id: item.getAttribute('data-task-id')!, index: Number(item.getAttribute('data-index')) }))
+      .sort((a, b) => a.index - b.index)
+      .map((item) => item.id)
+  )
+  await expect.poll(archivedOrder).toEqual(['settled-workbench', 'settled'])
+  await expect(archivedSection.getByRole('button', { name: 'Open task: Trim workbench cache', exact: true })).toBeVisible()
+  await expect(archivedSection.getByRole('button', { name: 'Open task: Clean up old logs', exact: true })).toBeVisible()
+
+  const expandedBox = (await archivedSection.boundingBox())!
+  expect(Math.abs((expandedBox.y + expandedBox.height) - (navBox.y + navBox.height))).toBeLessThanOrEqual(1)
+
+  await archivedToggle.click()
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(nav.locator('#sidebar-archived-tasks')).toHaveCount(0)
+
+  const search = sidebar.getByRole('searchbox', { name: 'Search tasks' })
+  await search.fill('workbench cache')
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(archivedToggle).toContainText('1')
+  await expect(archivedSection.getByRole('button', { name: 'Open task: Trim workbench cache', exact: true })).toBeVisible()
+  await expect(archivedSection.getByRole('button', { name: 'Open task: Clean up old logs', exact: true })).toHaveCount(0)
+
+  await sidebar.getByRole('button', { name: 'Clear search' }).click()
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(archivedToggle).toContainText('2')
+})
+
+test('task cards render GitHub repo avatars with monogram fallback and show the dither background only on the selected card', async ({ page }) => {
+  const avatarPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+    'base64'
+  )
+  await page.route('https://avatars.githubusercontent.com/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'image/png', body: avatarPng })
+  })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto(`${fixture}?githubAvatars&multiArchived`)
+
+  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
+  const nav = sidebar.getByRole('navigation', { name: 'Tasks' })
+  const reviewRow = nav.locator('li[data-task-id="review"]')
+  const outputRow = nav.locator('li[data-task-id="output"]')
+  const approvedRow = nav.locator('li[data-task-id="approved"]')
+
+  const anvilAvatar = reviewRow.locator('img[data-project-avatar="project-0"]')
+  await expect(anvilAvatar).toBeVisible()
+  await expect(anvilAvatar).toHaveAttribute('src', 'https://avatars.githubusercontent.com/anvil-org?s=36')
+  await expect(anvilAvatar).toHaveAttribute('alt', '')
+  await expect(anvilAvatar).toHaveAttribute('aria-hidden', 'true')
+  await expect.poll(() => anvilAvatar.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+  await expect(reviewRow.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true }).getByRole('img')).toHaveCount(1)
+
+  await expect(outputRow.locator('img[data-project-avatar="project-1"]')).toHaveCount(0)
+  const workbenchAvatar = outputRow.locator('span[data-project-avatar="project-1"]')
+  await expect(workbenchAvatar).toBeVisible()
+  await expect(workbenchAvatar).toHaveText('W')
+  await expect(workbenchAvatar).toHaveAttribute('aria-hidden', 'true')
+
+  const archivedSection = nav.locator('section[aria-label="Archived tasks"]')
+  await archivedSection.getByRole('button', { name: /Archived/ }).click()
+  const archivedAnvilAvatar = archivedSection.locator('li[data-task-id="settled"] img[data-project-avatar="project-0"]')
+  await expect(archivedAnvilAvatar).toBeVisible()
+  await expect(archivedAnvilAvatar).toHaveAttribute('src', 'https://avatars.githubusercontent.com/anvil-org?s=32')
+  const archivedWorkbenchAvatar = archivedSection.locator('li[data-task-id="settled-workbench"] span[data-project-avatar="project-1"]')
+  await expect(archivedWorkbenchAvatar).toBeVisible()
+  await expect(archivedWorkbenchAvatar).toHaveText('W')
+
+  await expect(sidebar.locator('canvas[data-dither-bg="true"]')).toHaveCount(0)
+
+  await approvedRow.getByRole('button', { name: 'Open task: Polish task cards', exact: true }).click()
+  const approvedDither = approvedRow.locator('canvas[data-dither-bg="true"]')
+  await expect(approvedDither).toBeVisible()
+  await expect(sidebar.locator('canvas[data-dither-bg="true"]')).toHaveCount(1)
+  await expect(reviewRow.locator('canvas[data-dither-bg="true"]')).toHaveCount(0)
+  await expect(outputRow.locator('canvas[data-dither-bg="true"]')).toHaveCount(0)
+  await expect.poll(() => approvedDither.evaluate((canvas: HTMLCanvasElement) => {
+    if (canvas.width <= 0 || canvas.height <= 0) return false
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return false
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    for (let index = 3; index < pixels.length; index += 4) {
+      if (pixels[index] > 0) return true
+    }
+    return false
+  })).toBe(true)
+
+  await outputRow.getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
+  await expect(outputRow.locator('canvas[data-dither-bg="true"]')).toBeVisible()
+  await expect(approvedRow.locator('canvas[data-dither-bg="true"]')).toHaveCount(0)
+  await expect(sidebar.locator('canvas[data-dither-bg="true"]')).toHaveCount(1)
+
+  await archivedSection.getByRole('button', { name: 'Open task: Clean up old logs', exact: true }).click()
+  await expect(archivedSection.locator('li[data-task-id="settled"] canvas[data-dither-bg="true"]')).toBeVisible()
+  await expect(outputRow.locator('canvas[data-dither-bg="true"]')).toHaveCount(0)
+  await expect(sidebar.locator('canvas[data-dither-bg="true"]')).toHaveCount(1)
+})

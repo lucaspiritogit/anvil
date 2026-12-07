@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { chooseProject } from './composer-setup'
 
 async function selectProject(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /^Select project: / }).first().click()
+  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'anvil', 'Anvil')
 }
 
 for (const [platform, modifier] of [['darwin', 'Meta'], ['linux', 'Control']] as const) {
@@ -9,7 +10,6 @@ for (const [platform, modifier] of [['darwin', 'Meta'], ['linux', 'Control']] as
     await page.goto(`/tests/e2e/fixture/?platform=${platform}`)
     await expect(page.getByRole('textbox', { name: 'Task prompt' })).toBeVisible()
     await selectProject(page)
-  await selectProject(page)
     await page.keyboard.press(`${modifier}+t`)
     const panel = page.getByRole('region', { name: 'Project terminal', exact: true })
     await expect(panel).toBeVisible()
