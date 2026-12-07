@@ -37,6 +37,16 @@ export function fixtureAccounts(name: (id: string) => string, busy: boolean): An
           fiveHour: { usedPercent: 18, resetsAt: resetsAt + 3600 },
           weeklyAll: { usedPercent: 26, resetsAt: resetsAt + 86_400 },
           weeklyFable: { usedPercent: 12, resetsAt: resetsAt + 86_400 }
+        },
+        antigravity: {
+          google: {
+            fiveHour: { usedPercent: 24, resetsAt: resetsAt + 14_400 },
+            weekly: { usedPercent: 7, resetsAt: resetsAt + 604_800 }
+          },
+          claude: {
+            fiveHour: { usedPercent: 15, resetsAt: resetsAt + 10_800 },
+            weekly: { usedPercent: 32, resetsAt: resetsAt + 518_400 }
+          }
         }
       }
       return providers[target.agentId]

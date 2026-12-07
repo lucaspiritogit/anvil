@@ -227,7 +227,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'connections:status': optional(workspaceId),
   'connections:configure': object({ workspaceId, allowOtherDevices: boolean, tailscaleHttps: optional(boolean), password: optional(text(1024)) }),
   'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
-  'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude') }),
+  'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
   'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
   'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), sessionId: id }),
   'accounts:codex-callback': object({ workspaceId, agentId: oneOf('codex'), sessionId: id, callbackUrl: text(8192) }),

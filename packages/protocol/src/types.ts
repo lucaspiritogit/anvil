@@ -748,9 +748,25 @@ export interface ClaudeRateLimits {
   weeklyFable: ClaudeRateLimitWindow | null
 }
 
+export interface AntigravityRateLimitWindow {
+  usedPercent: number
+  resetsAt: number | null
+}
+
+export interface AntigravityRateLimitGroup {
+  fiveHour: AntigravityRateLimitWindow | null
+  weekly: AntigravityRateLimitWindow | null
+}
+
+export interface AntigravityRateLimits {
+  google: AntigravityRateLimitGroup | null
+  claude: AntigravityRateLimitGroup | null
+}
+
 export interface AgentRateLimitsByAgent {
   codex: CodexRateLimits
   claude: ClaudeRateLimits
+  antigravity: AntigravityRateLimits
 }
 
 export interface AgentRateLimitTarget<Agent extends keyof AgentRateLimitsByAgent = keyof AgentRateLimitsByAgent> {

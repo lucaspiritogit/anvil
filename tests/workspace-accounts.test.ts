@@ -65,6 +65,16 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
     if (profile instanceof Error) throw profile
     return { connected: profile }
   })
+  const readAntigravityUsage = vi.fn(async () => ({
+    google: {
+      fiveHour: { usedPercent: 24, resetsAt: 1_800_000_000 },
+      weekly: { usedPercent: 7, resetsAt: 1_800_500_000 }
+    },
+    claude: {
+      fiveHour: { usedPercent: 15, resetsAt: null },
+      weekly: { usedPercent: 32, resetsAt: null }
+    }
+  }))
   const claudeInitialize = vi.fn(async () => ({}))
   const claudeRequest = vi.fn(async () => ({ rate_limits_available: true, rate_limits: {
     five_hour: { utilization: 18, resets_at: '2026-10-04T18:00:00Z' },
@@ -85,7 +95,7 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
       return () => { locked.delete(id) }
     },
     busy: (id) => active.has(id), invalidate, changed, openBrowser,
-    readOpenCode, readClaude, readAntigravity, terminals: { createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose },
+    readOpenCode, readClaude, readAntigravity, readAntigravityUsage, terminals: { createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose },
     claudeConnection: () => ({ initialize: claudeInitialize, request: claudeRequest, close: claudeClose, failure: new Promise<never>(() => {}) }),
     connection: (workspace, handlers) => {
       const connection = { workspaceId: workspace.workspaceId, handlers, close: vi.fn(async () => {}), loginId: `login-${connections.length}` }
@@ -131,7 +141,7 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
     }
   })
   onTestCleanup(() => accounts.close())
-  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, claudeInitialize, claudeRequest, claudeClose, requests,
+  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, readAntigravityUsage, claudeInitialize, claudeRequest, claudeClose, requests,
     rejectKey: () => { rejectKey = true }, early: () => { early = true }, setReadGate: (gate?: Promise<void>) => { readGate = gate } }
 }
 
@@ -737,7 +747,28 @@ test('reads Antigravity status from the workspace probe as connected, signed-out
   expect(f.readAntigravity.mock.calls[0][0]).toMatchObject({ workspaceId: 'work', home: testWorkspace('work').home })
   f.antigravityProfiles.set('work', new Error('spawn agy ENOENT'))
   expect(await f.accounts.status(target)).toMatchObject({ status: 'error', accounts: [], message: 'Could not read the Antigravity account: spawn agy ENOENT' })
-  await expect(f.accounts.rateLimits(target)).rejects.toThrow('only available for Codex and Claude')
+  await expect(f.accounts.rateLimits({ workspaceId: 'work', agentId: 'opencode' })).rejects.toThrow('only available for Codex, Claude, and Antigravity')
+})
+
+test('reads Antigravity rate limits for connected workspaces and rejects signed-out ones', async () => {
+  const f = fixture()
+  const target = { workspaceId: 'work', agentId: 'antigravity' as const }
+  await expect(f.accounts.rateLimits(target)).rejects.toThrow('require a connected Antigravity account')
+  expect(f.readAntigravityUsage).not.toHaveBeenCalled()
+  f.antigravityProfiles.set('work', true)
+  const gate = deferred()
+  f.setReadGate(gate.promise)
+  const first = f.accounts.rateLimits(target)
+  const second = f.accounts.rateLimits(target)
+  gate.resolve()
+  const [firstResult, secondResult] = await Promise.all([first, second])
+  expect(firstResult).toEqual(secondResult)
+  expect(firstResult).toMatchObject({
+    google: { fiveHour: { usedPercent: 24 }, weekly: { usedPercent: 7 } },
+    claude: { fiveHour: { usedPercent: 15 }, weekly: { usedPercent: 32 } }
+  })
+  expect(f.readAntigravityUsage).toHaveBeenCalledOnce()
+  expect(f.readAntigravityUsage.mock.lastCall?.[0]).toMatchObject({ workspaceId: 'work', home: testWorkspace('work').home })
 })
 
 test('Antigravity sign-in, sign-out, failure, cancellation and timeout follow the terminal flow', async () => {
@@ -797,7 +828,7 @@ test('Antigravity sign-in, sign-out, failure, cancellation and timeout follow th
   expect(f.changed.mock.lastCall?.[0]).toMatchObject({ status: 'error', message: 'Account connection timed out. Retry when ready.' })
 })
 
-test('Antigravity account IPC accepts only native login and has no usage or update targets', () => {
+test('Antigravity account IPC accepts native login and usage targets without update targets', () => {
   const target = { workspaceId: 'default', agentId: 'antigravity' }
   expect(() => validateIpcRequest('accounts:status', [target])).not.toThrow()
   expect(() => validateIpcRequest('accounts:disconnect', [target])).not.toThrow()
@@ -806,7 +837,7 @@ test('Antigravity account IPC accepts only native login and has no usage or upda
   for (const method of ['apiKey', 'chatgpt', 'deviceAuth']) {
     expect(() => validateIpcRequest('accounts:connect', [{ ...target, method, ...(method === 'apiKey' ? { apiKey: 'secret' } : {}) }])).toThrow('unsupported agent login method')
   }
-  expect(() => validateIpcRequest('accounts:rate-limits', [target])).toThrow()
+  expect(() => validateIpcRequest('accounts:rate-limits', [target])).not.toThrow()
   expect(() => validateIpcRequest('agents:update-install', [{ agentId: 'antigravity' }])).toThrow()
 })
 

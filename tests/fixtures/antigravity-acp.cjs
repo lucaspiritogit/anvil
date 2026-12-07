@@ -1,5 +1,5 @@
 const { createInterface } = require('node:readline')
-const { appendFileSync, realpathSync } = require('node:fs')
+const { appendFileSync, existsSync, realpathSync, writeFileSync } = require('node:fs')
 
 const [scenario, transcript] = process.argv.slice(2)
 const sessionId = 'agy-session'
@@ -70,6 +70,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (message.method === 'session/new' || message.method === 'session/load') {
     if (scenario === 'unauthenticated') return fail(message.id, -32000, 'Authentication required')
+    if (scenario === 'stale-worker') {
+      const marker = `${transcript}.restarted`
+      if (!existsSync(marker)) {
+        writeFileSync(marker, String(process.pid))
+        return fail(message.id, -32603, 'Failed to start a Antigravity process for the session: starting worker: fork/exec /home/user/.local/bin/agy.123.old: no such file or directory')
+      }
+    }
     if (scenario === 'discovery-hang') return
     if (realpathSync(message.params.cwd) !== process.cwd()) process.exit(9)
     if (message.method === 'session/load') text('Replayed history')

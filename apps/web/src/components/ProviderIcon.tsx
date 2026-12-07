@@ -15,6 +15,7 @@ const COLOR_MARKS: Record<string, string> = {
   'OpenCode Zen': opencodeMark,
   Anthropic: claudeMark,
   Claude: claudeMark,
+  Antigravity: antigravityMark,
   DeepSeek: deepseekMark,
   'Moonshot AI': kimiMark
 }
@@ -24,7 +25,6 @@ const MONOCHROME_MARKS: Record<string, string> = {
   OpenRouter: openrouterMark,
   Codex: openaiMark,
   Google: googleMark,
-  Antigravity: antigravityMark,
   xAI: grokMark
 }
 

@@ -39,12 +39,18 @@ export interface ProviderLimit {
   remainingPercent: number | null
 }
 
+export interface ProviderLimitRow {
+  id: string
+  label?: string
+  limits: ProviderLimit[]
+}
+
 export interface ProviderLimitsData {
   id: string
   name: string
   company: string
   ariaLabel: string
-  limits: ProviderLimit[]
+  rows: ProviderLimitRow[]
 }
 
 export function ProviderLimits({ providers, className }: {
@@ -66,18 +72,23 @@ export function ProviderLimits({ providers, className }: {
             <ProviderIcon company={provider.company} size={12} />
             <span>{provider.name}</span>
           </span>
-          {provider.limits.map((limit) => (
-            <span key={limit.label} title={limit.remainingPercent === null ? undefined : `${limit.label}: ${limit.value}`} className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="sr-only">{limit.label}: {limit.value}</span>
-              <span aria-hidden="true" className="text-faint">{limit.shortLabel}</span>
-              {limit.remainingPercent === null
-                ? <span aria-hidden="true" className="text-faint">n/a</span>
-                : <>
-                  <LimitMeter label={limit.label} remainingPercent={limit.remainingPercent} />
-                  <span className="tabular-nums text-fg">{Math.round(limit.remainingPercent)}% left</span>
-                  {limit.reset && <span aria-hidden="true" className="text-faint max-[1180px]:hidden">{limit.reset}</span>}
-                </>}
-            </span>
+          {provider.rows.map((row) => (
+            <div key={row.id} className="flex min-w-0 items-center gap-x-3.5 gap-y-1 max-[700px]:flex-wrap">
+              {row.label && <span className="text-dim">{row.label}</span>}
+              {row.limits.map((limit) => (
+                <span key={limit.label} title={limit.remainingPercent === null ? undefined : `${limit.label}: ${limit.value}`} className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="sr-only">{limit.label}: {limit.value}</span>
+                  <span aria-hidden="true" className="text-faint">{limit.shortLabel}</span>
+                  {limit.remainingPercent === null
+                    ? <span aria-hidden="true" className="text-faint">n/a</span>
+                    : <>
+                      <LimitMeter label={limit.label} remainingPercent={limit.remainingPercent} />
+                      <span className="tabular-nums text-fg">{Math.round(limit.remainingPercent)}% left</span>
+                      {limit.reset && <span aria-hidden="true" className="text-faint max-[1180px]:hidden">{limit.reset}</span>}
+                    </>}
+                </span>
+              ))}
+            </div>
           ))}
         </section>
       ))}

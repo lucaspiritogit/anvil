@@ -1,16 +1,18 @@
 import type { AnvilApi } from '@anvil/client-api'
-import type { ClaudeRateLimits, CodexRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
+import type { AntigravityRateLimits, ClaudeRateLimits, CodexRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
 import type { ProviderLimit, ProviderLimitsData } from './components/ProviderLimits'
 
 export interface WorkspaceUsageSnapshot {
   codex: CodexRateLimits | null
   claude: ClaudeRateLimits | null
+  antigravity: AntigravityRateLimits | null
   codexConnected: boolean
   claudeConnected: boolean
+  antigravityConnected: boolean
 }
 
 export function emptyWorkspaceUsage(): WorkspaceUsageSnapshot {
-  return { codex: null, claude: null, codexConnected: false, claudeConnected: false }
+  return { codex: null, claude: null, antigravity: null, codexConnected: false, claudeConnected: false, antigravityConnected: false }
 }
 
 function resetLabels(timestamp: number | null, now: number): { value: string; reset: string | null } {
@@ -44,16 +46,42 @@ export function workspaceUsageProviders(snapshot: WorkspaceUsageSnapshot, now: n
   if (snapshot.codexConnected) {
     providers.push({
       id: 'codex', name: 'ChatGPT', company: 'OpenAI', ariaLabel: 'Codex usage limits',
-      limits: [limitRow('Weekly', 'week', weekly, now)]
+      rows: [{ id: 'default', limits: [limitRow('Weekly', 'week', weekly, now)] }]
     })
   }
   if (snapshot.claudeConnected) {
     providers.push({
       id: 'claude', name: 'Claude', company: 'Anthropic', ariaLabel: 'Claude usage limits',
-      limits: [
-        limitRow('5 hours', '5h', snapshot.claude?.fiveHour ?? null, now),
-        limitRow('Current week (all models)', 'week', snapshot.claude?.weeklyAll ?? null, now),
-        limitRow('Current week (Fable)', 'fable', snapshot.claude?.weeklyFable ?? null, now)
+      rows: [{
+        id: 'default',
+        limits: [
+          limitRow('5 hours', '5h', snapshot.claude?.fiveHour ?? null, now),
+          limitRow('Current week (all models)', 'week', snapshot.claude?.weeklyAll ?? null, now),
+          limitRow('Current week (Fable)', 'fable', snapshot.claude?.weeklyFable ?? null, now)
+        ]
+      }]
+    })
+  }
+  if (snapshot.antigravityConnected) {
+    providers.push({
+      id: 'antigravity', name: 'Antigravity', company: 'Antigravity', ariaLabel: 'Antigravity usage limits',
+      rows: [
+        {
+          id: 'google',
+          label: 'Google',
+          limits: [
+            limitRow('Google 5 hours', '5h', snapshot.antigravity?.google?.fiveHour ?? null, now),
+            limitRow('Google weekly', 'week', snapshot.antigravity?.google?.weekly ?? null, now)
+          ]
+        },
+        {
+          id: 'claude',
+          label: 'Claude',
+          limits: [
+            limitRow('Claude 5 hours', '5h', snapshot.antigravity?.claude?.fiveHour ?? null, now),
+            limitRow('Claude weekly', 'week', snapshot.antigravity?.claude?.weekly ?? null, now)
+          ]
+        }
       ]
     })
   }
@@ -69,6 +97,7 @@ export function watchWorkspaceUsage(
   let active = true
   let codexRequest = 0
   let claudeRequest = 0
+  let antigravityRequest = 0
   let snapshot = initial
   const publish = (patch: Partial<WorkspaceUsageSnapshot>): void => {
     if (!active) return
@@ -124,17 +153,44 @@ export function watchWorkspaceUsage(
       if (active && request === claudeRequest) publish({ claudeConnected: false, claude: null })
     })
   }
+  const loadAntigravityLimits = (request: number): void => {
+    void accounts.rateLimits({ workspaceId, agentId: 'antigravity' }).then((antigravity) => {
+      if (active && request === antigravityRequest) publish({ antigravity })
+    }).catch(() => {
+      if (active && request === antigravityRequest) publish({ antigravity: null })
+    })
+  }
+  const applyAntigravityAccount = (account: WorkspaceAgentAccount, request: number): void => {
+    if (!active || request !== antigravityRequest) return
+    if (account.status !== 'connected') {
+      publish({ antigravityConnected: false, antigravity: null })
+      return
+    }
+    publish({ antigravityConnected: true })
+    loadAntigravityLimits(request)
+  }
+  const loadAntigravity = (): void => {
+    const request = ++antigravityRequest
+    void accounts.status({ workspaceId, agentId: 'antigravity' }).then((account) => {
+      applyAntigravityAccount(account, request)
+    }).catch(() => {
+      if (active && request === antigravityRequest) publish({ antigravityConnected: false, antigravity: null })
+    })
+  }
   const off = accounts.onChanged((account) => {
     if (account.workspaceId !== workspaceId) return
     if (account.agentId === 'codex') applyCodexAccount(account, ++codexRequest)
     if (account.agentId === 'claude') applyClaudeAccount(account, ++claudeRequest)
+    if (account.agentId === 'antigravity') applyAntigravityAccount(account, ++antigravityRequest)
   })
   onChange(snapshot)
   loadCodex()
   loadClaude()
+  loadAntigravity()
   const timer = setInterval(() => {
     loadCodex()
     loadClaude()
+    loadAntigravity()
   }, 60_000)
   return () => {
     active = false

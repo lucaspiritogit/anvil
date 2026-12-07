@@ -29,6 +29,18 @@ export class LazyAgentServer<Connection extends AgentServer> {
     return ready
   }
 
+  detach(connection: Connection): void {
+    if (this.current?.connection === connection) this.current = undefined
+  }
+
+  retire(connection: Connection): Promise<void> {
+    if (this.current?.connection === connection) this.current = undefined
+    const closing = connection.close()
+    this.retiring.add(closing)
+    void closing.then(() => this.retiring.delete(closing), () => {})
+    return closing
+  }
+
   close(): Promise<void> {
     if (this.shutdown) return this.shutdown
     // Set the shutdown guard before close() rejects in-flight requests.

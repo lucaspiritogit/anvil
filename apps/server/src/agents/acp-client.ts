@@ -18,10 +18,25 @@ interface AcpExecution {
   diagnostic(text: string): void
 }
 
+function acpErrorText(failure: unknown): string {
+  if (failure instanceof Error) return failure.message
+  if (failure && typeof failure === 'object') {
+    const record = failure as { message?: unknown; data?: { message?: unknown } }
+    if (typeof record.message === 'string') return record.message
+    if (typeof record.data?.message === 'string') return record.data.message
+  }
+  return String(failure)
+}
+
+function isStaleWorkerStartFailure(failure: unknown): boolean {
+  return /starting worker:.*(?:no such file or directory|executable file not found)|fork\/exec.*no such file or directory/i.test(acpErrorText(failure))
+}
+
 /** One lazy ACP server, with separate sessions and output routing for each turn. */
 export class AcpClient implements AgentClientProtocol {
   private readonly server = new LazyAgentServer<AcpConnection>()
   private readonly executions = new Set<AcpExecution>()
+  private readonly detached = new Set<AcpConnection>()
   private closing?: Promise<void>
   private startingConnection?: AcpConnection
 
@@ -29,7 +44,9 @@ export class AcpClient implements AgentClientProtocol {
 
   close(): Promise<void> {
     if (this.closing) return this.closing
-    this.closing = this.server.close()
+    const detached = [...this.detached]
+    this.detached.clear()
+    this.closing = Promise.all([this.server.close(), ...detached.map((conn) => conn.close())]).then(() => {})
     return this.closing
   }
 
@@ -120,90 +137,119 @@ export class AcpClient implements AgentClientProtocol {
         if (input.workspace.workspaceId !== this.options.workspace.workspaceId) throw new Error(`${label} task belongs to a different workspace`)
         this.profile.requireWorkspaceModel(input.model)
       }
-      const ready = this.server.get(() => {
-        const command = this.options.command ?? this.profile.command
-        output.line(`$ ${command} ${(this.options.args ?? this.profile.args).join(' ')}`, 'system', 'system')
-        const server: AcpConnection = new AcpConnection(this.options.workspace?.home ?? this.options.serverCwd ?? input.cwd, this.profile, this.options, {
-          sessionUpdate: async (notification) => {
-            for (const active of this.executions) {
-              if (active.server() === server && active.session() === notification.sessionId) {
-                await active.client.sessionUpdate(notification)
+      const acquireConnection = async (): Promise<AcpConnection> => {
+        const ready = this.server.get(() => {
+          const command = this.options.command ?? this.profile.command
+          output.line(`$ ${command} ${(this.options.args ?? this.profile.args).join(' ')}`, 'system', 'system')
+          const server: AcpConnection = new AcpConnection(this.options.workspace?.home ?? this.options.serverCwd ?? input.cwd, this.profile, this.options, {
+            sessionUpdate: async (notification) => {
+              for (const active of this.executions) {
+                if (active.server() === server && active.session() === notification.sessionId) {
+                  await active.client.sessionUpdate(notification)
+                }
               }
+            },
+            requestPermission: async (request) => {
+              const active = [...this.executions].find((entry) => entry.server() === server && entry.session() === request.sessionId)
+                ?? [...this.executions].reverse().find((entry) => entry.server() === server)
+              return active ? active.client.requestPermission(request) : { outcome: { outcome: 'cancelled' } }
             }
-          },
-          requestPermission: async (request) => {
-            const active = [...this.executions].find((entry) => entry.server() === server && entry.session() === request.sessionId)
-              ?? [...this.executions].reverse().find((entry) => entry.server() === server)
-            return active ? active.client.requestPermission(request) : { outcome: { outcome: 'cancelled' } }
+          }, (text) => {
+            for (const active of this.executions) if (active.server() === server) active.diagnostic(text)
+          })
+          connection = server
+          this.startingConnection = server
+          return server
+        }, async (server) => {
+          try {
+            await server.initialize()
+          } finally {
+            if (this.startingConnection === server) this.startingConnection = undefined
           }
-        }, (text) => {
-          for (const active of this.executions) if (active.server() === server) active.diagnostic(text)
         })
-        connection = server
-        this.startingConnection = server
-        return server
-      }, async (server) => {
-        try {
-          await server.initialize()
-        } finally {
-          if (this.startingConnection === server) this.startingConnection = undefined
-        }
-      })
-      connection = await Promise.race([ready, interrupted])
-      input.signal?.throwIfAborted()
-      const request = <Response>(promise: Promise<Response>): Promise<Response> => Promise.race([promise, connection!.failure, interrupted])
-      if (input.images?.length) {
-        if (!connection.supportsImages) throw new Error(`This ${label} server does not support image prompts. Update ${label} or remove the images.`)
-        if (this.profile.requireImageModel) {
-          if (!this.options.catalogue) throw new Error(`${label} model capability discovery is unavailable.`)
-          const catalogue = await Promise.race([this.options.catalogue(), interrupted])
-          this.profile.requireImageModel(catalogue, input.model)
-        }
+        const resolved = await Promise.race([ready, interrupted])
+        connection = resolved
+        return resolved
       }
-      output.line(`cwd: ${input.cwd}`, 'system', 'system')
-      startupTimer = setTimeout(() => connection?.fail(new Error(`${label} ACP session startup timed out.`)), this.options.startupTimeoutMs ?? 60_000)
+      const request = <Response>(promise: Promise<Response>): Promise<Response> => Promise.race([promise, connection!.failure, interrupted])
       const mcpServers = (input.mcpServers ?? []).map((server) => ({
         type: 'http' as const, name: server.name, url: server.url,
         headers: Object.entries(server.headers).map(([name, value]) => ({ name, value }))
       }))
-      if (mcpServers.length && !connection.supportsHttpMcp) throw new Error(`${label} must support HTTP MCP servers to use Anvil task tools. Update ${label}.`)
       let configOptions: SessionConfigOption[] = []
       let legacyModels: AcpLegacyModels | undefined
-      if (input.resumeSessionId) {
-        if (!connection.supportsLoadSession) throw new Error(`${label} does not support loading sessions`)
-        sessionId = input.resumeSessionId
-        // Loading replays history. Do not count it as this turn's evidence.
-        const session = await request(connection.rpc.loadSession({ sessionId, cwd: input.cwd, mcpServers }))
-        configOptions = session.configOptions ?? []
-        legacyModels = acpLegacyModels(session)
-      } else {
-        const session = await request(connection.rpc.newSession({ cwd: input.cwd, mcpServers }))
-        sessionId = session.sessionId
-        configOptions = session.configOptions ?? []
-        legacyModels = acpLegacyModels(session)
-        const readOnly = this.profile.readOnly
-        if (input.readOnly && readOnly.kind === 'session-mode') {
-          const mode = configOptions.find((option) => option.category === 'mode' || option.id === 'mode')
-          if (mode && acpSelectValues(mode).some((option) => option.value === readOnly.mode)) {
-            const selection = await request(connection.rpc.setSessionConfigOption({ sessionId, configId: mode.id, value: readOnly.mode }))
-            configOptions = selection.configOptions
-          } else if (readOnly.fallback !== 'deny-permissions') {
-            throw new Error(`This ${label} server does not offer read-only ${readOnly.mode} mode for PR drafting.`)
-          } else if (session.modes?.availableModes.some((available) => available.id === readOnly.mode)) {
-            await request(connection.rpc.setSessionMode({ sessionId, modeId: readOnly.mode }))
+      let activeConnection!: AcpConnection
+      let activeSessionId!: string
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        activeConnection = await acquireConnection()
+        input.signal?.throwIfAborted()
+        if (input.images?.length) {
+          if (!activeConnection.supportsImages) throw new Error(`This ${label} server does not support image prompts. Update ${label} or remove the images.`)
+          if (this.profile.requireImageModel) {
+            if (!this.options.catalogue) throw new Error(`${label} model capability discovery is unavailable.`)
+            const catalogue = await Promise.race([this.options.catalogue(), interrupted])
+            this.profile.requireImageModel(catalogue, input.model)
           }
+        }
+        if (attempt === 0) output.line(`cwd: ${input.cwd}`, 'system', 'system')
+        startupTimer = setTimeout(() => connection?.fail(new Error(`${label} ACP session startup timed out.`)), this.options.startupTimeoutMs ?? 60_000)
+        if (mcpServers.length && !activeConnection.supportsHttpMcp) throw new Error(`${label} must support HTTP MCP servers to use Anvil task tools. Update ${label}.`)
+        try {
+          if (input.resumeSessionId) {
+            if (!activeConnection.supportsLoadSession) throw new Error(`${label} does not support loading sessions`)
+            sessionId = input.resumeSessionId
+            activeSessionId = sessionId
+            const session = await request(activeConnection.rpc.loadSession({ sessionId: activeSessionId, cwd: input.cwd, mcpServers }))
+            configOptions = session.configOptions ?? []
+            legacyModels = acpLegacyModels(session)
+          } else {
+            const session = await request(activeConnection.rpc.newSession({ cwd: input.cwd, mcpServers }))
+            sessionId = session.sessionId
+            activeSessionId = sessionId
+            configOptions = session.configOptions ?? []
+            legacyModels = acpLegacyModels(session)
+            const readOnly = this.profile.readOnly
+            if (input.readOnly && readOnly.kind === 'session-mode') {
+              const mode = configOptions.find((option) => option.category === 'mode' || option.id === 'mode')
+              if (mode && acpSelectValues(mode).some((option) => option.value === readOnly.mode)) {
+                const selection = await request(activeConnection.rpc.setSessionConfigOption({ sessionId: activeSessionId, configId: mode.id, value: readOnly.mode }))
+                configOptions = selection.configOptions
+              } else if (readOnly.fallback !== 'deny-permissions') {
+                throw new Error(`This ${label} server does not offer read-only ${readOnly.mode} mode for PR drafting.`)
+              } else if (session.modes?.availableModes.some((available) => available.id === readOnly.mode)) {
+                await request(activeConnection.rpc.setSessionMode({ sessionId: activeSessionId, modeId: readOnly.mode }))
+              }
+            }
+          }
+          break
+        } catch (failure) {
+          if (attempt === 0 && !input.signal?.aborted && isStaleWorkerStartFailure(failure)) {
+            clearTimeout(startupTimer)
+            startupTimer = undefined
+            const stale = activeConnection
+            const shared = [...this.executions].some((entry) => entry !== execution && entry.server() === stale)
+            connection = undefined
+            if (shared) {
+              this.detached.add(stale)
+              this.server.detach(stale)
+            } else {
+              await this.server.retire(stale)
+            }
+            output.line(`${label} binary changed; restarting ACP server.`, 'system', 'system')
+            continue
+          }
+          throw failure
         }
       }
       input.signal?.throwIfAborted()
-      onEvent({ type: 'session', taskId: input.taskId, sessionId })
+      onEvent({ type: 'session', taskId: input.taskId, sessionId: activeSessionId })
       if (input.model) {
         const configId = acpConfigOption(configOptions, 'model')?.id ?? this.profile.modelConfigId
         if (configId) {
-          const selection = await request(connection.rpc.setSessionConfigOption({ sessionId, configId, value: input.model }))
-          // Model selection replaces the options, including its supported efforts.
+          const selection = await request(activeConnection.rpc.setSessionConfigOption({ sessionId: activeSessionId, configId, value: input.model }))
           configOptions = selection.configOptions
         } else if (legacyModels?.available.some((model) => model.value === input.model)) {
-          await request(connection.rpc.extMethod('session/set_model', { sessionId, modelId: input.model }))
+          await request(activeConnection.rpc.extMethod('session/set_model', { sessionId: activeSessionId, modelId: input.model }))
         } else {
           throw new Error(`${label} does not offer model ${input.model}. Available models: ${legacyModels?.available.map((model) => model.value).join(', ') || 'none advertised'}`)
         }
@@ -215,7 +261,7 @@ export class AcpClient implements AgentClientProtocol {
         if (!effort || !availableEfforts.includes(input.reasoningEffort)) {
           throw new Error(`${label} does not advertise reasoning effort ${input.reasoningEffort} for this model. Available efforts: ${availableEfforts.join(', ') || 'none advertised'}`)
         }
-        await request(connection.rpc.setSessionConfigOption({ sessionId, configId: effort.id, value: input.reasoningEffort }).catch((failure) => {
+        await request(activeConnection.rpc.setSessionConfigOption({ sessionId: activeSessionId, configId: effort.id, value: input.reasoningEffort }).catch((failure) => {
           throw new Error(`${label} rejected reasoning effort ${input.reasoningEffort}: ${failure instanceof Error ? failure.message : String(failure)}`)
         }))
       }
@@ -224,7 +270,7 @@ export class AcpClient implements AgentClientProtocol {
       input.beforeDispatch?.()
       sessionReady = true
       acceptingUpdates = true
-      const response = await request(connection.rpc.prompt({ sessionId, prompt: [
+      const response = await request(activeConnection.rpc.prompt({ sessionId: activeSessionId, prompt: [
         { type: 'text', text: input.compactOnly && this.profile.compactionPrompt ? this.profile.compactionPrompt : input.prompt },
         ...(input.images ?? []).map((image) => ({ type: 'image' as const, mimeType: image.mimeType, data: Buffer.from(image.bytes).toString('base64') }))
       ] }))
@@ -238,7 +284,7 @@ export class AcpClient implements AgentClientProtocol {
       if (status === 'failed') {
         error = this.profile.authenticationRequired && isAcpAuthenticationRequired(failure)
           ? this.profile.authenticationRequired
-          : failure instanceof Error ? failure.message : String(failure)
+          : acpErrorText(failure)
         if (connection?.failureReason) {
           try {
             const reason = connection.failureReason
@@ -259,6 +305,10 @@ export class AcpClient implements AgentClientProtocol {
       connection?.flushDiagnostic()
       await connection?.drainDiagnostic()
       this.executions.delete(execution)
+      if (connection && this.detached.has(connection) && ![...this.executions].some((entry) => entry.server() === connection)) {
+        this.detached.delete(connection)
+        void this.server.retire(connection)
+      }
       if (input.signal?.aborted && this.executions.size === 0 && !sessionReady) {
         const abandoned = connection ?? this.startingConnection
         abandoned?.fail(new Error(`${label} startup cancelled`))

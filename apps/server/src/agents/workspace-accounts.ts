@@ -4,7 +4,7 @@ import type { Store } from '../store'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TerminalSessionManager } from '../terminal-sessions'
-import type { AgentAccountTarget, AgentAccountConnect, AgentRateLimitTarget, AgentRateLimitsByAgent, CodexRateLimits, ClaudeRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
+import type { AgentAccountTarget, AgentAccountConnect, AgentRateLimitTarget, AgentRateLimitsByAgent, AntigravityRateLimits, CodexRateLimits, ClaudeRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { CodexAppServerConnection, type ConnectionHandlers } from './codex-app-server-connection'
 import { codexRateLimits, type CodexAppServerProtocol, type CodexObject } from './codex-app-server-protocol'
 import { resolveWorkspaceExecution, type WorkspaceExecutionContext } from './workspace-execution'
@@ -14,6 +14,7 @@ import { ClaudeCodeConnection } from './claude-code-connection'
 import { readNativeClaudeAccount, type ClaudeAccountStatus } from './claude-account'
 import { parseClaudeRateLimits } from './claude-usage'
 import { readAntigravityAccount, type AntigravityAccountStatus } from './antigravity-acp'
+import { readNativeAntigravityRateLimits } from './antigravity-usage'
 
 interface AccountConnection extends CodexAppServerProtocol {
   close(): Promise<void>
@@ -36,6 +37,7 @@ export interface AccountDependencies {
   readOpenCode?(workspace: WorkspaceExecutionContext): Promise<string>
   readClaude?(workspace: WorkspaceExecutionContext): Promise<ClaudeAccountStatus>
   readAntigravity?(workspace: WorkspaceExecutionContext): Promise<AntigravityAccountStatus>
+  readAntigravityUsage?(workspace: WorkspaceExecutionContext): Promise<AntigravityRateLimits>
   claudeConnection?(workspace: WorkspaceExecutionContext): ClaudeAccountConnection
   terminals: Pick<TerminalSessionManager, 'createOpenCodeAuth' | 'createCodexAuth' | 'createClaudeAuth' | 'createAntigravityAuth' | 'dispose'>
   changed?(state: WorkspaceAgentAccount): void
@@ -158,7 +160,7 @@ export class WorkspaceAccounts {
   private closed = false
   private closing?: Promise<void>
   private readonly reads = new Map<string, Promise<WorkspaceAgentAccount>>()
-  private readonly rateLimitReads = new Map<string, Promise<CodexRateLimits | ClaudeRateLimits>>()
+  private readonly rateLimitReads = new Map<string, Promise<CodexRateLimits | ClaudeRateLimits | AntigravityRateLimits>>()
   private readonly paused = new Set<string>()
 
   async pauseWorkspace(workspaceId: string): Promise<() => void> {
@@ -233,9 +235,11 @@ export class WorkspaceAccounts {
   }
 
   rateLimits<K extends keyof AgentRateLimitsByAgent>(target: AgentRateLimitTarget<K>): Promise<AgentRateLimitsByAgent[K]>
-  rateLimits(target: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits>
-  async rateLimits(target: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits> {
-    if (target.agentId !== 'codex' && target.agentId !== 'claude') throw new Error('Rate limits are only available for Codex and Claude')
+  rateLimits(target: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits | AntigravityRateLimits>
+  async rateLimits(target: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits | AntigravityRateLimits> {
+    if (target.agentId !== 'codex' && target.agentId !== 'claude' && target.agentId !== 'antigravity') {
+      throw new Error('Rate limits are only available for Codex, Claude, and Antigravity')
+    }
     this.workspace(target)
     const key = this.key(target)
     const existing = this.rateLimitReads.get(key)
@@ -245,7 +249,13 @@ export class WorkspaceAccounts {
     return read
   }
 
-  private async readRateLimits(target: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits> {
+  private async readRateLimits(target: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits | AntigravityRateLimits> {
+    if (target.agentId === 'antigravity') {
+      const workspace = this.workspace(target)
+      const account = await (this.dependencies.readAntigravity ?? readAntigravityAccount)(workspace)
+      if (!account.connected) throw new Error('Antigravity rate limits require a connected Antigravity account')
+      return (this.dependencies.readAntigravityUsage ?? readNativeAntigravityRateLimits)(workspace)
+    }
     if (target.agentId === 'claude') {
       const workspace = this.workspace(target)
       const account = await (this.dependencies.readClaude ?? readNativeClaudeAccount)(workspace)

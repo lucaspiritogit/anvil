@@ -189,3 +189,15 @@ test('discovers Antigravity models and thinking levels over ACP', async () => {
   await expect(hanging).rejects.toThrow('stopped')
   await expect(discoverAntigravityModels(agent('success'), workspace, controller.signal)).rejects.toThrow('stopped')
 })
+
+test('restarts the Antigravity ACP server once when a stale binary cannot spawn a session worker', async () => {
+  const { input, client, requests } = await harness()
+  const events: TaskEvent[] = []
+  const result = await client('stale-worker').execute(input, (event) => { events.push(event) })
+  expect(result.status, result.error).toBe('succeeded')
+  expect(result.sessionId).toBe('agy-session')
+  const sent = await requests()
+  expect(sent.filter((request) => request.method === 'initialize')).toHaveLength(2)
+  expect(sent.filter((request) => request.method === 'session/new')).toHaveLength(2)
+  expect(events.some((event) => event.type === 'output' && event.event.text.includes('restarting ACP server'))).toBe(true)
+})

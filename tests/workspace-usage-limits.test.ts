@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vitest'
 import type { AnvilApi } from '@anvil/client-api'
-import type { AgentAccountTarget, ClaudeRateLimits, CodexRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
+import type { AgentAccountTarget, AntigravityRateLimits, ClaudeRateLimits, CodexRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { cachedWorkspaceUsage, emptyWorkspaceUsage, subscribeWorkspaceUsage, watchWorkspaceUsage, workspaceUsageProviders, type WorkspaceUsageSnapshot } from '../apps/web/src/workspace-usage-limits'
 import { ProviderLimits } from '../apps/web/src/components/ProviderLimits'
 
@@ -22,10 +22,25 @@ const claudeLimits: ClaudeRateLimits = {
   weeklyAll: { usedPercent: 35, resetsAt: 2_000_001_000 },
   weeklyFable: { usedPercent: 80, resetsAt: null }
 }
+const antigravityLimits: AntigravityRateLimits = {
+  google: {
+    fiveHour: { usedPercent: 24, resetsAt: 2_000_000_000 },
+    weekly: { usedPercent: 7, resetsAt: 2_000_001_000 }
+  },
+  claude: {
+    fiveHour: { usedPercent: 15, resetsAt: null },
+    weekly: { usedPercent: 32, resetsAt: null }
+  }
+}
 
 function account(workspaceId: string, agentId: AgentAccountTarget['agentId'], status: WorkspaceAgentAccount['status'] = 'connected'): WorkspaceAgentAccount {
-  return { workspaceId, agentId, workspaceName: workspaceId, status,
-    accounts: status === 'connected' ? [agentId === 'codex' ? 'ChatGPT: person@example.test (plus)' : 'Claude: person@example.test (max)'] : [], busy: false }
+  return {
+    workspaceId, agentId, workspaceName: workspaceId, status,
+    accounts: status === 'connected'
+      ? [agentId === 'codex' ? 'ChatGPT: person@example.test (plus)' : agentId === 'claude' ? 'Claude: person@example.test (max)' : 'Google account']
+      : [],
+    busy: false
+  }
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -38,15 +53,18 @@ async function settle(): Promise<void> {
   for (let turn = 0; turn < 4; turn += 1) await Promise.resolve()
 }
 
+type AnyRateLimits = CodexRateLimits | ClaudeRateLimits | AntigravityRateLimits
+
 function accountsFixture(): {
   api: Pick<AnvilApi['accounts'], 'status' | 'rateLimits' | 'onChanged'>
   emit: (account: WorkspaceAgentAccount) => void
   status: ReturnType<typeof vi.fn<(input: AgentAccountTarget) => Promise<WorkspaceAgentAccount>>>
-  rateLimits: ReturnType<typeof vi.fn<(input: AgentAccountTarget) => Promise<CodexRateLimits | ClaudeRateLimits>>>
+  rateLimits: ReturnType<typeof vi.fn<(input: AgentAccountTarget) => Promise<AnyRateLimits>>>
   unsubscribe: ReturnType<typeof vi.fn>
 } {
   const status = vi.fn(async (input: AgentAccountTarget) => account(input.workspaceId, input.agentId))
-  const rateLimits = vi.fn(async (input: AgentAccountTarget): Promise<CodexRateLimits | ClaudeRateLimits> => input.agentId === 'claude' ? claudeLimits : codexLimits)
+  const rateLimits = vi.fn(async (input: AgentAccountTarget): Promise<AnyRateLimits> =>
+    input.agentId === 'claude' ? claudeLimits : input.agentId === 'antigravity' ? antigravityLimits : codexLimits)
   const handlers = new Set<(account: WorkspaceAgentAccount) => void>()
   const unsubscribe = vi.fn()
   return {
@@ -63,40 +81,61 @@ function accountsFixture(): {
   }
 }
 
-test('shows connected Codex and Claude with three independent Claude remaining-use windows', () => {
-  const providers = workspaceUsageProviders({ codex: codexLimits, claude: claudeLimits, codexConnected: true, claudeConnected: true })
-  expect(providers.map((provider) => provider.id)).toEqual(['codex', 'claude'])
-  expect(providers[0].limits[0].remainingPercent).toBe(60)
-  expect(providers[1].limits.map((limit) => [limit.label, limit.remainingPercent])).toEqual([
+test('shows connected Codex, Claude, and two-row Antigravity limits', () => {
+  const providers = workspaceUsageProviders({
+    codex: codexLimits, claude: claudeLimits, antigravity: antigravityLimits,
+    codexConnected: true, claudeConnected: true, antigravityConnected: true
+  })
+  expect(providers.map((provider) => provider.id)).toEqual(['codex', 'claude', 'antigravity'])
+  expect(providers[0].rows[0].limits[0].remainingPercent).toBe(60)
+  expect(providers[1].rows[0].limits.map((limit) => [limit.label, limit.remainingPercent])).toEqual([
     ['5 hours', 85], ['Current week (all models)', 65], ['Current week (Fable)', 20]
   ])
-  expect(providers[1].limits[2].value).toBe('Reset time unavailable')
-  expect(providers[1].limits[0].value.startsWith('Resets in ')).toBe(true)
+  expect(providers[1].rows[0].limits[2].value).toBe('Reset time unavailable')
+  expect(providers[1].rows[0].limits[0].value.startsWith('Resets in ')).toBe(true)
+  expect(providers[2].rows.map((row) => ({
+    id: row.id,
+    label: row.label,
+    limits: row.limits.map((limit) => [limit.shortLabel, limit.remainingPercent])
+  }))).toEqual([
+    { id: 'google', label: 'Google', limits: [['5h', 76], ['week', 93]] },
+    { id: 'claude', label: 'Claude', limits: [['5h', 85], ['week', 68]] }
+  ])
+  expect(providers[2].rows[1].limits[0].value).toBe('Reset time unavailable')
 })
 
-test('renders missing Claude windows as unavailable rather than zero usage', () => {
+test('renders missing Claude and Antigravity windows as unavailable rather than zero usage', () => {
   const providers = workspaceUsageProviders({
-    codex: null, codexConnected: false, claude: { ...claudeLimits, weeklyAll: null, weeklyFable: null }, claudeConnected: true
+    codex: null, codexConnected: false,
+    claude: { ...claudeLimits, weeklyAll: null, weeklyFable: null }, claudeConnected: true,
+    antigravity: { google: { fiveHour: { usedPercent: 20, resetsAt: null }, weekly: null }, claude: null }, antigravityConnected: true
   })
   const markup = renderToStaticMarkup(createElement(ProviderLimits, { providers }))
   expect(markup).toContain('aria-label="Claude usage limits"')
+  expect(markup).toContain('aria-label="Antigravity usage limits"')
   expect(markup).toContain('85% left')
-  expect(markup.match(/role="meter"/g)).toHaveLength(1)
-  expect(markup.match(/Unavailable/g)).toHaveLength(2)
+  expect(markup).toContain('80% left')
+  expect(markup.match(/role="meter"/g)).toHaveLength(2)
+  expect(markup.match(/Unavailable/g)).toHaveLength(5)
   expect(markup).toContain('Current week (Fable)')
-  expect(workspaceUsageProviders({ codex: codexLimits, codexConnected: false, claude: claudeLimits, claudeConnected: false })).toEqual([])
+  expect(workspaceUsageProviders({
+    codex: codexLimits, codexConnected: false,
+    claude: claudeLimits, claudeConnected: false,
+    antigravity: antigravityLimits, antigravityConnected: false
+  })).toEqual([])
 })
 
 test('bounds percentages and rejects malformed usage without hiding other windows', () => {
   const providers = workspaceUsageProviders({
     codex: null, codexConnected: false, claudeConnected: true,
-    claude: { fiveHour: { usedPercent: -5, resetsAt: Number.MAX_VALUE }, weeklyAll: { usedPercent: 150, resetsAt: null }, weeklyFable: { usedPercent: NaN, resetsAt: null } }
+    claude: { fiveHour: { usedPercent: -5, resetsAt: Number.MAX_VALUE }, weeklyAll: { usedPercent: 150, resetsAt: null }, weeklyFable: { usedPercent: NaN, resetsAt: null } },
+    antigravity: null, antigravityConnected: false
   })
-  expect(providers[0].limits.map((limit) => limit.remainingPercent)).toEqual([100, 0, null])
-  expect(providers[0].limits[0].value).toBe('Reset time unavailable')
+  expect(providers[0].rows[0].limits.map((limit) => limit.remainingPercent)).toEqual([100, 0, null])
+  expect(providers[0].rows[0].limits[0].value).toBe('Reset time unavailable')
 })
 
-test('uses relative days, hours and minutes for both providers with singular units and expired windows', () => {
+test('uses relative days, hours and minutes for all providers with singular units and expired windows', () => {
   const now = Date.parse('2026-10-04T12:00:00Z')
   for (const [remainingSeconds, expected] of [
     [-1, 'Resetting now'], [0, 'Resetting now'], [1, 'Resets in 1 minute'],
@@ -106,12 +145,14 @@ test('uses relative days, hours and minutes for both providers with singular uni
   ] as const) {
     const resetsAt = now / 1000 + remainingSeconds
     const providers = workspaceUsageProviders({
-      codexConnected: true, claudeConnected: true,
+      codexConnected: true, claudeConnected: true, antigravityConnected: true,
       codex: { rateLimits: { ...codexLimits.rateLimits!, secondary: { ...codexLimits.rateLimits!.secondary!, resetsAt } } },
-      claude: { fiveHour: { usedPercent: 15, resetsAt }, weeklyAll: null, weeklyFable: null }
+      claude: { fiveHour: { usedPercent: 15, resetsAt }, weeklyAll: null, weeklyFable: null },
+      antigravity: { google: { fiveHour: { usedPercent: 20, resetsAt }, weekly: null }, claude: null }
     }, now)
-    expect(providers[0].limits[0].value).toBe(expected)
-    expect(providers[1].limits[0].value).toBe(expected)
+    expect(providers[0].rows[0].limits[0].value).toBe(expected)
+    expect(providers[1].rows[0].limits[0].value).toBe(expected)
+    expect(providers[2].rows[0].limits[0].value).toBe(expected)
   }
 })
 
@@ -129,6 +170,10 @@ test('does not request or display limits for signed-out or API-key accounts', as
   await settle()
   expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['claude'])
   expect(fixture.rateLimits).toHaveBeenCalledOnce()
+  fixture.emit(account('work', 'antigravity'))
+  await settle()
+  expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['claude', 'antigravity'])
+  expect(fixture.rateLimits).toHaveBeenCalledTimes(2)
   stop()
 })
 
@@ -139,60 +184,86 @@ test('connected providers remain visible with unavailable windows if their limit
   const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
   await settle()
   const providers = workspaceUsageProviders(latest)
-  expect(providers.map((provider) => provider.id)).toEqual(['codex', 'claude'])
-  expect(providers.flatMap((provider) => provider.limits).every((limit) => limit.remainingPercent === null)).toBe(true)
+  expect(providers.map((provider) => provider.id)).toEqual(['codex', 'claude', 'antigravity'])
+  expect(providers.flatMap((provider) => provider.rows.flatMap((row) => row.limits)).every((limit) => limit.remainingPercent === null)).toBe(true)
   stop()
 })
 
-test('loads providers independently and preserves Claude when Codex fails', async () => {
+test('loads providers independently and preserves others when one fails', async () => {
   const fixture = accountsFixture()
   const codex = deferred<CodexRateLimits>()
-  fixture.rateLimits.mockImplementation(async (input) => input.agentId === 'codex' ? codex.promise : claudeLimits)
+  fixture.rateLimits.mockImplementation(async (input) =>
+    input.agentId === 'codex' ? codex.promise : input.agentId === 'claude' ? claudeLimits : antigravityLimits)
   let latest = emptyWorkspaceUsage()
   const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
   await settle()
   expect(latest.codex).toBeNull()
   expect(latest.claude).toEqual(claudeLimits)
+  expect(latest.antigravity).toEqual(antigravityLimits)
   codex.resolve(codexLimits)
   await settle()
   expect(latest.codex).toEqual(codexLimits)
   fixture.rateLimits.mockImplementation(async (input) => {
     if (input.agentId === 'codex') throw new Error('Codex unavailable')
-    return claudeLimits
+    return input.agentId === 'claude' ? claudeLimits : antigravityLimits
   })
   fixture.emit(account('work', 'codex'))
   await settle()
   expect(latest.codex).toBeNull()
   expect(latest.claude).toEqual(claudeLimits)
+  expect(latest.antigravity).toEqual(antigravityLimits)
   stop()
 })
 
 test('refreshes every minute and only after account changes in its workspace', async () => {
   vi.useFakeTimers()
+  try {
+    const fixture = accountsFixture()
+    const snapshots: WorkspaceUsageSnapshot[] = []
+    const stop = watchWorkspaceUsage('work', fixture.api, (next) => snapshots.push(next))
+    await settle()
+    expect(fixture.rateLimits).toHaveBeenCalledTimes(3)
+    fixture.emit(account('personal', 'claude'))
+    await settle()
+    expect(fixture.rateLimits).toHaveBeenCalledTimes(3)
+    fixture.emit(account('work', 'claude'))
+    await settle()
+    expect(fixture.rateLimits).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fixture.rateLimits).toHaveBeenCalledTimes(7)
+    expect(fixture.status).toHaveBeenCalledTimes(6)
+    stop()
+    expect(fixture.unsubscribe).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fixture.rateLimits).toHaveBeenCalledTimes(7)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('hides signed-out Antigravity and ignores limits from the preceding account', async () => {
   const fixture = accountsFixture()
-  const snapshots: WorkspaceUsageSnapshot[] = []
-  const stop = watchWorkspaceUsage('work', fixture.api, (next) => snapshots.push(next))
+  const pendingLimits = deferred<AntigravityRateLimits>()
+  fixture.rateLimits.mockImplementation(async (input) =>
+    input.agentId === 'antigravity' ? pendingLimits.promise : input.agentId === 'claude' ? claudeLimits : codexLimits)
+  let latest = emptyWorkspaceUsage()
+  const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
   await settle()
-  expect(fixture.rateLimits).toHaveBeenCalledTimes(2)
-  fixture.emit(account('personal', 'claude'))
+  expect(latest.antigravityConnected).toBe(true)
+  fixture.emit(account('work', 'antigravity', 'signed-out'))
+  pendingLimits.resolve(antigravityLimits)
   await settle()
-  expect(fixture.rateLimits).toHaveBeenCalledTimes(2)
-  fixture.emit(account('work', 'claude'))
-  await settle()
-  expect(fixture.rateLimits).toHaveBeenCalledTimes(3)
-  await vi.advanceTimersByTimeAsync(60_000)
-  expect(fixture.rateLimits).toHaveBeenCalledTimes(5)
-  expect(fixture.status).toHaveBeenCalledTimes(4)
+  expect(latest.antigravityConnected).toBe(false)
+  expect(latest.antigravity).toBeNull()
+  expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['codex', 'claude'])
   stop()
-  expect(fixture.unsubscribe).toHaveBeenCalledOnce()
-  await vi.advanceTimersByTimeAsync(60_000)
-  expect(fixture.rateLimits).toHaveBeenCalledTimes(5)
 })
 
 test('hides signed-out Claude and ignores limits from the preceding account', async () => {
   const fixture = accountsFixture()
   const pendingLimits = deferred<ClaudeRateLimits>()
-  fixture.rateLimits.mockImplementation(async (input) => input.agentId === 'claude' ? pendingLimits.promise : codexLimits)
+  fixture.rateLimits.mockImplementation(async (input) =>
+    input.agentId === 'claude' ? pendingLimits.promise : input.agentId === 'antigravity' ? antigravityLimits : codexLimits)
   let latest = emptyWorkspaceUsage()
   const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
   await settle()
@@ -202,14 +273,15 @@ test('hides signed-out Claude and ignores limits from the preceding account', as
   await settle()
   expect(latest.claudeConnected).toBe(false)
   expect(latest.claude).toBeNull()
-  expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['codex'])
+  expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['codex', 'antigravity'])
   stop()
 })
 
-test('hides disconnected Codex and ignores its pending limits while retaining connected Claude', async () => {
+test('hides disconnected Codex and ignores its pending limits while retaining connected providers', async () => {
   const fixture = accountsFixture()
   const pendingLimits = deferred<CodexRateLimits>()
-  fixture.rateLimits.mockImplementation(async (input) => input.agentId === 'codex' ? pendingLimits.promise : claudeLimits)
+  fixture.rateLimits.mockImplementation(async (input) =>
+    input.agentId === 'codex' ? pendingLimits.promise : input.agentId === 'antigravity' ? antigravityLimits : claudeLimits)
   let latest = emptyWorkspaceUsage()
   const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
   await settle()
@@ -219,23 +291,28 @@ test('hides disconnected Codex and ignores its pending limits while retaining co
   await settle()
   expect(latest.codexConnected).toBe(false)
   expect(latest.codex).toBeNull()
-  expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['claude'])
+  expect(workspaceUsageProviders(latest).map((provider) => provider.id)).toEqual(['claude', 'antigravity'])
   stop()
 })
 
 test('hides stale provider cards when their refreshed account status is unavailable', async () => {
   vi.useFakeTimers()
-  const fixture = accountsFixture()
-  let latest = emptyWorkspaceUsage()
-  const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
-  await settle()
-  expect(workspaceUsageProviders(latest)).toHaveLength(2)
-  fixture.status.mockRejectedValue(new Error('Account unavailable'))
-  await vi.advanceTimersByTimeAsync(60_000)
-  expect(workspaceUsageProviders(latest)).toEqual([])
-  expect(latest.codex).toBeNull()
-  expect(latest.claude).toBeNull()
-  stop()
+  try {
+    const fixture = accountsFixture()
+    let latest = emptyWorkspaceUsage()
+    const stop = watchWorkspaceUsage('work', fixture.api, (next) => { latest = next })
+    await settle()
+    expect(workspaceUsageProviders(latest)).toHaveLength(3)
+    fixture.status.mockRejectedValue(new Error('Account unavailable'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(workspaceUsageProviders(latest)).toEqual([])
+    expect(latest.codex).toBeNull()
+    expect(latest.claude).toBeNull()
+    expect(latest.antigravity).toBeNull()
+    stop()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('keeps a new Claude connection when an earlier status request reports signed out', async () => {
@@ -268,11 +345,13 @@ test('keeps a new Codex subscription when an earlier status request reports an A
   stop()
 })
 
-test('discards both providers after workspace cleanup', async () => {
+test('discards all providers after workspace cleanup', async () => {
   const fixture = accountsFixture()
   const pendingCodex = deferred<CodexRateLimits>()
   const pendingClaude = deferred<ClaudeRateLimits>()
-  fixture.rateLimits.mockImplementation(async (input) => input.agentId === 'claude' ? pendingClaude.promise : pendingCodex.promise)
+  const pendingAntigravity = deferred<AntigravityRateLimits>()
+  fixture.rateLimits.mockImplementation(async (input) =>
+    input.agentId === 'claude' ? pendingClaude.promise : input.agentId === 'antigravity' ? pendingAntigravity.promise : pendingCodex.promise)
   const changes = vi.fn()
   const stop = watchWorkspaceUsage('work', fixture.api, changes)
   await settle()
@@ -280,19 +359,23 @@ test('discards both providers after workspace cleanup', async () => {
   const count = changes.mock.calls.length
   pendingCodex.resolve(codexLimits)
   pendingClaude.resolve(claudeLimits)
+  pendingAntigravity.resolve(antigravityLimits)
   await settle()
   expect(changes).toHaveBeenCalledTimes(count)
 })
 
 test('keeps prior limits while a seeded watch refreshes account status', async () => {
   const fixture = accountsFixture()
-  const pendingLimits = deferred<CodexRateLimits | ClaudeRateLimits>()
+  const pendingLimits = deferred<AnyRateLimits>()
   fixture.rateLimits.mockImplementation(() => pendingLimits.promise)
-  const seed = { codex: codexLimits, claude: claudeLimits, codexConnected: true, claudeConnected: true }
+  const seed: WorkspaceUsageSnapshot = {
+    codex: codexLimits, claude: claudeLimits, antigravity: antigravityLimits,
+    codexConnected: true, claudeConnected: true, antigravityConnected: true
+  }
   const snapshots: WorkspaceUsageSnapshot[] = []
   const stop = watchWorkspaceUsage('work', fixture.api, (next) => snapshots.push(next), seed)
   await settle()
-  expect(snapshots.every((snapshot) => snapshot.codex === codexLimits && snapshot.claude === claudeLimits)).toBe(true)
+  expect(snapshots.every((snapshot) => snapshot.codex === codexLimits && snapshot.claude === claudeLimits && snapshot.antigravity === antigravityLimits)).toBe(true)
   stop()
 })
 
@@ -304,13 +387,14 @@ test('shares one watcher across quick remounts and serves the cached snapshot im
     const stopFirst = subscribeWorkspaceUsage('shared', fixture.api, first, 1_000)
     await settle()
     expect(cachedWorkspaceUsage('shared')?.claude).toEqual(claudeLimits)
+    expect(cachedWorkspaceUsage('shared')?.antigravity).toEqual(antigravityLimits)
     stopFirst()
     vi.advanceTimersByTime(500)
     const second = vi.fn()
     const stopSecond = subscribeWorkspaceUsage('shared', fixture.api, second, 1_000)
     expect(second).toHaveBeenCalledTimes(1)
     expect(second.mock.calls[0][0].codex).toEqual(codexLimits)
-    expect(fixture.status).toHaveBeenCalledTimes(2)
+    expect(fixture.status).toHaveBeenCalledTimes(3)
     stopSecond()
     vi.advanceTimersByTime(1_000)
     expect(fixture.unsubscribe).toHaveBeenCalledTimes(1)
