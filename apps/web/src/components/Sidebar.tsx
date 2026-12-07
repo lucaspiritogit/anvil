@@ -132,7 +132,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         )}
         <button
           ref={mobileNavigation ? mobileNavigationCloseRef : undefined}
-          className={cn(ICON_BUTTON, 'no-drag ml-1')}
+          className={cn(ICON_BUTTON, 'no-drag', reviewCount > 0 ? 'ml-1' : 'ml-auto')}
           aria-label={mobileNavigation ? 'Close navigation' : 'Collapse sidebar'}
           title={mobileNavigation ? 'Close navigation' : 'Collapse sidebar'}
           aria-controls="task-sidebar"

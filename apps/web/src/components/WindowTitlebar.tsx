@@ -26,7 +26,7 @@ export function WindowTitlebar({ children, className }: {
             style={{ width: 72 / scale, height: 28 / scale }} />
         </div>
       )}
-      <div className="@container/titlebar flex h-full min-w-0 flex-1 items-center px-4"
+      <div className="flex h-full min-w-0 flex-1 items-center px-4"
         style={HAS_MAC_WINDOW_CONTROLS ? { paddingLeft: 12 / scale, paddingRight: 16 / scale } : undefined}>
         {children}
       </div>
@@ -63,12 +63,12 @@ export function ModeSwitch({ className }: { className?: string }): JSX.Element {
 
 export function AnvilBrand(): JSX.Element {
   return (
-    <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] font-semibold tracking-[0.14em] text-fg @max-[225px]/titlebar:hidden">
+    <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] font-semibold tracking-[0.14em] text-fg">
       <svg aria-hidden="true" viewBox="0 0 9 7" width="18" height="14" shapeRendering="crispEdges" className="shrink-0">
         <path fill="currentColor" d="M1 0h3v1H1zM0 1h1v6H0zM4 1h1v6H4zM1 3h3v1H1z" />
         <rect x="6" width="3" height="7" className="fill-accent" />
       </svg>
-      <span className="@max-[270px]/titlebar:sr-only">ANVIL</span>
+      <span>ANVIL</span>
     </span>
   )
 }
