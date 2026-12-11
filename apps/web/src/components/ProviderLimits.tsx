@@ -66,7 +66,7 @@ export function ProviderLimits({ providers, className }: {
       className={cn('mx-auto flex w-full max-w-[1040px] items-start gap-x-6 border-t border-dashed border-line-strong py-2 font-mono text-[11px] leading-4 text-dim animate-fade-in', className)}
     >
       <span className="shrink-0 tracking-[0.12em] text-faint uppercase">Usage</span>
-      <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1">
+      <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-x-4 gap-y-1">
         {providers.map((provider) => (
           <section key={provider.id} aria-label={provider.ariaLabel} className="contents">
             {provider.rows.map((row, index) => (
@@ -80,7 +80,7 @@ export function ProviderLimits({ providers, className }: {
                   )
                   : <span aria-hidden="true" />}
                 <span className="whitespace-nowrap text-dim">{row.label}</span>
-                <div className="flex min-w-0 items-center gap-x-5 gap-y-1 max-[700px]:flex-wrap">
+                <div className="flex min-w-0 items-center flex-wrap gap-x-5 gap-y-1">
                   {row.limits.map((limit) => (
                     <span key={limit.label} title={limit.remainingPercent === null ? undefined : `${limit.label}: ${limit.value}`} className="flex items-center gap-1.5 whitespace-nowrap">
                       <span className="sr-only">{limit.label}: {limit.value}</span>
