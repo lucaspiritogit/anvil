@@ -65,7 +65,7 @@ export function ProviderLimits({ providers, className }: {
       role="group"
       className={cn('mx-auto flex w-full max-w-[1040px] items-start gap-x-6 border-t border-dashed border-line-strong py-2 font-mono text-[11px] leading-4 text-dim animate-fade-in', className)}
     >
-      <span className="shrink-0 tracking-[0.12em] text-faint uppercase">Usage</span>
+      <span className="shrink-0 tracking-[0.12em] text-faint uppercase max-[480px]:hidden">Usage</span>
       <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-x-4 gap-y-1">
         {providers.map((provider) => (
           <section key={provider.id} aria-label={provider.ariaLabel} className="contents">

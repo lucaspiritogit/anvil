@@ -70,15 +70,16 @@ export function ProjectOverview({ project }: Props): JSX.Element {
       >
         {browser.available && <BrowserToggle className="absolute right-3 top-2 z-10" shown={browser.shown} open={browser.state.open}
           onToggle={() => browser.setShown((value) => !value)} />}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div className="flex min-h-full flex-col px-8 max-[980px]:px-[22px] max-[700px]:px-3">
-            <div aria-hidden="true" className="flex-[1_1_0] max-[700px]:hidden" />
-            <div className={cn(SPREAD, 'flex-none py-10 max-[700px]:py-2')}>
+            <div aria-hidden="true" className="min-h-10 flex-[1_1_0] max-[700px]:hidden" />
+            <div className={cn(SPREAD, 'flex-none max-[700px]:py-2')}>
               {project && <GitAlert project={project} />}
               <TaskComposer key={project?.id ?? 'no-project'} />
             </div>
-            <div className="flex min-w-0 flex-[1_1_0] flex-col justify-end max-[700px]:pt-2">
-              <WorkspaceUsageLimits />
+            <div className="flex min-w-0 flex-[1_1_0] items-end max-[700px]:pt-2">
+              <div aria-hidden="true" className="h-10 w-0 flex-none max-[700px]:hidden" />
+              <WorkspaceUsageLimits className="min-w-0 flex-1" />
             </div>
           </div>
         </div>
