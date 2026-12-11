@@ -66,18 +66,21 @@ export function ProjectOverview({ project }: Props): JSX.Element {
     <div className="relative flex h-full min-h-0 min-w-0">
       <div
         data-testid="project-overview"
-        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden max-[700px]:overflow-y-auto"
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
       >
         {browser.available && <BrowserToggle className="absolute right-3 top-2 z-10" shown={browser.shown} open={browser.state.open}
           onToggle={() => browser.setShown((value) => !value)} />}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-16 max-[980px]:px-[22px] max-[700px]:flex-none max-[700px]:overflow-visible max-[700px]:px-3 max-[700px]:py-2">
-          <div className={cn(SPREAD, 'my-auto')}>
-            {project && <GitAlert project={project} />}
-            <TaskComposer key={project?.id ?? 'no-project'} />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex min-h-full flex-col px-8 max-[980px]:px-[22px] max-[700px]:px-3">
+            <div aria-hidden="true" className="flex-[1_1_0] max-[700px]:hidden" />
+            <div className={cn(SPREAD, 'flex-none py-10 max-[700px]:py-2')}>
+              {project && <GitAlert project={project} />}
+              <TaskComposer key={project?.id ?? 'no-project'} />
+            </div>
+            <div className="flex min-w-0 flex-[1_1_0] flex-col justify-end max-[700px]:pt-2">
+              <WorkspaceUsageLimits />
+            </div>
           </div>
-        </div>
-        <div className="absolute inset-x-0 bottom-0 px-8 max-[980px]:px-[22px] max-[700px]:static max-[700px]:mt-auto max-[700px]:pt-4 max-[700px]:px-3">
-          <WorkspaceUsageLimits />
         </div>
       </div>
       {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)} />}
