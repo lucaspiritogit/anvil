@@ -26,8 +26,6 @@ diff.
   want, and return when there is code or a decision waiting.
 - **Keeps parallel work isolated.** Every task gets its own Git branch and
   worktree, so agents never collide with your checkout or each other.
-- **Stacks dependent tasks.** Queue follow-up work as a chain. Each task waits
-  for its parent to finish, then starts from the delivered result.
 - **Shows you what is happening.** Follow live output, task status, issues,
   elapsed time, context usage, tokens, and cost.
 - **Puts the diff first.** Review one cumulative diff, comment on exact lines,

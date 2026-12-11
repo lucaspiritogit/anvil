@@ -16,6 +16,8 @@ import type {
   TaskExecutionState
 } from '@anvil/protocol/types'
 import type { TaskResultNoticeKind } from '@anvil/protocol/types'
+import { CREW_ITEM_KINDS, CREW_PATTERNS, CREW_RESULT_KINDS, CREW_ROLES, CREW_STATUSES, CREW_WORKER_STATUSES } from '@anvil/protocol/crews'
+import type { CrewAssignment, CrewItemKind, CrewPattern, CrewResultKind, CrewRole, CrewStatus, CrewWorkerStatus, CrewWorkflow } from '@anvil/protocol/crews'
 
 /**
  * Renders a TypeScript union as a SQL `IN (...)` list for a CHECK constraint.
@@ -109,6 +111,7 @@ export const tasks = sqliteTable(
     projectId: text('project_id')
       .references(() => projects.id, { onDelete: 'cascade' }),
     designId: text('design_id').references((): AnySQLiteColumn => designs.id, { onDelete: 'cascade' }),
+    crewPattern: text('crew_pattern').$type<CrewPattern>(),
     agentId: text('agent_id').notNull(),
     agentLabel: text('agent_label').notNull(),
     model: text('model'),
@@ -252,6 +255,7 @@ export const taskEvents = sqliteTable(
       .notNull()
       .references(() => tasks.id, { onDelete: 'cascade' }),
     issueId: text('issue_id'),
+    workerId: text('worker_id'),
     ts: integer('ts').notNull(),
     stream: text('stream').$type<StreamName>().notNull(),
     kind: text('kind').$type<TaskEventKind>().notNull().default('output'),
@@ -348,4 +352,85 @@ export const issueDependencies = sqliteTable('issue_dependencies', {
   index('issue_dependencies_target_idx').on(table.dependencyId),
   check('issue_dependencies_position_valid', sql`${table.position} >= 0`),
   check('issue_dependencies_not_self', sql`${table.issueId} <> ${table.dependencyId}`)
+])
+
+export const crews = sqliteTable('crews', {
+  taskId: text('task_id').primaryKey().references(() => tasks.id, { onDelete: 'cascade' }),
+  pattern: text('pattern').$type<CrewPattern>().notNull(),
+  workflow: text('workflow', { mode: 'json' }).$type<CrewWorkflow>().notNull(),
+  stage: text('stage').notNull(),
+  round: integer('round').notNull().default(0),
+  status: text('status').$type<CrewStatus>().notNull(),
+  userRequest: text('user_request').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull()
+}, (table) => [
+  check('crews_pattern_valid', oneOf(table.pattern, CREW_PATTERNS)),
+  check('crews_status_valid', oneOf(table.status, CREW_STATUSES))
+])
+
+export const crewWorkers = sqliteTable('crew_workers', {
+  id: text('id').primaryKey(),
+  taskId: text('task_id').notNull().references(() => crews.taskId, { onDelete: 'cascade' }),
+  role: text('role').$type<CrewRole>().notNull(),
+  label: text('label').notNull(),
+  agentId: text('agent_id').notNull(),
+  model: text('model'),
+  reasoningEffort: text('reasoning_effort'),
+  lens: text('lens'),
+  status: text('status').$type<CrewWorkerStatus>().notNull(),
+  assignment: text('assignment', { mode: 'json' }).$type<CrewAssignment>().notNull(),
+  sessionId: text('session_id'),
+  cwd: text('cwd'),
+  error: text('error'),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  cachedTokens: integer('cached_tokens').notNull().default(0),
+  totalTokens: integer('total_tokens').notNull().default(0),
+  costUsd: real('cost_usd'),
+  contextUsed: integer('context_used'),
+  contextSize: integer('context_size'),
+  createdAt: integer('created_at').notNull(),
+  startedAt: integer('started_at'),
+  endedAt: integer('ended_at')
+}, (table) => [
+  index('crew_workers_task_idx').on(table.taskId, table.createdAt),
+  check('crew_workers_role_valid', oneOf(table.role, CREW_ROLES)),
+  check('crew_workers_status_valid', oneOf(table.status, CREW_WORKER_STATUSES))
+])
+
+export const crewMessages = sqliteTable('crew_messages', {
+  id: text('id').primaryKey(),
+  taskId: text('task_id').notNull().references(() => crews.taskId, { onDelete: 'cascade' }),
+  text: text('text').notNull(),
+  targets: text('targets', { mode: 'json' }).$type<string[]>().notNull(),
+  createdAt: integer('created_at').notNull()
+}, (table) => [index('crew_messages_task_idx').on(table.taskId, table.createdAt)])
+
+export const crewItems = sqliteTable('crew_items', {
+  id: text('id').primaryKey(),
+  taskId: text('task_id').notNull().references(() => crews.taskId, { onDelete: 'cascade' }),
+  workerId: text('worker_id').references(() => crewWorkers.id, { onDelete: 'set null' }),
+  kind: text('kind').$type<CrewItemKind>().notNull(),
+  title: text('title').notNull(),
+  body: text('body'),
+  reply: text('reply'),
+  createdAt: integer('created_at').notNull(),
+  resolvedAt: integer('resolved_at')
+}, (table) => [
+  index('crew_items_task_idx').on(table.taskId, table.createdAt),
+  check('crew_items_kind_valid', oneOf(table.kind, CREW_ITEM_KINDS))
+])
+
+export const crewResults = sqliteTable('crew_results', {
+  id: text('id').primaryKey(),
+  taskId: text('task_id').notNull().references(() => crews.taskId, { onDelete: 'cascade' }),
+  workerId: text('worker_id').references(() => crewWorkers.id, { onDelete: 'set null' }),
+  round: integer('round').notNull(),
+  kind: text('kind').$type<CrewResultKind>().notNull(),
+  payload: text('payload', { mode: 'json' }).$type<unknown>().notNull(),
+  createdAt: integer('created_at').notNull()
+}, (table) => [
+  index('crew_results_task_idx').on(table.taskId, table.createdAt),
+  check('crew_results_kind_valid', oneOf(table.kind, CREW_RESULT_KINDS))
 ])

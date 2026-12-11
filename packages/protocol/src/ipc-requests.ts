@@ -100,7 +100,10 @@ export interface IpcRequests {
   'tasks:events-page': TaskEventsRequest
   'tasks:diff': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[] }
+  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
+  'crews:get': string
+  'crews:message': import('./crews').CrewMessageInput
+  'crews:answer': import('./crews').CrewAnswerInput
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }

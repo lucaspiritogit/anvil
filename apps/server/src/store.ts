@@ -151,6 +151,7 @@ function toTask(row: TaskRow): Task {
     ...(row.startBase === null ? {} : { startBase: row.startBase }),
     ...(row.projectId === null ? {} : { projectId: row.projectId }),
     ...(row.designId === null ? {} : { designId: row.designId }),
+    ...(row.crewPattern === null ? {} : { crewPattern: row.crewPattern }),
     workspaceId: row.workspaceId,
     agentId: row.agentId,
     agentLabel: row.agentLabel,
@@ -260,6 +261,7 @@ function toTaskEvent(row: TaskEventRow): TaskEvent {
     id: row.id,
     taskId: row.taskId,
     issueId: row.issueId ?? undefined,
+    ...(row.workerId ? { workerId: row.workerId } : {}),
     ts: row.ts,
     stream: row.stream,
     kind: row.kind,
@@ -275,6 +277,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     ...withoutDerived(task),
     projectId: task.projectId ?? null,
     designId: task.designId ?? null,
+    crewPattern: task.crewPattern ?? null,
     checkoutMode: task.checkoutMode ?? 'worktree',
     startBase: task.startBase ?? null,
     expectedFiles: task.expectedFiles ?? null,
@@ -1291,6 +1294,11 @@ export class Store {
       const activeOwners = new Set(this.getTasks(workspaceId).filter((task) => task.status !== 'cancelled' && task.deliveryStatus !== 'failed').map((task) => task.id))
       new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(activeOwners)
       new TaskAttachmentStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')).prune(activeOwners)
+      const interrupted = 'Interrupted by app restart. Send a follow-up to continue.'
+      connection.db.update(schema.crewWorkers).set({ status: 'blocked', error: interrupted })
+        .where(inArray(schema.crewWorkers.status, ['queued', 'running'])).run()
+      connection.db.update(schema.crews).set({ status: 'blocked', updatedAt: Date.now() })
+        .where(inArray(schema.crews.status, ['running', 'waiting'])).run()
       // Restart stops Anvil execution, not other clients sharing the Anvil issue tracker storage.
       for (const row of connection.db.select().from(schema.taskExecutions).all()) {
         if (row.state.phase === 'planning' || row.state.phase === 'working' || row.state.phase === 'recovering') {
@@ -1307,6 +1315,11 @@ export class Store {
       this.storage.closeWorkspace(workspaceId)
       throw error
     }
+  }
+
+  /** The workspace database that owns a task, for records kept beside it such as crews. */
+  taskDatabase(taskId: string): AnvilDatabase {
+    return this.taskConnection(taskId).db
   }
 
   private taskConnection(taskId: string): WorkspaceConnection {

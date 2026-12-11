@@ -15,7 +15,7 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
   agentProcesses.on('event', (event: TaskEvent) => {
     if (!store.getTask(event.taskId)) return
     send('task:event', store.appendEvent(event))
-    if (event.category === 'system' && event.text === CONTEXT_COMPACTED) {
+    if (!event.workerId && event.category === 'system' && event.text === CONTEXT_COMPACTED) {
       const task = store.updateTask(event.taskId, { contextCompactionError: null })
       if (task) send('task:updated', { ...task, contextCompacting: compacting.has(event.taskId) })
     }

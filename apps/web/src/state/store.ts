@@ -83,7 +83,7 @@ const taskDiffRevision = (task?: Task): string => JSON.stringify(task ? [
 ] : null)
 type CaffeineSave = { value: boolean; status: 'pending' | 'error' }
 type TaskResultNoticeError = { workspaceId: string; projectId?: string; message: string }
-export type TaskPanel = 'output' | 'changes' | 'issues'
+export type TaskPanel = 'output' | 'changes' | 'issues' | 'crew'
 export type CenterView = { kind: 'home' } | { kind: 'analytics' } | { kind: 'ship-queue' } | { kind: 'task'; taskId: string; panel?: TaskPanel }
 
 const sortTaskResultNotices = (notices: TaskResultNotice[]): TaskResultNotice[] => [...notices].sort(

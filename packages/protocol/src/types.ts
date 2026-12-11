@@ -367,6 +367,8 @@ export interface TaskEvent {
   taskId: string
   /** Owning Anvil issue tracker issue captured at turn start; absent for task-level and legacy output. */
   issueId?: string
+  /** Crew worker session that produced the event; absent for the task's own session. */
+  workerId?: string
   ts: number
   stream: StreamName
   kind: TaskEventKind
@@ -468,6 +470,8 @@ export interface Task {
   designId?: string
   expectedFiles?: string[]
   reviewPaths?: string[]
+  /** Set when the task runs as a crew of agent sessions. */
+  crewPattern?: import('./crews').CrewPattern
 
   id: string
   readonly workspaceId: string

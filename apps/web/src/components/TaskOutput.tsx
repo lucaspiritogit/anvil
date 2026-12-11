@@ -5,6 +5,8 @@ import { TASK_EVENT_CATEGORIES } from '@anvil/protocol/types'
 import { taskEventEditLines, type TaskEventEdit } from '@anvil/protocol/task-event-edits'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
+import type { CrewWorker } from '@anvil/protocol/crews'
+import { CrewWorkerLogo } from './CrewWorkerChip'
 import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon } from '../icons'
@@ -25,22 +27,30 @@ interface TaskOutputProps {
   visible: boolean
   presentation: ReturnType<typeof taskIssuePresentation>
   onOpenChanges?: () => void
+  crew?: CrewOutputFilter
 }
 
-export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges }: TaskOutputProps): JSX.Element {
+/** Narrows the output to one crew worker's session. */
+export interface CrewOutputFilter {
+  workers: CrewWorker[]
+  workerId: string | null
+  onChange: (workerId: string | null) => void
+}
+
+export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew }: TaskOutputProps): JSX.Element {
   const frozenEvents = useRef<TaskEvent[] | undefined>(undefined)
   const events = useStore(useCallback((state) => visible ? state.eventsByTask[task.id] : frozenEvents.current, [task.id, visible]))
   useLayoutEffect(() => {
     if (visible) frozenEvents.current = events
   }, [events, visible])
-  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} />
+  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} />
 }, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible)
 
 type Row =
   | { kind: 'event'; event: TaskEvent }
   | { kind: 'tool'; use: TaskEvent; result: TaskEvent }
 
-const MCP_TOOL_NAME = /^(?:anvil_issue_tracker|anvil_browser)(?:[/_]|$)/
+const MCP_TOOL_NAME = /^(?:anvil_issue_tracker|anvil_browser|anvil_crew)(?:[/_]|$)/
 type OutputFilterCategory = TaskEventCategory | 'mcp_tool'
 const OUTPUT_FILTER_CATEGORIES: OutputFilterCategory[] = [...TASK_EVENT_CATEGORIES, 'mcp_tool']
 function isMcpTool(event: TaskEvent): boolean {
@@ -92,12 +102,13 @@ function isToolResult(event: TaskEvent): boolean {
   return event.category === 'tool_result' || event.id.startsWith('tool-result:')
 }
 
-function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges }: {
+function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew }: {
   task: Task
   visible: boolean
   presentation: ReturnType<typeof taskIssuePresentation>
   events: TaskEvent[] | undefined
   onOpenChanges?: () => void
+  crew?: CrewOutputFilter
 }): JSX.Element {
   const frozenHistory = useRef<ReturnType<typeof useStore.getState>['taskEventHistory']>(null)
   const history = useStore(useCallback((state) => {
@@ -164,11 +175,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges 
     return toggled
   }
   const normalizedQuery = query.trim().toLowerCase()
-  const filtering = silentCategories.size > 0 || normalizedQuery.length > 0
+  const workerFilter = crew?.workerId ?? null
+  const filtering = silentCategories.size > 0 || normalizedQuery.length > 0 || workerFilter !== null
   const eventHidden = useCallback((event: TaskEvent): boolean => {
+    if (workerFilter !== null && event.workerId !== workerFilter) return true
     if (silentCategories.has(outputFilterCategory(event))) return true
     return normalizedQuery.length > 0 && !event.text.toLowerCase().includes(normalizedQuery)
-  }, [silentCategories, normalizedQuery])
+  }, [silentCategories, normalizedQuery, workerFilter])
   const displayedRows = useMemo(() => rows.filter((row) => !eventHidden(row.kind === 'tool' ? row.use : row.event)), [rows, eventHidden])
   const visibleCount = useMemo(() =>
     displayedRows.reduce((count, row) => count + (row.kind === 'tool' && !eventHidden(row.result) ? 2 : 1), 0),
@@ -421,6 +434,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges 
               className="w-44 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-faint" />
           </label>
         </div>
+        {crew && crew.workers.length > 0 && <div role="toolbar" aria-label="Crew workers" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-1.5">
+          <button aria-pressed={workerFilter === null} onClick={() => crew.onChange(null)}
+            className={cn('border px-2 py-0.5 font-mono text-[11px] transition-colors',
+              workerFilter === null ? 'border-line-strong bg-overlay text-fg' : 'border-line/50 text-dim hover:text-fg')}>All agents</button>
+          {crew.workers.map((worker) => <button key={worker.id} aria-pressed={workerFilter === worker.id}
+            title={`Show only ${worker.label}'s output`} onClick={() => crew.onChange(workerFilter === worker.id ? null : worker.id)}
+            className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] transition-colors',
+              workerFilter === worker.id ? 'border-line-strong bg-overlay text-fg' : 'border-line/50 text-dim hover:text-fg')}>
+            <CrewWorkerLogo worker={worker} size={12} />
+            {worker.label}
+          </button>)}
+        </div>}
         {history?.error && <div role="alert" className="shrink-0 px-5 py-2 text-xs text-danger">
           {history.error}
           <button className={cn(btn.ghost, 'ml-3')} onClick={() => load(attempt.current)}>Retry output</button>

@@ -8,6 +8,7 @@ import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import type { TaskExecution } from '../tasks/task-execution'
 import type { Task, TaskQueuedPrompt } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
+import type { CrewEngine } from '../orchestration/engine'
 
 interface SteeringHandlerDependencies extends TaskContext {
   recordSystemEvent: RecordSystemEvent
@@ -16,6 +17,7 @@ interface SteeringHandlerDependencies extends TaskContext {
   rollbackTaskResume: TaskExecution['rollbackTaskResume']
   turnStopped: TaskExecution['turnStopped']
   onTurnSettled: TaskExecution['onTurnSettled']
+  crews?: Pick<CrewEngine, 'message' | 'isCrewTask'>
 }
 
 export const STEER_FALLBACK_NOTICE = "Couldn't add your message to the current turn, so it's queued for after it."
@@ -32,7 +34,7 @@ const STOPPING_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
  */
 export function registerSteeringHandlers(ipc: HandlerRegistry, {
   store, agentProcesses, gitDelivery, send, recordSystemEvent, resumeTask, acceptTaskResume, rollbackTaskResume,
-  turnStopped, onTurnSettled
+  turnStopped, onTurnSettled, crews
 }: SteeringHandlerDependencies): void {
   const requireStoppedTask = (task: Task): void => {
     if (task.status === 'running' || agentProcesses.isRunning(task.id) || STOPPING_DELIVERY.includes(task.deliveryStatus)) {
@@ -122,6 +124,13 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('tasks:steer', async (input): Promise<void> => {
     const { taskId, mode = 'steer' } = input
+    if (crews?.isCrewTask(taskId)) {
+      requireOpenTask(taskId)
+      const { message, markNotesSent } = withNotes(taskId, input.message)
+      await crews.message({ taskId, text: message })
+      markNotesSent()
+      return
+    }
     const typed = input.message.trim()
     const task = requireOpenTask(taskId)
     if (task.status === 'running' || taskOperationKind(store, taskId) === 'steer') {

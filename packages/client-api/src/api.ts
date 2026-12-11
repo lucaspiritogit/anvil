@@ -1,3 +1,4 @@
+import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import { createHttpClient } from './http-client'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
 import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol/types'
@@ -330,6 +331,12 @@ export function createAnvilApi(url: string, host: ClientHost) {
       files: (input: IpcRequests['projects:files']): Promise<ProjectFileList> => invoke('projects:files', input),
       checkout: (input: IpcRequests['projects:checkout']): Promise<ProjectBranches> => invoke('projects:checkout', input),
       createBranch: (input: IpcRequests['projects:create-branch']): Promise<ProjectBranches> => invoke('projects:create-branch', input)
+    },
+    crews: {
+      get: (taskId: string): Promise<CrewSnapshot> => invoke('crews:get', taskId),
+      message: (input: IpcRequests['crews:message']): Promise<CrewMessage> => invoke('crews:message', input),
+      answer: (input: IpcRequests['crews:answer']): Promise<void> => invoke('crews:answer', input),
+      onUpdated: (handler: (snapshot: CrewSnapshot) => void): (() => void) => subscribe<CrewSnapshot>('crew:updated', handler)
     },
     tasks: {
       list: (): Promise<Task[]> => invoke('tasks:list'),

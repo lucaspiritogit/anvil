@@ -1,6 +1,6 @@
 import { testWorkspace } from './workspace-fixture'
 import { onTestCleanup } from './test-cleanup'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { once } from 'node:events'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
 import { planningPrompt } from '../apps/server/src/agents/task-prompts'
@@ -272,4 +272,66 @@ test('routes live steering to running Claude turns and rejects it once the turn 
   expect(exit.code).toBe(0)
   expect(events.some((event) => event.text.includes('Steered Prefer small commits'))).toBe(true)
   await expect(manager.steer({ taskId: 'claude-steer', sessionId, message: 'Too late' })).rejects.toThrow(/no active agent turn/)
+})
+
+test('runs crew worker sessions side by side inside one task', async () => {
+  const inputs: { taskId: string; prompt: string }[] = []
+  const steered: { taskId: string; message: string }[] = []
+  const executor = {
+    execute: async (input: any, onEvent: (event: any) => void) => {
+      inputs.push({ taskId: input.taskId, prompt: input.prompt })
+      input.onStarted?.()
+      onEvent({ type: 'session', taskId: input.taskId, sessionId: `session-${input.prompt}` })
+      onEvent({ type: 'output', event: { id: `out-${input.prompt}`, taskId: input.taskId, ts: 0, stream: 'stdout', kind: 'output', category: 'message', text: input.prompt } })
+      onEvent({ type: 'usage', taskId: input.taskId, usage: { inputTokens: 1, outputTokens: 2, cachedTokens: 0, totalTokens: 3, costUsd: 0.01 } })
+      await new Promise<void>((resolve) => input.signal!.addEventListener('abort', () => resolve(), { once: true }))
+      return { taskId: input.taskId, status: 'cancelled' as const, output: '', changedFiles: [] }
+    },
+    steer: async (input: any) => { steered.push({ taskId: input.taskId, message: input.message }) }
+  }
+  const manager = new AgentProcessManager(executor)
+  onTestCleanup(async () => {
+    await manager.close()
+    manager.removeAllListeners()
+  })
+  const agent: AgentDefinition = { id: 'opencode', label: 'OpenCode', description: '', command: 'opencode', args: [], executionProtocol: 'acp', supportsSteering: true }
+  const events: TaskEvent[] = []
+  const sessions: unknown[] = []
+  const usage: unknown[] = []
+  const workerExits: ExitInfo[] = []
+  const taskExits: ExitInfo[] = []
+  manager.on('event', (event: TaskEvent) => events.push(event))
+  manager.on('worker-session', (info) => sessions.push(info))
+  manager.on('worker-usage', (info) => usage.push(info))
+  manager.on('session', () => { throw new Error('Worker sessions must not update the task session') })
+  manager.on('worker-exit', (info: ExitInfo) => workerExits.push(info))
+  manager.on('exit', (info: ExitInfo) => taskExits.push(info))
+
+  manager.start({ workspace: testWorkspace(), taskId: 'crew', workerId: 'builder', agent, prompt: 'build', cwd: process.cwd(), issueTracker: false })
+  manager.start({ workspace: testWorkspace(), taskId: 'crew', workerId: 'verifier', agent, prompt: 'verify', cwd: process.cwd(), issueTracker: false })
+  expect(() => manager.start({ workspace: testWorkspace(), taskId: 'crew', workerId: 'builder', agent, prompt: 'again', cwd: process.cwd() })).toThrow('This worker is already running')
+  await new Promise((resolve) => setImmediate(resolve))
+
+  expect(manager.isRunning('crew')).toBe(false)
+  expect(manager.isRunning('crew', 'builder')).toBe(true)
+  expect(manager.runningWorkers('crew').sort()).toStrictEqual(['builder', 'verifier'])
+  expect(manager.isTaskActive('crew')).toBe(true)
+  expect(inputs.map((input) => input.taskId).sort()).toStrictEqual(['crew:builder', 'crew:verifier'])
+  expect(events.map((event) => [event.taskId, event.workerId, event.text]).sort()).toStrictEqual([['crew', 'builder', 'build'], ['crew', 'verifier', 'verify']])
+  expect(sessions).toContainEqual({ taskId: 'crew', workerId: 'builder', sessionId: 'session-build' })
+  expect(usage).toContainEqual(expect.objectContaining({ taskId: 'crew', workerId: 'verifier', totalTokens: 3 }))
+
+  await manager.steer({ taskId: 'crew', workerId: 'verifier', sessionId: 'session-verify', message: 'look again' })
+  expect(steered).toStrictEqual([{ taskId: 'crew:verifier', message: 'look again' }])
+
+  expect(manager.cancel('crew', 'verifier')).toBe(true)
+  await vi.waitFor(() => expect(workerExits).toHaveLength(1))
+  expect(workerExits[0]).toMatchObject({ taskId: 'crew', workerId: 'verifier', cancelled: true })
+  expect(manager.runningWorkers('crew')).toStrictEqual(['builder'])
+
+  expect(manager.cancel('crew')).toBe(true)
+  await vi.waitFor(() => expect(workerExits).toHaveLength(2))
+  expect(workerExits[1]).toMatchObject({ taskId: 'crew', workerId: 'builder', cancelled: true })
+  expect(taskExits).toStrictEqual([])
+  expect(manager.isTaskActive('crew')).toBe(false)
 })

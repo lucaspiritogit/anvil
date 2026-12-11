@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `crew_pattern` text;

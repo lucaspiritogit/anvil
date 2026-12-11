@@ -30,6 +30,11 @@ export interface TaskToolConnection {
 
 export interface TaskToolSelection {
   issueTracker: boolean
+  workerId?: string
+}
+
+export function executionKey(taskId: string, workerId?: string): string {
+  return workerId ? `${taskId}:${workerId}` : taskId
 }
 
 export interface StartOptions {
@@ -50,12 +55,15 @@ export interface StartOptions {
   resumeFallbackPrompt?: string
   beforeDispatch?: () => void
   issueTracker?: boolean
+  /** Runs the turn as a crew worker session beside the task's other sessions. */
+  workerId?: string
   onStarted?: () => void
   onStartFailed?: (error: Error) => void
 }
 
 export interface ExitInfo {
   taskId: string
+  workerId?: string
   code: number | null
   cancelled: boolean
   error?: string
@@ -64,11 +72,25 @@ export interface ExitInfo {
 
 export interface UsageInfo extends TaskUsage {
   taskId: string
+  workerId?: string
 }
 
 export interface SessionInfo {
   taskId: string
+  workerId?: string
   sessionId: string
+}
+
+export interface WorkerContextInfo {
+  taskId: string
+  workerId: string
+  contextUsed: number | null
+  contextSize: number | null
+}
+
+interface ExecutionOwner {
+  taskId: string
+  workerId?: string
 }
 
 const EMPTY_USAGE: TaskUsage = {
@@ -150,10 +172,11 @@ export class AgentProcessManager extends EventEmitter {
   private shutdown?: Promise<void>
 
   private readonly executionWorkspaces = new Map<string, string>()
+  private readonly executionOwners = new Map<string, ExecutionOwner>()
   private readonly accountChanges = new Set<string>()
 
   isWorkspaceBusy(workspaceId: string): boolean {
-    return [...this.executionWorkspaces].some(([taskId, owner]) => owner === workspaceId && this.isRunning(taskId))
+    return [...this.executionWorkspaces].some(([key, owner]) => owner === workspaceId && this.keyRunning(key))
   }
 
   acquireAccountChange(workspaceId: string): () => void {
@@ -231,17 +254,36 @@ export class AgentProcessManager extends EventEmitter {
     }
   }
 
-  isRunning(taskId: string): boolean {
-    return this.procs.has(taskId) || this.serverExecutions.has(taskId)
+  private keyRunning(key: string): boolean {
+    return this.procs.has(key) || this.serverExecutions.has(key)
   }
 
-  async steer(input: TaskSteeringInput): Promise<void> {
+  /** Whether the task's own session, or the given worker session, has an active turn. */
+  isRunning(taskId: string, workerId?: string): boolean {
+    return this.keyRunning(executionKey(taskId, workerId))
+  }
+
+  /** Every running worker session of a task, excluding the task's own session. */
+  runningWorkers(taskId: string): string[] {
+    return [...this.executionOwners.values()]
+      .filter((owner) => owner.taskId === taskId && owner.workerId && this.keyRunning(executionKey(taskId, owner.workerId)))
+      .map((owner) => owner.workerId!)
+  }
+
+  /** Whether any session of the task, its own or a worker's, has an active turn. */
+  isTaskActive(taskId: string): boolean {
+    return this.isRunning(taskId) || this.runningWorkers(taskId).length > 0
+  }
+
+  async steer(input: TaskSteeringInput & { workerId?: string }): Promise<void> {
     if (this.shutdown) throw new Error('Agent processes are shutting down')
-    const controller = this.serverExecutions.get(input.taskId)
+    const { workerId, ...steering } = input
+    const key = executionKey(input.taskId, workerId)
+    const controller = this.serverExecutions.get(key)
     if (!controller || controller.signal.aborted) throw new Error('This task has no active agent turn')
-    const client = this.steeringExecutors.get(input.taskId)
+    const client = this.steeringExecutors.get(key)
     if (!client?.steer) throw new Error('This agent does not support steering')
-    await client.steer(input)
+    await client.steer({ ...steering, taskId: key })
   }
 
   /** Resolves only after the transport accepts a resumed turn. */
@@ -249,7 +291,26 @@ export class AgentProcessManager extends EventEmitter {
     return new Promise((resolve, reject) => this.start({ ...opts, onStarted: resolve, onStartFailed: reject }))
   }
 
-  private emitExecutorEvent(event: ExecutorEvent, issueId?: string): void {
+  private emitExecutorEvent(event: ExecutorEvent, issueId?: string, owner?: ExecutionOwner): void {
+    const workerId = owner?.workerId
+    if (workerId) {
+      const taskId = owner.taskId
+      switch (event.type) {
+        case 'output':
+          this.emit('event', { ...event.event, taskId, workerId, issueId } satisfies TaskEvent)
+          break
+        case 'session':
+          this.emit('worker-session', { taskId, workerId, sessionId: event.sessionId } satisfies SessionInfo)
+          break
+        case 'usage':
+          this.emit('worker-usage', { taskId, workerId, ...event.usage } satisfies UsageInfo)
+          break
+        case 'context':
+          this.emit('worker-context', { taskId, workerId, contextUsed: event.contextUsed, contextSize: event.contextSize } satisfies WorkerContextInfo)
+          break
+      }
+      return
+    }
     switch (event.type) {
       case 'output':
         this.emit('event', { ...event.event, issueId } satisfies TaskEvent)
@@ -330,23 +391,34 @@ export class AgentProcessManager extends EventEmitter {
   }
 
   private startServer(opts: StartOptions, client: AgentExecutor): void {
-    const { issueId } = opts
+    const { issueId, workerId } = opts
+    const key = executionKey(opts.taskId, workerId)
+    const owner: ExecutionOwner = { taskId: opts.taskId, ...(workerId ? { workerId } : {}) }
     const controller = new AbortController()
-    this.executionWorkspaces.set(opts.taskId, opts.workspace.workspaceId)
-    this.serverExecutions.set(opts.taskId, controller)
-    if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(opts.taskId, client)
+    this.executionWorkspaces.set(key, opts.workspace.workspaceId)
+    this.executionOwners.set(key, owner)
+    this.serverExecutions.set(key, controller)
+    if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(key, client)
     let started = false
     const onStarted = () => {
       if (started) return
       started = true
       opts.onStarted?.()
     }
-    const { agent: _agent, onStartFailed: _onStartFailed, issueTracker: _issueTracker, ...input } = opts
+    const { agent: _agent, onStartFailed: _onStartFailed, issueTracker: _issueTracker, workerId: _workerId, ...input } = opts
+    const release = (): boolean => {
+      this.steeringExecutors.delete(key)
+      this.serverExecutions.delete(key)
+      this.executionWorkspaces.delete(key)
+      this.executionOwners.delete(key)
+      return this.cancelled.delete(key)
+    }
+    const exitEvent = workerId ? 'worker-exit' : 'exit'
     const completion = (async () => {
-      const taskTools = await this.openTaskTools?.(opts.taskId, { issueTracker: opts.issueTracker !== false })
+      const taskTools = await this.openTaskTools?.(opts.taskId, { issueTracker: opts.issueTracker !== false, ...(workerId ? { workerId } : {}) })
       try {
         controller.signal.throwIfAborted()
-        if (opts.autoCompact && opts.resumeSessionId && opts.agent.supportsCompaction && client.compact) {
+        if (!workerId && opts.autoCompact && opts.resumeSessionId && opts.agent.supportsCompaction && client.compact) {
           try {
             await this.compactSession(client, { ...input, mcpServers: taskTools?.mcpServers, signal: controller.signal })
           } catch (failure) {
@@ -357,40 +429,36 @@ export class AgentProcessManager extends EventEmitter {
           }
           controller.signal.throwIfAborted()
         }
-        if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(opts.taskId, client)
+        if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(key, client)
         const prompt = taskTools?.mcpServers.some((server) => server.name === 'anvil_browser')
           ? `${input.prompt}\n${BROWSER_TOOL_INSTRUCTION}`
           : input.prompt
-        return await client.execute({ ...input, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal }, (event) => this.emitExecutorEvent(event, issueId))
+        return await client.execute({ ...input, taskId: key, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal },
+          (event) => this.emitExecutorEvent(event, issueId, owner))
       } finally {
         await taskTools?.close()
       }
     })().then((result) => {
-      this.steeringExecutors.delete(opts.taskId)
-      this.serverExecutions.delete(opts.taskId)
-      this.executionWorkspaces.delete(opts.taskId)
-      const cancelled = this.cancelled.delete(opts.taskId)
+      const cancelled = release()
       if (!started && opts.onStartFailed) {
         opts.onStartFailed(new Error(result.error ?? 'Agent stopped before accepting the turn'))
         return
       }
-      this.emit('exit', {
+      this.emit(exitEvent, {
         taskId: opts.taskId,
+        ...(workerId ? { workerId } : {}),
         code: result.status === 'succeeded' ? 0 : result.status === 'cancelled' ? null : 1,
-        cancelled, error: result.error, result
+        cancelled, error: result.error, result: { ...result, taskId: opts.taskId }
       } satisfies ExitInfo)
     }, (failure: unknown) => {
-      this.steeringExecutors.delete(opts.taskId)
-      this.serverExecutions.delete(opts.taskId)
-      this.executionWorkspaces.delete(opts.taskId)
       const error = failure instanceof Error ? failure.message : String(failure)
-      this.emitSystem(opts.taskId, error, true, issueId)
-      const cancelled = this.cancelled.delete(opts.taskId)
+      this.emitSystem(opts.taskId, error, true, issueId, workerId)
+      const cancelled = release()
       if (!started && opts.onStartFailed) {
         opts.onStartFailed(new Error(error))
         return
       }
-      this.emit('exit', { taskId: opts.taskId, code: null, cancelled, error } satisfies ExitInfo)
+      this.emit(exitEvent, { taskId: opts.taskId, ...(workerId ? { workerId } : {}), code: null, cancelled, error } satisfies ExitInfo)
     })
     this.completions.add(completion)
     void completion.finally(() => this.completions.delete(completion))
@@ -401,12 +469,14 @@ export class AgentProcessManager extends EventEmitter {
     stream: StreamName,
     text: string,
     category: TaskEventCategory,
-    issueId?: string
+    issueId?: string,
+    workerId?: string
   ): void {
     const event: TaskEvent = {
       id: randomUUID(),
       taskId,
       issueId,
+      ...(workerId ? { workerId } : {}),
       ts: Date.now(),
       stream,
       kind: 'output',
@@ -417,8 +487,8 @@ export class AgentProcessManager extends EventEmitter {
   }
 
   /** Anvil's own commentary about the process, not the agent's output. */
-  private emitSystem(taskId: string, text: string, failed = false, issueId?: string): void {
-    this.emitLine(taskId, 'system', text, failed ? 'error' : 'system', issueId)
+  private emitSystem(taskId: string, text: string, failed = false, issueId?: string, workerId?: string): void {
+    this.emitLine(taskId, 'system', text, failed ? 'error' : 'system', issueId, workerId)
   }
 
   private updateUsage(taskId: string, patch: Partial<TaskUsage>, mode: 'add' | 'set'): void {
@@ -491,8 +561,9 @@ export class AgentProcessManager extends EventEmitter {
       throw new Error(`${opts.agent.label} does not support image attachments. Choose an agent with an image-capable model.`)
     }
     this.requireAccountReady(opts.workspace.workspaceId)
+    if (opts.workerId && !opts.agent.executionProtocol) throw new Error(`${opts.agent.label} cannot run as a crew worker`)
     opts.beforeDispatch?.()
-    if (this.isRunning(opts.taskId)) throw new Error('This task is already running')
+    if (this.isRunning(opts.taskId, opts.workerId)) throw new Error(opts.workerId ? 'This worker is already running' : 'This task is already running')
     if (opts.agent.executionProtocol) {
       this.startServer(opts, this.executor(opts.agent, opts.workspace))
       return
@@ -590,23 +661,31 @@ export class AgentProcessManager extends EventEmitter {
     })
   }
 
-  cancel(taskId: string): boolean {
-    const execution = this.serverExecutions.get(taskId)
+  /** Cancels one worker session, or with no worker the task's own session and all of its workers. */
+  cancel(taskId: string, workerId?: string): boolean {
+    if (workerId) return this.cancelKey(executionKey(taskId, workerId))
+    let cancelled = this.cancelKey(taskId)
+    for (const worker of this.runningWorkers(taskId)) cancelled = this.cancelKey(executionKey(taskId, worker)) || cancelled
+    return cancelled
+  }
+
+  private cancelKey(key: string): boolean {
+    const execution = this.serverExecutions.get(key)
     if (execution) {
-      this.cancelled.add(taskId)
+      this.cancelled.add(key)
       execution.abort()
       return true
     }
-    const child = this.procs.get(taskId)
+    const child = this.procs.get(key)
     if (!child?.pid) return false
-    this.cancelled.add(taskId)
+    this.cancelled.add(key)
 
     killAgentServer(child)
     return true
   }
 
   cancelAll(): void {
-    for (const taskId of [...this.procs.keys(), ...this.serverExecutions.keys()]) this.cancel(taskId)
+    for (const key of [...this.procs.keys(), ...this.serverExecutions.keys()]) this.cancelKey(key)
   }
 
   /** Reject new work, cancel active turns, and await all owned server processes. */

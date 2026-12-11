@@ -7,6 +7,7 @@ import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import { DESIGN_BUNDLE_MAX_BYTES, DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
 import { DESIGN_PDF_MAX_FRAMES } from '@anvil/protocol/browser-host'
+import { CREW_PATTERNS, isCrewRole, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
 type Check<T> = (value: unknown, field: string) => T
@@ -83,6 +84,25 @@ const file: Check<string> = (value, field) => {
   }
   return path
 }
+const crewSeat = object<CrewSeat>({ agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier), lens: optional(text(64, true, /^[a-z0-9-]+$/)) })
+const crewStart = object<CrewStartInput>({
+  pattern: oneOf(...CREW_PATTERNS),
+  workflow: object<CrewWorkflow>({
+    roles: (value, field) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field, 'must be an object')
+      const roles: CrewWorkflow['roles'] = {}
+      for (const [role, seats] of Object.entries(value as Record<string, unknown>)) {
+        if (!isCrewRole(role)) invalid(`${field}.${role}`, 'must be a crew role')
+        roles[role] = array(crewSeat, 12)(seats, `${field}.${role}`)
+      }
+      return roles
+    },
+    maxRounds: number(0, 10),
+    budgetUsd: optional(number(0, 100_000, false)),
+    maxParallelSessions: optional(number(1, 16))
+  })
+})
+
 const mergePreview = {
   sourceBranch: branch, targetBranch: branch, sourceCommit: sha, targetCommit: sha, commitCount: number(0)
 }
@@ -298,7 +318,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:diff': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), designId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), designId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
@@ -306,6 +326,9 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     if (!hasTaskContent(input.prompt, input.images, input.attachments)) invalid(field, 'requires a prompt or an image or attachment')
     return input
   },
+  'crews:get': id,
+  'crews:message': object({ taskId: id, text: text(100_000), targets: optional(array(id, 64)) }),
+  'crews:answer': object({ taskId: id, itemId: id, reply: text(100_000) }),
   'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),

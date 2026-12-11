@@ -11,6 +11,8 @@ import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { CopyableText } from './CopyableText'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskIssues } from './TaskIssues'
+import { CrewPanel } from './CrewPanel'
+import { useCrew } from '../hooks/use-crew'
 import { taskName } from '../task-name'
 import { useTaskIssues } from '../hooks/use-task-issues'
 import { TaskOutput } from './TaskOutput'
@@ -456,7 +458,10 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
   const previewing = !reviewable && hasRunningTaskDiff(task)
   const showsDiff = reviewable || previewing
   const finalDiffPending = task.status === 'running' || task.deliveryStatus === 'finalizing' || task.deliveryStatus === 'did_not_commit'
-  const [activePanel, setActivePanel] = useState<TaskPanel>(initialPanel)
+  const crewTask = Boolean(task.crewPattern)
+  const [activePanel, setActivePanel] = useState<TaskPanel>(crewTask && initialPanel === 'issues' ? 'crew' : initialPanel)
+  const crew = useCrew(task.id, crewTask)
+  const [outputWorker, setOutputWorker] = useState<string | null>(null)
   const openChanges = useCallback(() => setActivePanel('changes'), [])
   const conflictId = task.deliveryStatus === 'merge_conflict' ? task.mergeConflict?.id : undefined
 
@@ -489,9 +494,10 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
   const [paneHidden, setPaneHidden] = useState(() => readPreference(CHANGES_PANE_KEY) !== 'shown')
   const [paneWidth, setPaneWidth] = useState(() => Number(readPreference(CHANGES_WIDTH_KEY)) || 0)
   const split = wide && showsDiff && !paneHidden
+  const sidePanel: TaskPanel | null = crewTask ? 'crew' : worktree ? 'issues' : null
   const panels: readonly TaskPanel[] = split
-    ? worktree ? ['output', 'issues'] : ['output']
-    : worktree ? ['output', 'changes', 'issues'] : ['output', 'changes']
+    ? sidePanel ? ['output', sidePanel] : ['output']
+    : sidePanel ? ['output', 'changes', sidePanel] : ['output', 'changes']
   const visiblePanel = split && activePanel === 'changes' ? 'output' : activePanel
   const browser = useBrowserPane(task.id)
   const togglePane = (): void => {
@@ -612,6 +618,11 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
               {selected && <span aria-hidden="true" className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" />}
               {panel === 'output' && 'Output'}
               {panel === 'issues' && 'Issues'}
+              {panel === 'crew' && <>
+                Crew{' '}
+                {(crew.snapshot?.items.filter((item) => item.kind === 'question').length ?? 0) > 0 &&
+                  <span className="font-mono text-[11px] font-normal tabular-nums text-review">{crew.snapshot!.items.filter((item) => item.kind === 'question').length}?</span>}
+              </>}
               {panel === 'changes' && <>
                 Changes{' '}
                 <span className="font-mono text-[11px] font-normal tabular-nums text-faint">{showsDiff && !diff ? 'Loading…' : task.filesChanged}</span>
@@ -637,11 +648,17 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
       </div>
 
       <div className="relative flex flex-1 min-h-0 min-w-0">
-        {worktree && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
+        {worktree && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
+        {crewTask && <CrewPanel snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
+          onFilterOutput={(workerId) => {
+            setOutputWorker(workerId)
+            setActivePanel('output')
+          }} />}
 
         {!split && changesSection}
 
-        <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges} />
+        <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
+          crew={crewTask && crew.snapshot ? { workers: crew.snapshot.workers, workerId: outputWorker, onChange: setOutputWorker } : undefined} />
 
         {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)}
           hint="The agent shares this browser through anvil_browser." />}

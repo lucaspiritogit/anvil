@@ -15,6 +15,7 @@ import type { TaskExecution } from '../tasks/task-execution'
 import { withTaskOperation, cancelTaskOperation, taskOperationKind } from '../tasks/operations'
 import { TaskIssues } from '../tasks/task-issues'
 import { titleFor } from '../tasks/task-title'
+import { validateCrewStart, type CrewEngine } from '../orchestration/engine'
 import { TASK_IMAGE_LIMITS, type Task, type TaskDiff, type TaskFileAttachment, type TaskImageAttachment, type TaskIssueSnapshot, type TaskEvent, type TaskEventsPage } from '@anvil/protocol/types'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from '../tasks/checkout'
 
@@ -41,6 +42,7 @@ function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskIm
 
 interface TaskHandlerDependencies extends TaskContext, TaskEvents, TaskExecution {
   promptWithProjectMemory: TaskMemory['promptWithProjectMemory']
+  crews?: Pick<CrewEngine, 'start' | 'cancel' | 'isCrewTask'>
 }
 
 export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: TaskContext['store']): void {
@@ -67,7 +69,7 @@ export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: Ta
 
 export function registerTaskHandlers(ipc: HandlerRegistry, {
   store, agentProcesses, gitDelivery, send, recordSystemEvent, forgetUsage,
-  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory
+  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory, crews
 }: TaskHandlerDependencies): void {
   registerTaskResultNoticeHandlers(ipc, store)
   const startTask = registerTaskStarts({ store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask, promptWithProjectMemory })
@@ -134,6 +136,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     const deletedTask = store.getTask(taskId)
     const project = deletedTask && store.getProjects(deletedTask.workspaceId).find((entry) => entry.id === deletedTask.projectId)
     // Release only this process's claim; the independent Anvil issue tracker records survive deletion.
+    if (crews?.isCrewTask(taskId)) agentProcesses.cancel(taskId)
     const running = agentProcesses.isRunning(taskId)
     if (running && project && deletedTask?.branchName && usesManagedWorktree(deletedTask)) deferTaskCleanup(taskId, project.path, deletedTask.branchName)
     else if (running && deletedTask && !usesManagedWorktree(deletedTask)) skipTaskCleanup(taskId)
@@ -208,6 +211,13 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         if (!store.getProjects(workspaceId).some((item) => item.id === project.id && item.path === project.path)) throw new Error('Project changed')
       }
       const taskPrompt = project ? promptWithFileReferences(input.prompt, project.path, input.fileReferences ?? []) : input.prompt
+      if (input.crew) {
+        if (!crews) throw new Error('Crews are not available')
+        if (!project) throw new Error('Crews need a project')
+        if (input.designId !== undefined) throw new Error('Design tasks cannot run as a crew')
+        if (input.checkoutMode === 'local') throw new Error('Crews run in an isolated worktree')
+        validateCrewStart(input.crew)
+      }
       const agent = getAgent(input.agentId)
       if (!agent) throw new Error(`Unknown agent: ${input.agentId}`)
 
@@ -231,6 +241,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         workspaceId,
         ...(project ? { projectId: project.id } : {}),
         ...(input.designId === undefined ? {} : { designId: input.designId }),
+        ...(input.crew ? { crewPattern: input.crew.pattern } : {}),
         agentId: agent.id,
         agentLabel: agent.label,
         model,
@@ -256,6 +267,11 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       try {
         if (images.length) store.taskImages.save(task.id, images)
         if (attachments?.length) store.taskAttachments.save(task.id, attachments)
+        if (input.crew && crews) {
+          crews.start(task, input.crew, input.prompt)
+          send('task:updated', task)
+          return task
+        }
         initializeTask(task.id, cwd, {
           reasoningEffort: input.reasoningEffort,
           ...(images.length ? { hasImages: true } : {}),
@@ -283,6 +299,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
   )
 
   ipc.handle('tasks:cancel', (taskId: string) => {
+    if (crews?.isCrewTask(taskId)) return crews.cancel(taskId)
     const operation = taskOperationKind(store, taskId)
     const cancelledOperation = cancelTaskOperation(store, taskId)
     if (operation === 'merge-repair') {

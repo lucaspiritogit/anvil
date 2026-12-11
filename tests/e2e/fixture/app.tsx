@@ -739,6 +739,12 @@ window.anvil = {
       }
     }
   } : {}),
+  crews: {
+    get: async () => { throw new Error('No crew in the fixture') },
+    message: async () => { throw new Error('No crew in the fixture') },
+    answer: async () => {},
+    onUpdated: () => () => {}
+  },
   analytics: {
     get: async (range) => {
       window.analyticsTest.requests.push(range)

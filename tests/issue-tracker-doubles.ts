@@ -65,11 +65,23 @@ export class AgentProcessManager extends EventEmitter {
     this.steering.push(input)
   }
   active = new Set<string>()
-  isRunning(id: string): boolean { return this.active.has(id) }
+  isRunning(id: string, workerId?: string): boolean { return this.active.has(workerId ? `${id}:${workerId}` : id) }
+  runningWorkers(taskId: string): string[] {
+    return [...this.active].filter((key) => key.startsWith(`${taskId}:`)).map((key) => key.slice(taskId.length + 1))
+  }
+  isTaskActive(taskId: string): boolean { return this.isRunning(taskId) || this.runningWorkers(taskId).length > 0 }
   start(options: any): void {
-    if (this.active.has(options.taskId)) throw new Error('Concurrent agent started')
-    this.active.add(options.taskId)
+    const key = options.workerId ? `${options.taskId}:${options.workerId}` : options.taskId
+    if (this.active.has(key)) throw new Error('Concurrent agent started')
+    this.active.add(key)
     this.starts.push(options)
+  }
+  /** Ends a crew worker's turn the way the real manager does: tagged output, then worker-exit. */
+  finishWorker(taskId: string, workerId: string, { text = 'Done.', code = 0, sessionId }: { text?: string; code?: number; sessionId?: string } = {}): void {
+    if (sessionId) this.emit('worker-session', { taskId, workerId, sessionId })
+    this.emit('event', { id: randomUUID(), taskId, workerId, ts: Date.now(), stream: 'stdout', kind: 'output', category: 'message', text })
+    this.active.delete(`${taskId}:${workerId}`)
+    this.emit('worker-exit', { taskId, workerId, code, cancelled: false, result: { taskId, status: code === 0 ? 'succeeded' : 'failed', output: text, changedFiles: [] } })
   }
   createPlan(taskId: string, inputs: Omit<BatchIssue, 'parentId'>[]): Issue[] {
     const tracker = openIssueTracker(this.starts.findLast((start) => start.taskId === taskId).projectPath, this.starts.findLast((start) => start.taskId === taskId).workspace ? join(this.starts.findLast((start) => start.taskId === taskId).workspace.directory, 'anvil.db') : this.databasePath)
@@ -109,7 +121,14 @@ export class AgentProcessManager extends EventEmitter {
       throw error
     }
   }
-  cancel(taskId: string): boolean {
+  cancel(taskId: string, workerId?: string): boolean {
+    const workers = workerId ? [workerId] : this.runningWorkers(taskId)
+    for (const worker of workers) {
+      this.active.delete(`${taskId}:${worker}`)
+      this.emit('worker-exit', { taskId, workerId: worker, code: null, cancelled: true })
+    }
+    if (workerId) return workers.length > 0
+    if (!this.active.has(taskId) && workers.length) return true
     this.active.delete(taskId)
     this.emit('exit', { taskId, code: null, cancelled: true })
     return true

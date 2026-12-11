@@ -1,0 +1,187 @@
+import { randomBytes } from 'node:crypto'
+import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
+import { Hono } from 'hono'
+import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+import type { CrewRole } from '@anvil/protocol/crews'
+
+export interface CrewToolConnection {
+  url: string
+  headers: Record<string, string>
+  close(): void
+}
+
+export interface CrewToolOwner {
+  taskId: string
+  workerId: string
+  role: CrewRole
+}
+
+export const CREW_TOOLS: Tool[] = [
+  {
+    name: 'anvil_ask_user',
+    description: 'Ask the user one specific question that only they can answer. It appears on the crew checklist and their reply is sent back to you verbatim. Keep working on a safe assumption meanwhile.',
+    inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1 } }, required: ['question'], additionalProperties: false }
+  },
+  {
+    name: 'anvil_report',
+    description: 'Report progress or completion to the crew checklist. Use status "done" when your part is finished.',
+    inputSchema: {
+      type: 'object',
+      properties: { status: { type: 'string', enum: ['in_progress', 'done'] }, summary: { type: 'string', minLength: 1 } },
+      required: ['status', 'summary'], additionalProperties: false
+    }
+  }
+]
+
+/** Which crew tools each role may call. */
+export const CREW_ROLE_TOOLS: Record<CrewRole, string[]> = {
+  orchestrator: ['anvil_ask_user', 'anvil_report'],
+  builder: ['anvil_ask_user', 'anvil_report'],
+  verifier: ['anvil_ask_user', 'anvil_report'],
+  reviewer: ['anvil_report'],
+  lane: ['anvil_ask_user', 'anvil_report'],
+  candidate: ['anvil_report'],
+  seat: ['anvil_report'],
+  juror: []
+}
+
+export function crewToolsFor(role: CrewRole): Tool[] {
+  const allowed = CREW_ROLE_TOOLS[role]
+  return CREW_TOOLS.filter((tool) => allowed.includes(tool.name))
+}
+
+export function crewToolArguments(role: CrewRole, name: string, input: unknown): Record<string, unknown> {
+  const definition = crewToolsFor(role).find((tool) => tool.name === name)
+  if (!definition) throw new Error(`The ${role} role cannot call ${name}`)
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected an object')
+  const args = input as Record<string, unknown>
+  const allowed = Object.keys(definition.inputSchema.properties ?? {})
+  for (const key of Object.keys(args)) if (!allowed.includes(key)) throw new Error(`Unsupported argument: ${key}`)
+  for (const required of definition.inputSchema.required ?? []) if (!(required in args)) throw new Error(`Missing argument: ${required}`)
+  return args
+}
+
+export type CrewToolHandler = (owner: CrewToolOwner, name: string, args: Record<string, unknown>) => unknown | Promise<unknown>
+
+interface ActiveOwner extends CrewToolOwner {
+  active: boolean
+  turn: number
+}
+
+/** A per-worker MCP capability, accepted only while that worker's turn is running. */
+export class CrewToolServer {
+  private readonly owners = new Map<string, ActiveOwner>()
+  private server?: ServerType
+  private starting?: Promise<string>
+  private closed = false
+
+  constructor(private readonly handle: CrewToolHandler) {}
+
+  private start(): Promise<string> {
+    if (this.closed) return Promise.reject(new Error('Crew tools are closed'))
+    if (this.starting) return this.starting
+    this.starting = this.listen().catch((error) => {
+      this.starting = undefined
+      throw error
+    })
+    return this.starting
+  }
+
+  private async listen(): Promise<string> {
+    const [{ Server }, { WebStandardStreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await Promise.all([
+      import('@modelcontextprotocol/sdk/server/index.js'),
+      import('@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'),
+      import('@modelcontextprotocol/sdk/types.js')
+    ])
+    if (this.closed) throw new Error('Crew tools are closed')
+    const app = new Hono<{ Bindings: HttpBindings }>()
+    app.use('*', async (context, next) => {
+      const owner = this.owners.get(context.req.header('authorization') ?? '')
+      if (!owner?.active || context.req.header('origin') || context.env.incoming.url !== '/mcp') return context.body(null, 403)
+      if (context.req.method !== 'POST') {
+        context.header('Allow', 'POST')
+        return context.body(null, 405)
+      }
+      await next()
+    })
+    app.post('/mcp', async (context) => {
+      const authorization = context.req.header('authorization') ?? ''
+      const owner = this.owners.get(authorization)
+      if (!owner?.active) return context.body(null, 403)
+      const turn = owner.turn
+      const protocol = new Server({ name: 'anvil_crew', version: '1.0.0' }, { capabilities: { tools: {} } })
+      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: crewToolsFor(owner.role) }))
+      protocol.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        try {
+          if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) throw new Error('Agent turn has ended')
+          const args = crewToolArguments(owner.role, params.name, params.arguments ?? {})
+          const result = await this.handle({ taskId: owner.taskId, workerId: owner.workerId, role: owner.role }, params.name, args)
+          return { content: [{ type: 'text', text: JSON.stringify(result ?? { ok: true }) }] }
+        } catch (error) {
+          return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }
+        }
+      })
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+      context.env.outgoing.once('close', () => { void protocol.close() })
+      await protocol.connect(transport)
+      return transport.handleRequest(context.req.raw)
+    })
+    app.onError((_, context) => context.body(null, 500))
+    const server = createAdaptorServer({ fetch: app.fetch, overrideGlobalObjects: false })
+    this.server = server
+    return new Promise<string>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', reject)
+        const address = server.address()
+        if (!address || typeof address === 'string') {
+          reject(new Error('Crew tools did not bind'))
+          return
+        }
+        resolve(`http://127.0.0.1:${address.port}/mcp`)
+      })
+    })
+  }
+
+  async open(owner: CrewToolOwner): Promise<CrewToolConnection> {
+    const url = await this.start()
+    if (this.closed) throw new Error('Crew tools are closed')
+    let entry = [...this.owners.entries()].find(([, existing]) => existing.taskId === owner.taskId && existing.workerId === owner.workerId)
+    if (!entry) {
+      entry = [`Bearer ${randomBytes(32).toString('hex')}`, { ...owner, active: false, turn: 0 }]
+      this.owners.set(...entry)
+    }
+    const [authorization, active] = entry
+    if (active.active) throw new Error('Crew tools are already active for this worker')
+    active.role = owner.role
+    active.active = true
+    active.turn++
+    let released = false
+    return {
+      url,
+      headers: { Authorization: authorization },
+      close: () => {
+        if (released) return
+        released = true
+        active.active = false
+      }
+    }
+  }
+
+  forgetTask(taskId: string): void {
+    for (const [authorization, owner] of this.owners) if (owner.taskId === taskId) this.owners.delete(authorization)
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    this.owners.clear()
+    await this.starting?.catch(() => {})
+    const server = this.server
+    if (server?.listening) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        if ('closeAllConnections' in server) server.closeAllConnections()
+      })
+    }
+  }
+}

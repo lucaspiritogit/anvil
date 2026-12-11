@@ -49,6 +49,9 @@ import type { TailscaleConnection } from './tailscale'
 import { TaskBranches } from './tasks/task-branch'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
+import { CrewToolServer } from './orchestration/tools'
+import { registerCrewEngine, type CrewEngine } from './orchestration/engine'
+import { registerCrewHandlers } from './handlers/crews'
 import { DesignToolServer, type DesignToolConnection } from './design-tools/server'
 import type { DesignCaptureRequest, DesignPdfRequest, DesignPdfResult, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
@@ -119,7 +122,22 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     const task = store.getTask(taskId)
     if (task) broadcast('task:updated', task)
   }, { set: (...args) => taskBranches.set(...args) })
-  const openTaskTools = async (taskId: string, selection: { issueTracker: boolean } = { issueTracker: true }) => {
+  let crewEngine: CrewEngine | undefined
+  const crewTools = new CrewToolServer((owner, name, args) => {
+    if (!crewEngine) throw new Error('Crews are not ready')
+    return crewEngine.callTool(owner, name, args)
+  })
+  const openWorkerTools = async (taskId: string, workerId: string) => {
+    const worker = crewEngine?.crews.worker(taskId, workerId)
+    if (!worker) throw new Error('Crew worker not found')
+    const crewConnection = await crewTools.open({ taskId, workerId, role: worker.role })
+    return {
+      mcpServers: [{ name: 'anvil_crew', url: crewConnection.url, headers: crewConnection.headers, required: true }],
+      close: () => { crewConnection.close() }
+    }
+  }
+  const openTaskTools = async (taskId: string, selection: { issueTracker: boolean; workerId?: string } = { issueTracker: true }) => {
+    if (selection.workerId) return openWorkerTools(taskId, selection.workerId)
     const issueConnection = selection.issueTracker ? await issueTools.open(taskId) : undefined
     const designTask = store.getTask(taskId)
     let designConnection: DesignToolConnection | undefined
@@ -196,6 +214,9 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   }
   ipc.handle('tasks:run-checks', (taskId: string) => taskChecks.run(taskId))
   const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, finishTask)
+  const crews = registerCrewEngine({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, finishTask })
+  crewEngine = crews
+  registerCrewHandlers(ipc, crews)
 
   const wallpaperLibraries = new Map<string, WallpaperLibrary>()
   registerSettingsHandlers(ipc, store, (workspaceId) => {
@@ -307,6 +328,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     ...context,
     ...taskEvents,
     ...execution,
+    crews,
     promptWithProjectMemory: taskMemory.promptWithProjectMemory
   })
   const reviewContext = {
@@ -315,7 +337,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     recordSystemEvent: taskEvents.recordSystemEvent,
     requireFinishedTask: execution.requireFinishedTask
   }
-  registerSteeringHandlers(ipc, { ...context, ...taskEvents, ...execution })
+  registerSteeringHandlers(ipc, { ...context, ...taskEvents, ...execution, crews })
   const review = registerReviewHandlers(ipc, reviewContext)
   autoShip = (task) => {
     const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
@@ -412,6 +434,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => accounts.close()),
         Promise.resolve().then(() => closeModelDiscovery()),
         Promise.resolve().then(() => issueTools.close()),
+        Promise.resolve().then(() => crewTools.close()),
         Promise.resolve().then(() => designTools.close()),
         Promise.resolve().then(() => options.browserTools?.close()),
         Promise.resolve().then(() => remoteBrowserTools.close()),
