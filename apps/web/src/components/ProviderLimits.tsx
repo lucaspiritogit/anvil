@@ -63,35 +63,43 @@ export function ProviderLimits({ providers, className }: {
     <div
       aria-label="Usage"
       role="group"
-      className={cn('mx-auto flex w-full max-w-[1040px] flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-dashed border-line-strong py-1.5 font-mono text-[11px] text-dim animate-fade-in', className)}
+      className={cn('mx-auto flex w-full max-w-[1040px] items-start gap-x-6 border-t border-dashed border-line-strong py-2 font-mono text-[11px] leading-4 text-dim animate-fade-in', className)}
     >
-      <span className="tracking-[0.12em] text-faint uppercase">Usage</span>
-      {providers.map((provider) => (
-        <section key={provider.id} aria-label={provider.ariaLabel} className="flex min-w-0 items-center gap-x-3.5 gap-y-1 max-[700px]:flex-wrap">
-          <span className="flex items-center gap-1.5 text-fg">
-            <ProviderIcon company={provider.company} size={12} />
-            <span>{provider.name}</span>
-          </span>
-          {provider.rows.map((row) => (
-            <div key={row.id} className="flex min-w-0 items-center gap-x-3.5 gap-y-1 max-[700px]:flex-wrap">
-              {row.label && <span className="text-dim">{row.label}</span>}
-              {row.limits.map((limit) => (
-                <span key={limit.label} title={limit.remainingPercent === null ? undefined : `${limit.label}: ${limit.value}`} className="flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="sr-only">{limit.label}: {limit.value}</span>
-                  <span aria-hidden="true" className="text-faint">{limit.shortLabel}</span>
-                  {limit.remainingPercent === null
-                    ? <span aria-hidden="true" className="text-faint">n/a</span>
-                    : <>
-                      <LimitMeter label={limit.label} remainingPercent={limit.remainingPercent} />
-                      <span className="tabular-nums text-fg">{Math.round(limit.remainingPercent)}% left</span>
-                      {limit.reset && <span aria-hidden="true" className="text-faint max-[1180px]:hidden">{limit.reset}</span>}
-                    </>}
-                </span>
-              ))}
-            </div>
-          ))}
-        </section>
-      ))}
+      <span className="shrink-0 tracking-[0.12em] text-faint uppercase">Usage</span>
+      <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1">
+        {providers.map((provider) => (
+          <section key={provider.id} aria-label={provider.ariaLabel} className="contents">
+            {provider.rows.map((row, index) => (
+              <div key={row.id} className="contents">
+                {index === 0
+                  ? (
+                    <span className="flex items-center gap-1.5 whitespace-nowrap text-fg">
+                      <ProviderIcon company={provider.company} size={12} />
+                      <span>{provider.name}</span>
+                    </span>
+                  )
+                  : <span aria-hidden="true" />}
+                <span className="whitespace-nowrap text-dim">{row.label}</span>
+                <div className="flex min-w-0 items-center gap-x-5 gap-y-1 max-[700px]:flex-wrap">
+                  {row.limits.map((limit) => (
+                    <span key={limit.label} title={limit.remainingPercent === null ? undefined : `${limit.label}: ${limit.value}`} className="flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="sr-only">{limit.label}: {limit.value}</span>
+                      <span aria-hidden="true" className="w-10 text-faint">{limit.shortLabel}</span>
+                      {limit.remainingPercent === null
+                        ? <span aria-hidden="true" className="w-[162px] text-faint max-[1180px]:w-[120px]">n/a</span>
+                        : <>
+                          <LimitMeter label={limit.label} remainingPercent={limit.remainingPercent} />
+                          <span className="w-[66px] tabular-nums text-fg">{Math.round(limit.remainingPercent)}% left</span>
+                          <span aria-hidden="true" className="w-9 text-faint max-[1180px]:hidden">{limit.reset}</span>
+                        </>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
     </div>
   )
 }

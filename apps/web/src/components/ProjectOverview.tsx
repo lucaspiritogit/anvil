@@ -70,7 +70,7 @@ export function ProjectOverview({ project }: Props): JSX.Element {
       >
         {browser.available && <BrowserToggle className="absolute right-3 top-2 z-10" shown={browser.shown} open={browser.state.open}
           onToggle={() => browser.setShown((value) => !value)} />}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-16 max-[980px]:px-[22px] max-[700px]:flex-none max-[700px]:overflow-visible max-[700px]:px-3 max-[700px]:py-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-28max-[980px]:px-[22px] max-[700px]:flex-none max-[700px]:overflow-visible max-[700px]:px-3 max-[700px]:py-2">
           <div className={cn(SPREAD, 'my-auto')}>
             {project && <GitAlert project={project} />}
             <TaskComposer key={project?.id ?? 'no-project'} />
