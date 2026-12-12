@@ -635,7 +635,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       <div className="flex flex-1 min-h-0 min-w-0">
       <div className="flex flex-1 min-h-0 min-w-0 flex-col">
-      <div className="flex min-w-0 shrink-0 items-stretch gap-1 border-b border-line px-3 @max-[760px]:gap-0 @max-[760px]:px-2" role="tablist" aria-label="Task panels">
+      <div className="flex min-w-0 shrink-0 items-stretch gap-1 border-b border-line pl-2 pr-5 @max-[760px]:gap-0 @max-[760px]:px-2" role="tablist" aria-label="Task panels">
         {panels.map((panel) => {
           const selected = visiblePanel === panel
           return (
@@ -660,7 +660,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
               </>}
               {panel === 'changes' && <>
                 Changes{' '}
-                <span className="font-mono text-[11px] font-normal tabular-nums text-faint">{showsDiff && !diff ? 'Loading…' : task.filesChanged}</span>
+                <span className="font-mono text-[11px] font-normal tabular-nums text-dim">{showsDiff && !diff ? 'Loading…' : task.filesChanged}</span>
                 {(!showsDiff || diff) && task.filesChanged > 0 && <>{' '}<span className="font-mono text-[11px] font-normal tabular-nums">
                   <span className="text-ok">+{task.additions}</span> <span className="text-danger">−{task.deletions}</span>
                 </span></>}

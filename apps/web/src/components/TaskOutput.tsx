@@ -1,4 +1,4 @@
-import type { HTMLAttributes, JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import type { HTMLAttributes, JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Task, TaskEvent, TaskEventCategory } from '@anvil/protocol/types'
 import { TASK_EVENT_CATEGORIES } from '@anvil/protocol/types'
@@ -11,7 +11,6 @@ import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon } from '../icons'
 import { TaskActivity } from './TaskActivity'
-import { StatusGlyph } from './StatusGlyph'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -200,7 +199,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const isExpanded = (event: TaskEvent): boolean => {
     const toggled = expandedIds.has(event.id)
     if (detailIds.edits.has(event.id)) return details.edits !== toggled
-    if (detailIds.results.has(event.id)) return details.results !== toggled
+    if (detailIds.results.has(event.id)) return (details.results || event.category === 'error') !== toggled
     if (event.category === 'message') return !toggled
     return toggled
   }
@@ -245,6 +244,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     }
     return counts
   }, [events])
+  const thinkingLabels = useMemo(() => {
+    const labels = new Map<string, string>()
+    if (!events) return labels
+    events.forEach((event, index) => {
+      if (event.category !== 'thinking') return
+      const next = events[index + 1]
+      if (!next) labels.set(event.id, 'Thinking…')
+      else labels.set(event.id, next.ts - event.ts >= 1000 ? `Thought for ${formatDuration(next.ts - event.ts)}` : 'Thought')
+    })
+    return labels
+  }, [events])
+  const live = task.status === 'running'
   const getItemKey = useCallback((index: number) => {
     if (index === 0) return 'output-header'
     if (index === displayedRows.length + 1) return 'output-footer'
@@ -263,7 +274,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     getScrollElement: () => outputRef.current,
     getItemKey,
     rangeExtractor,
-    estimateSize: (index) => index === 0 ? 150 : index === displayedRows.length + 1 ? 80 : 48,
+    estimateSize: (index) => index === 0 ? 150 : index === displayedRows.length + 1 ? 80 : isStepRow(displayedRows[index - 1]) ? 26 : 48,
     overscan: 8
   })
 
@@ -272,7 +283,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (!output || !visible) return
     const top = output.getBoundingClientRect().top
     const row = Array.from(output.querySelectorAll<HTMLElement>('[data-event-id]'))
-      .find((row) => row.getBoundingClientRect().bottom > top)
+      .find((row) => row.getClientRects().length > 0 && row.getBoundingClientRect().bottom > top)
     anchor.current = row ? { id: row.dataset.eventId!, offset: row.getBoundingClientRect().top - top } : null
   }
 
@@ -479,7 +490,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
           restoringAnchor.current = false
           return
         }
-        const target = current.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`)
+        const match = current.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`)
+        const target = match && match.getClientRects().length === 0 ? match.parentElement?.closest<HTMLElement>('[data-event-id]') ?? null : match
         if (target) {
           const bounds = target.getBoundingClientRect()
           current.scrollTop += bounds.top - current.getBoundingClientRect().top - Math.max(12, (current.clientHeight - bounds.height) / 2)
@@ -557,7 +569,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             const label = category === 'mcp_tool' ? 'mcp_tool' : CATEGORY_LABEL[category]
             return <button key={category} aria-pressed={!silent}
               title={`${silent ? 'Show' : 'Hide'} ${label} events`}
-              className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors',
+              className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
                 silent ? 'border-line/50 text-faint/60' : 'border-line-strong bg-overlay text-dim hover:text-fg')}
               onClick={() => setSilentCategories((current) => {
                 const next = new Set(current)
@@ -569,18 +581,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                 {category === 'mcp_tool' ? MCP_GLYPH : KIND_GLYPH[category]}
               </span>
               {label}
-              <span aria-hidden className="text-faint">{categoryCounts.get(category) ?? 0}</span>
+              <span aria-hidden className={silent ? 'text-faint/60' : 'text-dim'}>{categoryCounts.get(category) ?? 0}</span>
             </button>
           })}
           <span className="ml-1.5 flex items-center gap-1.5">
             <DetailToggle label="edits" shortcut="e" pressed={details.edits} onToggle={() => toggleDetail('edits')} />
             <DetailToggle label="results" shortcut="r" pressed={details.results} onToggle={() => toggleDetail('results')} />
           </span>
-          <label className="flex items-center gap-1.5 text-dim">
+          <label className="ml-auto flex items-center gap-1.5 text-dim">
             <Icon icon="search" size={12} aria-hidden="true" />
             <input type="text" value={query} aria-label="Filter output" placeholder="Filter output…"
               onChange={(event) => setQuery(event.target.value)}
-              className="w-40 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-faint" />
+              className="w-40 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-dim" />
           </label>
         </div>
         {crew && !embedded && crew.workers.length > 0 && <div role="toolbar" aria-label="Crew workers" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-1.5">
@@ -601,7 +613,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         </div>}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={outputRef} role="log" aria-label="Task output" aria-busy={!!history?.loading} tabIndex={0}
-            className="flex-1 min-h-0 min-w-0 px-5 pb-3 overflow-y-auto overscroll-contain [overflow-anchor:none] font-mono text-[12.5px] leading-[1.55] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            className="flex-1 min-h-0 min-w-0 px-5 pt-6 pb-4 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onScroll={(event) => {
               if (!visible || restoringAnchor.current) return
               const output = event.currentTarget
@@ -619,37 +631,45 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const row = item.index > 0 && item.index <= displayedRows.length ? displayedRows[item.index - 1] : null
+                const step = !!row && isStepRow(row)
+                const next = displayedRows[item.index]
+                const joined = step && !!next && isStepRow(next)
+                const use = row?.kind === 'tool' ? row.use : row?.event.category === 'tool_use' ? row.event : null
+                const result = row?.kind === 'tool' ? row.result : undefined
+                const mediaGroup = row ? media.groups.get(result?.id ?? rowId(row)) : undefined
                 return <div key={item.key} ref={virtualizer.measureElement} data-index={item.index}
-                  className="absolute left-0 top-0 w-full flow-root" style={{ transform: `translateY(${item.start}px)` }}>
+                  className={cn('absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pb-4' : row && !joined && 'pb-2.5')} style={{ transform: `translateY(${item.start}px)` }}>
                   {item.index === 0 ? <>
-                    <PromptBlock label="Prompt" text={task.prompt} />
+                    <PromptBlock text={task.prompt} ts={task.startedAt} />
                     {!history?.loaded && !history?.error && <div role="status" aria-label="Loading output" className="space-y-2.5 py-6">
                       {[72, 88, 54, 80, 63].map((width) => (
                         <div key={width} className="h-3 bg-line/60 motion-safe:animate-breathe" style={{ width: `${width}%` }} />
                       ))}
                     </div>}
                     {history?.loaded && events?.length === 0 && task.status !== 'running' && <p className={PLACEHOLDER}>No output recorded.</p>}
-                    {history?.loaded && history.hasOlder && <div className="flex justify-center py-1.5">
+                    {history?.loaded && history.hasOlder && <div className="flex justify-center pt-3">
                       <button className={cn(btn.ghost, 'py-1 text-xs')} disabled={!!history.loading} onClick={() => load('older')}>
                         {history.loading === 'older' ? 'Loading earlier…' : 'Load earlier events'}
                       </button>
                     </div>}
                   </> : item.index === displayedRows.length + 1 ? <>
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
-                    <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} className="mb-2 mt-2 ml-[26px]" />
-                  </> : row?.kind === 'tool'
-                    ? <ToolRow use={row.use} result={row.result} cwd={task.cwd} onOpenChanges={onOpenChanges}
-                      useExpanded={isExpanded(row.use)} resultExpanded={isExpanded(row.result)}
-                      useHidden={false} resultHidden={eventHidden(row.result)}
-                      useCopied={copiedId === row.use.id} resultCopied={copiedId === row.result.id}
-                      animate={fresh.has(row.use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
-                      highlight={highlightId !== null && rowContains(row, highlightId)}
-                      media={media.groups.get(row.result.id)} mediaAnimate={mediaFresh(media.groups.get(row.result.id))} onOpenMedia={openMedia} />
-                    : row && <EventRow event={row.event} expanded={isExpanded(row.event)} cwd={task.cwd} onOpenChanges={onOpenChanges}
-                      hidden={false} copied={copiedId === row.event.id}
-                      animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
-                      highlight={highlightId === row.event.id}
-                      media={media.groups.get(row.event.id)} mediaAnimate={mediaFresh(media.groups.get(row.event.id))} onOpenMedia={openMedia} />}
+                    <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} className="mb-2" />
+                  </> : row && <div className={cn(step && 'border-l border-line pl-3.5', joined && 'pb-0.5')}>
+                    {use
+                      ? <ToolRow use={use} result={result} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
+                        open={result && !use.edits?.length ? isExpanded(result) : isExpanded(use)} resultOpen={!!result && isExpanded(result)}
+                        resultHidden={!!result && eventHidden(result)}
+                        useCopied={copiedId === use.id} resultCopied={!!result && copiedId === result.id}
+                        animate={fresh.has(use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
+                        highlight={highlightId !== null && rowContains(row, highlightId)}
+                        media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />
+                      : row.kind === 'event' && <EventRow event={row.event} expanded={isExpanded(row.event)} cwd={task.cwd}
+                        copied={copiedId === row.event.id} thinking={thinkingLabels.get(row.event.id) === 'Thinking…' && !(live && history?.followingLatest) ? 'Thought' : thinkingLabels.get(row.event.id)}
+                        animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
+                        highlight={highlightId === row.event.id}
+                        media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />}
+                  </div>}
                 </div>
               })}
             </div>
@@ -675,11 +695,9 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   )
 }
 
-/**
- * The prompt opens the transcript rather than sitting above it: long prompts
- * clamp instead of squeezing the output, and reading one is a scroll away.
- */
-function PromptBlock({ label, text }: { label: string; text: string }): JSX.Element {
+const promptTimeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+
+function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [clamped, setClamped] = useState(false)
@@ -697,14 +715,15 @@ function PromptBlock({ label, text }: { label: string; text: string }): JSX.Elem
   }, [expanded, text])
 
   return (
-    <section role="region" aria-label="Task prompt" tabIndex={0} className="corner-marks my-3 border border-line bg-raised px-4 py-3 font-sans focus-visible:outline focus-visible:outline-accent">
-      <div className="mb-1.5 flex items-center gap-3 font-mono text-[11px] text-dim">
-        <span className="font-medium tracking-[0.12em] uppercase"><span aria-hidden="true" className="text-accent">▸ </span>{label}</span>
+    <section role="region" aria-label="Task prompt" tabIndex={0} className="bg-raised px-4 py-3 font-sans shadow-[inset_2px_0_0_0_var(--color-accent)] focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent">
+      <div className="mb-1 flex items-center gap-3 font-mono text-[11px] text-dim">
+        <span>You</span>
         {(clamped || expanded) && <button className="text-ember-400 hover:text-ember-300 hover:underline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
           {expanded ? 'Show less' : 'Show more'}
         </button>}
+        <time className="ml-auto tabular-nums" dateTime={new Date(ts).toISOString()}>{promptTimeFormat.format(ts)}</time>
       </div>
-      <div ref={ref} className={cn('text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && 'line-clamp-6')}>
+      <div ref={ref} className={cn('text-sm leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && 'line-clamp-6')}>
         {text}
       </div>
     </section>
@@ -739,23 +758,7 @@ const KIND_GLYPH: Record<TaskEventCategory, string> = {
 }
 
 const MCP_GLYPH = '◈'
-const EDIT_GLYPH = <Icon icon="pencil" size={12} />
-const READ_GLYPH = <Icon icon="file" size={12} />
 const READ_TOOL = /^read\b/i
-
-const TEXT_TONE: Record<TaskEventCategory, string> = {
-  message: 'text-fg',
-  thinking: 'italic text-dim',
-  tool_use: '',
-  tool_result: 'text-dim',
-  system: 'text-dim',
-  error: 'text-danger'
-}
-
-const PROSE: Partial<Record<TaskEventCategory, string>> = {
-  message: 'font-sans text-[13px] leading-[21px]',
-  thinking: 'font-sans text-[13px] leading-[21px]'
-}
 
 const CLAMP_LINES: Record<TaskEventCategory, number> = {
   message: 15,
@@ -770,16 +773,27 @@ const LINE_CLAMP: Record<number, string> = {
   1: 'line-clamp-1',
   2: 'line-clamp-2',
   3: 'line-clamp-3',
+  4: 'line-clamp-4',
   6: 'line-clamp-6',
   15: 'line-clamp-15'
 }
 
-const EVENT_ROW = 'group relative grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-[5px] outline-none transition-[background-color,box-shadow] duration-300 hover:bg-hover/40 focus-visible:bg-hover/40'
+const OUTPUT_PREVIEW_LINES = 4
+const STEP_INDENT = 'ml-[calc(8ch+10px)]'
+const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3 text-left font-mono text-[11px] text-dim before:text-[13px] before:content-['›'] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
+const ROW_FOCUS = 'outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent'
+
+function isStepRow(row: Row): boolean {
+  return row.kind === 'tool' || row.event.category === 'tool_use' || isToolResult(row.event)
+}
 
 function toggleFromClick(event: ReactMouseEvent<HTMLElement>, onToggle: () => void): void {
   if (event.defaultPrevented) return
-  const interactive = (event.target as HTMLElement).closest('a, button, input, textarea, select, summary, [tabindex]')
+  const target = event.target as HTMLElement
+  const interactive = target.closest('a, button, input, textarea, select, summary, [tabindex]')
   if (interactive && interactive !== event.currentTarget) return
+  const detached = target.closest('[data-no-toggle]')
+  if (detached && event.currentTarget.contains(detached)) return
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
   event.stopPropagation()
@@ -803,33 +817,26 @@ function rowToggleProps(expandable: boolean, expanded: boolean, onToggle: () => 
   }
 }
 
-function CopyButton({ copied, onCopy, group = 'row' }: { copied: boolean; onCopy: () => void; group?: 'row' | 'result' }): JSX.Element {
+function CopyButton({ copied, onCopy, placement = 'row' }: { copied: boolean; onCopy: () => void; placement?: 'row' | 'result' | 'inline' }): JSX.Element {
   return (
     <button type="button" aria-label={copied ? 'Copied' : 'Copy event'}
       onClick={(event) => {
         event.stopPropagation()
         onCopy()
       }}
-      className={cn('absolute right-0 z-10 flex size-5 items-center justify-center border border-line-strong bg-overlay text-dim transition-opacity hover:text-fg focus-visible:opacity-100',
-        group === 'row' ? 'top-[5px]' : 'top-0.5 right-1',
-        copied ? 'opacity-100 text-ok' : group === 'row' ? 'opacity-0 group-hover:opacity-100' : 'opacity-0 group-hover/result:opacity-100')}>
+      className={cn('z-10 flex size-5 shrink-0 items-center justify-center border border-line-strong bg-overlay text-dim transition-opacity hover:text-fg focus-visible:opacity-100',
+        placement === 'row' && 'absolute right-0 top-0.5',
+        placement === 'result' && 'absolute right-1 top-1',
+        placement === 'inline' && 'self-center',
+        copied ? 'opacity-100 text-ok' : placement === 'result' ? 'opacity-0 group-hover/result:opacity-100' : 'opacity-0 group-hover:opacity-100')}>
       <Icon icon={copied ? 'check' : 'copy'} size={11} aria-hidden="true" />
     </button>
   )
 }
 
-function EventGlyph({ label, glyph, tone, tall }: { label: string; glyph: ReactNode; tone: string; tall?: boolean }): JSX.Element {
+function StepTime({ ts }: { ts: number }): JSX.Element {
   return (
-    <span title={label} className={cn('grid select-none place-items-center font-mono text-xs', tall ? 'h-[30px]' : 'h-[21px]', tone)}>
-      <span aria-hidden="true" className="grid place-items-center">{glyph}</span>
-      <span className="sr-only">{label}</span>
-    </span>
-  )
-}
-
-function EventTime({ ts, tall }: { ts: number; tall?: boolean }): JSX.Element {
-  return (
-    <time dateTime={new Date(ts).toISOString()} className={cn('select-none whitespace-nowrap font-mono text-[11px] text-dim tabular-nums max-[700px]:hidden', tall ? 'leading-[30px]' : 'leading-[21px]')}>
+    <time dateTime={new Date(ts).toISOString()} className="w-16 shrink-0 select-none whitespace-nowrap text-right tabular-nums opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 max-[700px]:hidden">
       {timeFormat.format(ts)}
     </time>
   )
@@ -855,6 +862,13 @@ function countLines(text: string): number {
   let count = 1
   for (let index = text.indexOf('\n'); index >= 0 && index < text.length - 1; index = text.indexOf('\n', index + 1)) count++
   return count
+}
+
+function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`
 }
 
 function ClampedText({ text, lines, expanded, className, markdown, cwd, showMoreLink, onToggle, onTruncated }: {
@@ -904,7 +918,7 @@ function ClampedText({ text, lines, expanded, className, markdown, cwd, showMore
           event.stopPropagation()
           setComplete(true)
         }}
-        className="mt-0.5 block text-[11px] text-faint hover:text-fg">
+        className="mt-0.5 block font-mono text-[11px] text-dim hover:text-fg">
         … {remainingLines > 0 ? `${remainingLines} more line${remainingLines === 1 ? '' : 's'}` : 'more'} · show all
       </button>}
       {showMoreLink && truncated && onToggle && <button type="button" aria-expanded={expanded}
@@ -924,17 +938,28 @@ function relativePath(path: string, cwd: string): string {
   return path.startsWith(root) ? path.slice(root.length) : path
 }
 
-function PathLabel({ path }: { path: string }): JSX.Element {
+function PathLabel({ path, suffix }: { path: string; suffix?: string }): JSX.Element {
   const slash = path.lastIndexOf('/')
-  return <span className="min-w-0 truncate">{slash >= 0 && <span className="text-dim">{path.slice(0, slash + 1)}</span>}{path.slice(slash + 1)}</span>
+  return <span className="min-w-0 truncate text-soft">{slash >= 0 && <span className="text-dim">{path.slice(0, slash + 1)}</span>}{path.slice(slash + 1)}{suffix && <span className="text-dim">{suffix}</span>}</span>
+}
+
+function PathListLabel({ paths }: { paths: string[] }): JSX.Element {
+  if (paths.length === 1) return <PathLabel path={paths[0]} />
+  const slash = paths[0].lastIndexOf('/')
+  const dir = slash >= 0 ? paths[0].slice(0, slash + 1) : ''
+  const shared = dir && paths.every((path) => path.startsWith(dir) && !path.slice(dir.length).includes('/'))
+  return <span className="min-w-0 truncate text-soft">
+    {shared && <span className="text-dim">{dir}</span>}
+    {(shared ? paths.map((path) => path.slice(dir.length)) : paths).join(', ')}
+  </span>
 }
 
 function DetailToggle({ label, shortcut, pressed, onToggle }: { label: string; shortcut: string; pressed: boolean; onToggle: () => void }): JSX.Element {
   return (
     <button type="button" aria-pressed={pressed} title={`${pressed ? 'Hide' : 'Show'} ${label} by default (${shortcut})`} onClick={onToggle}
-      className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors',
+      className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
         pressed ? 'border-accent bg-ember-950 text-ember-300' : 'border-line-strong bg-overlay text-dim hover:text-fg')}>
-      <span aria-hidden="true" className={cn("grid size-3 place-items-center border text-[9px] leading-none", pressed ? "border-accent text-accent after:content-['✓']" : 'border-faint')} />
+      <span aria-hidden="true" className={cn("grid size-3 place-items-center border text-[9px] leading-none", pressed ? "border-accent text-accent after:content-['✓']" : 'border-dim')} />
       {label}
     </button>
   )
@@ -945,43 +970,36 @@ const EDIT_PREVIEW_LINES = 12
 function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: string; onOpenChanges?: () => void }): JSX.Element {
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set())
   return (
-    <div className="cursor-default border-t border-line text-[12px] leading-5">
+    <div data-no-toggle className={cn(STEP_INDENT, 'mt-0.5 mb-2 cursor-default bg-raised font-mono text-xs leading-5')}>
       {edits.map((edit, editIndex) => {
         const lines = taskEventEditLines(edit)
         const showAll = complete.has(edit.path)
         const shown = showAll ? lines : lines.slice(0, EDIT_PREVIEW_LINES)
-        const hidden = lines.slice(shown.length)
-        const hiddenAdds = hidden.filter((line) => line.kind === 'add').length
-        const hiddenChanges = hidden.filter((line) => line.kind !== 'hunk').length
+        const hiddenChanges = lines.slice(shown.length).filter((line) => line.kind !== 'hunk').length
         const omitted = edit.omitted ?? 0
-        return <div key={edit.path} aria-label={`Changes in ${relativePath(edit.path, cwd)}`} role="group" className={cn(editIndex > 0 && 'border-t border-line')}>
-          {edits.length > 1 && <div className="flex h-[23px] min-w-0 items-center gap-2.5 px-2.5 text-soft">
+        const footer = hiddenChanges > 0 || omitted > 0
+        return <div key={edit.path} aria-label={`Changes in ${relativePath(edit.path, cwd)}`} role="group" className={cn('pt-1.5', !footer && 'pb-1.5', editIndex > 0 && 'border-t border-line')}>
+          {edits.length > 1 && <div className="flex h-6 min-w-0 items-center gap-2.5 px-3">
             <PathLabel path={relativePath(edit.path, cwd)} />
-            <span className="ml-auto flex shrink-0 gap-2.5">
+            <span className="ml-auto flex shrink-0 gap-2">
               {edit.additions > 0 && <span className="text-ok">+{edit.additions}</span>}
               {edit.deletions > 0 && <span className="text-danger-text">−{edit.deletions}</span>}
             </span>
           </div>}
-          <div className="py-1">
-            {shown.map((line, index) => line.kind === 'hunk'
-              ? line.text === '@@' ? (index > 0 && <div key={index} aria-hidden="true" className="px-2.5 text-dim">⋯</div>)
-                : <div key={index} className="truncate px-2.5 text-dim">{line.text}</div>
-              : <div key={index} className={cn('grid grid-cols-[34px_34px_16px_minmax(0,1fr)] whitespace-pre',
-                line.kind === 'add' ? 'bg-ok/11 text-fg' : line.kind === 'delete' ? 'bg-danger/11 text-fg' : 'text-soft')}>
-                <span className="select-none pr-2 text-right text-dim tabular-nums">{line.oldLine ?? ''}</span>
-                <span className="select-none pr-2 text-right text-dim tabular-nums">{line.newLine ?? ''}</span>
-                <span aria-hidden="true" className={cn('select-none text-center', line.kind === 'add' ? 'text-ok' : line.kind === 'delete' ? 'text-danger-text' : '')}>
-                  {line.kind === 'add' ? '+' : line.kind === 'delete' ? '−' : ' '}
-                </span>
-                <code className="overflow-hidden text-ellipsis font-[inherit]">{line.text || ' '}</code>
-              </div>)}
-          </div>
-          {hiddenChanges > 0 && <button type="button" onClick={() => setComplete((current) => new Set(current).add(edit.path))}
-            className="flex h-[26px] w-full items-center gap-1.5 border-t border-line px-2.5 text-left text-[11px] text-dim hover:bg-hover hover:text-fg">
-            <Icon icon="chevron-down" size={13} aria-hidden="true" />
-            {hiddenAdds === hiddenChanges ? `Show ${hiddenAdds} more added line${hiddenAdds === 1 ? '' : 's'}` : `Show ${hiddenChanges} more line${hiddenChanges === 1 ? '' : 's'}`}
+          {shown.map((line, index) => line.kind === 'hunk'
+            ? index > 0 && <div key={index} aria-hidden="true" className="px-3 text-dim">⋯</div>
+            : <div key={index} className={cn('grid grid-cols-[22px_minmax(0,1fr)] whitespace-pre',
+              line.kind === 'add' ? 'bg-ok/9 text-fg' : line.kind === 'delete' ? 'bg-danger/9 text-soft' : 'text-dim')}>
+              <span aria-hidden="true" className={cn('select-none text-center', line.kind === 'add' ? 'text-ok' : line.kind === 'delete' ? 'text-danger-text' : '')}>
+                {line.kind === 'add' ? '+' : line.kind === 'delete' ? '−' : ' '}
+              </span>
+              <span className="sr-only">{line.kind === 'add' ? 'Added: ' : line.kind === 'delete' ? 'Removed: ' : ''}</span>
+              <code className="overflow-hidden text-ellipsis font-[inherit]" title={line.text}>{line.text || ' '}</code>
+            </div>)}
+          {hiddenChanges > 0 && <button type="button" onClick={() => setComplete((current) => new Set(current).add(edit.path))} className={cn(STEP_TOGGLE, 'mt-1.5')}>
+            Show {hiddenChanges} more line{hiddenChanges === 1 ? '' : 's'}
           </button>}
-          {hiddenChanges === 0 && omitted > 0 && <div className="flex h-[26px] items-center gap-3 border-t border-line px-2.5 text-[11px] text-dim">
+          {hiddenChanges === 0 && omitted > 0 && <div className="mt-1.5 flex h-[26px] items-center gap-3 border-t border-line px-3 text-[11px] text-dim">
             <span>… {omitted} more lines</span>
             {onOpenChanges && <button type="button" className="text-ember-400 hover:text-ember-300 hover:underline" onClick={onOpenChanges}>open in Diff ↗</button>}
           </div>}
@@ -995,76 +1013,47 @@ function toolParts(event: TaskEvent, cwd: string): { verb: string; target: strin
   const [toolName, ...rest] = event.text.split('\n')
   const description = rest.join('\n')
   const edits = event.edits
-  if (edits?.length) {
-    const more = edits.length > 1 ? ` +${edits.length - 1} ${edits.length === 2 ? 'file' : 'files'}` : ''
-    return { verb: toolName, target: `${relativePath(edits[0].path, cwd)}${more}`, description }
-  }
-  return { verb: toolName, target: relativePath(description.split('\n', 1)[0] ?? '', cwd), description }
+  if (edits?.length) return { verb: toolName.trim(), target: relativePath(edits[0].path, cwd), description }
+  return { verb: toolName.trim(), target: relativePath(description.split('\n', 1)[0] ?? '', cwd), description }
 }
 
-function EditCounts({ edits }: { edits: TaskEventEdit[] }): JSX.Element {
-  const additions = edits.reduce((sum, edit) => sum + edit.additions, 0)
-  const deletions = edits.reduce((sum, edit) => sum + edit.deletions, 0)
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-2.5">
-      {additions > 0 && <span className="text-ok">+{additions}</span>}
-      {deletions > 0 && <span className="text-danger-text">−{deletions}</span>}
-    </span>
-  )
-}
-
-function ToolOutcome({ use, result }: { use: TaskEvent; result: TaskEvent }): JSX.Element {
-  const failed = result.category === 'error'
-  const pending = !failed && !result.text && !result.media?.length
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-2.5 text-dim">
-      {use.edits?.length ? <EditCounts edits={use.edits} /> : null}
-      {use.edits?.length ? !pending && !failed && <span>applied</span> : null}
-      {pending ? <StatusGlyph glyph="running" className="text-run" /> : failed
-        ? <span className="text-danger" title="Failed">✕</span>
-        : <span className="text-ok" title="Succeeded">✓</span>}
-    </span>
-  )
-}
-
-function ToolResultRow({ result, read, readPaths, expanded, hidden, copied, onToggle, onCopy }: {
+function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
   result: TaskEvent
-  read: boolean
-  readPaths: string[]
-  expanded: boolean
+  input?: string
+  open: boolean
   hidden: boolean
   copied: boolean
-  onToggle: (id: string) => void
   onCopy: (id: string, text: string) => void
 }): JSX.Element {
+  const [more, setMore] = useState(false)
   const failed = result.category === 'error'
   const lineCount = useMemo(() => countLines(result.text), [result.text])
-  const files = read && !failed && !expanded && readPaths.length > 0
+  const extra = lineCount - OUTPUT_PREVIEW_LINES
+  const toggle = extra > 0 || more
   return (
-    <div data-event-id={result.id} data-output-category={result.category} {...rowToggleProps(true, expanded, () => onToggle(result.id))}
-      className={cn('group/result relative flex cursor-pointer items-start gap-2.5 border-t border-line px-2.5 py-0.5 outline-none hover:bg-hover/60 focus-visible:bg-hover/60',
-        (hidden || (!result.text && !result.media?.length)) && 'hidden')}>
-      <span className="sr-only">{failed ? 'Error' : 'Result'}</span>
-      <span className="min-w-0 flex-1">
-        {files
-          ? readPaths.map((path) => <span key={path} className="flex h-[23px] min-w-0 items-center text-soft"><PathLabel path={path} /></span>)
-          : <ClampedText text={result.text} lines={CLAMP_LINES.tool_result} expanded={expanded}
-            className={failed ? 'text-danger' : 'text-dim'} onToggle={() => onToggle(result.id)} />}
-      </span>
-      {!expanded && lineCount > 1 && <span className={cn('shrink-0 select-none text-dim tabular-nums', files && 'leading-[23px]')}>{lineCount} lines</span>}
-      <CopyButton copied={copied} group="result" onCopy={() => onCopy(result.id, result.text)} />
+    <div data-event-id={result.id} data-output-category={result.category} data-no-toggle role="group" aria-label={failed ? 'Error output' : 'Tool output'}
+      className={cn('group/result relative mt-0.5 mb-2 cursor-default bg-raised pt-1.5 font-mono text-xs leading-5', STEP_INDENT,
+        !toggle && 'pb-1.5', (hidden || !open || (!result.text && !input)) && 'hidden')}>
+      {input && <div className={cn('whitespace-pre-wrap break-words px-3 text-dim [overflow-wrap:anywhere]', result.text && 'mb-1.5 border-b border-line pb-1.5')}>{input}</div>}
+      {result.text && <div className="px-3 pr-8">
+        <ClampedText text={result.text} lines={OUTPUT_PREVIEW_LINES} expanded={more} className={failed ? 'text-danger-text' : 'text-soft'} />
+      </div>}
+      {toggle && <button type="button" aria-expanded={more} className={cn(STEP_TOGGLE, 'mt-1.5')} onClick={() => setMore((value) => !value)}>
+        {more ? 'Show less' : `Show ${extra} more line${extra === 1 ? '' : 's'}`}
+      </button>}
+      <CopyButton copied={copied} placement="result" onCopy={() => onCopy(result.id, result.text)} />
     </div>
   )
 }
 
-const ToolRow = memo(function ToolRow({ use, result, cwd, onOpenChanges, useExpanded, resultExpanded, useHidden, resultHidden, useCopied, resultCopied, animate, highlight, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
+const ToolRow = memo(function ToolRow({ use, result, cwd, live, onOpenChanges, open, resultOpen, resultHidden, useCopied, resultCopied, animate, highlight, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   use: TaskEvent
-  result: TaskEvent
+  result?: TaskEvent
   cwd: string
+  live: boolean
   onOpenChanges?: () => void
-  useExpanded: boolean
-  resultExpanded: boolean
-  useHidden: boolean
+  open: boolean
+  resultOpen: boolean
   resultHidden: boolean
   useCopied: boolean
   resultCopied: boolean
@@ -1081,42 +1070,59 @@ const ToolRow = memo(function ToolRow({ use, result, cwd, onOpenChanges, useExpa
   const { verb, target, description } = toolParts(use, cwd)
   const read = !edits && !mcpTool && READ_TOOL.test(verb)
   const readPaths = read ? description.split('\n').map((line) => relativePath(line.trim(), cwd)).filter(Boolean) : []
+  const failed = result?.category === 'error'
+  const pending = !failed && !result?.text && !result?.media?.length
+  const running = pending && live
+  const lineCount = useMemo(() => countLines(result?.text ?? ''), [result?.text])
+  const input = !edits && !read && (description.includes('\n') || description.length > 120) ? description : undefined
+  const toggleId = edits || !result ? use.id : result.id
+  const expandable = !!(edits || result || input)
   const label = mcpTool ? 'mcp_tool' : edits ? 'edit' : 'tool_use'
-  const glyph = mcpTool ? MCP_GLYPH : edits ? EDIT_GLYPH : read ? READ_GLYPH : KIND_GLYPH.tool_use
   return (
-    <div data-output-category={mcpTool ? 'mcp_tool' : 'tool_use'} data-event-id={use.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(true, useExpanded, () => onToggle(use.id))}
-      className={cn(EVENT_ROW, 'cursor-pointer', animate && 'motion-safe:animate-row-in', useHidden && 'hidden', highlight && JUMP_HIGHLIGHT)}>
-      <EventGlyph label={label} glyph={glyph} tone={mcpTool ? 'text-warn' : KIND_TONE.tool_use} tall />
-      <div className="min-w-0">
-        <div className="border border-line bg-raised font-mono text-xs leading-5">
-          <div className="flex h-7 min-w-0 items-center gap-2.5 px-2.5">
-            <span className="shrink-0 font-semibold">{verb}</span>
-            {target && <span className="min-w-0 truncate text-soft">{target}</span>}
-            <ToolOutcome use={use} result={result} />
-          </div>
-          {useExpanded && !edits && description && <div className="border-t border-line px-2.5 py-1">
-            <ClampedText text={description} lines={CLAMP_LINES.tool_use} expanded className="text-soft" />
-          </div>}
-          {edits && useExpanded && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
-          <ToolResultRow result={result} read={read} readPaths={readPaths} expanded={resultExpanded} hidden={resultHidden} copied={resultCopied} onToggle={onToggle} onCopy={onCopy} />
-        </div>
-        {media && !resultHidden && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default" />}
+    <div data-output-category={mcpTool ? 'mcp_tool' : 'tool_use'} data-event-id={use.id} data-jump-highlight={highlight ? '' : undefined}
+      {...rowToggleProps(expandable, open, () => onToggle(toggleId))}
+      className={cn('group relative', ROW_FOCUS, expandable && 'cursor-pointer', animate && 'motion-safe:animate-row-in', highlight && JUMP_HIGHLIGHT)}>
+      <div className="relative flex min-w-0 items-baseline gap-2.5 font-mono text-xs leading-6 text-dim">
+        {(failed || running) && <span aria-hidden="true" className={cn('absolute inset-y-0 -left-[15px] w-0.5', failed ? 'bg-danger' : 'bg-run motion-safe:animate-breathe')} />}
+        <span className="sr-only">{label}</span>
+        <span title={verb} className={cn('min-w-[8ch] max-w-[24ch] shrink-0 truncate', failed ? 'text-danger-text' : running ? 'text-run-text' : 'text-soft')}>{verb}</span>
+        {edits ? <PathLabel path={target} suffix={edits.length > 1 ? ` +${edits.length - 1} ${edits.length === 2 ? 'file' : 'files'}` : undefined} />
+          : readPaths.length ? <PathListLabel paths={readPaths} />
+          : target && <span className="min-w-0 truncate text-soft">{target}</span>}
+        <span className={cn('ml-auto flex shrink-0 gap-2', failed ? 'text-danger-text' : running && 'text-run-text')}>
+          {edits && <EditCounts edits={edits} />}
+          {failed ? 'failed' : running ? 'running' : !edits && lineCount > 1 && `${lineCount} lines`}
+        </span>
+        <StepTime ts={use.ts} />
+        <CopyButton copied={useCopied} placement="inline" onCopy={() => onCopy(use.id, use.text)} />
       </div>
-      <EventTime ts={use.ts} tall />
-      <CopyButton copied={useCopied} onCopy={() => onCopy(use.id, use.text)} />
+      {edits && open && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
+      {result && <ToolOutput result={result} input={edits ? undefined : input} open={edits ? failed && resultOpen : resultOpen} hidden={resultHidden} copied={resultCopied} onCopy={onCopy} />}
+      {!result && input && open && <div data-no-toggle className={cn(STEP_INDENT, 'mt-0.5 mb-2 cursor-default whitespace-pre-wrap break-words bg-raised px-3 py-1.5 font-mono text-xs leading-5 text-dim [overflow-wrap:anywhere]')}>{input}</div>}
+      {media && !resultHidden && <div data-no-toggle className={cn(STEP_INDENT, 'cursor-default')}>
+        <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-1.5" />
+      </div>}
     </div>
   )
 })
 
-const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, hidden, copied, animate, highlight, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
+function EditCounts({ edits }: { edits: TaskEventEdit[] }): JSX.Element {
+  const additions = edits.reduce((sum, edit) => sum + edit.additions, 0)
+  const deletions = edits.reduce((sum, edit) => sum + edit.deletions, 0)
+  return <>
+    {additions > 0 && <span className="text-ok">+{additions}</span>}
+    {deletions > 0 && <span className="text-danger-text">−{deletions}</span>}
+  </>
+}
+
+const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate, highlight, thinking, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   event: TaskEvent
   expanded: boolean
   cwd: string
-  onOpenChanges?: () => void
-  hidden: boolean
   copied: boolean
   animate: boolean
   highlight: boolean
+  thinking?: string
   onToggle: (id: string) => void
   onCopy: (id: string, text: string) => void
   media?: MediaGroup
@@ -1124,44 +1130,39 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, h
   onOpenMedia: (key: string) => void
 }): JSX.Element {
   const uncommitted = event.kind === 'did_not_commit'
-  const tool = event.category === 'tool_use'
-  const mcpTool = isMcpTool(event)
   const toolResult = isToolResult(event)
-  const lines = toolResult ? CLAMP_LINES.tool_result : CLAMP_LINES[event.category]
-  const prose = PROSE[event.category]
+  const category = event.category
+  const lines = toolResult ? CLAMP_LINES.tool_result : CLAMP_LINES[category]
   const [truncated, setTruncated] = useState(false)
   const onTruncated = useCallback((value: boolean): void => setTruncated(value), [])
-  const expandable = tool || toolResult || truncated
-  const edits = tool && event.edits?.length ? event.edits : undefined
-  const parts = tool ? toolParts(event, cwd) : null
+  const expandable = category === 'thinking' || toolResult || truncated
+  const toggle = (): void => onToggle(event.id)
+  const markdown = category === 'message' || category === 'thinking'
   return (
-    <div data-output-category={mcpTool ? 'mcp_tool' : event.category} data-event-id={event.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(expandable, expanded, () => onToggle(event.id))}
-      className={cn(EVENT_ROW, expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT,
-        animate && 'motion-safe:animate-row-in', hidden && 'hidden')}>
-      <EventGlyph label={mcpTool ? 'mcp_tool' : edits ? 'edit' : CATEGORY_LABEL[event.category]}
-        glyph={uncommitted ? '▲' : mcpTool ? MCP_GLYPH : edits ? EDIT_GLYPH : KIND_GLYPH[event.category]}
-        tone={uncommitted ? 'text-warn' : mcpTool ? 'text-warn' : KIND_TONE[event.category]} tall={tool} />
-      <div className="min-w-0">
-        {parts ? <div className="border border-line bg-raised font-mono text-xs leading-5">
-          <div className="flex h-7 min-w-0 items-center gap-2.5 px-2.5">
-            <span className="shrink-0 font-semibold">{parts.verb}</span>
-            {parts.target && <span className="min-w-0 truncate text-soft">{parts.target}</span>}
-            {edits && <EditCounts edits={edits} />}
-          </div>
-          {expanded && !edits && parts.description && <div className="border-t border-line px-2.5 py-1">
-            <ClampedText text={parts.description} lines={CLAMP_LINES.tool_use} expanded className="text-soft" />
-          </div>}
-          {edits && expanded && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
-        </div>
-          : <ClampedText text={event.text} lines={lines} expanded={expanded}
-            className={cn(prose ?? 'leading-[21px]', uncommitted ? 'text-warn' : TEXT_TONE[event.category])}
-            markdown={event.category === 'message' || event.category === 'thinking'}
-            cwd={cwd}
-            showMoreLink={event.category === 'message' || event.category === 'thinking'}
-            onToggle={() => onToggle(event.id)} onTruncated={onTruncated} />}
-        {media && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default" />}
+    <div data-output-category={category} data-event-id={event.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(expandable, expanded, toggle)}
+      className={cn('group relative', ROW_FOCUS, expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT, animate && 'motion-safe:animate-row-in')}>
+      <span className="sr-only">{uncommitted ? 'warning' : CATEGORY_LABEL[category]}</span>
+      {category === 'thinking' ? <div className="font-sans text-[13px] leading-[21px] text-dim">
+        <span className={cn("inline-flex items-center gap-1.5 font-mono text-xs before:inline-block before:transition-transform before:duration-150 before:content-['›'] group-hover:text-soft",
+          expanded && 'before:rotate-90')}>{thinking}</span>
+        {expanded
+          ? <div className="mt-1.5 ml-3.5 pr-7"><ClampedText text={event.text} lines={lines} expanded markdown cwd={cwd} onTruncated={onTruncated} /></div>
+          : <div hidden>{headLines(event.text, lines, lines * PREVIEW_CHARS_PER_LINE)}</div>}
       </div>
-      <EventTime ts={event.ts} tall={tool} />
+        : toolResult ? <div className={cn('bg-raised px-3 py-0.5 pr-8 font-mono text-xs leading-5', category === 'error' ? 'text-danger-text' : 'text-soft')}>
+          <ClampedText text={event.text} lines={lines} expanded={expanded} onToggle={toggle} onTruncated={onTruncated} />
+        </div>
+        : <div className={cn('pr-7', category === 'error' && 'pl-3 shadow-[inset_2px_0_0_0_var(--color-danger)]')}>
+          <ClampedText text={uncommitted ? `▲ ${event.text}` : event.text} lines={lines} expanded={expanded}
+            className={cn(
+              category === 'message' ? 'font-sans text-sm leading-[22px] text-fg [&_code]:bg-raised' : 'font-mono text-xs leading-5',
+              uncommitted ? 'text-warn' : category === 'error' ? 'text-danger-text' : category === 'system' && 'text-dim')}
+            markdown={markdown}
+            cwd={cwd}
+            showMoreLink={markdown}
+            onToggle={toggle} onTruncated={onTruncated} />
+        </div>}
+      {media && <div data-no-toggle className="cursor-default"><MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5" /></div>}
       <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
     </div>
   )
