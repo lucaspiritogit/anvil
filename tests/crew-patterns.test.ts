@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
@@ -477,7 +477,19 @@ test('local checkout: lanes merge in a separate checkout, repair runs there, and
   expect(repair.cwd).toContain(`${task.id}-merge`)
   expect(f.promptOf(repair)).toContain('# Role: merge repair')
   expect(f.gitDelivery.applied).toHaveLength(0)
+  mkdirSync(repair.cwd!, { recursive: true })
+  mkdirSync(join(f.root, 'node_modules'))
+  const link = join(repair.cwd!, 'node_modules')
+  symlinkSync(join(f.root, 'node_modules'), link, 'dir')
+  const linked: boolean[] = []
+  const conclude = f.gitDelivery.concludeTaskMerge.bind(f.gitDelivery)
+  f.gitDelivery.concludeTaskMerge = async (...args) => {
+    linked.push(lstatSync(link, { throwIfNoEntry: false }) !== undefined)
+    return conclude(...args)
+  }
+  onTestCleanup(() => rmSync(repair.cwd!, { recursive: true, force: true }))
   await f.finish(repair)
+  expect(linked).toStrictEqual([false])
 
   expect((await f.snapshot(task.id)).crew.status).toBe('complete')
   expect(f.gitDelivery.applied).toStrictEqual([['snapshot-0', 'head-merge']])

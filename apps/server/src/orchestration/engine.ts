@@ -471,9 +471,17 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     }
   }
 
+  const unlinkMergeDependencies = async (taskId: string): Promise<void> => {
+    const merge = mergeCheckouts.get(taskId)
+    if (!merge) return
+    await removeDependencyLinks(merge.path)
+    merge.dependencies = undefined
+  }
+
   const landMerge = async (taskId: string, task: Task, projectPath: string): Promise<void> => {
     const merge = mergeCheckouts.get(taskId)
     if (!merge) return
+    await unlinkMergeDependencies(taskId)
     const merged = await gitDelivery.commitWorkerWorktree(projectPath, taskId, MERGE_CHECKOUT, merge.base, task.title)
     try {
       await gitDelivery.applyToCheckout(projectPath, merge.base, merged.headCommit)
@@ -546,6 +554,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
 
   const concludeMerge: CrewPatternContext['concludeMerge'] = async (taskId) => {
     const { task, project } = requireProject(taskId)
+    await unlinkMergeDependencies(taskId)
     return gitDelivery.concludeTaskMerge(project.path, taskId, isLocalTask(task) ? MERGE_CHECKOUT : undefined)
   }
 
