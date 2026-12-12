@@ -5,6 +5,7 @@ import {
 } from '@anvil/protocol/crews'
 import type { AgentDefinition } from '@anvil/protocol/types'
 import { useAgentModels } from '../state/agent-models'
+import { catalogueModelOptions } from '../model-options'
 import { Icon } from '../icons'
 import { ProviderModelSelect } from './ProviderModelSelect'
 import { MenuSelect } from './MenuSelect'
@@ -51,6 +52,7 @@ function SeatRow({ seat, agents, onChange, onRemove, removable, label, lens }: {
   const capabilities = seat.model ? catalogue?.reasoningByModel?.[seat.model] : undefined
   const efforts = capabilities?.options ?? []
   const defaultEffort = efforts.find((option) => option.id === capabilities?.default)
+  const models = catalogueModelOptions(catalogue, seat.agentId, seat.model ?? '')
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <span className="grid size-[30px] shrink-0 place-items-center border border-line bg-canvas">
@@ -74,13 +76,23 @@ function SeatRow({ seat, agents, onChange, onRemove, removable, label, lens }: {
         />
       )}
       <div className="min-w-[180px] flex-1">
-        <ProviderModelSelect
-          models={catalogue?.models ?? []}
-          loading={!catalogue}
-          error={catalogue?.error}
-          value={seat.model ?? ''}
-          onChange={(model) => onChange({ ...seat, model: model || undefined, reasoningEffort: undefined })}
-        />
+        {models.length ? (
+          <MenuSelect
+            label={`${label} model`}
+            value={seat.model ?? ''}
+            options={[{ value: '', label: 'Agent default' }, ...models.map((option) => ({ value: option.id, label: option.name, description: option.name === option.id ? undefined : option.id }))]}
+            onChange={(model) => onChange({ ...seat, model: model || undefined, reasoningEffort: undefined })}
+            className="w-full"
+          />
+        ) : (
+          <ProviderModelSelect
+            models={[]}
+            loading={!catalogue}
+            error={catalogue?.error}
+            value={seat.model ?? ''}
+            onChange={(model) => onChange({ ...seat, model: model || undefined, reasoningEffort: undefined })}
+          />
+        )}
       </div>
       <MenuSelect
         label={`${label} effort`}
