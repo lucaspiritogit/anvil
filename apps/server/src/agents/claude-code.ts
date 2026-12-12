@@ -59,7 +59,10 @@ function requireSubscription(initialized: ClaudeObject, usage: ClaudeObject): vo
   }
 }
 
-const AWAITED_TASK_TYPES = new Set(['local_agent', 'local_workflow'])
+// Ending the turn closes Claude and kills its process tree, so wait for background
+// shell jobs (deploys, migrations) as well as subagents. Claude stops a background
+// shell at its own timeout, which bounds the wait.
+const AWAITED_TASK_TYPES = new Set(['local_agent', 'local_workflow', 'local_bash'])
 const FINISHED_TASK_STATUSES = new Set(['completed', 'failed', 'stopped', 'killed', 'cancelled', 'error'])
 
 function trackBackgroundTask(tasks: Set<string>, message: ClaudeObject): void {

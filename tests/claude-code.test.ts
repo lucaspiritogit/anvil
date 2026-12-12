@@ -143,11 +143,12 @@ test('missing saved sessions recover only from explicitly supplied task recovery
   }
 })
 
-test('keeps the turn running until background subagents finish', async () => {
+test('keeps the turn running until background subagents and shell jobs finish', async () => {
   const f = await fixture('background-agents')
   const result = await f.client.execute(f.input, () => {})
   expect(result.status, result.error).toBe('succeeded')
   expect(result.output).toContain('All agents done')
+  expect(result.output).toContain('Background shell done')
 })
 
 test('steers a running turn and keeps it open until the steered message is answered', async () => {

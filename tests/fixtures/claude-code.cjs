@@ -134,6 +134,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       write({ type: 'assistant', session_id: sessionId, message: { id: 'final', content: [{ type: 'text', text: 'All agents done' }] } })
       write({ type: 'result', subtype: 'success', is_error: false, result: 'All agents done', session_id: sessionId, modelUsage: usage(10) })
     }, 100)
+    setTimeout(() => {
+      write({ type: 'system', subtype: 'task_notification', task_id: 'server', status: 'completed', session_id: sessionId })
+      write({ type: 'assistant', session_id: sessionId, message: { id: 'shell', content: [{ type: 'text', text: 'Background shell done' }] } })
+      write({ type: 'result', subtype: 'success', is_error: false, result: 'Background shell done', session_id: sessionId, modelUsage: usage(12) })
+    }, 150)
     return
   }
   if (scenario === 'quota' || scenario === 'transient') {
