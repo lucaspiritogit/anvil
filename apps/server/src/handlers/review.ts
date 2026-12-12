@@ -505,7 +505,10 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
   ipc.handle('tasks:push', async (input): Promise<Task> => {
     const { taskId, preview } = input
     return reportFailure(taskId, `Could not push ${preview.targetBranch} to origin`, () => withTaskOperation(store, taskId, 'push', async (check) => {
-      const { project, headCommit } = requireApprovedTask(taskId)
+      const { project, headCommit, targetBranch } = requireApprovedTask(taskId)
+      if (targetBranch && preview.targetBranch !== targetBranch) {
+        throw new Error(`This task was shipped to ${targetBranch}, not ${preview.targetBranch}. Refresh and try again.`)
+      }
       await gitDelivery.push(project.path, preview, headCommit, () => {
         check()
         requireApprovedTask(taskId)
