@@ -184,7 +184,7 @@ function logEntries(snapshot: CrewSnapshot, onOpen: (workerId: string) => void):
           {route.action === 'answer'
             ? <span className="block max-h-72 overflow-y-auto whitespace-pre-wrap break-words">{route.reply ?? 'Answered by the orchestrator'}</span>
             : <span className="block">
-              {!recipients.length ? 'Kept for the agents that start next'
+              {!recipients.length ? (route.action === 'start' ? 'The orchestrator started the crew' : 'Kept for the agents that start next')
                 : <>{route.action === 'default' ? 'Sent to' : 'The orchestrator sent this to'} {joinLinks(recipients, onOpen)}{route.action === 'default' && <span className="text-dim"> by Anvil's default route</span>}</>}
             </span>}
           <span className="block break-words text-dim">{route.action === 'default' ? route.reason : `Why: ${route.reason}`}</span>

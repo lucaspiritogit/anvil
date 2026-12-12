@@ -81,7 +81,8 @@ export async function startTriage(context: CrewPatternContext, crew: Crew): Prom
   if (!task || !base) throw new Error('The crew has no checkout to triage')
   const next = context.setStage(crew.taskId, 'Triage', crew.round + 1)
   const checkCommand = context.checkCommand(crew.taskId)
-  const signals = computeSignals({ root: task.cwd, request: crew.userRequest, checkCommand, images: context.imageCount(crew.taskId) })
+  const request = [crew.userRequest, ...context.crews.messages(crew.taskId).filter((message) => !message.targets.length).map((message) => message.text)].join('\n\n')
+  const signals = computeSignals({ root: task.cwd, request, checkCommand, images: context.imageCount(crew.taskId) })
   signalsByTask.set(crew.taskId, signals)
   await context.spawnWorker(crew.taskId, {
     role: 'orchestrator',

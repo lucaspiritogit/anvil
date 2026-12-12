@@ -143,6 +143,43 @@ test('triage: a verifier the user chose turns a single-agent pick into builder +
   expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build' })
 })
 
+test('auto: a question gets an answer without starting the crew, and a later message starts triage', async () => {
+  const f = fixture()
+  f.gitDelivery.prepareBranch = async () => ({ cwd: f.root, baseCommit: 'base', branchName: 'task', baseBranch: 'main' })
+  const task = await f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'How should I set up Postgres here?', crew: { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } } }) as Task
+  await f.tick()
+  let snapshot = await f.snapshot(task.id)
+  const router = snapshot.workers.find((worker) => worker.assignment.duty === 'route')!
+  expect(snapshot.workers).toHaveLength(1)
+  expect(f.promptOf(router)).toContain('The user chose Auto')
+  await f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'answer', reply: 'Use docker compose with DATABASE_URL.', reason: 'A question.' })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  expect(snapshot.workers).toHaveLength(1)
+
+  await f.registry.invoke('crews:message', { taskId: task.id, text: 'Go ahead and set it up, pick the mode that fits.' })
+  await f.tick()
+  const routePrompt = f.promptOf(router)
+  expect(routePrompt).toContain('The crew has not started')
+  await expect(Promise.resolve().then(() => f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_builder', pipeline: true, reason: 'Build it.' }))).rejects.toThrow('has not started')
+  await f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_crew', reason: 'The user wants it built now.' })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ status: 'running', stage: 'Triage' })
+  expect(snapshot.messages[0].route).toMatchObject({ action: 'start' })
+  const [triage] = await f.workers(task.id, 'orchestrator')
+  const prompt = f.promptOf(triage)
+  expect(prompt).toContain('# Role: triage')
+  expect(prompt).toContain('Go ahead and set it up')
+  expect(prompt).toContain('Use docker compose with DATABASE_URL.')
+  f.tool(triage, 'anvil_choose_pattern', { complexity: 'medium', pattern: 'builder-verifier', reasons: ['A real setup'], quotes: ['set it up'] })
+  await f.finish(triage)
+  expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build' })
+})
+
 test('triage: a silent orchestrator falls back to a safe pattern', async () => {
   const f = fixture()
   const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })

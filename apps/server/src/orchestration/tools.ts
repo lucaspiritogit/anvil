@@ -93,7 +93,7 @@ export const CREW_TOOLS: Tool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['start_crew', 'deliver', 'start_builder', 'answer'] },
+        action: { type: 'string', enum: ['start_crew', 'deliver', 'start_builder', 'answer'], description: '"start_crew" starts the crew while it has not started yet; "answer" replies to the user yourself.' },
         recipients: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1 }, description: 'For "deliver": handles of the agents that receive the message, such as "agent-2".' },
         reply: { type: 'string', description: 'For "answer": your whole reply to the user.' },
         pipeline: { type: 'boolean', description: 'Required for "deliver" and "start_builder". True when the message asks for a code change the crew should build and check again. False when it only asks for an errand, such as opening a pull request, pushing or running a command: the agent does it and the crew does not rerun its checks.' },

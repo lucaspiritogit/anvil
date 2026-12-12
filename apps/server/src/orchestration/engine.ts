@@ -251,6 +251,14 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     return promptWithAttachments(attached, attachments).trim()
   }
 
+  const orchestratorAnswers = (taskId: string): string[] => {
+    const routers = new Set(crews.workers(taskId).filter(isRouter).map((worker) => worker.id))
+    return crews.items(taskId)
+      .filter((item) => item.kind === 'answer' && item.workerId && routers.has(item.workerId) && item.reply)
+      .slice(-3)
+      .map((item) => item.reply!.length > 6000 ? `${item.reply!.slice(0, 6000)}\n[...]` : item.reply!)
+  }
+
   const initialPrompt = (task: Task, crew: Crew, worker: CrewWorker): string => {
     const key = `${task.id}:${worker.id}`
     const prompt = crewWorkerPrompt({
@@ -260,7 +268,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       label: worker.label,
       assignment: worker.assignment,
       skill: crewSkill(worker.role, { lens: worker.lens, task: workerSkills.get(key), local: sharesLocalCheckout(task, worker.cwd) }),
-      anvilContext: workerContext.get(key)
+      anvilContext: workerContext.get(key),
+      answers: isRouter(worker) ? [] : orchestratorAnswers(task.id)
     })
     const context = userContext(task, crew)
     return context ? `${prompt}\n\n## Context the user attached\n${context}` : prompt
@@ -831,9 +840,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         if (updated) send('task:updated', updated)
         recordSystemEvent(taskId, `Crew checkout: ${project.path} (local checkout)\nStarting snapshot: ${baseCommit}\nSnapshots record uncommitted and untracked files that Git does not ignore, and crew branches named anvil-tmp/${taskId}-* build on them. Do not push those branches.`)
         requireRunning()
-        const crew = setStage(taskId, 'Starting')
-        if (crew.workflow.auto) await startTriage(patternContext, crew)
-        else startOpening(taskId)
+        setStage(taskId, 'Starting')
+        startOpening(taskId)
         return
       }
       const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
@@ -847,9 +855,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       setStage(taskId, 'Setup')
       mainSetup.set(taskId, await installDependencies(project, prepared.cwd, recordSetup(taskId)))
       requireRunning()
-      const crew = setStage(taskId, 'Starting')
-      if (crew.workflow.auto) await startTriage(patternContext, crew)
-      else startOpening(taskId)
+      setStage(taskId, 'Starting')
+      startOpening(taskId)
     } catch (error) {
       failPreparation(taskId, error)
     }
@@ -904,6 +911,13 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
 
   const isRouter = (worker: CrewWorker): boolean => worker.assignment.duty === 'route'
 
+  /** Whether the crew has started its pattern, rather than only its orchestrator answering the user. */
+  const crewStarted = (taskId: string): boolean => crews.workers(taskId).some((worker) => !isRouter(worker))
+
+  const crewStartLines = (crew: Crew): string[] => crew.workflow.auto
+    ? ['The user chose Auto: handing the request to the crew first runs triage, which picks how many agents work on it and how.']
+    : [`The user chose the pattern: ${CREW_PATTERN_LABEL[crew.pattern]}.`, `Handing the request to the crew starts ${PATTERN_OPENING[crew.pattern]}.`]
+
   /** Whether a user message can still reach this worker: it is running, or its session can be resumed in the crew worktree. */
   const canReceive = (task: Task, worker: CrewWorker): boolean =>
     !isRouter(worker) && (agentProcesses.isRunning(task.id, worker.id) || worker.status === 'queued' || (Boolean(worker.sessionId) && !ownsCheckout(task, worker)))
@@ -954,6 +968,13 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       ].join(' · ')
       return { worker, line }
     }).filter(({ worker }) => !isRouter(worker))
+    if (!entries.length) {
+      return [
+        ...crewStartLines(crew),
+        'The crew has not started: you answered the user so far and no other agent has run.',
+        'Use start_crew to hand the user\'s request and their later messages to the crew, or answer the user yourself.'
+      ]
+    }
     const open = entries.filter(({ worker }) => canReceive(task, worker))
     const closed = entries.filter(({ worker }) => !canReceive(task, worker))
     return [
@@ -990,8 +1011,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const prompt = crewOpeningPrompt({
       userRequest: crew.userRequest,
       state: [
-        `The user chose the pattern: ${CREW_PATTERN_LABEL[crew.pattern]}.`,
-        `Handing the request to the crew starts ${PATTERN_OPENING[crew.pattern]}.`,
+        ...crewStartLines(crew),
         'No agent has started yet. Hand the request to the crew, or answer the user yourself when it needs no change to the code.'
       ],
       skill: crewSkill('orchestrator', { task: 'route' })
@@ -1002,7 +1022,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const startPattern = async (taskId: string): Promise<void> => {
     try {
       const crew = setStage(taskId, 'Starting')
-      await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
+      if (crew.workflow.auto) await startTriage(patternContext, crew)
+      else await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
     } catch (error) {
       failPreparation(taskId, error)
     }
@@ -1091,8 +1112,22 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     if (!queue || !task || !message) throw new Error('No message is waiting to be routed')
     if (finishing.has(taskId) || task.deliveryStatus === 'finalizing') throw new Error('The crew is finishing its last run. Call anvil_route again in a few seconds.')
     const choice = parseRoute(args)
-    if (choice.action === 'start_crew') throw new Error('The crew has already started. Deliver the message, start a builder, or answer it yourself.')
     const crew = crews.require(taskId)
+    if (!crewStarted(taskId)) {
+      if (choice.action === 'deliver' || choice.action === 'start_builder') throw new Error('The crew has not started yet. Use start_crew to hand it the request, or answer it yourself.')
+      if (choice.action === 'start_crew') {
+        queue.shift()
+        idleStates.delete(taskId)
+        reopen(task, crew)
+        crews.routeMessage(taskId, message.id, { action: 'start', workerIds: [], reason: choice.reason })
+        note(taskId, 'done', 'The orchestrator handed your request to the crew', choice.reason, router.id)
+        recordSystemEvent(taskId, `Orchestrator handed your request to the crew: ${choice.reason}`)
+        await startPattern(taskId)
+        broadcast(taskId)
+        return { ok: true, next: 'End your turn now.' }
+      }
+    }
+    if (choice.action === 'start_crew') throw new Error('The crew has already started. Deliver the message, start a builder, or answer it yourself.')
     const stopped = crew.status !== 'running'
     const idle = stopped || idleStates.has(taskId)
     const workers = crews.workers(taskId)
@@ -1191,6 +1226,15 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (message && task) {
         const crew = crews.require(taskId)
         const idle = crew.status !== 'running' || idleStates.has(taskId)
+        if (!crewStarted(taskId)) {
+          idleStates.delete(taskId)
+          reopen(task, crew)
+          const reason = `The orchestrator did not choose${info.error ? ` (${info.error})` : ''}, so Anvil started the crew.`
+          crews.routeMessage(taskId, message.id, { action: 'default', workerIds: [], reason })
+          recordSystemEvent(taskId, reason, 'delivery', 'error')
+          await startPattern(taskId)
+          return
+        }
         reopen(task, crew)
         const workerIds = await routeByRule(taskId, message, idle)
         const reason = `The orchestrator did not choose${info.error ? ` (${info.error})` : ''}, so Anvil used its default route.`

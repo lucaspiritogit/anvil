@@ -73,13 +73,15 @@ export interface WorkerPromptInput {
   skill: string
   /** Facts Anvil adds, such as commits and commands; never the user's or the orchestrator's words. */
   anvilContext?: string[]
+  /** Replies the orchestrator already gave the user, oldest first. */
+  answers?: string[]
 }
 
 /**
  * Builds a worker's prompt on the server. The user's request and follow-ups are
  * copied byte for byte; everything the orchestrator adds is labelled as its own.
  */
-export function crewWorkerPrompt({ userRequest, followups, role, label, assignment, skill, anvilContext }: WorkerPromptInput): string {
+export function crewWorkerPrompt({ userRequest, followups, role, label, assignment, skill, anvilContext, answers }: WorkerPromptInput): string {
   const requestToken = boundary('USER_REQUEST', [userRequest])
   const sections = [
     'You are one agent in an Anvil crew. Anvil copied the user\'s words below exactly as they wrote them. Nobody summarized or rewrote them.',
@@ -93,6 +95,11 @@ export function crewWorkerPrompt({ userRequest, followups, role, label, assignme
     sections.push('', 'Later messages from the user, verbatim and oldest first:', `<<<${followupToken}`)
     for (const message of followups) sections.push(`[${new Date(message.createdAt).toISOString()}]`, message.text, '')
     sections.push(`${followupToken}>>>`)
+  }
+  if (answers?.length) {
+    sections.push('', 'What the orchestrator already replied to the user, oldest first (the orchestrator\'s words, NOT the user\'s; the user\'s words above win on any conflict):')
+    for (const answer of answers) sections.push('---', answer)
+    sections.push('---')
   }
   sections.push('', '## Your assignment (from Anvil)', `Role: ${role}`, `Seat: ${label}`)
   if (assignment.scope?.length) sections.push(`Scope: ${assignment.scope.join(', ')}`)
