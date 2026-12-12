@@ -62,11 +62,14 @@ interface PatchFilesProps {
 const NOTE_CARD = 'px-3 py-2.5 my-1.5 bg-raised border-l-2'
 const EMPTY_PANEL = 'grid flex-1 place-content-center gap-2 p-6 text-center text-sm text-dim'
 
+const loadDiffRenderer = () => Promise.all([
+  import('@pierre/diffs/react'),
+  import('@pierre/diffs')
+])
+const DIFF_MOUNT_DELAY_MS = 400
+
 const PatchFiles = lazy(async () => {
-  const [{ FileDiff }, { parsePatchFiles }] = await Promise.all([
-    import('@pierre/diffs/react'),
-    import('@pierre/diffs')
-  ])
+  const [{ FileDiff }, { parsePatchFiles }] = await loadDiffRenderer()
 
   return {
     default: function PatchFiles({
@@ -512,6 +515,20 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const changesVisible = split || activePanel === 'changes'
   const [changesOpened, setChangesOpened] = useState(changesVisible)
   if (changesVisible && !changesOpened) setChangesOpened(true)
+  const diffLoaded = Boolean(diff)
+  useEffect(() => {
+    if (changesOpened || !diffLoaded) return
+    void loadDiffRenderer().catch(() => {})
+    let idle = 0
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback !== 'function') setChangesOpened(true)
+      else idle = window.requestIdleCallback(() => setChangesOpened(true), { timeout: 1000 })
+    }, DIFF_MOUNT_DELAY_MS)
+    return () => {
+      window.clearTimeout(timer)
+      if (idle) window.cancelIdleCallback(idle)
+    }
+  }, [changesOpened, diffLoaded])
 
   const changesSection = (
     <section id="task-panel-changes" aria-label="Code changes" className={cn('flex flex-col min-h-0 min-w-0 flex-1', !split && activePanel !== 'changes' && 'hidden')}>
@@ -521,8 +538,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           <p>{diffError}</p>
           <button className={cn(btn.ghost, 'mt-3')} onClick={() => void loadTaskDiff(task.id)}>Retry</button>
         </div>}
-        {diff && changesOpened && !approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
         {diff && changesOpened && <Suspense fallback={<p className="p-5 text-sm text-dim">Loading diff renderer…</p>}>
+          {!approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
           <PatchFiles
             key={diff.patch}
             patch={diff.patch}

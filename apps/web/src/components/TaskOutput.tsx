@@ -199,12 +199,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (index === displayedRows.length + 1) return 'output-footer'
     return rowId(displayedRows[index - 1])
   }, [displayedRows])
+  const [opening, setOpening] = useState(true)
+  const tailFirst = opening && history?.loaded === true && !history.loading && !history.error
   const rangeExtractor = useCallback((range: Range): number[] => {
     const span = range.endIndex - range.startIndex + 2 * range.overscan
-    const opening = !wasVisible.current || entering.current
-    if (!opening || range.startIndex > 0 || span >= range.count - 1) return defaultRangeExtractor(range)
+    if (!tailFirst || range.startIndex > 0 || span >= range.count - 1) return defaultRangeExtractor(range)
     return Array.from({ length: span + 1 }, (_, index) => range.count - 1 - span + index)
-  }, [])
+  }, [tailFirst])
   const virtualizer = useVirtualizer({
     count: displayedRows.length + 2,
     enabled: visible,
@@ -245,6 +246,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     window.cancelAnimationFrame(anchorFrame.current)
     restoringAnchor.current = false
     captureAnchor()
+    setOpening(false)
     attempt.current = direction
     pending.current = direction
     void loadTaskEvents(task.id, direction)
@@ -254,6 +256,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     const output = outputRef.current
     if (!visible) {
       wasVisible.current = false
+      setOpening(true)
       return
     }
     if (!output) return
@@ -299,6 +302,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         restoringAnchor.current = false
         pending.current = null
         anchor.current = null
+        setOpening(false)
       }
       anchorFrame.current = window.requestAnimationFrame(settle)
       return

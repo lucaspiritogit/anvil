@@ -14,7 +14,6 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 900, height: 500 
       if (scenario === 'output') await expect(changesTab).toHaveText('Changes 0')
       await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
       await expect(page.getByRole('region', { name: 'Code changes' })).toBeHidden()
-      await expect(page.locator('[data-diff-file]')).toHaveCount(0)
       await page.screenshot({ path: testInfo.outputPath('default-output.png') })
       await changesTab.click()
       await expect(changesTab).toHaveAttribute('aria-selected', 'true')
