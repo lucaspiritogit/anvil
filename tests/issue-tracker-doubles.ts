@@ -196,7 +196,7 @@ export class GitDeliveryManager {
   }
   async merge(): Promise<any> { return { status: 'merged', commit: 'd'.repeat(40) } }
   async defaultBranch(): Promise<string | null> { return 'main' }
-  async prepareShipCheckout(projectPath: string): Promise<any> { return { path: projectPath, cwd: projectPath, managed: false } }
+  async prepareShipCheckout(projectPath: string): Promise<any> { return { path: projectPath, cwd: projectPath, syncCwd: projectPath, managed: false } }
   async releaseShipCheckout(): Promise<void> {}
   async getDiff(_path: string, base: string, head: string): Promise<any> { return { patch: `${base}..${head}`, commits: [] } }
   async captureWorkingTree(): Promise<void> {}

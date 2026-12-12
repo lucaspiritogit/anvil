@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import type { ProjectGitStatus, ProjectBranches } from '@anvil/protocol/types'
 import type { GitContext } from './types'
@@ -100,6 +101,21 @@ export async function branchCheckout(projectPath: string, branchName: string): P
     return realpath(path)
   }
   return null
+}
+
+export async function checkoutBusy(repoRoot: string): Promise<'operation' | 'changes' | null> {
+  for (const operation of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
+    const operationPath = (await git(repoRoot, ['rev-parse', '--git-path', operation])).stdout.trim()
+    if (existsSync(isAbsolute(operationPath) ? operationPath : join(repoRoot, operationPath))) return 'operation'
+  }
+  return (await git(repoRoot, ['status', '--porcelain=v1', '--untracked-files=all'])).stdout.trim() ? 'changes' : null
+}
+
+export function requireBranchName(name: string): string {
+  if (!name || name.startsWith('-') || /[\x00-\x20\x7f]/.test(name)) {
+    throw new Error(`${JSON.stringify(name)} is not a valid ship target branch. Choose another branch in the project settings.`)
+  }
+  return name
 }
 
 export async function resolveWorktreeBase(projectPath: string, requested: string): Promise<{ commit: string; branch: string }> {

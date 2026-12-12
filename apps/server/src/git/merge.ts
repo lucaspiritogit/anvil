@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MERGE_CONFLICT_MAX_FILE_BYTES, type TaskMergeConflict, type TaskMergeConflictFile, type TaskMergeConflictFileStatus, type TaskMergeConflictSnapshot, type TaskMergePreview, type TaskPushPreview } from '@anvil/protocol/types'
 import type { GitContext, MergeConflictResult, MergeResult } from './types'
 import { git } from './command'
-import { withRepoLock, repositoryRoot, branchCheckout } from './repository'
+import { withRepoLock, repositoryRoot, branchCheckout, checkoutBusy, requireBranchName } from './repository'
 
 export async function getMergePreview(projectPath: string, branchName: string, requestedTarget?: string): Promise<TaskMergePreview> {
   await git(projectPath, ['check-ref-format', `refs/heads/${branchName}`])
@@ -20,9 +19,13 @@ export async function getMergePreview(projectPath: string, branchName: string, r
   }
 
   const sourceCommit = (await git(projectPath, ['rev-parse', '--verify', `refs/heads/${branchName}^{commit}`])).stdout.trim()
-  const target = requestedTarget
+  if (requestedTarget) requireBranchName(requestedTarget)
+  let target = requestedTarget
     ? await git(projectPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${requestedTarget}^{commit}`], [0, 1])
     : await git(projectPath, ['rev-parse', '--verify', 'HEAD'])
+  if (target.exitCode !== 0) {
+    target = await git(projectPath, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${requestedTarget}^{commit}`], [0, 1])
+  }
   if (target.exitCode !== 0) {
     throw new Error(`The ship target branch ${targetBranch} does not exist in this project. Choose another branch in the project settings.`)
   }
@@ -41,25 +44,20 @@ export async function merge(
 ): Promise<MergeResult> {
   const repoRoot = await repositoryRoot(projectPath)
   return withRepoLock(context, repoRoot, async () => {
-    const current = await getMergePreview(repoRoot, branchName)
+    const detached = !(await git(repoRoot, ['branch', '--show-current'])).stdout.trim()
+    const current = await getMergePreview(repoRoot, branchName, detached ? expected?.targetBranch : undefined)
     if (!expected || current.sourceBranch !== expected.sourceBranch || current.targetBranch !== expected.targetBranch ||
       current.sourceCommit !== expected.sourceCommit || current.targetCommit !== expected.targetCommit ||
       current.commitCount !== expected.commitCount) {
       throw new Error('The branches changed since the merge preview was loaded. Close this dialog and merge again.')
     }
 
-    for (const operation of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
-      const operationPath = (await git(repoRoot, ['rev-parse', '--git-path', operation])).stdout.trim()
-      if (existsSync(isAbsolute(operationPath) ? operationPath : join(repoRoot, operationPath))) {
-        throw new Error('Finish or abort the existing Git operation before merging this task.')
-      }
-    }
-    const dirty = (await git(repoRoot, ['status', '--porcelain=v1', '--untracked-files=all'])).stdout.trim()
-    if (dirty) {
-      throw new Error('Commit or stash local changes in the project before merging this task.')
-    }
+    const busy = await checkoutBusy(repoRoot)
+    if (busy === 'operation') throw new Error('Finish or abort the existing Git operation before merging this task.')
+    if (busy) throw new Error('Commit or stash local changes in the project before merging this task.')
 
     check()
+    if (detached) await git(repoRoot, ['checkout', '--detach', expected.targetCommit])
     try {
       await git(repoRoot, ['-c', 'merge.autoStash=false', 'merge', '--no-edit', '--commit', '--no-squash', '--no-autostash', `refs/heads/${branchName}`])
     } catch (error) {
@@ -92,6 +90,11 @@ export async function merge(
     }
     return { status: 'merged', commit: (await git(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim() }
   })
+}
+
+function onTarget(currentBranch: string, targetBranch: string): boolean {
+  const current = currentBranch.trim()
+  return current === '' || current === targetBranch
 }
 
 export async function validateMergeConflict(
@@ -145,7 +148,7 @@ async function validateMergeConflictState(
     unmergedEntries(repoRoot)
   ])
   const originalPaths = new Set(expected.conflictedFiles)
-  if (branch.stdout.trim() !== expected.targetBranch || head.stdout.trim() !== expected.targetCommit ||
+  if (!onTarget(branch.stdout, expected.targetBranch) || head.stdout.trim() !== expected.targetCommit ||
       source.stdout.trim() !== expected.sourceCommit || mergeHead.exitCode !== 0 ||
       mergeHead.stdout.trim() !== expected.mergeHeadCommit || expected.mergeHeadCommit !== expected.sourceCommit ||
       unmerged.some((entry) => !originalPaths.has(entry.path))) {
@@ -320,7 +323,7 @@ export async function completeMergeConflict(
         git(repoRoot, ['merge-base', '--is-ancestor', conflict.sourceCommit, 'HEAD'], [0, 1]),
         git(repoRoot, ['status', '--porcelain=v1'])
       ])
-      if (branch.stdout.trim() !== conflict.targetBranch || source.stdout.trim() !== conflict.sourceCommit ||
+      if (!onTarget(branch.stdout, conflict.targetBranch) || source.stdout.trim() !== conflict.sourceCommit ||
         containsTarget.exitCode !== 0 || containsSource.exitCode !== 0 || status.stdout.trim()) {
         throw new Error('The checkout is not a clean completed merge containing the confirmed source and target commits.')
       }
@@ -339,7 +342,7 @@ export async function completeMergeConflict(
       git(repoRoot, ['merge-base', '--is-ancestor', conflict.sourceCommit, 'HEAD'], [0, 1]),
       git(repoRoot, ['status', '--porcelain=v1'])
     ])
-    if (branch.stdout.trim() !== conflict.targetBranch || mergeHead.exitCode === 0 ||
+    if (!onTarget(branch.stdout, conflict.targetBranch) || mergeHead.exitCode === 0 ||
       containsTarget.exitCode !== 0 || containsSource.exitCode !== 0 || status.stdout.trim()) {
       throw new Error('The completed merge does not contain the confirmed source and target commits. Inspect the repository before continuing.')
     }
@@ -363,7 +366,7 @@ export async function abortMergeConflict(
       git(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']),
       git(repoRoot, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], [0, 1])
     ])
-    if (branch.stdout.trim() !== conflict.targetBranch || head.stdout.trim() !== conflict.targetCommit || mergeHead.exitCode === 0) {
+    if (!onTarget(branch.stdout, conflict.targetBranch) || head.stdout.trim() !== conflict.targetCommit || mergeHead.exitCode === 0) {
       throw new Error('Git did not restore the confirmed target checkout after aborting the merge.')
     }
   })
@@ -383,7 +386,7 @@ export async function squashMergedCommit(
       git(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']),
       git(repoRoot, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], [0, 1])
     ])
-    if (branch.stdout.trim() !== expected.targetBranch || head.stdout.trim() !== expected.mergedCommit || mergeHead.exitCode === 0) {
+    if (!onTarget(branch.stdout, expected.targetBranch) || head.stdout.trim() !== expected.mergedCommit || mergeHead.exitCode === 0) {
       throw new Error(`${expected.targetBranch} moved after the merge. Inspect the repository before shipping again.`)
     }
     if (expected.mergedCommit === expected.targetCommit) return expected.mergedCommit
@@ -392,7 +395,23 @@ export async function squashMergedCommit(
     if (!subject) throw new Error('A commit message is required to ship.')
     check()
     const squashed = (await git(repoRoot, ['commit-tree', tree, '-p', expected.targetCommit, '-m', subject])).stdout.trim()
-    await git(repoRoot, ['update-ref', '-m', 'anvil: ship task', `refs/heads/${expected.targetBranch}`, squashed, expected.mergedCommit])
+    if (branch.stdout.trim()) {
+      await git(repoRoot, ['update-ref', '-m', 'anvil: ship task', `refs/heads/${expected.targetBranch}`, squashed, expected.mergedCommit])
+      return squashed
+    }
+    const home = await branchCheckout(repoRoot, expected.targetBranch)
+    if (!home) {
+      await git(repoRoot, ['update-ref', '-m', 'anvil: ship task', `refs/heads/${expected.targetBranch}`, squashed, expected.targetCommit])
+      return squashed
+    }
+    if ((await git(home, ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim() !== expected.targetCommit) {
+      throw new Error(`${expected.targetBranch} moved while this task was shipping. Ship again to retry.`)
+    }
+    try {
+      await git(home, ['merge', '--ff-only', '--no-stat', squashed])
+    } catch (error) {
+      throw new Error(`The shipped commit could not be brought into ${home}, where ${expected.targetBranch} is checked out with local changes: ${error instanceof Error ? error.message : String(error)}`)
+    }
     return squashed
   })
 }

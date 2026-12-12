@@ -5,7 +5,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
 import type { FinalizedCheckout, FinalizeOptions, GitContext, PreparedCheckout } from './types'
 import { git } from './command'
-import { withRepoLock, repositoryRoot, commonGitDirectory, branchCheckout } from './repository'
+import { withRepoLock, repositoryRoot, commonGitDirectory, branchCheckout, checkoutBusy, requireBranchName } from './repository'
 import { commitCheckout, createInitialCommit } from './commits'
 
 export function taskWorktree(context: GitContext, taskId: string): string {
@@ -180,6 +180,7 @@ const SHIP_CHECKOUT = 'ship'
 export interface ShipCheckout {
   path: string
   cwd: string
+  syncCwd: string
   managed: boolean
 }
 
@@ -192,6 +193,7 @@ export async function prepareShipCheckout(
 ): Promise<ShipCheckout> {
   const shipPath = crewCheckoutPath(context, taskId, SHIP_CHECKOUT)
   const repoRoot = await repositoryRoot(projectPath)
+  requireBranchName(targetBranch)
   try {
     await git(repoRoot, ['check-ref-format', `refs/heads/${targetBranch}`])
   } catch {
@@ -206,7 +208,7 @@ export async function prepareShipCheckout(
       if (remote.exitCode !== 0) {
         throw new Error(`The ship target branch ${targetBranch} does not exist in this project. Choose another branch in the project settings.`)
       }
-      await git(repoRoot, ['branch', '--track', targetBranch, `refs/remotes/origin/${targetBranch}`])
+      await git(repoRoot, ['branch', '--track', '--end-of-options', targetBranch, `refs/remotes/origin/${targetBranch}`])
     }
     await git(repoRoot, ['worktree', 'prune'], [0, 1, 128])
     let existing = await branchCheckout(repoRoot, targetBranch)
@@ -214,12 +216,19 @@ export async function prepareShipCheckout(
       await git(repoRoot, ['worktree', 'remove', '--force', existing])
       existing = null
     }
-    if (existing) return { path: existing, cwd: await taskCwd(projectPath, repoRoot, existing), managed: false }
+    const home = existing ? await taskCwd(projectPath, repoRoot, existing) : undefined
+    if (home && !await checkoutBusy(existing!)) return { path: existing!, cwd: home, syncCwd: home, managed: false }
     if (existsSync(shipPath)) await git(repoRoot, ['worktree', 'remove', '--force', shipPath], [0, 128])
     check()
-    await git(repoRoot, ['worktree', 'add', shipPath, targetBranch])
+    if (existing) {
+      const tip = (await git(repoRoot, ['rev-parse', '--verify', `refs/heads/${targetBranch}^{commit}`])).stdout.trim()
+      await git(repoRoot, ['worktree', 'add', '--detach', shipPath, tip])
+    } else {
+      await git(repoRoot, ['worktree', 'add', '--end-of-options', shipPath, targetBranch])
+    }
     const path = await realpath(shipPath)
-    return { path, cwd: await taskCwd(projectPath, repoRoot, path), managed: true }
+    const cwd = await taskCwd(projectPath, repoRoot, path)
+    return { path, cwd, syncCwd: home ?? cwd, managed: true }
   })
 }
 

@@ -12,6 +12,7 @@ import { usesManagedWorktree, usesProjectCheckout } from '../tasks/checkout'
 import { taskOperationKind } from '../tasks/operations'
 import { githubRemoteGit } from '../github-cli'
 import { git } from '../git/command'
+import { requireBranchName } from '../git/repository'
 import { githubRepository } from '@anvil/protocol/github-repository'
 import { createProjectImporter } from './project-import'
 
@@ -228,6 +229,7 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('projects:update', (input) => {
     const workspaceId = input.workspaceId ?? store.getActiveWorkspace().id
+    if (input.shipBranch?.trim()) requireBranchName(input.shipBranch.trim())
     const project = store.updateProject(input.id, {
       monthlyTokenLimit: input.monthlyTokenLimit,
       monthlyCostLimitUsd: input.monthlyCostLimitUsd,
