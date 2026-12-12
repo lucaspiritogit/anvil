@@ -62,6 +62,10 @@ function withoutContext(message: string): Context {
   return context
 }
 
+export function promptFrames(message: string): string[] {
+  return withoutContext(message).frames
+}
+
 export type Entry =
   | ({ kind: 'user'; id: string; queued?: boolean } & Omit<Context, 'kind'> & { deliverable: DesignKind | null })
   | { kind: 'agent'; id: string; texts: string[]; frames: string[] }

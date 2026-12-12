@@ -1,6 +1,6 @@
 import type { FormEvent, JSX } from 'react'
 import type { DesignSelection } from '@anvil/protocol/design'
-import type { Task } from '@anvil/protocol/types'
+import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../../state/store'
 import { useComposerPreferences } from '../../state/composer-preferences'
@@ -15,7 +15,7 @@ import { ProviderIcon } from '../ProviderIcon'
 import { StatusGlyph, type StatusGlyphName } from '../StatusGlyph'
 import { DesignHandoffDialog } from './DesignHandoffDialog'
 import { DesignProjectPicker } from './DesignProjectPicker'
-import { conversation, DESIGN_KINDS, withFrame, withKind, withReferences, withSelection, type DesignKind, type Entry } from './design-conversation'
+import { conversation, DESIGN_KINDS, promptFrames, withFrame, withKind, withReferences, withSelection, type DesignKind, type Entry } from './design-conversation'
 
 export interface FrameAnchor {
   id: string
@@ -42,6 +42,42 @@ function taskGlyph(task: Task): StatusGlyphName {
   if (task.status === 'failed') return 'failed'
   if (task.status === 'cancelled') return 'cancelled'
   return task.status === 'pending' ? 'queued' : 'done'
+}
+
+const UNAVAILABLE_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
+const FEED_PAGE_SIZE = 200
+
+function mergeFeed(current: TaskEvent[], incoming: TaskEvent[]): TaskEvent[] {
+  const byId = new Map(current.map((event) => [event.id, event]))
+  for (const event of incoming) byId.set(event.id, event)
+  return [...byId.values()].sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER))
+}
+
+interface Feed { taskId: string | null; events: TaskEvent[]; loaded: boolean }
+
+function useTaskFeed(taskId: string | null): Feed {
+  const [feed, setFeed] = useState<Feed>({ taskId: null, events: [], loaded: false })
+
+  useEffect(() => {
+    setFeed({ taskId, events: [], loaded: false })
+    if (!taskId) return
+    let active = true
+    const update = (next: (previous: Feed) => Feed): void => {
+      if (active) setFeed((previous) => previous.taskId === taskId ? next(previous) : previous)
+    }
+    const off = window.anvil.tasks.onEvent((event) => {
+      if (event.taskId === taskId) update((previous) => ({ ...previous, events: mergeFeed(previous.events, [event]) }))
+    })
+    window.anvil.tasks.eventsPage({ taskId, limit: FEED_PAGE_SIZE }).then(
+      (page) => update((previous) => ({ ...previous, events: mergeFeed(page.events, previous.events), loaded: true })),
+      () => update((previous) => ({ ...previous, loaded: true })))
+    return () => {
+      active = false
+      off()
+    }
+  }, [taskId])
+
+  return feed.taskId === taskId ? feed : { taskId, events: [], loaded: false }
 }
 
 function SelectionChips(): JSX.Element | null {
@@ -92,8 +128,10 @@ function Entries({ entries, task }: { entries: Entry[]; task: Task }): JSX.Eleme
   )
 }
 
-function Thread({ task, entries, status, label, className }: { task: Task; entries: Entry[]; status: string | null; label: string; className?: string }): JSX.Element {
-  const history = useStore((state) => state.taskEventHistory?.taskId === task.id ? state.taskEventHistory : null)
+function Thread({ task, entries, status, label, className, loaded }: { task: Task; entries: Entry[]; status: string | null; label: string; className?: string; loaded?: boolean }): JSX.Element {
+  const storeHistory = useStore((state) => state.taskEventHistory?.taskId === task.id ? state.taskEventHistory : null)
+  const history = loaded === undefined ? storeHistory : null
+  const ready = loaded ?? history?.loaded
   const loadTaskEvents = useStore((state) => state.loadTaskEvents)
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -104,7 +142,7 @@ function Thread({ task, entries, status, label, className }: { task: Task; entri
   }, [entries, status])
 
   return (
-    <div ref={log} role="log" aria-label={label} aria-busy={!history?.loaded}
+    <div ref={log} role="log" aria-label={label} aria-busy={!ready}
       className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 text-[13px] leading-relaxed', className)}
       onScroll={(event) => {
         const element = event.currentTarget
@@ -113,7 +151,7 @@ function Thread({ task, entries, status, label, className }: { task: Task; entri
       {history?.hasOlder && <button type="button" className="mb-3 w-full text-center text-[11px] text-faint hover:text-fg" disabled={!!history.loading}
         onClick={() => void loadTaskEvents(task.id, 'older')}>{history.loading === 'older' ? 'Loading…' : 'Load earlier messages'}</button>}
       <Entries entries={entries} task={task} />
-      {!history?.loaded && <p role="status" className="mt-4 text-xs text-faint"><StatusGlyph glyph="running" /> Loading chat</p>}
+      {!ready && <p role="status" className="mt-4 text-xs text-faint"><StatusGlyph glyph="running" /> Loading chat</p>}
       {task.status === 'running' && <p role="status" className="mt-4 flex min-w-0 items-center gap-2 text-xs text-dim">
         <StatusGlyph glyph="running" className="text-accent" />
         <span className="truncate">{status ?? 'Working'}…</span>
@@ -190,15 +228,31 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
   const effortOptions = (model && catalogue?.reasoningByModel?.[model]?.options) || []
   const currentEffort = effort ?? (task ? task.reasoningEffort : preferredEffort) ?? ''
   const entries = useMemo(() => task ? conversation(task, events) : [], [task, events])
-  const frameEntries = useMemo(() => anchor ? entries.filter((entry) => entry.frames.includes(anchor.id)) : [], [entries, anchor?.id])
+  const frameTask = anchor ? tasks.find((entry) => entry.id !== task?.id && promptFrames(entry.prompt).includes(anchor.id)) : undefined
+  const frameFeed = useTaskFeed(frameTask?.id ?? null)
+  const frameEntries = useMemo(() => frameTask
+    ? conversation(frameTask, frameFeed.events)
+    : anchor ? entries.filter((entry) => entry.frames.includes(anchor.id)) : [], [frameTask, frameFeed.events, entries, anchor?.id])
+  const frameTarget = frameTask ?? task
 
+  const steerable = (target: Task | undefined): boolean =>
+    target?.status === 'running' && Boolean(agents.find((entry) => entry.id === target.agentId)?.supportsSteering)
+  const blockedFor = (target: Task | undefined, fresh: boolean): boolean => !workspaceId || !designId || busy || (
+    !target ? !agent || !model.trim() || loadingModels
+      : fresh ? !agent || loadingModels
+        : target.status !== 'running' && UNAVAILABLE_DELIVERY.includes(target.deliveryStatus))
   const running = task?.status === 'running'
-  const canSteer = running && Boolean(agents.find((entry) => entry.id === task?.agentId)?.supportsSteering)
-  const unavailable = !!task && !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
-  const blocked = !workspaceId || !designId || busy || unavailable || (!task && (!agent || !model.trim() || loadingModels))
+  const canSteer = steerable(task)
+  const parallel = Boolean(task) && selected > 0
+  const blocked = blockedFor(task, parallel)
+  const frameRunning = frameTarget?.status === 'running'
+  const frameCanSteer = steerable(frameTarget)
+  const frameParallel = Boolean(frameTarget) && selected > 0
+  const frameBlocked = blockedFor(frameTarget, frameParallel)
   const hasContent = Boolean(prompt.trim() || selected || attachments.ready.length)
   const frameHasContent = Boolean(framePrompt.trim() || selected)
   const status = activity && activity.taskId === task?.id ? activity.status : null
+  const frameStatus = activity && activity.taskId === frameTarget?.id ? activity.status : null
   const needsProjectPrompt = Boolean(designId) && designLoaded && !task && !linkedProjectId && !projectPromptDismissed
   const kindOption = DESIGN_KINDS.find((entry) => entry.id === kind)!
   const lastReply = [...entries].reverse().find((entry) => entry.kind === 'agent')
@@ -236,16 +290,24 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
     element.style.height = `${Math.min(element.scrollHeight, 200)}px`
   }, [prompt])
 
-  const deliver = async (compose: (selection: DesignSelection[]) => Promise<string>, clear: () => void): Promise<void> => {
-    if (blocked || !workspaceId || !designId) return
+  const deliver = async (target: Task | undefined, compose: (selection: DesignSelection[]) => Promise<string>, clear: () => void): Promise<void> => {
+    const selection = useStore.getState().designSelection
+    const fresh = Boolean(target) && selection.length > 0
+    if (blockedFor(target, fresh) || !workspaceId || !designId) return
     setBusy(true)
     setError(null)
     try {
-      const message = await compose(useStore.getState().designSelection)
-      await window.anvil.designs.select(workspaceId, designId, useStore.getState().designSelection, true).catch(() => {})
-      if (task) {
-        await steerTask(task.id, message, running ? (canSteer ? 'steer' : 'queue') : undefined,
-          effort && effort !== task.reasoningEffort ? { reasoningEffort: effort } : undefined)
+      const message = await compose(selection)
+      await window.anvil.designs.select(workspaceId, designId, selection, true).catch(() => {})
+      if (target && fresh) {
+        await window.anvil.tasks.start({
+          workspaceId, designId, checkoutMode: 'local', agentId: agent!.id, prompt: message,
+          ...(model ? { model } : {}), ...(currentEffort ? { reasoningEffort: currentEffort } : {})
+        })
+        if (task) setChosenId(task.id)
+      } else if (target) {
+        await steerTask(target.id, message, target.status === 'running' ? (steerable(target) ? 'steer' : 'queue') : undefined,
+          target.id === task?.id && effort && effort !== target.reasoningEffort ? { reasoningEffort: effort } : undefined)
       } else {
         const started = await window.anvil.tasks.start({
           workspaceId, designId, checkoutMode: 'local', agentId: agent!.id, prompt: message,
@@ -266,7 +328,7 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
   const send = (event?: FormEvent): void => {
     event?.preventDefault()
     if (!hasContent || attachments.pending || !workspaceId || !designId) return
-    void deliver(async (selection) => {
+    void deliver(task, async (selection) => {
       const { files } = attachments.ready.length
         ? await window.anvil.designs.addReferences(workspaceId, designId, attachments.ready, false)
         : { files: [] }
@@ -281,7 +343,7 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
     event.preventDefault()
     if (!anchor || !frameHasContent) return
     const target = { id: anchor.id, name: anchor.name }
-    void deliver(async (selection) => selection.length ? withSelection(framePrompt.trim(), selection) : withFrame(framePrompt.trim(), target), () => {
+    void deliver(frameTarget, async (selection) => selection.length ? withSelection(framePrompt.trim(), selection) : withFrame(framePrompt.trim(), target), () => {
       setFramePrompt('')
       setOpenThreads((previous) => ({ ...previous, [target.id]: true }))
     })
@@ -297,8 +359,10 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
     }
   }
 
-  const sendLabel = running ? (canSteer ? 'Steer' : 'Queue') : 'Send'
-  const sendTitle = running ? (canSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'
+  const sendLabel = running && !parallel ? (canSteer ? 'Steer' : 'Queue') : 'Send'
+  const sendTitle = parallel ? 'Start a new agent on the selection' : running ? (canSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'
+  const frameSendLabel = frameRunning && !frameParallel ? (frameCanSteer ? 'Steer' : 'Queue') : 'Send'
+  const frameSendTitle = frameParallel ? 'Start a new agent on the selection' : frameRunning ? (frameCanSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'
   const stopMode = running && !hasContent
   const frameWidth = anchor ? Math.min(Math.max(anchor.right - anchor.left, 320), 560) : 0
   const threadOpen = Boolean(anchor && openThreads[anchor.id])
@@ -329,10 +393,10 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
             placeholder={selected ? 'What should change here?' : `Ask for a change to ${anchor.name}…`}
             onChange={(event) => setFramePrompt(event.target.value)}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint" />
-          {running && <span className="shrink-0 font-mono text-[11px] text-dim">{canSteer ? 'steers' : 'queues'}</span>}
-          <SendButton label={`${sendLabel} to ${anchor.name}`} title={sendTitle} disabled={!frameHasContent || blocked} busy={busy} />
+          {frameRunning && !frameParallel && <span className="shrink-0 font-mono text-[11px] text-dim">{frameCanSteer ? 'steers' : 'queues'}</span>}
+          <SendButton label={`${frameSendLabel} to ${anchor.name}`} title={frameSendTitle} disabled={!frameHasContent || frameBlocked} busy={busy} />
         </form>
-        {task && frameEntries.length > 0 && (threadOpen ? (
+        {frameTarget && frameEntries.length > 0 && (threadOpen ? (
           <section aria-label={`${anchor.name} thread`} className={cn(FLOAT, 'pointer-events-auto absolute flex max-h-[360px] w-[300px] flex-col')}
             style={{ left: anchor.right + 12, top: Math.max(anchor.top, 8) }}>
             <header className="flex h-8 shrink-0 items-center gap-1 border-b border-line pr-0.5 pl-3 text-xs">
@@ -340,14 +404,15 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
               <button type="button" aria-label="Collapse thread" title="Collapse" className={ICON_BUTTON}
                 onClick={() => setOpenThreads((previous) => ({ ...previous, [anchor.id]: false }))}><Icon icon="x" size={12} aria-hidden="true" /></button>
             </header>
-            <Thread task={task} entries={frameEntries} status={status} label={`${anchor.name} thread`} className="px-3" />
+            <Thread key={frameTarget.id} task={frameTarget} entries={frameEntries} status={frameStatus} label={`${anchor.name} thread`} className="px-3"
+              {...(frameTask ? { loaded: frameFeed.loaded } : {})} />
           </section>
         ) : (
           <button type="button" aria-expanded="false" title={`Open the thread on ${anchor.name}`}
             className={cn(FLOAT, 'pointer-events-auto absolute flex h-7 items-center gap-1.5 px-2 font-mono text-[11px] text-dim hover:text-fg focus-visible:outline focus-visible:outline-accent')}
             style={{ left: anchor.right + 12, top: Math.max(anchor.top, 8) }}
             onClick={() => setOpenThreads((previous) => ({ ...previous, [anchor.id]: true }))}>
-            <StatusGlyph glyph={running ? 'running' : 'done'} className={running ? 'text-accent' : 'text-faint'} />
+            <StatusGlyph glyph={frameRunning ? 'running' : 'done'} className={frameRunning ? 'text-accent' : 'text-faint'} />
             thread · {frameEntries.length}
           </button>
         ))}

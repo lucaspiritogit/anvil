@@ -438,8 +438,9 @@ export function registerTaskExecution(
       throw new Error('This task has not finished executing')
     }
     const state = store.getTaskExecution(taskId)
-    if (task && isLocalTask(task) && state?.phase === 'complete') return
-    if (state?.phase !== 'complete' || issues.list(taskId).some((issue) => issue.status !== 'complete')) {
+    if (state?.phase !== 'complete') throw new Error('This task has not finished executing')
+    if (!hasIssuePlan(state)) return
+    if (issues.list(taskId).some((issue) => issue.status !== 'complete')) {
       throw new Error('This task has not finished executing')
     }
   }
