@@ -108,6 +108,10 @@ export interface Project {
   finishOnPush: boolean
   shipPushes: boolean
   checkCommand?: string
+  /** Installs dependencies in each new task worktree; detected from the lockfile when empty. */
+  setupCommand?: string
+  /** False turns off dependency setup in new worktrees; missing means on. */
+  autoSetup?: boolean
   autoShip?: boolean
   gitPlatform: 'github'
 }
@@ -693,6 +697,8 @@ export interface Settings {
   keybindings: Keybindings
   /** Shiki themes used to highlight diffs, one per colour scheme. */
   diffThemes: DiffThemes
+  /** Default agents, models and limits for new crews. */
+  crewDefaults: import('./crews').CrewDefaults
 }
 
 export interface AgentAccountTarget {

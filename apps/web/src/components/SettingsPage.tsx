@@ -27,6 +27,9 @@ import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
+import { DEFAULT_CREW_DEFAULTS, type CrewDefaults } from '@anvil/protocol/crews'
+import { CrewLimits, CrewWorkflowEditor } from './CrewWorkflowEditor'
+import { CrewSkills } from './CrewSkills'
 
 const DiffThemePreview = lazy(async () => ({
   default: (await import('./DiffThemePreview')).DiffThemePreview
@@ -522,18 +525,33 @@ function CheckCommandRow({ value, projectName, onSave }: {
   projectName: string
   onSave: (value: string) => void
 }): JSX.Element {
+  return <CommandRow
+    title="Check command"
+    description={<>Runs in the task's checkout when it is ready to ship, so you can see whether <strong className="font-mono">{projectName}</strong>'s checks pass before shipping. Best of N crews also score attempts with it. Leave empty to skip.</>}
+    placeholder="npm run typecheck && npm test"
+    value={value}
+    onSave={onSave}
+  />
+}
+
+function CommandRow({ title, description, placeholder, value, onSave, disabled }: {
+  title: string
+  description: React.ReactNode
+  placeholder: string
+  value: string
+  onSave: (value: string) => void
+  disabled?: boolean
+}): JSX.Element {
   const [draft, setDraft] = useState(value)
   const save = (): void => {
     if (draft !== value) onSave(draft)
   }
-  return <SettingRow
-    title="Check command"
-    description={<>Runs in the task's checkout when it is ready to ship, so you can see whether <strong className="font-mono">{projectName}</strong>'s checks pass before shipping. Leave empty to skip.</>}
-  >
+  return <SettingRow title={title} description={description}>
     <input
-      aria-label="Check command"
+      aria-label={title}
       className={cn(field.sized, 'w-[min(320px,60vw)] font-mono text-xs')}
-      placeholder="npm run typecheck && npm test"
+      placeholder={placeholder}
+      disabled={disabled}
       value={draft}
       maxLength={2_000}
       spellCheck={false}
@@ -555,6 +573,7 @@ export function SettingsPage(): JSX.Element {
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState(DEFAULT_OLLAMA_BASE_URL)
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE)
   const [diffThemes, setDiffThemes] = useState<DiffThemes>(DEFAULT_DIFF_THEMES)
+  const [crewDefaults, setCrewDefaults] = useState<CrewDefaults>(DEFAULT_CREW_DEFAULTS)
   const selectProject = useStore((s) => s.setSettingsProject)
   const settings = useStore((s) => s.settings)
   const agents = useStore((s) => s.agents)
@@ -596,6 +615,7 @@ export function SettingsPage(): JSX.Element {
     setOllamaBaseUrl(hydrated.ollamaBaseUrl)
     setFontSize(hydrated.fontSize)
     setDiffThemes(hydrated.diffThemes ?? DEFAULT_DIFF_THEMES)
+    setCrewDefaults(hydrated.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
     setAutoCompactContext(hydrated.autoCompactContext ?? true)
     setContextCompactionThreshold(hydrated.contextCompactionThreshold ?? 75)
     setKeybindings(hydrated.keybindings)
@@ -724,6 +744,27 @@ export function SettingsPage(): JSX.Element {
                   }}
                 />
               </SettingsPanel>}
+              {activeProject && <SettingsPanel title="Dependencies">
+                <ToggleRow
+                  title="Install dependencies in new worktrees"
+                  description="Before an agent starts in a fresh worktree, Anvil installs the project's dependencies, so builds, tests and browsers work. Read-only crew checkouts reuse the task's install."
+                  checked={((edits[`project:${workspaceId}:${activeProject.id}`]?.draft.autoSetup as boolean | undefined) ?? activeProject.autoSetup) !== false}
+                  onChange={(value) => {
+                    if (workspaceId) autosave(`project:${workspaceId}:${activeProject.id}`, { autoSetup: value })
+                  }}
+                />
+                <CommandRow
+                  key={`setup:${workspaceId}:${activeProject.id}`}
+                  title="Setup command"
+                  description="Leave empty to detect it from the lockfile: npm ci, pnpm, yarn, bun, uv, poetry, bundler or composer."
+                  placeholder="Detected from the lockfile"
+                  disabled={((edits[`project:${workspaceId}:${activeProject.id}`]?.draft.autoSetup as boolean | undefined) ?? activeProject.autoSetup) === false}
+                  value={(edits[`project:${workspaceId}:${activeProject.id}`]?.draft.setupCommand as string | undefined) ?? activeProject.setupCommand ?? ''}
+                  onSave={(value) => {
+                    if (workspaceId) autosave(`project:${workspaceId}:${activeProject.id}`, { setupCommand: value.trim() || null }, { setupCommand: value })
+                  }}
+                />
+              </SettingsPanel>}
               <GitHubSettings />
             </div>
             {section === 'shortcuts' && <SettingsPanel title="Shortcuts" aside="Select a shortcut, then press the keys you want to use. Escape cancels.">
@@ -780,6 +821,35 @@ export function SettingsPage(): JSX.Element {
               </div>}
             </SettingsPanel>}
             {section === 'connections' && <ConnectionsSettings workspaceId={workspaceId} />}
+            {section === 'crews' && <>
+              <SettingsPanel title="Default crew" aside="Used when you pick a crew pattern in the composer. The composer's model builds; empty roles use it too.">
+                <div className="px-4 py-3.5">
+                  <CrewWorkflowEditor
+                    pattern="auto"
+                    defaults
+                    workflow={crewDefaults.workflow}
+                    agents={agents}
+                    fallback={{ agentId: composer.agentId || settings?.defaultAgentId || 'codex', model: composer.modelsByAgent[composer.agentId] || undefined }}
+                    showLimits={false}
+                    onChange={(workflow) => {
+                      const next = { ...crewDefaults, workflow }
+                      setCrewDefaults(next)
+                      persist({ crewDefaults: next })
+                    }}
+                  />
+                </div>
+              </SettingsPanel>
+              <SettingsPanel title="Limits">
+                <SettingRow title="Rounds, sessions and budget" description="Fix rounds is how often a builder may answer failed checks before the crew hands over to you. A crew pauses and asks you when it reaches the budget.">
+                  <CrewLimits all workflow={crewDefaults.workflow} onChange={(workflow) => {
+                    const next = { ...crewDefaults, workflow }
+                    setCrewDefaults(next)
+                    persist({ crewDefaults: next })
+                  }} />
+                </SettingRow>
+              </SettingsPanel>
+              <CrewSkills />
+            </>}
             {section === 'display' && <>
               <SettingsPanel title="Text">
                 <SettingRow title="Font size" description="Scales text and controls across Anvil automatically.">

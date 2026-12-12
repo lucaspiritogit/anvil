@@ -1,0 +1,357 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test, vi } from 'vitest'
+import type { Task } from '@anvil/protocol/types'
+import type { CrewRole, CrewSnapshot, CrewStartInput, CrewWorker } from '@anvil/protocol/crews'
+import { Store } from '../apps/server/src/store'
+import { createHandlerRegistry } from '../apps/server/src/handler-registry'
+import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
+import { registerSteeringHandlers } from '../apps/server/src/handlers/steering'
+import { registerCrewHandlers } from '../apps/server/src/handlers/crews'
+import { createTaskCompletion } from '../apps/server/src/tasks/completion'
+import { registerTaskEvents } from '../apps/server/src/tasks/events'
+import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
+import { registerCrewEngine } from '../apps/server/src/orchestration/engine'
+import type { SetupResult } from '../apps/server/src/tasks/setup'
+import type { TaskContext } from '../apps/server/src/tasks/context'
+import { AgentProcessManager, GitDeliveryManager } from './issue-tracker-doubles'
+import { onTestCleanup } from './test-cleanup'
+
+const migrationsFolder = join(process.cwd(), 'apps/server/src/db/migrations')
+const codex = { agentId: 'codex', model: 'gpt-5.6-sol' }
+const claude = { agentId: 'claude', model: 'sonnet' }
+
+function fixture(options: { checkCommand?: string; passing?: (cwd: string, command: string) => boolean } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'anvil-crew-patterns-')))
+  const configFile = join(root, 'config.json')
+  const store = new Store(configFile, { migrationsFolder })
+  store.addProject({ id: 'project', name: 'Test', path: root, createdAt: 0, monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github' })
+  if (options.checkCommand) store.updateProject('project', { checkCommand: options.checkCommand })
+  const registry = createHandlerRegistry()
+  const agentProcesses = new AgentProcessManager(configFile)
+  const gitDelivery = new GitDeliveryManager()
+  const commands: [string, string][] = []
+  const runCommand = async (command: string, cwd: string): Promise<SetupResult> => {
+    commands.push([command, cwd])
+    const ok = options.passing ? options.passing(cwd, command) : true
+    return { ok, command, output: ok ? 'ok' : 'failed', exitCode: ok ? 0 : 1, durationMs: 1, timedOut: false }
+  }
+  const sent: [string, unknown][] = []
+  const context: TaskContext = { store, agentProcesses: agentProcesses as never, gitDelivery: gitDelivery as never, send: (channel, payload) => { sent.push([channel, payload]) } }
+  const events = registerTaskEvents(context)
+  const completion = createTaskCompletion(context, events.recordSystemEvent, { rememberCompletedTask: vi.fn(async () => {}) })
+  const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
+  const crews = registerCrewEngine({ ...context, recordSystemEvent: events.recordSystemEvent, finishTask: completion, runCommand })
+  registerCrewHandlers(registry, crews)
+  registerTaskHandlers(registry, { ...context, ...events, ...execution, crews, promptWithProjectMemory: async (_id: string, prompt: string) => prompt })
+  registerSteeringHandlers(registry, { ...context, ...events, ...execution, crews })
+  onTestCleanup(async () => {
+    agentProcesses.emit('closing')
+    await agentProcesses.close()
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const tick = async (): Promise<void> => {
+    for (let index = 0; index < 25; index++) await new Promise<void>((resolve) => setTimeout(resolve, 2))
+  }
+  const start = async (prompt: string, crew: CrewStartInput): Promise<Task> => {
+    const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew }) as Task
+    await tick()
+    return store.getTask(task.id)!
+  }
+  const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
+  const workers = async (taskId: string, role?: CrewRole): Promise<CrewWorker[]> =>
+    (await snapshot(taskId)).workers.filter((worker) => !role || worker.role === role)
+  const running = async (taskId: string, role: CrewRole) => (await workers(taskId, role)).filter((worker) => worker.status === 'running')
+  const tool = (worker: CrewWorker, name: string, args: Record<string, unknown>) =>
+    crews.callTool({ taskId: worker.taskId, workerId: worker.id, role: worker.role }, name, args)
+  const finish = async (worker: CrewWorker, sessionId?: string) => {
+    agentProcesses.finishWorker(worker.taskId, worker.id, sessionId ? { sessionId } : {})
+    await tick()
+  }
+  const promptOf = (worker: CrewWorker) => [...agentProcesses.starts].reverse().find((start: { workerId: string }) => start.workerId === worker.id)?.prompt as string
+  return { root, store, registry, agentProcesses, gitDelivery, crews, commands, tick, start, snapshot, workers, running, tool, finish, promptOf }
+}
+
+test('triage: the orchestrator picks the pattern with validated quotes, and code switches to it', async () => {
+  const f = fixture()
+  mkdirSync(join(f.root, 'web'))
+  mkdirSync(join(f.root, 'server'))
+  f.gitDelivery.prepareBranch = async () => ({ cwd: f.root, baseCommit: 'base', branchName: 'task', baseBranch: 'main' })
+  const task = await f.start('Fix the typo in the web header', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
+  expect(task.crewPattern).toBe('single')
+  let snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ stage: 'Triage', round: 1 })
+  const [orchestrator] = await f.workers(task.id, 'orchestrator')
+  expect(orchestrator).toMatchObject({ label: 'Triage · round 1', agentId: 'codex' })
+  expect(orchestrator.cwd).not.toBe(task.cwd)
+  const prompt = f.promptOf(orchestrator)
+  expect(prompt).toContain('# Role: triage')
+  expect(prompt).toContain('best of N is not possible')
+  expect(prompt).toContain('Signal: parts the request names: web.')
+
+  expect(() => f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['tiny'], quotes: ['fix the typo'] })).toThrow(/Not an exact quote/)
+  expect(() => f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'super-team', reasons: ['x'], quotes: [] })).toThrow(/pattern must be/)
+  expect(f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'medium', pattern: 'best-of-n', reasons: ['Several fixes are possible'], quotes: ['typo in the web header'] }))
+    .toMatchObject({ pattern: 'council', note: expect.stringContaining('needs a check command') })
+  expect(() => f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['x'], quotes: [] })).toThrow(/already submitted/)
+  await f.finish(orchestrator)
+
+  snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ pattern: 'council', stage: 'Proposals', round: 2, workflow: { auto: false } })
+  expect(snapshot.items.find((item) => item.title === 'Pattern: Council of models')?.body).toContain('Triage: medium → Council of models')
+  expect(f.store.getTask(task.id)?.crewPattern).toBe('council')
+  expect(await f.workers(task.id, 'seat')).toHaveLength(2)
+})
+
+test('triage: confirm mode waits for the user, and an explicit pattern skips triage', async () => {
+  const f = fixture()
+  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex] }, maxRounds: 1, confirmTriage: true } })
+  const [orchestrator] = await f.workers(task.id, 'orchestrator')
+  f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['One small change'], quotes: ['Add a toggle'] })
+  await f.finish(orchestrator)
+  let snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ status: 'waiting', stage: 'Confirm' })
+  expect(snapshot.items.at(-1)).toMatchObject({ kind: 'question', title: expect.stringContaining('Triage: simple → Single') })
+  await expect(f.registry.invoke('crews:message', { taskId: task.id, text: 'go' })).rejects.toThrow()
+  await f.registry.invoke('crews:choose', { taskId: task.id, pattern: 'builder-verifier' })
+  await f.tick()
+  snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build', status: 'running' })
+  expect(snapshot.crew.workflow.roles.verifier).toHaveLength(1)
+
+  const direct = await f.start('Add a toggle', { pattern: 'single', workflow: { roles: { builder: [codex] }, maxRounds: 1 } })
+  expect((await f.workers(direct.id, 'orchestrator'))).toHaveLength(0)
+})
+
+test('triage: a verifier the user chose turns a single-agent pick into builder + verifier', async () => {
+  const f = fixture()
+  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
+  const [orchestrator] = await f.workers(task.id, 'orchestrator')
+  expect(f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['Small'], quotes: [] }))
+    .toMatchObject({ pattern: 'builder-verifier', note: expect.stringContaining('You chose a verifier') })
+  await f.finish(orchestrator)
+  expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build' })
+})
+
+test('triage: a silent orchestrator falls back to a safe pattern', async () => {
+  const f = fixture()
+  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
+  const [orchestrator] = await f.workers(task.id, 'orchestrator')
+  await f.finish(orchestrator, 'triage-session')
+  expect(f.promptOf(orchestrator)).toContain('without calling anvil_choose_pattern')
+  await f.finish(orchestrator)
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build' })
+  expect(snapshot.items.some((item) => item.body?.includes('Triage did not decide'))).toBe(true)
+})
+
+test('reviewers: each lens reviews the final commit, findings become diff notes, and blocking ones go back once', async () => {
+  const f = fixture()
+  const reviewers = [{ ...claude, lens: 'security' }, { ...claude, lens: 'edge-cases' }]
+  const task = await f.start('Add a login form', { pattern: 'single', workflow: { roles: { builder: [codex], reviewer: reviewers }, maxRounds: 1 } })
+  const [builder] = await f.workers(task.id, 'builder')
+  await f.finish(builder, 'builder-session')
+  const lenses = await f.workers(task.id, 'reviewer')
+  expect(lenses.map((worker) => worker.label)).toStrictEqual(['Security reviewer · round 1', 'Edge cases reviewer · round 1'])
+  expect((await f.snapshot(task.id)).crew.stage).toBe('Review')
+  expect(f.promptOf(lenses[0])).toContain('## Lens: security')
+  expect(f.promptOf(lenses[1])).toContain('## Lens: edge cases')
+  expect(f.promptOf(lenses[0])).toContain(`Change under review: ${f.store.getTask(task.id)!.headCommit}`)
+
+  f.tool(lenses[0], 'anvil_submit_findings', { summary: 'One hole', findings: [{ severity: 'high', file: 'src/login.ts', line: 4, body: 'Password is logged' }] })
+  f.tool(lenses[1], 'anvil_submit_findings', { summary: 'Same spot', findings: [{ severity: 'medium', file: 'src/login.ts', line: 4, body: 'Logging leaks the password' }, { severity: 'low', body: 'Consider trimming the email' }] })
+  for (const lens of lenses) await f.finish(lens)
+
+  expect(f.store.getComments(task.id)).toHaveLength(0)
+  expect((await f.snapshot(task.id)).items.find((item) => item.title.startsWith('Reviewed by'))?.body).toContain('[high] (Security, Edge cases) src/login.ts:4')
+  const fix = f.agentProcesses.starts.at(-1)
+  expect(fix).toMatchObject({ workerId: builder.id, resumeSessionId: 'builder-session' })
+  expect(fix.prompt).toContain('Password is logged')
+  expect(fix.prompt).not.toContain('Consider trimming the email')
+  expect((await f.snapshot(task.id)).crew.stage).toBe('Review fix')
+  await f.finish(builder)
+  const done = await f.snapshot(task.id)
+  expect(done.crew.status).toBe('complete')
+  expect(await f.workers(task.id, 'reviewer')).toHaveLength(2)
+  expect(f.gitDelivery.inspections.size).toBe(0)
+})
+
+test('reviewers: a large change adds default reviewers even when none were chosen', async () => {
+  const f = fixture()
+  f.gitDelivery.finalizeBranch = async () => ({ headCommit: 'big', hasChanges: true, filesChanged: 9, additions: 380, deletions: 40 })
+  const task = await f.start('Rewrite the parser', { pattern: 'single', workflow: { roles: { builder: [codex] }, maxRounds: 1 } })
+  await f.finish((await f.workers(task.id, 'builder'))[0])
+  const reviewers = await f.workers(task.id, 'reviewer')
+  expect(reviewers.map((worker) => worker.lens)).toStrictEqual(['security', 'edge-cases'])
+  expect((await f.snapshot(task.id)).items.some((item) => item.title.startsWith('Large change (420 lines)'))).toBe(true)
+  f.tool(reviewers[0], 'anvil_submit_findings', { summary: 'Fine', findings: [] })
+  f.tool(reviewers[1], 'anvil_submit_findings', { summary: 'One nit', findings: [{ severity: 'low', file: 'src/parse.ts', line: 9, body: 'Name this better' }] })
+  for (const reviewer of reviewers) await f.finish(reviewer)
+  expect(f.store.getComments(task.id)).toMatchObject([{ file: 'src/parse.ts', lineNumber: 9, body: '[low] Edge cases: Name this better', sentAt: null }])
+  expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+})
+
+test('best of N: candidates build in their own worktrees, a failed check loses, the smaller diff breaks ties, and the user can pick another', async () => {
+  const outcome = new Map<string, boolean>()
+  const f = fixture({ checkCommand: 'npm test', passing: (cwd) => outcome.get(cwd) ?? true })
+  const task = await f.start('Speed up search', { pattern: 'best-of-n', workflow: { roles: { candidate: [codex, claude, codex] }, maxRounds: 1, evalCommand: 'npm run bench' } })
+  const candidates = await f.workers(task.id, 'candidate')
+  expect(candidates.map((worker) => worker.label)).toStrictEqual(['Candidate 1 · round 1', 'Candidate 2 · round 1', 'Candidate 3 · round 1'])
+  expect(new Set(candidates.map((worker) => worker.cwd)).size).toBe(3)
+  expect(candidates.every((worker) => worker.cwd !== task.cwd)).toBe(true)
+  expect(f.promptOf(candidates[0])).toContain('npm test and npm run bench')
+  const names = candidates.map((worker) => worker.cwd!.split('-').at(-1)!)
+  f.gitDelivery.commitResults.set(names[0], { headCommit: 'big', hasChanges: true, filesChanged: 3, additions: 50, deletions: 2 })
+  f.gitDelivery.commitResults.set(names[1], { headCommit: 'small', hasChanges: true, filesChanged: 1, additions: 8, deletions: 1 })
+  f.gitDelivery.commitResults.set(names[2], { headCommit: 'tiny-but-broken', hasChanges: true, filesChanged: 1, additions: 2, deletions: 0 })
+  outcome.set(candidates[2].cwd!, false)
+  await f.finish(candidates[0])
+  await f.finish(candidates[1])
+  expect((await f.snapshot(task.id)).crew.stage).toBe('Build')
+  await f.finish(candidates[2])
+  expect(f.commands.map(([command]) => command)).toStrictEqual(['npm test', 'npm run bench', 'npm test', 'npm run bench', 'npm test', 'npm run bench'])
+  let snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  const scores = snapshot.results.filter((result) => result.kind === 'score')
+  expect(scores).toHaveLength(3)
+  expect(scores.find((result) => (result.payload as { winner?: boolean }).winner)?.payload).toMatchObject({ headCommit: 'small', checkPassed: true })
+  expect(f.gitDelivery.resets.at(-1)).toBe('small')
+  expect(snapshot.items.find((item) => item.title.startsWith('Best of 3'))?.title).toBe('Best of 3: Candidate 2 · round 1 won')
+  expect(f.gitDelivery.workerBases.size).toBe(0)
+
+  await f.registry.invoke('crews:pick', { taskId: task.id, workerId: candidates[0].id })
+  expect(f.gitDelivery.resets.at(-1)).toBe('big')
+  snapshot = await f.snapshot(task.id)
+  const winners = snapshot.results.filter((result) => result.kind === 'score' && (result.payload as { winner?: boolean }).winner)
+  expect(winners.map((result) => result.workerId)).toStrictEqual([candidates[0].id])
+})
+
+test('best of N: no change from any candidate fails the crew', async () => {
+  const f = fixture({ checkCommand: 'npm test' })
+  const task = await f.start('Speed up search', { pattern: 'best-of-n', workflow: { roles: { candidate: [codex, claude] }, maxRounds: 1 } })
+  const candidates = await f.workers(task.id, 'candidate')
+  for (const candidate of candidates) f.gitDelivery.commitResults.set(candidate.cwd!.split('-').at(-1)!, { headCommit: 'same', hasChanges: false, filesChanged: 0, additions: 0, deletions: 0 })
+  for (const candidate of candidates) await f.finish(candidate)
+  expect((await f.snapshot(task.id)).crew.status).toBe('blocked')
+  expect(f.commands).toHaveLength(0)
+})
+
+test('lanes: the planner splits by path, lanes build in parallel, and Anvil merges them with repair on conflict', async () => {
+  const f = fixture()
+  mkdirSync(join(f.root, 'web'))
+  mkdirSync(join(f.root, 'server'))
+  const task = await f.start('Add a /health endpoint and show it in the web footer', { pattern: 'lanes', workflow: { roles: { orchestrator: [claude], lane: [codex, claude], builder: [codex] }, maxRounds: 1 } })
+  const [planner] = await f.workers(task.id, 'orchestrator')
+  expect((await f.snapshot(task.id)).crew.stage).toBe('Plan')
+  expect(() => f.tool(planner, 'anvil_define_lanes', { lanes: [{ name: 'api', paths: ['server'], quotes: [] }, { name: 'ui', paths: ['server/routes'], quotes: [] }] })).toThrow(/overlap/)
+  expect(() => f.tool(planner, 'anvil_define_lanes', { lanes: [{ name: 'api', paths: ['../x'], quotes: [] }] })).toThrow(/repository-relative/)
+  f.tool(planner, 'anvil_define_lanes', { lanes: [
+    { name: 'api', paths: ['server'], quotes: ['Add a /health endpoint'], summary: 'Return {ok:true}' },
+    { name: 'ui', paths: ['web'], quotes: ['show it in the web footer'] }
+  ] })
+  await f.finish(planner)
+  const lanes = await f.workers(task.id, 'lane')
+  expect(lanes.map((worker) => worker.label)).toStrictEqual(['Lane: api', 'Lane: ui'])
+  expect(lanes[0].assignment).toMatchObject({ scope: ['server'], quotes: ['Add a /health endpoint'], summary: 'Return {ok:true}' })
+  expect(f.promptOf(lanes[0])).toContain('Other lanes, built at the same time by other agents: ui (web)')
+  const names = lanes.map((worker) => worker.cwd!.split('-').at(-1)!)
+  f.gitDelivery.commitResults.set(names[0], { headCommit: 'api-head', hasChanges: true, filesChanged: 1, additions: 4, deletions: 0 })
+  f.gitDelivery.commitResults.set(names[1], { headCommit: 'ui-head', hasChanges: true, filesChanged: 2, additions: 6, deletions: 0 })
+  f.gitDelivery.changed.set('ui-head', ['web/footer.tsx', 'server/cors.ts'])
+  f.gitDelivery.conflicts.add(`anvil-tmp/${task.id}-${names[1]}`)
+  for (const lane of lanes) await f.finish(lane)
+
+  expect(f.gitDelivery.merges).toStrictEqual([`anvil-tmp/${task.id}-${names[0]}`, `anvil-tmp/${task.id}-${names[1]}`])
+  const repair = (await f.workers(task.id, 'builder')).at(-1)!
+  expect(repair.label).toBe('Merge repair: ui')
+  expect(repair.cwd).toBe(task.cwd)
+  expect(f.promptOf(repair)).toContain('conflicts in: shared.ts')
+  expect(f.promptOf(repair)).toContain('# Role: merge repair')
+  await f.finish(repair)
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  expect(snapshot.items.find((item) => item.title.includes('changed outside their lane'))?.body).toBe('Lane: ui: server/cors.ts')
+  expect(f.gitDelivery.workerBases.size).toBe(0)
+})
+
+test('lanes: one lane or no plan falls back to a single builder', async () => {
+  const f = fixture()
+  const task = await f.start('Rename a variable', { pattern: 'lanes', workflow: { roles: { orchestrator: [claude], lane: [codex] }, maxRounds: 1 } })
+  const [planner] = await f.workers(task.id, 'orchestrator')
+  f.tool(planner, 'anvil_define_lanes', { lanes: [{ name: 'all', paths: ['src'], quotes: [] }] })
+  await f.finish(planner)
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ pattern: 'single', stage: 'Build' })
+  expect((await f.workers(task.id, 'builder'))).toHaveLength(1)
+})
+
+test('council: seats propose, jurors rank anonymous labelled proposals, the orchestrator synthesises and a builder implements', async () => {
+  const f = fixture()
+  const task = await f.start('Design the cache layer', { pattern: 'council', workflow: { roles: { orchestrator: [claude], seat: [codex, claude], juror: [claude, codex], builder: [codex] }, maxRounds: 1 } })
+  const seats = await f.workers(task.id, 'seat')
+  expect(seats.every((seat) => seat.cwd && seat.cwd !== task.cwd)).toBe(true)
+  expect(() => f.tool(seats[0], 'anvil_cast_vote', { ranking: ['A'], rationale: 'x' })).toThrow()
+  f.tool(seats[0], 'anvil_submit_proposal', { title: 'LRU in memory', body: 'As Codex (gpt-5.6-sol), I propose an LRU map.' })
+  f.tool(seats[1], 'anvil_submit_proposal', { title: 'Redis', body: 'I am Claude. Use Redis with TTLs.' })
+  for (const seat of seats) await f.finish(seat)
+
+  const jurors = await f.workers(task.id, 'juror')
+  expect((await f.snapshot(task.id)).crew.stage).toBe('Vote')
+  const ballot = f.promptOf(jurors[0])
+  expect(ballot).toMatch(/## Proposal A: /)
+  expect(ballot).toMatch(/## Proposal B: /)
+  expect(ballot).not.toMatch(/Codex|Claude|gpt-5\.6-sol/)
+  expect(() => f.tool(jurors[0], 'anvil_cast_vote', { ranking: ['A'], rationale: 'x' })).toThrow(/missing B/)
+  expect(() => f.tool(jurors[0], 'anvil_cast_vote', { ranking: ['A', 'C'], rationale: 'x' })).toThrow(/Unknown proposal C/)
+  const proposals = (await f.snapshot(task.id)).results.filter((result) => result.kind === 'proposal')
+  const redis = proposals.find((result) => (result.payload as { title: string }).title === 'Redis')!
+  const redisLabel = (redis.payload as { label: string }).label
+  const other = redisLabel === 'A' ? 'B' : 'A'
+  f.tool(jurors[0], 'anvil_cast_vote', { ranking: [redisLabel, other], rationale: 'Shared across processes' })
+  f.tool(jurors[1], 'anvil_cast_vote', { ranking: [redisLabel, other], rationale: 'Durable' })
+  for (const juror of jurors) await f.finish(juror)
+
+  const synthesis = (await f.workers(task.id, 'orchestrator')).at(-1)!
+  expect((await f.snapshot(task.id)).crew.stage).toBe('Synthesis')
+  expect(f.promptOf(synthesis)).toContain(`${redisLabel} 2`)
+  f.tool(synthesis, 'anvil_submit_proposal', { title: 'Redis with an in-memory front', body: 'Use Redis; keep a small LRU in front.' })
+  await f.finish(synthesis)
+  const builder = (await f.workers(task.id, 'builder')).at(-1)!
+  expect(builder.cwd).toBe(task.cwd)
+  expect(f.promptOf(builder)).toContain('## Council plan')
+  expect(f.promptOf(builder)).toContain('Use Redis; keep a small LRU in front.')
+  await f.finish(builder)
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  expect(snapshot.items.some((item) => item.title.startsWith('Council vote:') && item.body?.includes('Seat'))).toBe(true)
+})
+
+test('super team: council, then builder + verifier, then the required reviewers', async () => {
+  const f = fixture()
+  const task = await f.start('Build the billing page', { pattern: 'super-team', workflow: { roles: {
+    orchestrator: [claude], seat: [codex, claude], juror: [claude], builder: [codex], verifier: [claude], reviewer: [{ ...claude, lens: 'security' }]
+  }, maxRounds: 1 } })
+  const seats = await f.workers(task.id, 'seat')
+  seats.forEach((seat, index) => f.tool(seat, 'anvil_submit_proposal', { title: `Plan ${index}`, body: `Body ${index}` }))
+  for (const seat of seats) await f.finish(seat)
+  const [juror] = await f.workers(task.id, 'juror')
+  f.tool(juror, 'anvil_cast_vote', { ranking: ['A', 'B'], rationale: 'A is simpler' })
+  await f.finish(juror)
+  const synthesis = (await f.workers(task.id, 'orchestrator')).at(-1)!
+  await f.finish(synthesis)
+  const builder = (await f.workers(task.id, 'builder')).at(-1)!
+  expect(f.promptOf(builder)).toContain('## Council plan')
+  await f.finish(builder, 'builder-session')
+  const [verifier] = await f.workers(task.id, 'verifier')
+  f.tool(verifier, 'anvil_submit_verdict', { verdict: 'pass', summary: 'Works' })
+  await f.finish(verifier)
+  const [reviewer] = await f.workers(task.id, 'reviewer')
+  expect(reviewer.lens).toBe('security')
+  f.tool(reviewer, 'anvil_submit_findings', { summary: 'Clean', findings: [] })
+  await f.finish(reviewer)
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  expect(snapshot.items.map((item) => item.title)).toEqual(expect.arrayContaining(['Verified in round 2', expect.stringMatching(/^Reviewed by Security: 0 high/)]))
+})

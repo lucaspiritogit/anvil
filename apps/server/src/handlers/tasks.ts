@@ -241,7 +241,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         workspaceId,
         ...(project ? { projectId: project.id } : {}),
         ...(input.designId === undefined ? {} : { designId: input.designId }),
-        ...(input.crew ? { crewPattern: input.crew.pattern } : {}),
+        ...(input.crew ? { crewPattern: input.crew.pattern === 'auto' ? 'single' as const : input.crew.pattern } : {}),
         agentId: agent.id,
         agentLabel: agent.label,
         model,

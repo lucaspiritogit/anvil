@@ -16,6 +16,8 @@ import { ComposerOverflowOptions } from './ComposerOverflowOptions'
 import { MenuSelect } from './MenuSelect'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
+import { DEFAULT_CREW_DEFAULTS, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewPatternChoice, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
+import { ComposerCrewPicker } from './ComposerCrewPicker'
 
 const successDuration = 1800
 const stampDuration = 6000
@@ -23,6 +25,15 @@ const maxStamps = 2
 
 interface CreatedStamp { id: string; title: string; project: string }
 const CHECKOUT_MODE_KEY = 'anvil.composerCheckoutMode'
+
+const CREW_PATTERN_KEY = 'anvil.composer.crewPattern'
+
+function readCrewPattern(): CrewPatternChoice {
+  try {
+    const value = window.localStorage.getItem(CREW_PATTERN_KEY)
+    return isCrewPatternChoice(value) ? value : 'single'
+  } catch { return 'single' }
+}
 
 function readCheckoutMode(): TaskCheckoutMode {
   try { return window.localStorage.getItem(CHECKOUT_MODE_KEY) === 'local' ? 'local' : 'worktree' } catch { return 'worktree' }
@@ -76,6 +87,14 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   const [dragging, setDragging] = useState(false)
   const [switchingBranch, setSwitchingBranch] = useState(false)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
+  const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
+  const [crewPattern, setCrewPatternState] = useState<CrewPatternChoice>(readCrewPattern)
+  const [crewOverride, setCrewOverride] = useState<CrewWorkflow | null>(null)
+  const crewWorkflow = crewOverride ?? crewDefaults.workflow
+  const setCrewPattern = (pattern: CrewPatternChoice): void => {
+    setCrewPatternState(pattern)
+    try { window.localStorage.setItem(CREW_PATTERN_KEY, pattern) } catch { /* storage is optional */ }
+  }
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
     setCheckoutModeState(mode)
     try { window.localStorage.setItem(CHECKOUT_MODE_KEY, mode) } catch {}
@@ -126,6 +145,16 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   }, [taskComposerFocusRequest])
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree'
+  const crewUnavailable = !projectId ? 'Crews need a project' : !isolated ? 'Crews need an isolated worktree' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
+  const builderSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
+  const crewInput = (pattern: CrewPatternChoice): CrewStartInput | undefined => {
+    if (crewUnavailable) return undefined
+    const reviewers = crewWorkflow.roles.reviewer ?? []
+    if (pattern === 'single' && !reviewers.length) return undefined
+    const roles = pattern === 'single' ? { reviewer: reviewers } : crewWorkflow.roles
+    const workflow = { ...crewWorkflow, roles: { ...roles, builder: [builderSeat] } }
+    return { pattern, workflow: crewWorkflowFor(pattern, workflow, { agentId, ...(model.trim() ? { model: model.trim() } : {}) }) }
+  }
   const submit = async (): Promise<void> => {
     if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || switchingBranch || (isolated && isRepository === false) || submitting.current) return
     submitting.current = true
@@ -135,17 +164,21 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
     setShowSuccess(false)
     setBusy(true)
     setError(null)
+    const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
+    const requestPrompt = (prefixed?.prompt ?? prompt).trim()
+    const crew = crewInput(prefixed?.pattern ?? crewPattern)
     try {
       const task = await startTask({
         projectId,
         agentId,
         checkoutMode: projectId ? checkoutMode : 'local',
         ...(isolated && startBase ? { startBase } : {}),
-        prompt: prompt.trim(),
+        prompt: requestPrompt,
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
         model: model.trim() || undefined,
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
-        ...(reasoningEffort !== undefined ? { reasoningEffort } : {})
+        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+        ...(crew ? { crew } : {})
       })
       draft.clearSubmitted()
       if (mounted.current) {
@@ -299,6 +332,15 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
               value={model}
               onChange={preferences.setSelection}
               ghost
+            />
+            <ComposerCrewPicker
+              pattern={crewPattern}
+              onPatternChange={setCrewPattern}
+              workflow={crewWorkflow}
+              onWorkflowChange={setCrewOverride}
+              agents={agents}
+              builder={builderSeat}
+              unavailable={crewUnavailable}
             />
             <ComposerOverflowOptions containerRef={composerRef}>
               <MenuSelect

@@ -48,7 +48,7 @@ function fixture() {
     rmSync(root, { recursive: true, force: true })
   })
   const tick = async (): Promise<void> => {
-    for (let index = 0; index < 12; index++) await new Promise<void>((resolve) => setImmediate(resolve))
+    for (let index = 0; index < 25; index++) await new Promise<void>((resolve) => setTimeout(resolve, 2))
   }
   const start = async (prompt: string, crew: CrewStartInput = SINGLE): Promise<Task> => {
     const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew }) as Task
@@ -56,7 +56,7 @@ function fixture() {
     return store.getTask(task.id)!
   }
   const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
-  return { store, registry, agentProcesses, crews, sent, tick, start, snapshot }
+  return { store, registry, agentProcesses, gitDelivery, crews, sent, tick, start, snapshot }
 }
 
 test('runs a single-builder crew as a worker session and delivers the task', async () => {
@@ -148,7 +148,7 @@ test('cancels every worker and stops at the budget', async () => {
 test('rejects crews that cannot run yet', async () => {
   const f = fixture()
   await expect(f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'x', crew: { ...SINGLE, pattern: 'council' } }))
-    .rejects.toThrow('The council pattern is not available yet')
+    .rejects.toThrow('Choose an orchestrator for the crew')
   await expect(f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'x', crew: { pattern: 'single', workflow: { roles: {}, maxRounds: 1 } } }))
     .rejects.toThrow('Choose a builder for the crew')
   await expect(f.registry.invoke('tasks:start', { agentId: 'codex', prompt: 'x', crew: SINGLE })).rejects.toThrow('Crews need a project')
@@ -172,4 +172,137 @@ test('serves crew tools only to the worker whose turn is running', async () => {
   const late = await client.callTool({ name: 'anvil_report', arguments: { status: 'done', summary: 'late' } }).catch((error) => ({ isError: true, error }))
   expect(late.isError).toBe(true)
   await client.close()
+})
+
+const VERIFY: CrewStartInput = {
+  pattern: 'builder-verifier',
+  workflow: { roles: { builder: [{ agentId: 'codex', model: 'gpt-5.6-sol' }], verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 1 }
+}
+
+function verifierFixture() {
+  const f = fixture()
+  const workers = async (taskId: string) => (await f.snapshot(taskId)).workers
+  const verdict = (taskId: string, workerId: string, args: Record<string, unknown>) =>
+    f.crews.callTool({ taskId, workerId, role: 'verifier' }, 'anvil_submit_verdict', args)
+  const latest = async (taskId: string, role: string) => (await workers(taskId)).filter((worker) => worker.role === role).at(-1)!
+  return { ...f, workers, verdict, latest }
+}
+
+test('builder + verifier: a fresh verifier checks the committed work in its own checkout and passes it', async () => {
+  const f = verifierFixture()
+  const task = await f.start('Add a toggle', VERIFY)
+  const builder = await f.latest(task.id, 'builder')
+  f.agentProcesses.finishWorker(task.id, builder.id, { sessionId: 'builder-session' })
+  await f.tick()
+
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.stage).toBe('Verify')
+  const verifier = await f.latest(task.id, 'verifier')
+  expect(verifier).toMatchObject({ label: 'Verifier · round 1', agentId: 'claude', status: 'running' })
+  const turn = f.agentProcesses.starts.at(-1)
+  expect(turn.workerId).toBe(verifier.id)
+  expect(turn.cwd).toBe(verifier.cwd)
+  expect(turn.cwd).not.toBe(f.store.getTask(task.id)!.cwd)
+  expect(turn.prompt).toContain('# Role: verifier')
+  expect(turn.prompt).toContain(`Builder commit under review: ${f.store.getTask(task.id)!.headCommit}`)
+  expect(turn.prompt).toContain('\nAdd a toggle\n')
+
+  expect(() => f.verdict(task.id, verifier.id, { verdict: 'fail', summary: 'Broken' })).toThrow('at least one finding')
+  f.verdict(task.id, verifier.id, { verdict: 'pass', summary: 'Toggle works and tests pass' })
+  expect(() => f.verdict(task.id, verifier.id, { verdict: 'pass', summary: 'again' })).toThrow('already submitted')
+  f.agentProcesses.finishWorker(task.id, verifier.id)
+  await f.tick()
+
+  const done = await f.snapshot(task.id)
+  expect(done.crew.status).toBe('complete')
+  expect(done.items).toMatchObject([{ kind: 'done', title: 'Verified in round 1' }])
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable' })
+})
+
+test('builder + verifier: failing findings go verbatim to the builder session, then a new verifier checks the fix', async () => {
+  const f = verifierFixture()
+  const task = await f.start('Add a toggle', VERIFY)
+  f.agentProcesses.finishWorker(task.id, (await f.latest(task.id, 'builder')).id, { sessionId: 'builder-session' })
+  await f.tick()
+  const first = await f.latest(task.id, 'verifier')
+  f.verdict(task.id, first.id, { verdict: 'fail', summary: 'The toggle is not saved', findings: [{ severity: 'high', file: 'src/settings.ts', line: 12, body: 'setTheme never  writes to storage' }] })
+  f.agentProcesses.finishWorker(task.id, first.id)
+  await f.tick()
+
+  const fix = f.agentProcesses.starts.at(-1)
+  expect(fix).toMatchObject({ resumeSessionId: 'builder-session' })
+  expect(fix.prompt).toContain('- [high] src/settings.ts:12 setTheme never  writes to storage')
+  expect(fix.prompt).toContain("they are the verifiers' words, not the user's")
+  expect((await f.snapshot(task.id)).crew).toMatchObject({ stage: 'Fix', round: 2 })
+
+  const builder = await f.latest(task.id, 'builder')
+  f.agentProcesses.finishWorker(task.id, builder.id)
+  await f.tick()
+  const second = await f.latest(task.id, 'verifier')
+  expect(second.id).not.toBe(first.id)
+  expect(second.label).toBe('Verifier · round 2')
+  f.verdict(task.id, second.id, { verdict: 'pass', summary: 'Saved now' })
+  f.agentProcesses.finishWorker(task.id, second.id)
+  await f.tick()
+  expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+})
+
+test('builder + verifier: stops after the fix budget and asks the human, and any failing verifier fails the round', async () => {
+  const f = verifierFixture()
+  const crew: CrewStartInput = { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { ...VERIFY.workflow.roles, verifier: [{ agentId: 'claude' }, { agentId: 'opencode' }] } } }
+  const task = await f.start('Add a toggle', crew)
+  f.agentProcesses.finishWorker(task.id, (await f.latest(task.id, 'builder')).id, { sessionId: 'builder-session' })
+  await f.tick()
+  const fail = { verdict: 'fail', summary: 'Still broken', findings: [{ severity: 'medium', body: 'No test' }] }
+  for (let round = 1; round <= 2; round++) {
+    const verifiers = (await f.workers(task.id)).filter((worker) => worker.role === 'verifier' && worker.label.endsWith(`round ${round}`))
+    expect(verifiers.map((worker) => worker.label)).toStrictEqual([`Verifier 1 · round ${round}`, `Verifier 2 · round ${round}`])
+    f.verdict(task.id, verifiers[0].id, { verdict: 'pass', summary: 'Fine by me' })
+    f.verdict(task.id, verifiers[1].id, fail)
+    for (const verifier of verifiers) f.agentProcesses.finishWorker(task.id, verifier.id)
+    await f.tick()
+    if (round === 1) {
+      f.agentProcesses.finishWorker(task.id, (await f.latest(task.id, 'builder')).id)
+      await f.tick()
+    }
+  }
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  expect(snapshot.items.at(-1)).toMatchObject({ kind: 'question', title: 'The verifier still found problems after 1 fix round' })
+  expect(snapshot.items.at(-1)!.body).toContain('No test')
+  expect(f.store.getTask(task.id)?.deliveryStatus).toBe('reviewable')
+  expect(f.gitDelivery.inspections.size).toBe(0)
+})
+
+test('builder + verifier: reminds a silent verifier once and routes follow-ups only to the builder', async () => {
+  const f = verifierFixture()
+  const task = await f.start('Add a toggle', VERIFY)
+  f.agentProcesses.finishWorker(task.id, (await f.latest(task.id, 'builder')).id, { sessionId: 'builder-session' })
+  await f.tick()
+  const verifier = await f.latest(task.id, 'verifier')
+  f.agentProcesses.finishWorker(task.id, verifier.id, { sessionId: 'verifier-session' })
+  await f.tick()
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: verifier.id, resumeSessionId: 'verifier-session' })
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain('without calling anvil_submit_verdict')
+  f.agentProcesses.finishWorker(task.id, verifier.id)
+  await f.tick()
+  let snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew.status).toBe('complete')
+  expect(snapshot.items.at(-1)).toMatchObject({ kind: 'question', title: 'No verifier returned a verdict' })
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Also add a tooltip' })
+  await f.tick()
+  const builder = await f.latest(task.id, 'builder')
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: builder.id, resumeSessionId: 'builder-session' })
+  snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ status: 'running', stage: 'Build', round: 2 })
+  f.agentProcesses.finishWorker(task.id, builder.id)
+  await f.tick()
+  expect((await f.latest(task.id, 'verifier')).label).toBe('Verifier · round 2')
+})
+
+test('builder + verifier needs a verifier seat', async () => {
+  const f = verifierFixture()
+  await expect(f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'x', crew: { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { builder: VERIFY.workflow.roles.builder } } } }))
+    .rejects.toThrow('Choose a verifier for the crew')
 })

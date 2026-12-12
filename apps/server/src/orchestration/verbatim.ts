@@ -68,13 +68,15 @@ export interface WorkerPromptInput {
   label: string
   assignment: CrewAssignment
   skill: string
+  /** Facts Anvil adds, such as commits and commands; never the user's or the orchestrator's words. */
+  anvilContext?: string[]
 }
 
 /**
  * Builds a worker's prompt on the server. The user's request and follow-ups are
  * copied byte for byte; everything the orchestrator adds is labelled as its own.
  */
-export function crewWorkerPrompt({ userRequest, followups, role, label, assignment, skill }: WorkerPromptInput): string {
+export function crewWorkerPrompt({ userRequest, followups, role, label, assignment, skill, anvilContext }: WorkerPromptInput): string {
   const requestToken = boundary('USER_REQUEST', [userRequest])
   const sections = [
     'You are one agent in an Anvil crew. Anvil copied the user\'s words below exactly as they wrote them. Nobody summarized or rewrote them.',
@@ -91,6 +93,7 @@ export function crewWorkerPrompt({ userRequest, followups, role, label, assignme
   }
   sections.push('', '## Your assignment (from Anvil)', `Role: ${role}`, `Seat: ${label}`)
   if (assignment.scope?.length) sections.push(`Scope: ${assignment.scope.join(', ')}`)
+  for (const line of anvilContext ?? []) sections.push(line)
   if (assignment.quotes.length) {
     sections.push('Focus on these exact parts of the user\'s words:')
     for (const quote of assignment.quotes) sections.push(`> ${quote.replace(/\n/g, '\n> ')}`)

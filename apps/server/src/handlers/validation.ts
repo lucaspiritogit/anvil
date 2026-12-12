@@ -7,7 +7,7 @@ import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import { DESIGN_BUNDLE_MAX_BYTES, DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
 import { DESIGN_PDF_MAX_FRAMES } from '@anvil/protocol/browser-host'
-import { CREW_PATTERNS, isCrewRole, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
+import { CREW_PATTERNS, isCrewRole, normalizeCrewDefaults, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
 type Check<T> = (value: unknown, field: string) => T
@@ -86,20 +86,25 @@ const file: Check<string> = (value, field) => {
 }
 const crewSeat = object<CrewSeat>({ agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier), lens: optional(text(64, true, /^[a-z0-9-]+$/)) })
 const crewStart = object<CrewStartInput>({
-  pattern: oneOf(...CREW_PATTERNS),
+  pattern: oneOf('auto', ...CREW_PATTERNS),
   workflow: object<CrewWorkflow>({
     roles: (value, field) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field, 'must be an object')
       const roles: CrewWorkflow['roles'] = {}
       for (const [role, seats] of Object.entries(value as Record<string, unknown>)) {
         if (!isCrewRole(role)) invalid(`${field}.${role}`, 'must be a crew role')
-        roles[role] = array(crewSeat, 12)(seats, `${field}.${role}`)
+        roles[role] = Array.isArray(seats) && seats.length === 0 ? [] : array(crewSeat, 12)(seats, `${field}.${role}`)
       }
       return roles
     },
     maxRounds: number(0, 10),
     budgetUsd: optional(number(0, 100_000, false)),
-    maxParallelSessions: optional(number(1, 16))
+    maxParallelSessions: optional(number(1, 16)),
+    auto: optional(boolean),
+    confirmTriage: optional(boolean),
+    largeChangeLines: optional(number(0, 1_000_000)),
+    reviewFix: optional(boolean),
+    evalCommand: optional(text(2_000, true))
   })
 })
 
@@ -129,6 +134,18 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
   caffeineMode: optional(boolean),
   allowOtherDevices: optional(boolean),
   tailscaleHttps: optional(boolean),
+  crewDefaults: optional((value, field) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field, 'must be an object')
+    const input = value as Record<string, unknown>
+    crewStart({ pattern: 'single', workflow: input.workflow }, `${field}.workflow`)
+    const presets = array((preset, presetField) => {
+      const entry = object<{ name: string; pattern: CrewStartInput['pattern']; workflow: CrewWorkflow }>({ name: text(60), pattern: oneOf(...CREW_PATTERNS), workflow: (raw) => raw as CrewWorkflow })(preset, presetField)
+      crewStart({ pattern: entry.pattern, workflow: entry.workflow }, presetField)
+      return entry
+    }, 20)
+    const list = input.presets === undefined || (Array.isArray(input.presets) && input.presets.length === 0) ? [] : presets(input.presets, `${field}.presets`)
+    return normalizeCrewDefaults({ workflow: input.workflow, presets: list })
+  }),
   keybindings: optional(object({ toggleSidebar: text(128, false), focusTaskComposer: text(128, false), cycleThinking: text(128, false) })),
   diffThemes: optional(object({
     dark: (value, field) => {
@@ -282,7 +299,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'projects:import-cancel': id,
   'projects:clone': object({ url: text(2048), workspaceId: optional(workspaceId) }),
   'projects:create': object({ name: text(64), workspaceId: optional(workspaceId) }),
-  'projects:update': object({ id, workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), autoShip: optional(boolean) }),
+  'projects:update': object({ id, workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), setupCommand: optional(nullable(text(2_000))), autoSetup: optional(boolean), autoShip: optional(boolean) }),
   'projects:remove': id,
   'projects:reveal': id,
   'terminals:create': object({ projectId: optional(id), taskId: optional(id), cols: number(2, 500), rows: number(1, 300) }),
@@ -329,6 +346,9 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'crews:get': id,
   'crews:message': object({ taskId: id, text: text(100_000), targets: optional(array(id, 64)) }),
   'crews:answer': object({ taskId: id, itemId: id, reply: text(100_000) }),
+  'crews:choose': object({ taskId: id, pattern: oneOf(...CREW_PATTERNS) }),
+  'crews:pick': object({ taskId: id, workerId: id }),
+  'crews:skills': none,
   'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),

@@ -63,7 +63,11 @@ test('creates one Default workspace and starts new profiles with independent app
     defaultAgentId: 'codex', defaultModel: 'custom-model',
     caffeineMode: true, allowOtherDevices: true, tailscaleHttps: true,
     keybindings: { toggleSidebar: 'Mod+Y', focusTaskComposer: 'Mod+K', cycleThinking: 'Mod+Shift+T' },
-    diffThemes: { dark: 'github-dark', light: 'github-light' }
+    diffThemes: { dark: 'github-dark', light: 'github-light' },
+    crewDefaults: {
+      workflow: { roles: { verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 2, maxParallelSessions: 3, budgetUsd: 5 },
+      presets: [{ name: 'Careful', pattern: 'builder-verifier', workflow: { roles: { builder: [{ agentId: 'codex' }], verifier: [{ agentId: 'claude' }] }, maxRounds: 1, maxParallelSessions: 4 } }]
+    }
   }
   expect(Object.keys(custom).sort()).toEqual(Object.keys(defaults).sort())
   store.setSettings(custom)

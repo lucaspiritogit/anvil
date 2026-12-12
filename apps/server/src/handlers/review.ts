@@ -848,6 +848,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       const pending = store.getComments(taskId).filter((comment) => comment.sentAt === null)
       if (!pending.length) throw new Error('There are no comments to send')
       const running = await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
+        recordSystemEvent,
         check,
         validate: (task) => {
           requireFinishedTask(taskId)

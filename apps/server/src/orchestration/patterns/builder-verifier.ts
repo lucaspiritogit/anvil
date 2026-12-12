@@ -1,0 +1,146 @@
+import type { Crew, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
+import type { ExitInfo } from '../../agents/process-manager'
+import type { CrewPatternContext, CrewPatternRunner } from '../engine'
+
+/** The round each verification cycle started at; a user follow-up starts a new cycle with a fresh fix budget. */
+const cycleStart = new Map<string, number>()
+const concluded = new Set<string>()
+
+function findingLines(verdict: CrewVerdict): string[] {
+  return verdict.findings.map((finding) => {
+    const where = finding.file ? ` ${finding.file}${finding.line ? `:${finding.line}` : ''}` : ''
+    return `- [${finding.severity}]${where} ${finding.body}`
+  })
+}
+
+/** The verifiers' own words, passed to the builder without rewording. */
+export function fixPrompt(round: number, failing: { worker: CrewWorker; verdict: CrewVerdict }[]): string {
+  const blocks = failing.map(({ worker, verdict }) => [
+    `### ${worker.label}`,
+    verdict.summary,
+    ...findingLines(verdict)
+  ].join('\n'))
+  return [
+    `Anvil had your work checked by ${failing.length === 1 ? 'a fresh verifier' : `${failing.length} fresh verifiers`} that did not see your session. ${failing.length === 1 ? 'It' : 'They'} found problems. Their findings follow verbatim; they are the verifiers' words, not the user's.`,
+    '',
+    ...blocks,
+    '',
+    `This is fix round ${round}. Fix every valid finding against the user's original request. If you are sure a finding is wrong, leave the code as it is and explain why in your report. Commit your work, then call anvil_report.`
+  ].join('\n')
+}
+
+function verifierContext(context: CrewPatternContext, crew: Crew, baseCommit: string | undefined, headCommit: string): string[] {
+  const command = context.checkCommand(crew.taskId)
+  return [
+    `Builder commit under review: ${headCommit}`,
+    ...(baseCommit ? [`Starting commit before the builder's work: ${baseCommit} (inspect the change with \`git diff ${baseCommit} ${headCommit}\`)`] : []),
+    command ? `Project check command: ${command}` : 'This project has no check command configured; choose the relevant tests yourself.',
+    `Verification round: ${crew.round}`
+  ]
+}
+
+async function verify(context: CrewPatternContext, crew: Crew): Promise<void> {
+  const current = context.setStage(crew.taskId, 'Verify')
+  const head = await context.commitWork(crew.taskId)
+  const seats = current.workflow.roles.verifier ?? []
+  await Promise.all(seats.map((seat, index) => context.spawnWorker(crew.taskId, {
+    role: 'verifier',
+    label: seats.length === 1 ? `Verifier · round ${current.round}` : `Verifier ${index + 1} · round ${current.round}`,
+    seat,
+    inspectCommit: head,
+    anvilContext: verifierContext(context, current, context.taskBaseCommit(crew.taskId), head)
+  })))
+}
+
+async function concludeRound(context: CrewPatternContext, crew: Crew): Promise<void> {
+  const verifiers = context.workersOf(crew.taskId, 'verifier')
+  for (const worker of verifiers) await context.releaseWorker(crew.taskId, worker.id)
+  const verdicts = verifiers.map((worker) => ({ worker, verdict: context.verdict(crew.taskId, worker.id, crew.round) }))
+  const failing = verdicts.filter((entry): entry is { worker: CrewWorker; verdict: CrewVerdict } => entry.verdict?.verdict === 'fail')
+  const silent = verdicts.filter((entry) => !entry.verdict)
+  if (silent.length === verdicts.length) {
+    context.note(crew.taskId, 'question', 'No verifier returned a verdict', `The work was delivered unverified after round ${crew.round}. Review the diff yourself or send a follow-up to verify again.`)
+    await context.complete(crew.taskId)
+    return
+  }
+  if (!failing.length) {
+    const names = verdicts.filter((entry) => entry.verdict).map((entry) => entry.worker.label.replace(/ · round \d+$/, ''))
+    context.note(crew.taskId, 'done', `Verified in round ${crew.round}`, verdicts.map((entry) => entry.verdict ? `${entry.worker.label}: ${entry.verdict.summary}` : `${entry.worker.label}: no verdict`).join('\n'))
+    if (silent.length) context.note(crew.taskId, 'question', `${silent.length} of ${verdicts.length} verifiers returned no verdict`, `Passed by ${names.join(', ')}.`)
+    await context.complete(crew.taskId)
+    return
+  }
+  const fixesUsed = crew.round - (cycleStart.get(crew.taskId) ?? crew.round)
+  if (fixesUsed >= crew.workflow.maxRounds) {
+    const escalation = context.checkCommand(crew.taskId) ? 'Best of N' : 'Council of models'
+    context.note(crew.taskId, 'question',
+      crew.workflow.maxRounds === 0 ? 'The verifier found problems' : `The verifier still found problems after ${crew.workflow.maxRounds} fix round${crew.workflow.maxRounds === 1 ? '' : 's'}`,
+      [...failing.map(({ worker, verdict }) => [`${worker.label}: ${verdict.summary}`, ...findingLines(verdict)].join('\n')),
+        `Send a follow-up to keep fixing, or switch this crew to ${escalation} in the Crew panel.`].join('\n\n'))
+    await context.finish(crew.taskId, 'succeeded')
+    return
+  }
+  const builder = [...context.crews.workers(crew.taskId)].reverse().find((worker) => worker.role === 'builder')
+  if (!builder) {
+    await context.finish(crew.taskId, 'failed', 'The builder is missing')
+    return
+  }
+  const next = context.setStage(crew.taskId, 'Fix', crew.round + 1)
+  context.note(crew.taskId, 'in_progress', `Round ${crew.round}: ${failing.reduce((count, entry) => count + entry.verdict.findings.length, 0)} findings sent to the builder`)
+  context.resumeWorker(next.taskId, builder.id, fixPrompt(fixesUsed + 1, failing))
+}
+
+/** Starts the build; super team passes the council's synthesis as Anvil context. */
+export async function startBuild(context: CrewPatternContext, crew: Crew, anvilContext: string[] = []): Promise<void> {
+  const seat = crew.workflow.roles.builder?.[0]
+  if (!seat) throw new Error('Choose a builder for the crew')
+  const next = context.setStage(crew.taskId, 'Build', crew.round + 1)
+  cycleStart.set(crew.taskId, next.round)
+  await context.spawnWorker(crew.taskId, { role: 'builder', label: 'Builder', seat, anvilContext })
+}
+
+/** Handles builder and verifier exits; shared with super team. */
+export async function buildVerifyFinished(context: CrewPatternContext, crew: Crew, worker: CrewWorker, exit: ExitInfo): Promise<void> {
+  if (exit.cancelled) return
+  if (worker.role === 'builder') {
+    if (exit.code !== 0) {
+      await context.finish(crew.taskId, 'failed', exit.error ?? 'The builder stopped before finishing.')
+      return
+    }
+    if (!crew.workflow.roles.verifier?.length) {
+      await context.commitWork(crew.taskId)
+      await context.complete(crew.taskId)
+      return
+    }
+    await verify(context, crew)
+    return
+  }
+  if (worker.role !== 'verifier') return
+  const pending = context.workersOf(crew.taskId, 'verifier').some((other) => other.status === 'running' || other.status === 'queued')
+  if (pending) return
+  const round = `${crew.taskId}:${crew.round}`
+  if (concluded.has(round)) return
+  concluded.add(round)
+  await concludeRound(context, crew)
+}
+
+export function builderRecipients(_crew: Crew, workers: CrewWorker[]): CrewWorker[] {
+  const builder = [...workers].reverse().find((worker) => worker.role === 'builder')
+  return builder ? [builder] : []
+}
+
+export function restartCycle(context: CrewPatternContext, crew: Crew): void {
+  const next = context.setStage(crew.taskId, 'Build', crew.round + 1)
+  cycleStart.set(crew.taskId, next.round)
+}
+
+/**
+ * Builder + verifier: a builder works in the crew worktree, then fresh verifier sessions
+ * check its commit in disposable checkouts. Failures go back to the builder verbatim.
+ */
+export const builderVerifierPattern: CrewPatternRunner = {
+  start: (context, crew) => startBuild(context, crew),
+  onWorkerFinished: buildVerifyFinished,
+  recipients: builderRecipients,
+  onUserMessage: restartCycle
+}

@@ -400,7 +400,7 @@ As built, differences from the outline below:
   exits routed, cancel stops both); envelope and substring validation (unicode,
   whitespace, CRLF); plain-task regression tests.
 
-### Phase 1: Builder + verifier + workflow config
+### Phase 1: Builder + verifier + workflow config (built)
 - Settings → Crews (default workflow, limits); the composer Pattern chip and
   Workflow dialog.
 - Verifier session(s) run read-only on the crew worktree, run the checks and
@@ -409,32 +409,121 @@ As built, differences from the outline below:
 - Check: pass, fail→fix→pass, max rounds, two verifiers that disagree (any
   fail = fail).
 
-### Phase 2: Triage
-- `triage.ts` signals, the `triage.md` skill, `anvil_choose_pattern`, the
-  composer triage chip with confirm/override, and slash-command prefixes.
-- Escalation rules in the engine.
-- Check: signal extraction; a quote that isn't in the request is rejected;
-  explicit choice skips triage.
+As built:
+- Verifiers do not use the executors' `readOnly` mode: Claude's drops every
+  MCP server, so the verdict tool would be missing, and ACP's cancels every
+  permission. Instead, when the builder finishes, the engine commits the work
+  with `finalizeBranch`, and each verifier gets its own disposable detached
+  checkout of that commit (`addInspectionWorktree`). Verifiers can run tests
+  there without touching the builder's worktree. The checkout is removed when
+  the round ends or the crew finishes.
+- The verifier prompt carries Anvil-added facts (the commit under review, the
+  base commit with a `git diff` hint, the project check command, and the
+  round) in a section separate from the user's and orchestrator's words.
+- `anvil_submit_verdict {verdict, summary, findings[{severity, body, file?,
+  line?}]}` is the verifier's only tool. It accepts one verdict per round, and
+  a fail needs at least one finding. A verifier that ends without a verdict is
+  reminded once in its own session. If no verifier returns a verdict, the work
+  is delivered with a Question item.
+- Any fail sends every failing verdict verbatim to the builder's own session,
+  labelled as the verifiers' words (stage Fix). New verifier sessions then
+  check the fix (labelled "· round N"). Once the fix rounds run out, the crew
+  is still delivered for review, with the open findings as a Question.
+- Follow-ups go only to the builder, and each one starts a new cycle with a
+  fresh fix budget.
+- Crew defaults (`Settings.crewDefaults`: the workflow plus presets, with
+  presets stored but not yet shown in the UI) are saved as one JSON setting.
+  The composer's chosen model is the builder; verifiers come from the
+  defaults or the per-task dialog, and an empty role falls back to the
+  composer's model. The last pattern picked is kept in localStorage.
+- The crew panel shows each verifier's verdict and findings.
 
-### Phase 3: Team of reviewers
-- Lens skills; K reviewers in parallel; deduplication; findings → draft notes;
-  automatic "Large change?" trigger; optional automatic fix round.
-- Check: findings → comments, dedupe, lens selection.
+### Phase 1.5: Dependency setup in new worktrees (built)
+- `tasks/setup.ts` detects the install command from the lockfile (npm ci,
+  pnpm, yarn, bun, uv, poetry, pipenv, bundler, composer), or uses the
+  project's own **Setup command**. **Install dependencies in new worktrees**
+  (on by default) lives in Settings → Source control → Dependencies.
+- Normal tasks install after `prepareBranch`, and again on resume when the
+  worktree was recreated. The outcome is a task event.
+- Crew checkouts: read-only inspection checkouts link `node_modules`, `.venv`
+  and `vendor` from the task worktree with junctions/symlinks when the
+  lockfile fingerprints match, and install otherwise. Isolated worker
+  worktrees always install. Links are removed before a checkout is deleted,
+  and never followed.
+- Each worker's prompt gets a dependency line: installed, linked, failed, or
+  not installed.
+- Agents keep a private home per workspace, but now get
+  `PLAYWRIGHT_BROWSERS_PATH` and `npm_config_cache` pointing at the user's
+  real caches, so browsers and installs from the user's machine work.
 
-### Phase 4: Best of N
-- Per-worker worktrees; scoring; the winner's branch becomes the crew branch;
-  other worktrees are released.
-- Check: scoring order, a failed candidate, the override.
+### Phase 2: Triage (built)
+- The composer's **Pattern** menu offers **Auto** plus every pattern. Auto
+  creates the crew with `workflow.auto`, and stage `Triage` runs the
+  orchestrator seat (or the builder's model) in a read-only checkout with
+  the `triage` skill and server signals: check command, repository parts
+  (workspace packages, else top-level folders), the parts the request names,
+  word count, @-references, images, and design wording.
+- `anvil_choose_pattern` validates the quotes. Code overrules two choices:
+  best of N without a check command becomes a council, and lanes with fewer
+  than two parts become builder + verifier. A silent orchestrator gets one
+  reminder, then the crew falls back to builder + verifier (or single).
+- With **Ask me before starting the pattern triage picks**, the crew waits in
+  stage `Confirm`, and the Crew panel offers the pattern (`crews:choose`).
+  Prefixes `/single`, `/verify`, `/lanes`, `/best-of`, `/council` and
+  `/superteam` pick a pattern for one task and are removed from the prompt.
+- A stopped crew can switch pattern from the Crew panel; the new pattern
+  runs on the work already in the task worktree.
 
-### Phase 5: Lanes
-- The orchestrator defines lanes; lane builders work in parallel; integration
-  merges them, with merge-repair on conflict; out-of-lane files are flagged
-  through `taskRiskFlags` with `expectedFiles = lane.paths`; fallback when lanes
-  aren't disjoint.
-- Check: overlap rejection, integration, conflict path, fallback.
+### Phase 3: Team of reviewers (built)
+- Reviewer seats take a lens: security, edge cases, simplicity, UX, tests or
+  performance. Each lens's skill is the shared reviewer text plus the lens
+  text. Any pattern can add reviewers. They run in parallel in read-only
+  checkouts at the final commit, after the pattern completes.
+- When no reviewers were chosen, a change of at least **Review changes over
+  (lines)** (default 400) gets security + edge-case reviewers.
+- Findings are deduplicated by file, line and text, keeping the worst
+  severity. Findings with a file and line become draft diff notes, the same
+  as the user's own notes. High and medium findings go back to the builder
+  session once (`reviewFix`, on by default); the review never loops.
 
-### Phase 6: Council, Super team
-- Proposals, anonymization, blind votes, Borda tally, synthesis; the Super
-  team preset; design-mode council (optional).
-- Check: anonymization strips model names; tally; full pipeline with fake
-  executors.
+### Phase 4: Best of N (built)
+- Candidates build at the same time in their own worktrees, on `anvil-tmp/*`
+  branches from the base commit. Each is committed and scored with the
+  check command, then the optional **eval command**, in its own worktree.
+- Ranking: checks pass > eval passes > smaller diff > finished first. The task
+  worktree is reset to the winner's commit and the candidate worktrees are
+  released. The branches stay, so **Keep this** in the Crew panel
+  (`crews:pick`) can switch to another candidate later.
+
+### Phase 5: Lanes (built)
+- The orchestrator plans in a read-only checkout and calls
+  `anvil_define_lanes`. Code rejects lanes whose paths overlap, paths that
+  are not repository-relative, and duplicate names. A plan with fewer than
+  two lanes falls back to one builder.
+- Lane builders work in parallel in their own worktrees. Each gets its
+  quotes, summary and scope, plus the other lanes' names and paths. Anvil
+  merges lanes into the task worktree one at a time. On a conflict, a
+  merge-repair builder (`merge-repair` skill) resolves it in place, then the
+  merge resumes. Files changed outside a lane's paths are listed for the
+  user.
+
+### Phase 6: Council, Super team (built)
+- Seats propose in parallel in read-only checkouts. Proposals are shuffled,
+  labelled A, B, … and stripped of provider, model and agent names before
+  jurors see them. Jurors must rank every label exactly once. The Borda tally
+  and the authors are shown only after voting. The orchestrator writes the
+  final plan in stage `Synthesis`. The builder gets it as Anvil context,
+  marked "not the user's words"; if synthesis is silent, the top proposal is
+  used.
+- Super team: council → builder + verifier → required reviewers.
+
+### UI as built
+- Composer: Pattern menu (Auto + six patterns, with their prefixes). A crew
+  button shows the logos of every non-builder seat and opens the per-task
+  workflow dialog: every role of the pattern, the reviewer lens, and limits.
+- Settings → Crews: every default role (all optional), limits, the review
+  threshold, the eval command, confirm-triage, review-fix, and a read-only
+  viewer for the built-in skills (`crews:skills`).
+- Crew panel: badges for verdict, findings, proposal label, vote and score;
+  the triage card; the candidates table; the council tally; item details;
+  and the pattern switch.

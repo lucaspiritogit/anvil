@@ -70,6 +70,11 @@ test('rejects invalid wallpaper and settings payloads', () => {
   for (const patch of [{ diffThemes: null }, { diffThemes: { dark: 'github-dark' } }, { diffThemes: { dark: 'bad theme', light: 'github-light' } }, { diffThemes: { dark: 'github-dark', light: 'bad theme' } }]) {
     expect(() => call('settings:set', patch)).toThrow(/Invalid IPC request/)
   }
+  for (const crewDefaults of [null, [], { workflow: { roles: { boss: [] }, maxRounds: 1 } }, { workflow: { roles: {}, maxRounds: 11 } }, { workflow: { roles: {}, maxRounds: 1 }, presets: [{ name: 'x', pattern: 'mob', workflow: { roles: {}, maxRounds: 1 } }] }]) {
+    expect(() => call('settings:set', { crewDefaults })).toThrow(/Invalid IPC request/)
+  }
+  call('settings:set', { crewDefaults: { workflow: { roles: { verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 2, budgetUsd: 3 } } })
+  expect(store.getSettings().crewDefaults).toStrictEqual({ workflow: { roles: { verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 2, maxParallelSessions: 4, budgetUsd: 3 }, presets: [] })
 })
 
 test('persists settings and wallpaper selection across restarts', async () => {

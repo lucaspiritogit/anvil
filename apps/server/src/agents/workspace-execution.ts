@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { homedir } from 'node:os'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Store } from '../store'
@@ -74,13 +75,28 @@ export function resolveWorkspaceExecution(
     XDG_STATE_HOME: join(directory, 'state'),
     APPDATA: join(directory, 'config'),
     LOCALAPPDATA: join(directory, 'data'),
-    OPENCODE_DISABLE_AUTOUPDATE: 'true'
+    OPENCODE_DISABLE_AUTOUPDATE: 'true',
+    ...sharedToolCaches(inherited)
   }, credentialEnvironment(workspaceId))
   for (const path of [home, codexHome, claudeHome, environment.XDG_CONFIG_HOME!, environment.XDG_DATA_HOME!, environment.XDG_CACHE_HOME!, environment.XDG_STATE_HOME!]) {
     mkdirSync(path, { recursive: true, mode: 0o700 })
   }
   seedGitIdentity(home, inherited)
   return Object.freeze({ workspaceId, directory, home, codexHome, claudeHome, environment: Object.freeze(environment) })
+}
+
+/**
+ * Agents get a private home per workspace, which would also hide the user's downloaded browsers
+ * and package caches. Point tools back at them so tests can run and installs stay fast.
+ */
+export function sharedToolCaches(inherited: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, home = homedir()): NodeJS.ProcessEnv {
+  const localAppData = inherited.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
+  return {
+    PLAYWRIGHT_BROWSERS_PATH: inherited.PLAYWRIGHT_BROWSERS_PATH ?? (platform === 'win32'
+      ? join(localAppData, 'ms-playwright')
+      : platform === 'darwin' ? join(home, 'Library', 'Caches', 'ms-playwright') : join(inherited.XDG_CACHE_HOME ?? join(home, '.cache'), 'ms-playwright')),
+    npm_config_cache: inherited.npm_config_cache ?? (platform === 'win32' ? join(localAppData, 'npm-cache') : join(home, '.npm'))
+  }
 }
 
 export function resolveTaskWorkspace(store: Store, taskId: string): WorkspaceExecutionContext {

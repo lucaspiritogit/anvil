@@ -150,6 +150,41 @@ export class GitDeliveryManager {
     return { commit: `base-${requested}`, branch: requested }
   }
   async releaseWorktree(_projectPathOrTaskId: string, _taskId?: string, _expectedBranch?: string): Promise<void> {}
+  inspections = new Map<string, string>()
+  workerBases = new Map<string, string>()
+  commitResults = new Map<string, any>()
+  resets: string[] = []
+  merges: string[] = []
+  conflicts = new Set<string>()
+  unresolved: string[] = []
+  changed = new Map<string, string[]>()
+  taskWorktreePath(): string { return testHome }
+  crewCheckoutPath(ownerTaskId: string, name: string): string { return join(testHome, `${ownerTaskId}-${name}`) }
+  async addInspectionWorktree(_projectPath: string, ownerTaskId: string, name: string, commit: string): Promise<any> {
+    const path = join(testHome, `${ownerTaskId}-${name}`)
+    this.inspections.set(path, commit)
+    return { path, cwd: path }
+  }
+  async addWorkerWorktree(_projectPath: string, ownerTaskId: string, name: string, baseCommit: string): Promise<any> {
+    const path = join(testHome, `${ownerTaskId}-${name}`)
+    this.workerBases.set(name, baseCommit)
+    return { path, cwd: path, branchName: `anvil-tmp/${ownerTaskId}-${name}` }
+  }
+  async commitWorkerWorktree(_projectPath: string, _ownerTaskId: string, name: string): Promise<any> {
+    return this.commitResults.get(name) ?? { headCommit: `head-${name}`, hasChanges: true, finisherCommitted: false, filesChanged: 1, additions: 3, deletions: 1 }
+  }
+  async removeCrewCheckout(_projectPath: string, ownerTaskId: string, name: string): Promise<void> {
+    this.inspections.delete(join(testHome, `${ownerTaskId}-${name}`))
+    this.workerBases.delete(name)
+  }
+  async resetTaskWorktree(_projectPath: string, _taskId: string, commit: string): Promise<void> { this.resets.push(commit) }
+  async mergeIntoTaskWorktree(_projectPath: string, _taskId: string, branch: string): Promise<any> {
+    this.merges.push(branch)
+    if (this.conflicts.delete(branch)) return { status: 'conflicted', files: ['shared.ts'] }
+    return { status: 'merged', headCommit: 'merged' }
+  }
+  async concludeTaskMerge(): Promise<any> { return { unresolved: this.unresolved, headCommit: 'merged' } }
+  async changedFiles(_projectPath: string, _from: string, to: string): Promise<string[]> { return this.changed.get(to) ?? [] }
   async finalizeBranch(): Promise<any> {
     if (GitDeliveryManager.failFinalize) throw new Error('finalize failed')
     GitDeliveryManager.head++

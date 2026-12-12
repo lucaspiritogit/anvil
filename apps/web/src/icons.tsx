@@ -7,6 +7,7 @@ import arrowRightToLine from './icons/arrow-right-to-line.svg?raw'
 import ban from './icons/ban.svg?raw'
 import bellRing from './icons/bell-ring.svg?raw'
 import bot from './icons/bot.svg?raw'
+import users from './icons/users.svg?raw'
 import brainCircuit from './icons/brain-circuit.svg?raw'
 import brain from './icons/brain.svg?raw'
 import check from './icons/check.svg?raw'
@@ -66,6 +67,7 @@ const artwork = {
   ban: body(ban),
   'bell-ring': body(bellRing),
   bot: body(bot),
+  users: body(users),
   'brain-circuit': body(brainCircuit),
   brain: body(brain),
   check: body(check),

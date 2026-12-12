@@ -88,6 +88,8 @@ export const projects = sqliteTable(
     finishOnPush: integer('finish_on_push', { mode: 'boolean' }).notNull().default(false),
     shipPushes: integer('ship_pushes', { mode: 'boolean' }).notNull().default(false),
     checkCommand: text('check_command'),
+    setupCommand: text('setup_command'),
+    autoSetup: integer('auto_setup', { mode: 'boolean' }).notNull().default(true),
     autoShip: integer('auto_ship', { mode: 'boolean' }).notNull().default(false),
     gitPlatform: text('git_platform').$type<'github'>().notNull().default('github')
   },

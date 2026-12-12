@@ -19,7 +19,7 @@ import type {
   BranchSyncStatus
 } from '@anvil/protocol/types'
 import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, withRepoLock } from './repository'
-import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead } from './worktrees'
+import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, type CrewCheckout, type TaskMergeResult } from './worktrees'
 import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
@@ -65,6 +65,46 @@ export class GitDeliveryManager {
   releaseWorktree(projectPathOrTaskId: string, taskId?: string, expectedBranch?: string): Promise<void> {
     if (taskId === undefined) return releaseWorktree(this.context, projectPathOrTaskId)
     return releaseWorktree(this.context, taskId, projectPathOrTaskId, expectedBranch)
+  }
+
+  addInspectionWorktree(projectPath: string, ownerTaskId: string, name: string, commit: string, check: () => void = () => {}): Promise<CrewCheckout> {
+    return addInspectionWorktree(this.context, projectPath, ownerTaskId, name, commit, check)
+  }
+
+  taskWorktreePath(taskId: string): string {
+    return taskWorktree(this.context, taskId)
+  }
+
+  crewCheckoutPath(ownerTaskId: string, name: string): string {
+    return crewCheckoutPath(this.context, ownerTaskId, name)
+  }
+
+  addWorkerWorktree(projectPath: string, ownerTaskId: string, name: string, baseCommit: string, check: () => void = () => {}): Promise<CrewCheckout> {
+    return addWorkerWorktree(this.context, projectPath, ownerTaskId, name, baseCommit, check)
+  }
+
+  commitWorkerWorktree(projectPath: string, ownerTaskId: string, name: string, baseCommit: string, message: string, options?: FinalizeOptions): Promise<FinalizedCheckout> {
+    return commitWorkerWorktree(this.context, projectPath, ownerTaskId, name, baseCommit, message, options)
+  }
+
+  removeCrewCheckout(projectPath: string, ownerTaskId: string, name: string, deleteBranch = false): Promise<void> {
+    return removeCrewCheckout(this.context, projectPath, ownerTaskId, name, deleteBranch)
+  }
+
+  resetTaskWorktree(projectPath: string, taskId: string, commit: string): Promise<void> {
+    return resetTaskWorktree(this.context, projectPath, taskId, commit)
+  }
+
+  mergeIntoTaskWorktree(projectPath: string, taskId: string, branch: string, message: string): Promise<TaskMergeResult> {
+    return mergeIntoTaskWorktree(this.context, projectPath, taskId, branch, message)
+  }
+
+  concludeTaskMerge(projectPath: string, taskId: string): Promise<{ unresolved: string[]; headCommit: string }> {
+    return concludeTaskMerge(this.context, projectPath, taskId)
+  }
+
+  changedFiles(projectPath: string, from: string, to: string): Promise<string[]> {
+    return changedFiles(projectPath, from, to)
   }
 
   prepareBranch(

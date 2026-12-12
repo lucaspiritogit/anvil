@@ -94,7 +94,7 @@ export class CrewStore {
     return crew
   }
 
-  update(taskId: string, patch: Partial<Pick<Crew, 'stage' | 'round' | 'status'>>): Crew {
+  update(taskId: string, patch: Partial<Pick<Crew, 'stage' | 'round' | 'status' | 'pattern' | 'workflow'>>): Crew {
     const row = this.db(taskId).update(crews).set({ ...patch, updatedAt: Date.now() })
       .where(eq(crews.taskId, taskId)).returning().get()
     if (!row) throw new Error('Crew not found')
@@ -184,6 +184,10 @@ export class CrewStore {
       payload: result.payload, createdAt: Date.now()
     }).returning().get()
     return { id: row.id, taskId: row.taskId, ...(row.workerId === null ? {} : { workerId: row.workerId }), round: row.round, kind: row.kind, payload: row.payload, createdAt: row.createdAt }
+  }
+
+  updateResult(taskId: string, id: string, payload: unknown): void {
+    this.db(taskId).update(crewResults).set({ payload }).where(and(eq(crewResults.taskId, taskId), eq(crewResults.id, id))).run()
   }
 
   results(taskId: string): CrewResult[] {

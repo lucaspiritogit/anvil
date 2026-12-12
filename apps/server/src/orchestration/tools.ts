@@ -23,6 +23,121 @@ export const CREW_TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1 } }, required: ['question'], additionalProperties: false }
   },
   {
+    name: 'anvil_submit_verdict',
+    description: 'Submit your verdict on the builder\'s work, exactly once. "pass" means the user\'s request is met. "fail" needs at least one concrete finding the builder can act on.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        verdict: { type: 'string', enum: ['pass', 'fail'] },
+        summary: { type: 'string', minLength: 1, description: 'One or two sentences on what you checked and what you found.' },
+        findings: {
+          type: 'array',
+          maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              severity: { type: 'string', enum: ['high', 'medium', 'low'] },
+              body: { type: 'string', minLength: 1, description: 'The problem and how you know, specific enough to fix without asking.' },
+              file: { type: 'string', description: 'Repository-relative path, when the problem has one.' },
+              line: { type: 'integer', minimum: 1 }
+            },
+            required: ['severity', 'body'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['verdict', 'summary'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'anvil_choose_pattern',
+    description: 'Record how this task should run. Call exactly once. quotes must be exact substrings of the user\'s request.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        complexity: { type: 'string', enum: ['simple', 'medium', 'split', 'difficult'] },
+        pattern: { type: 'string', enum: ['single', 'builder-verifier', 'lanes', 'best-of-n', 'council'] },
+        reviewers: { type: 'boolean', description: 'True when the change is large or risky enough for specialist reviewers.' },
+        reasons: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', minLength: 1 } },
+        quotes: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'Exact substrings of the user\'s request that drove the choice.' }
+      },
+      required: ['complexity', 'pattern', 'reviewers', 'reasons'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'anvil_define_lanes',
+    description: 'Split the task into lanes that can be built at the same time. Paths must not overlap between lanes. quotes must be exact substrings of the user\'s request.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lanes: {
+          type: 'array', minItems: 1, maxItems: 6,
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 40 },
+              paths: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', minLength: 1 }, description: 'Repository-relative folders or files this lane owns.' },
+              quotes: { type: 'array', maxItems: 8, items: { type: 'string', minLength: 1 } },
+              summary: { type: 'string', maxLength: 600, description: 'Your coordination note for this lane, shown labelled as yours.' }
+            },
+            required: ['name', 'paths', 'quotes', 'summary'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['lanes'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'anvil_submit_findings',
+    description: 'Submit your review findings for your lens, exactly once. Use an empty list when you found nothing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string', minLength: 1 },
+        findings: {
+          type: 'array', maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              severity: { type: 'string', enum: ['high', 'medium', 'low'] },
+              body: { type: 'string', minLength: 1 },
+              file: { type: 'string' },
+              line: { type: 'integer', minimum: 1 }
+            },
+            required: ['severity', 'body'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['summary', 'findings'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'anvil_submit_proposal',
+    description: 'Submit your proposal (or, as the orchestrator, the synthesised plan), exactly once.',
+    inputSchema: {
+      type: 'object',
+      properties: { title: { type: 'string', minLength: 1, maxLength: 120 }, body: { type: 'string', minLength: 1 } },
+      required: ['title', 'body'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'anvil_cast_vote',
+    description: 'Rank every proposal label, best first, exactly once.',
+    inputSchema: {
+      type: 'object',
+      properties: { ranking: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } }, rationale: { type: 'string', minLength: 1 } },
+      required: ['ranking', 'rationale'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'anvil_report',
     description: 'Report progress or completion to the crew checklist. Use status "done" when your part is finished.',
     inputSchema: {
@@ -35,14 +150,14 @@ export const CREW_TOOLS: Tool[] = [
 
 /** Which crew tools each role may call. */
 export const CREW_ROLE_TOOLS: Record<CrewRole, string[]> = {
-  orchestrator: ['anvil_ask_user', 'anvil_report'],
+  orchestrator: ['anvil_choose_pattern', 'anvil_define_lanes', 'anvil_submit_proposal', 'anvil_ask_user'],
   builder: ['anvil_ask_user', 'anvil_report'],
-  verifier: ['anvil_ask_user', 'anvil_report'],
-  reviewer: ['anvil_report'],
+  verifier: ['anvil_submit_verdict'],
+  reviewer: ['anvil_submit_findings'],
   lane: ['anvil_ask_user', 'anvil_report'],
   candidate: ['anvil_report'],
-  seat: ['anvil_report'],
-  juror: []
+  seat: ['anvil_submit_proposal'],
+  juror: ['anvil_cast_vote']
 }
 
 export function crewToolsFor(role: CrewRole): Tool[] {

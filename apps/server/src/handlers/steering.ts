@@ -84,6 +84,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
   const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort }: TurnSettings, label = 'You'): Promise<void> => {
     const { message, markNotesSent } = withNotes(taskId, typed)
     await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
+      recordSystemEvent,
       check,
       validate: (current) => {
         if (isTaskSettled(current)) throw new Error('This task is archived and cannot receive new instructions')

@@ -2,7 +2,9 @@ import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
 import type { Task, TaskExecutionState } from '@anvil/protocol/types'
-import type { TaskContext } from './context'
+import type { RecordSystemEvent, TaskContext } from './context'
+import { existsSync } from 'node:fs'
+import { installDependencies } from './setup'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { promptWithAttachments } from '../task-attachment-storage'
@@ -16,13 +18,14 @@ interface ResumeOptions {
   resumeExecution?: (taskId: string) => TaskExecutionState
   acceptExecution?: (taskId: string) => void
   rollbackExecution?: (taskId: string, previousState: TaskExecutionState) => void
+  recordSystemEvent?: RecordSystemEvent
 }
 
 /** Share location, saved settings and rollback for every stopped-task follow-up. */
 export async function resumeTaskTurn(
   { store, agentProcesses, gitDelivery, send }: TaskContext,
   { check, validate, prompt, resumeExecution, acceptExecution, rollbackExecution,
-    gitInstructions = true, settings }: ResumeOptions
+    gitInstructions = true, settings, recordSystemEvent }: ResumeOptions
 ): Promise<Task> {
   const task = check()
   const planned = !isLocalTask(task)
@@ -35,6 +38,7 @@ export async function resumeTaskTurn(
   const project = store.getProjects(task?.workspaceId).find((item) => item.id === task.projectId)
   if (task.projectId !== undefined && !project) throw new Error('Project not found')
   if (!project && planned) throw new Error('Tasks without a project run in a local directory')
+  const recordSetup = (text: string, failed: boolean): void => recordSystemEvent?.(task.id, text, undefined, failed ? 'error' : undefined)
   const guard = (): Task => {
     const current = check()
     validate(current)
@@ -59,8 +63,13 @@ export async function resumeTaskTurn(
     if (planned && !usesManagedWorktree(task)) throw new Error('Planned tasks require an isolated worktree')
     if (planned && !git?.isRepository) throw new Error('An isolated worktree requires a Git repository')
     if (project && usesManagedWorktree(task) && task.branchName) {
+      const recreated = !task.cwd || !existsSync(task.cwd)
       const checkout = await gitDelivery.checkoutBranch(project.path, task.id, task.branchName, task.baseBranch, guard)
       location = { cwd: checkout.cwd }
+      if (recreated) {
+        await installDependencies(project, checkout.cwd, recordSetup)
+        guard()
+      }
     } else if (project && usesManagedWorktree(task) && git?.isRepository) {
       guard()
       const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
@@ -69,6 +78,8 @@ export async function resumeTaskTurn(
       // Retain the temporary checkout even if dispatch is interrupted. The
       // next attempt must reuse it instead of creating another branch.
       if (store.getTask(task.id)) store.updateTask(task.id, location)
+      await installDependencies(project, prepared.cwd, recordSetup)
+      guard()
     }
     if (project && !usesManagedWorktree(task) && git?.isRepository) await gitDelivery.captureWorkingTree(task.id, project.path)
     const current = guard()

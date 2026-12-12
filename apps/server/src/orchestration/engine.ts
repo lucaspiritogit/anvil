@@ -1,25 +1,39 @@
 import {
-  AVAILABLE_CREW_PATTERNS, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewTotals,
-  type Crew, type CrewAnswerInput, type CrewMessage, type CrewMessageInput, type CrewRole, type CrewSeat,
-  type CrewSnapshot, type CrewStartInput, type CrewWorker
+  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewTotals,
+  type Crew, type CrewAnswerInput, type CrewMessage, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
+  type CrewSnapshot, type CrewStartInput, type CrewVerdict, type CrewWorker, type CrewWorkflow
 } from '@anvil/protocol/crews'
+import { randomUUID } from 'node:crypto'
+import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
 import type { Task, TaskUsage } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import { getAgent } from '../agents/registry'
 import { resolveWorkspaceExecution } from '../agents/workspace-execution'
 import type { ExitInfo, SessionInfo, UsageInfo, WorkerContextInfo } from '../agents/process-manager'
+import type { FinalizedCheckout } from '../git'
+import type { TaskMergeResult } from '../git/worktrees'
 import { promptWithAttachments } from '../task-attachment-storage'
 import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import type { TaskCompletion } from '../tasks/completion'
+import {
+  installDependencies, linkDependencies, lockfileFingerprint, removeDependencyLinks, runSetupCommand, setupNote, type SetupResult
+} from '../tasks/setup'
 import { CrewStore } from './crew-store'
-import { crewSkill } from './skills'
+import { crewSkill, type CrewTaskSkill } from './skills'
 import type { CrewToolOwner } from './tools'
 import { crewFollowupPrompt, crewWorkerPrompt } from './verbatim'
 import { CREW_PATTERN_RUNNERS } from './patterns'
+import { handleCrewTool } from './tool-calls'
+import { startTriage, triageWorkerFinished } from './triage'
+import { completeWithReview, reviewWorkerFinished } from './review'
+
+export { parseVerdict } from './results'
 
 export interface CrewEngineDependencies extends TaskContext {
   recordSystemEvent: RecordSystemEvent
   finishTask: TaskCompletion
+  /** Runs scoring commands; tests replace it. */
+  runCommand?: (command: string, cwd: string) => Promise<SetupResult>
 }
 
 export interface SpawnWorkerOptions {
@@ -30,20 +44,63 @@ export interface SpawnWorkerOptions {
   summary?: string
   scope?: string[]
   cwd?: string
+  /** Run in a disposable detached checkout of this commit, sharing the crew's installed dependencies. */
+  inspectCommit?: string
+  /** Run in its own writable worktree and branch, started from the crew's starting commit. */
+  isolate?: boolean
+  /** Facts from Anvil for the worker's prompt, such as commits and commands. */
+  anvilContext?: string[]
+  /** A one-off skill instead of the role's own. */
+  skill?: CrewTaskSkill
 }
 
-/** What a pattern module can do; the engine owns every prompt and every dispatch. */
+/** What a pattern module can do; the engine owns every prompt, checkout and dispatch. */
 export interface CrewPatternContext {
   crews: CrewStore
-  spawnWorker(taskId: string, options: SpawnWorkerOptions): CrewWorker
+  spawnWorker(taskId: string, options: SpawnWorkerOptions): Promise<CrewWorker>
+  /** Resumes a worker's own session with a prompt Anvil wrote. */
+  resumeWorker(taskId: string, workerId: string, prompt: string): void
+  /** Commits whatever the crew worktree holds and returns its head commit. */
+  commitWork(taskId: string): Promise<string>
+  /** Commits an isolated worker's worktree onto its own branch. */
+  commitWorker(taskId: string, workerId: string): Promise<FinalizedCheckout>
+  /** Removes a worker's own checkout; its branch stays unless asked. */
+  releaseWorker(taskId: string, workerId: string, deleteBranch?: boolean): Promise<void>
+  resetCrewBranch(taskId: string, commit: string): Promise<void>
+  mergeWorker(taskId: string, workerId: string, message: string): Promise<TaskMergeResult>
+  concludeMerge(taskId: string): Promise<{ unresolved: string[]; headCommit: string }>
+  changedFiles(taskId: string, from: string, to: string): Promise<string[]>
+  runCommand(command: string, cwd: string): Promise<SetupResult>
+  verdict(taskId: string, workerId: string, round: number): CrewVerdict | undefined
+  result<T>(taskId: string, kind: CrewResultKind, workerId: string, round: number): T | undefined
+  addResult(taskId: string, kind: CrewResultKind, payload: unknown, workerId?: string): void
+  /** Workers of a role started in a round, the current one by default. */
+  workersOf(taskId: string, role: CrewRole, round?: number): CrewWorker[]
+  checkCommand(taskId: string): string | undefined
+  taskBaseCommit(taskId: string): string | undefined
+  task(taskId: string): Task | undefined
+  imageCount(taskId: string): number
+  /** Adds draft diff notes, the same as notes the user writes on the diff. */
+  addDiffNotes(taskId: string, notes: { file: string; line: number; body: string }[]): void
+  fallbackSeat(crew: Crew): CrewSeat
+  /** Ends the crew now, skipping any review stage. */
   finish(taskId: string, outcome: 'succeeded' | 'failed' | 'cancelled', error?: string): Promise<void>
+  /** Ends a successful run, after reviewers when the workflow or the change size calls for them. */
+  complete(taskId: string): Promise<void>
+  /** Starts another pattern on the same crew, e.g. a fallback or the user's choice. */
+  switchPattern(taskId: string, pattern: CrewPattern, reason: string): Promise<void>
   setStage(taskId: string, stage: string, round?: number): Crew
   note(taskId: string, kind: 'done' | 'in_progress' | 'question', title: string, body?: string, workerId?: string): void
+  recordEvent(taskId: string, text: string): void
 }
 
 export interface CrewPatternRunner {
   start(context: CrewPatternContext, crew: Crew): void | Promise<void>
   onWorkerFinished(context: CrewPatternContext, crew: Crew, worker: CrewWorker, exit: ExitInfo): void | Promise<void>
+  /** Who receives a follow-up the user did not address to anyone. Empty means Anvil starts a follow-up builder. */
+  recipients?(crew: Crew, workers: CrewWorker[]): CrewWorker[]
+  /** Runs before a user message reopens the crew. */
+  onUserMessage?(context: CrewPatternContext, crew: Crew): void
 }
 
 export interface CrewEngine {
@@ -53,21 +110,51 @@ export interface CrewEngine {
   snapshot(taskId: string): CrewSnapshot
   message(input: CrewMessageInput): Promise<CrewMessage>
   answer(input: CrewAnswerInput): Promise<void>
+  /** Accepts or overrides triage, or switches a stopped crew to another pattern. */
+  choose(input: { taskId: string; pattern: CrewPattern }): Promise<void>
+  /** Keeps another best-of-N candidate instead of the one Anvil scored highest. */
+  pick(input: { taskId: string; workerId: string }): Promise<void>
   cancel(taskId: string): boolean
   callTool(owner: CrewToolOwner, name: string, args: Record<string, unknown>): unknown
   isCrewTask(taskId: string): boolean
 }
 
 export function validateCrewStart(input: CrewStartInput): void {
-  if (!AVAILABLE_CREW_PATTERNS.includes(input.pattern)) throw new Error(`The ${input.pattern} pattern is not available yet`)
-  for (const [role, seats] of Object.entries(input.workflow.roles)) {
-    for (const seat of seats ?? []) {
+  if (input.pattern !== 'auto' && !AVAILABLE_CREW_PATTERNS.includes(input.pattern)) throw new Error(`The ${input.pattern} pattern is not available`)
+  let seats = 0
+  for (const [role, entries] of Object.entries(input.workflow.roles)) {
+    for (const seat of entries ?? []) {
       const agent = getAgent(seat.agentId)
       if (!agent) throw new Error(`Unknown agent for ${role}: ${seat.agentId}`)
       if (!agent.executionProtocol) throw new Error(`${agent.label} cannot run as a crew worker`)
+      seats++
     }
   }
-  if (!input.workflow.roles.builder?.length) throw new Error('Choose a builder for the crew')
+  if (input.pattern === 'auto') {
+    if (!input.workflow.roles.builder?.length) throw new Error('Choose a builder for the crew')
+    return
+  }
+  for (const { role, min, max } of CREW_PATTERN_ROLES[input.pattern]) {
+    const count = input.workflow.roles[role]?.length ?? 0
+    const label = CREW_ROLE_LABEL[role].toLowerCase()
+    if (count < min) throw new Error(min === 1 ? `Choose ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label} for the crew` : `Choose at least ${min} ${label}s for the crew`)
+    if (count > max) throw new Error(`Choose at most ${max} ${label}${max === 1 ? '' : 's'} for the crew`)
+  }
+  if (!seats) throw new Error('Choose at least one agent for the crew')
+}
+
+/** Fills the roles a pattern needs from a fallback seat, keeping every role already chosen. */
+export function fillWorkflow(pattern: CrewPattern, workflow: CrewWorkflow, fallback: CrewSeat): CrewWorkflow {
+  const roles: CrewWorkflow['roles'] = { ...workflow.roles }
+  for (const { role, min, max } of CREW_PATTERN_ROLES[pattern]) {
+    const seats = (roles[role] ?? []).slice(0, max)
+    roles[role] = seats.length >= min ? seats : [...seats, ...Array.from({ length: min - seats.length }, () => fallback)]
+  }
+  return { ...workflow, roles }
+}
+
+function checkoutName(workerId: string): string {
+  return `w${workerId.replace(/-/g, '').slice(0, 12)}`
 }
 
 /** Runs crew patterns as several agent sessions inside one task. */
@@ -77,6 +164,10 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const usageBaselines = new Map<string, TaskUsage>()
   const finishing = new Set<string>()
   const queuedTurns = new Map<string, { prompt: string; resume: boolean }>()
+  const workerContext = new Map<string, string[]>()
+  const workerSkills = new Map<string, CrewTaskSkill>()
+  const mainSetup = new Map<string, SetupResult | undefined>()
+  const reminded = new Set<string>()
 
   const broadcast = (taskId: string): void => {
     if (!store.getTask(taskId) || !crews.get(taskId)) return
@@ -86,6 +177,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const task = store.getTask(taskId)
     if (task) send('task:updated', task)
   }
+  const recordEvent: CrewPatternContext['recordEvent'] = (taskId, text) => recordSystemEvent(taskId, text)
 
   const workerLabel = (worker: CrewWorker): string => {
     const agent = getAgent(worker.agentId)
@@ -102,17 +194,21 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   }
 
   const initialPrompt = (task: Task, crew: Crew, worker: CrewWorker): string => {
+    const key = `${task.id}:${worker.id}`
     const prompt = crewWorkerPrompt({
       userRequest: crew.userRequest,
       followups: crews.messagesFor(task.id, worker.id),
       role: worker.role,
       label: worker.label,
       assignment: worker.assignment,
-      skill: crewSkill(worker.role)
+      skill: crewSkill(worker.role, { lens: worker.lens, task: workerSkills.get(key) }),
+      anvilContext: workerContext.get(key)
     })
     const context = userContext(task, crew)
     return context ? `${prompt}\n\n## Context the user attached\n${context}` : prompt
   }
+
+  const projectFor = (task: Task) => store.getProjects(task.workspaceId).find((project) => project.id === task.projectId)
 
   const runTurn = (taskId: string, worker: CrewWorker, prompt: string, resume: boolean): void => {
     const task = store.getTask(taskId)
@@ -132,7 +228,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         model: worker.model,
         reasoningEffort: worker.reasoningEffort,
         cwd: worker.cwd ?? task.cwd,
-        projectPath: store.getProjects(task.workspaceId).find((project) => project.id === task.projectId)?.path,
+        projectPath: projectFor(task)?.path,
         issueTracker: false,
         ...(resume && worker.sessionId ? { resumeSessionId: worker.sessionId } : {})
       })
@@ -178,11 +274,25 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     return crew
   }
 
-  const spawnWorker: CrewPatternContext['spawnWorker'] = (taskId, options) => {
+  const requireProject = (taskId: string) => {
     const task = store.getTask(taskId)
-    const crew = crews.require(taskId)
     if (!task) throw new Error('Task not found')
-    const worker = crews.addWorker({
+    const project = projectFor(task)
+    if (!project) throw new Error('Task project is unavailable')
+    return { task, project }
+  }
+
+  const stillRunning = (taskId: string) => (): void => {
+    if (crews.get(taskId)?.status !== 'running') throw new Error('The crew stopped')
+  }
+
+  const recordSetup = (taskId: string) => (text: string, failed: boolean): void =>
+    recordSystemEvent(taskId, text, undefined, failed ? 'error' : undefined)
+
+  const spawnWorker: CrewPatternContext['spawnWorker'] = async (taskId, options) => {
+    const { task, project } = requireProject(taskId)
+    const crew = crews.require(taskId)
+    let worker = crews.addWorker({
       taskId,
       role: options.role,
       label: options.label,
@@ -194,13 +304,142 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       assignment: {
         quotes: options.quotes ?? [],
         ...(options.summary ? { summary: options.summary } : {}),
-        ...(options.scope?.length ? { scope: options.scope } : {})
+        ...(options.scope?.length ? { scope: options.scope } : {}),
+        round: crew.round
       },
       cwd: options.cwd ?? task.cwd
     })
+    const key = `${taskId}:${worker.id}`
+    if (options.skill) workerSkills.set(key, options.skill)
+    broadcast(taskId)
+    let dependencies: string
+    try {
+      if (options.inspectCommit) {
+        const checkout = await gitDelivery.addInspectionWorktree(project.path, taskId, checkoutName(worker.id), options.inspectCommit, stillRunning(taskId))
+        worker = crews.updateWorker(taskId, worker.id, { cwd: checkout.cwd })
+        const root = gitDelivery.taskWorktreePath(taskId)
+        if (task.cwd && await lockfileFingerprint(task.cwd) === await lockfileFingerprint(checkout.cwd)) {
+          await linkDependencies(root, checkout.path)
+          dependencies = setupNote(undefined, 'the crew worktree')
+        } else {
+          dependencies = setupNote(await installDependencies(project, checkout.cwd, recordSetup(taskId)))
+        }
+      } else if (options.isolate) {
+        if (!task.baseCommit) throw new Error('The crew has no starting commit')
+        const checkout = await gitDelivery.addWorkerWorktree(project.path, taskId, checkoutName(worker.id), task.baseCommit, stillRunning(taskId))
+        worker = crews.updateWorker(taskId, worker.id, { cwd: checkout.cwd })
+        recordSystemEvent(taskId, `${worker.label} checkout: ${checkout.cwd}\nBranch: ${checkout.branchName}`)
+        dependencies = setupNote(await installDependencies(project, checkout.cwd, recordSetup(taskId)))
+      } else {
+        dependencies = mainSetup.has(taskId) ? setupNote(mainSetup.get(taskId)) : ''
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      crews.updateWorker(taskId, worker.id, { status: 'failed', error: message, endedAt: Date.now() })
+      broadcast(taskId)
+      throw error
+    }
+    workerContext.set(key, [...(options.anvilContext ?? []), ...(dependencies ? [dependencies] : [])])
+    if (crews.get(taskId)?.status !== 'running') return worker
     queueTurn(taskId, worker, initialPrompt(task, crew, worker), false)
     return crews.worker(taskId, worker.id) ?? worker
   }
+
+  const ownsCheckout = (task: Task, worker: CrewWorker): boolean =>
+    Boolean(worker.cwd && worker.cwd !== task.cwd && worker.cwd.includes(`${task.id}-${checkoutName(worker.id)}`))
+
+  const releaseWorker: CrewPatternContext['releaseWorker'] = async (taskId, workerId, deleteBranch = false) => {
+    const task = store.getTask(taskId)
+    const worker = crews.worker(taskId, workerId)
+    if (!task || !worker || !ownsCheckout(task, worker)) return
+    const project = projectFor(task)
+    if (!project) return
+    try {
+      await removeDependencyLinks(gitDelivery.crewCheckoutPath(taskId, checkoutName(workerId)))
+      await gitDelivery.removeCrewCheckout(project.path, taskId, checkoutName(workerId), deleteBranch)
+    } catch (error) {
+      console.warn('Could not remove a crew checkout:', error)
+    }
+  }
+
+  const resumeWorker: CrewPatternContext['resumeWorker'] = (taskId, workerId, prompt) => {
+    const worker = crews.worker(taskId, workerId)
+    if (!worker) throw new Error('Crew worker not found')
+    queueTurn(taskId, worker, prompt, Boolean(worker.sessionId))
+  }
+
+  const updateDelivery = (taskId: string, delivery: FinalizedCheckout): void => {
+    const updated = store.updateTask(taskId, {
+      headCommit: delivery.headCommit, filesChanged: delivery.filesChanged, additions: delivery.additions, deletions: delivery.deletions
+    })
+    if (updated) send('task:updated', updated)
+  }
+
+  const commitWork: CrewPatternContext['commitWork'] = async (taskId) => {
+    const { task, project } = requireProject(taskId)
+    if (!task.branchName || !task.baseCommit) throw new Error('The crew has no branch to commit to')
+    const delivery = await gitDelivery.finalizeBranch(project.path, taskId, task.branchName, task.baseBranch, task.baseCommit, task.title, {
+      onFinisherCommand: (command) => recordSystemEvent(taskId, command, 'did_not_commit')
+    })
+    updateDelivery(taskId, delivery)
+    return delivery.headCommit
+  }
+
+  const commitWorker: CrewPatternContext['commitWorker'] = async (taskId, workerId) => {
+    const { task, project } = requireProject(taskId)
+    const worker = crews.worker(taskId, workerId)
+    if (!worker || !task.baseCommit) throw new Error('Crew worker not found')
+    return gitDelivery.commitWorkerWorktree(project.path, taskId, checkoutName(workerId), task.baseCommit, `${task.title} (${worker.label})`, {
+      onFinisherCommand: (command) => recordSystemEvent(taskId, `${worker.label}: ${command}`, 'did_not_commit')
+    })
+  }
+
+  const resetCrewBranch: CrewPatternContext['resetCrewBranch'] = async (taskId, commit) => {
+    const { project } = requireProject(taskId)
+    await gitDelivery.resetTaskWorktree(project.path, taskId, commit)
+    await commitWork(taskId)
+  }
+
+  const mergeWorker: CrewPatternContext['mergeWorker'] = async (taskId, workerId, message) => {
+    const { project } = requireProject(taskId)
+    return gitDelivery.mergeIntoTaskWorktree(project.path, taskId, temporaryTaskBranch(`${taskId}-${checkoutName(workerId)}`), message)
+  }
+
+  const concludeMerge: CrewPatternContext['concludeMerge'] = async (taskId) => {
+    const { project } = requireProject(taskId)
+    return gitDelivery.concludeTaskMerge(project.path, taskId)
+  }
+
+  const changedFiles: CrewPatternContext['changedFiles'] = async (taskId, from, to) => {
+    const { project } = requireProject(taskId)
+    return gitDelivery.changedFiles(project.path, from, to)
+  }
+
+  const runCommand: CrewPatternContext['runCommand'] = (command, cwd) => (deps.runCommand ?? runSetupCommand)(command, cwd)
+
+  const result: CrewPatternContext['result'] = <T>(taskId: string, kind: CrewResultKind, workerId: string, round: number) =>
+    [...crews.results(taskId)].reverse().find((entry) => entry.kind === kind && entry.workerId === workerId && entry.round === round)?.payload as T | undefined
+
+  const verdict: CrewPatternContext['verdict'] = (taskId, workerId, round) => result<CrewVerdict>(taskId, 'verdict', workerId, round)
+
+  const addResult: CrewPatternContext['addResult'] = (taskId, kind, payload, workerId) => {
+    crews.addResult(taskId, { kind, payload, round: crews.require(taskId).round, ...(workerId ? { workerId } : {}) })
+    broadcast(taskId)
+  }
+
+  const workersOf: CrewPatternContext['workersOf'] = (taskId, role, round) => {
+    const target = round ?? crews.require(taskId).round
+    return crews.workers(taskId).filter((worker) => worker.role === role && (worker.assignment.round ?? 0) === target)
+  }
+
+  const checkCommand: CrewPatternContext['checkCommand'] = (taskId) => {
+    const task = store.getTask(taskId)
+    return task ? projectFor(task)?.checkCommand?.trim() || undefined : undefined
+  }
+
+  const fallbackSeat: CrewPatternContext['fallbackSeat'] = (crew) =>
+    crew.workflow.roles.builder?.[0] ?? crew.workflow.roles.orchestrator?.[0] ??
+    Object.values(crew.workflow.roles).flatMap((seats) => seats ?? [])[0] ?? { agentId: store.getTask(crew.taskId)?.agentId ?? 'codex' }
 
   const finish: CrewPatternContext['finish'] = async (taskId, outcome, error) => {
     if (finishing.has(taskId)) return
@@ -214,6 +453,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
           crews.updateWorker(taskId, worker.id, { status: 'cancelled', endedAt: Date.now() })
         }
       }
+      for (const worker of crews.workers(taskId)) await releaseWorker(taskId, worker.id)
       crews.update(taskId, { status: outcome === 'succeeded' ? 'complete' : outcome === 'cancelled' ? 'cancelled' : 'blocked', stage: outcome === 'succeeded' ? 'Done' : crew.stage })
       const state = store.getTaskExecution(taskId)
       if (state) store.saveTaskExecution({ ...state, phase: outcome === 'succeeded' ? 'complete' : 'blocked', error: error ?? null })
@@ -225,7 +465,35 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     }
   }
 
-  const patternContext: CrewPatternContext = { crews, spawnWorker, finish, setStage, note }
+  const complete: CrewPatternContext['complete'] = (taskId) => completeWithReview(patternContext, taskId)
+
+  const switchPattern: CrewPatternContext['switchPattern'] = async (taskId, pattern, reason) => {
+    const crew = crews.require(taskId)
+    const workflow = fillWorkflow(pattern, { ...crew.workflow, auto: false }, fallbackSeat(crew))
+    const next = crews.update(taskId, { pattern, workflow, status: 'running', stage: 'Starting' })
+    const task = store.updateTask(taskId, { crewPattern: pattern })
+    if (task) send('task:updated', task)
+    note(taskId, 'done', `Pattern: ${CREW_PATTERN_LABEL[pattern]}`, reason)
+    await CREW_PATTERN_RUNNERS[pattern].start(patternContext, next)
+  }
+
+  const taskBaseCommit: CrewPatternContext['taskBaseCommit'] = (taskId) => store.getTask(taskId)?.baseCommit
+  const task: CrewPatternContext['task'] = (taskId) => store.getTask(taskId)
+  const imageCount: CrewPatternContext['imageCount'] = (taskId) => store.taskImages.read(taskId)?.length ?? 0
+  const addDiffNotes: CrewPatternContext['addDiffNotes'] = (taskId, notes) => {
+    const existing = store.getComments(taskId)
+    for (const note of notes) {
+      if (existing.some((comment) => comment.file === note.file && comment.lineNumber === note.line && comment.body === note.body)) continue
+      store.addComment({ id: randomUUID(), taskId, file: note.file, side: 'additions', lineNumber: note.line, body: note.body, createdAt: Date.now(), sentAt: null })
+    }
+    if (notes.length) send('comments:updated', { taskId })
+  }
+
+  const patternContext: CrewPatternContext = {
+    crews, spawnWorker, resumeWorker, commitWork, commitWorker, releaseWorker, resetCrewBranch, mergeWorker, concludeMerge, changedFiles,
+    runCommand, verdict, result, addResult, workersOf, checkCommand, taskBaseCommit, task, imageCount, addDiffNotes, fallbackSeat, finish, complete, switchPattern,
+    setStage, note, recordEvent
+  }
 
   /** Stops dispatching and asks the user once the crew spends its budget. */
   const enforceBudget = (taskId: string): void => {
@@ -235,6 +503,22 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     crews.update(taskId, { status: 'waiting' })
     agentProcesses.cancel(taskId)
     note(taskId, 'question', `The crew reached its $${crew.workflow.budgetUsd.toFixed(2)} budget`, 'Raise the budget or send a follow-up to continue.')
+  }
+
+  /** The result a worker's role must submit before its turn counts. */
+  const requiredResult = (crew: Crew, worker: CrewWorker): { kind: CrewResultKind; tool: string } | undefined => {
+    switch (worker.role) {
+      case 'verifier': return { kind: 'verdict', tool: 'anvil_submit_verdict' }
+      case 'reviewer': return { kind: 'finding', tool: 'anvil_submit_findings' }
+      case 'seat': return { kind: 'proposal', tool: 'anvil_submit_proposal' }
+      case 'juror': return { kind: 'vote', tool: 'anvil_cast_vote' }
+      case 'orchestrator':
+        if (crew.stage === 'Triage') return { kind: 'triage', tool: 'anvil_choose_pattern' }
+        if (crew.stage === 'Plan') return { kind: 'lane_plan', tool: 'anvil_define_lanes' }
+        if (crew.stage === 'Synthesis') return { kind: 'proposal', tool: 'anvil_submit_proposal' }
+        return undefined
+      default: return undefined
+    }
   }
 
   const handleWorkerExit = async (info: ExitInfo): Promise<void> => {
@@ -260,7 +544,36 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       return
     }
     if (current.status !== 'running') return
-    await CREW_PATTERN_RUNNERS[current.pattern].onWorkerFinished(patternContext, current, updated, info)
+    const required = requiredResult(current, updated)
+    if (status === 'succeeded' && required && !result(taskId, required.kind, workerId, current.round)) {
+      const key = `${taskId}:${workerId}:${current.round}:${required.kind}`
+      if (updated.sessionId && !reminded.has(key)) {
+        reminded.add(key)
+        resumeWorker(taskId, workerId, `You ended your turn without calling ${required.tool}. Call it now as your role requires, then end your turn.`)
+        return
+      }
+      note(taskId, 'question', `${updated.label} ended without calling ${required.tool}`, 'Anvil continued without its result.', workerId)
+    }
+    try {
+      if (current.stage === 'Triage') await triageWorkerFinished(patternContext, current, updated, info)
+      else if (current.stage === 'Review' || current.stage === 'Review fix') await reviewWorkerFinished(patternContext, current, updated, info)
+      else if (current.stage === 'Follow-up' && updated.role === 'builder') await followupFinished(current, info)
+      else await CREW_PATTERN_RUNNERS[current.pattern].onWorkerFinished(patternContext, current, updated, info)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      recordSystemEvent(taskId, `Crew stopped: ${message}`, 'delivery', 'error')
+      await finish(taskId, 'failed', message)
+    }
+  }
+
+  const followupFinished = async (crew: Crew, exit: ExitInfo): Promise<void> => {
+    if (exit.cancelled) return
+    if (exit.code !== 0) {
+      await finish(crew.taskId, 'failed', exit.error ?? 'The follow-up builder stopped before finishing.')
+      return
+    }
+    await commitWork(crew.taskId)
+    await complete(crew.taskId)
   }
 
   agentProcesses.on('worker-exit', (info: ExitInfo) => {
@@ -297,6 +610,20 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     enforceBudget(taskId)
   })
 
+  const failPreparation = (taskId: string, error: unknown): void => {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!store.getTask(taskId)) return
+    const failed = store.updateTask(taskId, {
+      status: 'pending', endedAt: Date.now(), error: message, deliveryStatus: 'failed', deliveryError: message
+    })
+    if (crews.get(taskId)) crews.update(taskId, { status: 'failed' })
+    const state = store.getTaskExecution(taskId)
+    if (state) store.saveTaskExecution({ ...state, phase: 'blocked', error: message })
+    recordSystemEvent(taskId, `Could not start crew: ${message}`, 'delivery', 'error')
+    if (failed) send('task:updated', failed)
+    broadcast(taskId)
+  }
+
   const prepare = async (taskId: string): Promise<void> => {
     const task = store.getTask(taskId)
     if (!task) return
@@ -305,7 +632,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (!current || current.status !== 'running') throw new Error('Task stopped during preparation')
     }
     try {
-      const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
+      const project = projectFor(task)
       if (!project) throw new Error('Crews need a project')
       const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
       const prepared = await gitDelivery.prepareBranch(project.path, taskId, requireRunning, base)
@@ -315,21 +642,14 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       })
       if (updated) send('task:updated', updated)
       recordSystemEvent(taskId, `Crew checkout: ${prepared.cwd}\nBranch: ${prepared.branchName}\nStarting commit: ${prepared.baseCommit}`)
+      setStage(taskId, 'Setup')
+      mainSetup.set(taskId, await installDependencies(project, prepared.cwd, recordSetup(taskId)))
       requireRunning()
       const crew = setStage(taskId, 'Starting')
-      await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
+      if (crew.workflow.auto) await startTriage(patternContext, crew)
+      else await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (!store.getTask(taskId)) return
-      const failed = store.updateTask(taskId, {
-        status: 'pending', endedAt: Date.now(), error: message, deliveryStatus: 'failed', deliveryError: message
-      })
-      crews.update(taskId, { status: 'failed' })
-      const state = store.getTaskExecution(taskId)
-      if (state) store.saveTaskExecution({ ...state, phase: 'blocked', error: message })
-      recordSystemEvent(taskId, `Could not start crew: ${message}`, 'delivery', 'error')
-      if (failed) send('task:updated', failed)
-      broadcast(taskId)
+      failPreparation(taskId, error)
     }
   }
 
@@ -341,8 +661,10 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       ...(store.taskImages.read(task.id)?.length ? { hasImages: true } : {}),
       ...(store.taskAttachments.read(task.id)?.length ? { hasAttachments: true } : {})
     })
+    const pattern = input.pattern === 'auto' ? undefined : input.pattern
+    const auto = !pattern
     crews.create({
-      taskId: task.id, pattern: input.pattern, workflow: input.workflow, stage: 'Preparing', round: 0,
+      taskId: task.id, pattern: pattern ?? 'single', workflow: { ...input.workflow, auto }, stage: 'Preparing', round: 0,
       status: 'running', userRequest
     })
     broadcast(task.id)
@@ -355,7 +677,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     crews.update(task.id, { status: 'running' })
     const state = store.getTaskExecution(task.id)
     if (state) store.saveTaskExecution({ ...state, phase: 'working', error: null })
-    const reopened = store.updateTask(task.id, { status: 'running', deliveryStatus: 'working', error: undefined, deliveryError: undefined })
+    const reopened = store.updateTask(task.id, { status: 'running', deliveryStatus: 'working', error: undefined, deliveryError: undefined, endedAt: undefined })
     if (reopened) send('task:updated', reopened)
   }
 
@@ -386,11 +708,27 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const workers = crews.workers(taskId)
     for (const target of targets) if (!workers.some((worker) => worker.id === target)) throw new Error('Unknown crew worker')
     if (finishing.has(taskId) || task.deliveryStatus === 'finalizing') throw new Error('The crew is finishing. Wait and try again.')
+    if (crew.stage === 'Confirm') throw new Error('Accept or change the triage choice in the Crew panel first.')
     const saved = crews.addMessage(taskId, text, targets)
     recordSystemEvent(taskId, `You${targets.length ? ` (to ${targets.map((id) => workers.find((worker) => worker.id === id)!.label).join(', ')})` : ''}:\n${text}`)
+    const runner = CREW_PATTERN_RUNNERS[crew.pattern]
+    const idle = crew.status !== 'running'
+    if (idle) runner.onUserMessage?.(patternContext, crew)
     reopen(task, crew)
-    const recipients = workers.filter((worker) => (targets.length ? targets.includes(worker.id) : worker.role !== 'orchestrator'))
-    for (const worker of recipients) await deliver(taskId, worker, saved)
+    if (targets.length) {
+      for (const worker of workers.filter((entry) => targets.includes(entry.id))) await deliver(taskId, worker, saved)
+    } else {
+      const recipients = (runner.recipients?.(crew, workers) ?? workers.filter((worker) => worker.role !== 'orchestrator'))
+        .filter((worker) => !ownsCheckout(task, worker))
+      if (recipients.length) {
+        for (const worker of recipients) await deliver(taskId, worker, saved)
+      } else if (idle) {
+        const next = setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
+        await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next) })
+      } else {
+        for (const worker of workers.filter((entry) => entry.status === 'running')) await deliver(taskId, worker, saved)
+      }
+    }
     broadcast(taskId)
     return saved
   }
@@ -402,6 +740,28 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     crews.updateItem(taskId, itemId, { kind: 'answer', reply, resolvedAt: Date.now() })
     if (item.workerId) await message({ taskId, text: reply, targets: [item.workerId] })
     else broadcast(taskId)
+  }
+
+  const choose: CrewEngine['choose'] = async ({ taskId, pattern }) => {
+    const task = store.getTask(taskId)
+    if (!task) throw new Error('Task not found')
+    if (isTaskSettled(task)) throw new Error('This task is archived')
+    const crew = crews.require(taskId)
+    const confirming = crew.stage === 'Confirm'
+    if (!confirming && (crew.status === 'running' || agentProcesses.isTaskActive(taskId))) throw new Error('Stop the crew before switching patterns')
+    for (const item of crews.items(taskId)) {
+      if (item.kind === 'question' && !item.workerId && !item.resolvedAt) crews.updateItem(taskId, item.id, { kind: 'answer', reply: `Chose ${CREW_PATTERN_LABEL[pattern]}`, resolvedAt: Date.now() })
+    }
+    reopen(task, crew)
+    await switchPattern(taskId, pattern, confirming ? 'Accepted by you after triage.' : 'Chosen by you.')
+  }
+
+  const pick: CrewEngine['pick'] = async ({ taskId, workerId }) => {
+    const crew = crews.require(taskId)
+    if (crew.status === 'running' || agentProcesses.isTaskActive(taskId)) throw new Error('Wait for the crew to stop before picking another candidate')
+    const { pickCandidate } = await import('./patterns/best-of-n')
+    await pickCandidate(patternContext, taskId, workerId)
+    publishTask(taskId)
   }
 
   const cancel: CrewEngine['cancel'] = (taskId) => {
@@ -417,26 +777,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const callTool: CrewEngine['callTool'] = (owner, name, args) => {
     const worker = crews.worker(owner.taskId, owner.workerId)
     if (!worker) throw new Error('Crew worker not found')
-    switch (name) {
-      case 'anvil_ask_user': {
-        const question = String(args.question).trim()
-        if (!question) throw new Error('Ask a non-empty question')
-        note(owner.taskId, 'question', question, undefined, worker.id)
-        return { ok: true, note: 'The question is on the checklist. Continue on a safe assumption; the reply will arrive as a new message.' }
-      }
-      case 'anvil_report': {
-        const summary = String(args.summary).trim()
-        if (!summary) throw new Error('Report a non-empty summary')
-        const kind = args.status === 'done' ? 'done' : 'in_progress'
-        const existing = crews.items(owner.taskId).find((item) => item.workerId === worker.id && item.kind === 'in_progress')
-        if (existing) crews.updateItem(owner.taskId, existing.id, { kind, title: `${worker.label}: ${summary.split('\n')[0].slice(0, 160)}`, body: summary, ...(kind === 'done' ? { resolvedAt: Date.now() } : {}) })
-        else crews.addItem(owner.taskId, { workerId: worker.id, kind, title: `${worker.label}: ${summary.split('\n')[0].slice(0, 160)}`, body: summary })
-        broadcast(owner.taskId)
-        return { ok: true }
-      }
-      default:
-        throw new Error(`Unknown crew tool: ${name}`)
-    }
+    return handleCrewTool(patternContext, worker, name, args, store.getTask(owner.taskId), () => broadcast(owner.taskId))
   }
 
   return {
@@ -445,6 +786,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     snapshot: (taskId) => crews.snapshot(taskId),
     message,
     answer,
+    choose,
+    pick,
     cancel,
     callTool,
     isCrewTask: (taskId) => Boolean(store.getTask(taskId)?.crewPattern)

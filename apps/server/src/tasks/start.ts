@@ -8,6 +8,7 @@ import type { TaskExecution } from './task-execution'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { promptWithAttachments } from '../task-attachment-storage'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
+import { installDependencies } from './setup'
 
 interface TaskStartContext extends TaskContext {
   recordSystemEvent: RecordSystemEvent
@@ -115,6 +116,8 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         if (prepared.initializedRepository) {
           recordSystemEvent(task.id, 'Created the repository initial commit.')
         }
+        await installDependencies(project, prepared.cwd, (text, failed) => recordSystemEvent(task.id, text, undefined, failed ? 'error' : undefined))
+        requireRunningTask()
         // Memory enriches agent input; it must not hold up branch creation.
         const enrichedPrompt = await promptWithProjectMemory(project.id, task.prompt, task.workspaceId)
         const prompt = planningPrompt(promptWithAttachments(enrichedPrompt, attachments), state)

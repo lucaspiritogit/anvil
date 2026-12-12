@@ -25,6 +25,7 @@ import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL, isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, normalizeDiffThemes, isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { Design } from '@anvil/protocol/design'
+import { DEFAULT_CREW_DEFAULTS, normalizeCrewDefaults } from '@anvil/protocol/crews'
 
 const DEFAULT_SETTINGS: Settings = {
   autoCompactContext: true,
@@ -42,7 +43,8 @@ const DEFAULT_SETTINGS: Settings = {
   allowOtherDevices: false,
   tailscaleHttps: false,
   keybindings: DEFAULT_KEYBINDINGS,
-  diffThemes: DEFAULT_DIFF_THEMES
+  diffThemes: DEFAULT_DIFF_THEMES,
+  crewDefaults: DEFAULT_CREW_DEFAULTS
 }
 
 const ANALYTICS_TASK_STATUSES: TaskStatus[] = ['pending', 'running', 'succeeded', 'failed', 'cancelled']
@@ -85,6 +87,7 @@ const SETTING_KEYS = [
   'tailscaleHttps',
   'keybindings',
   'diffThemes',
+  'crewDefaults',
   'overviewBackgroundMode',
   'overviewBackgroundColor',
   'overviewWallpaperId'
@@ -94,6 +97,7 @@ function encodeSetting(key: keyof Settings, value: Settings[keyof Settings]): st
   if (key === 'autoCompactContext' || key === 'caffeineMode' || key === 'memoryEnabled' || key === 'allowOtherDevices' || key === 'tailscaleHttps') return String(value === true)
   if (key === 'keybindings') return JSON.stringify(value)
   if (key === 'diffThemes') return JSON.stringify(value)
+  if (key === 'crewDefaults') return JSON.stringify(normalizeCrewDefaults(value))
   if (key === 'overviewWallpaperId') return isWallpaperId(value) ? value : ''
   return String(value)
 }
@@ -103,6 +107,14 @@ function decodeKeybindings(value: string): Settings['keybindings'] {
     return normalizeKeybindings(JSON.parse(value))
   } catch {
     return structuredClone(DEFAULT_KEYBINDINGS)
+  }
+}
+
+function decodeCrewDefaults(value: string): Settings['crewDefaults'] {
+  try {
+    return normalizeCrewDefaults(JSON.parse(value))
+  } catch {
+    return structuredClone(DEFAULT_CREW_DEFAULTS)
   }
 }
 
@@ -139,6 +151,8 @@ function toProject(row: ProjectRow): Project {
     finishOnPush: row.finishOnPush,
     shipPushes: row.shipPushes,
     ...(row.checkCommand === null ? {} : { checkCommand: row.checkCommand }),
+    ...(row.setupCommand === null ? {} : { setupCommand: row.setupCommand }),
+    ...(row.autoSetup ? {} : { autoSetup: false }),
     ...(row.autoShip ? { autoShip: true } : {}),
     gitPlatform: row.gitPlatform
   }
@@ -617,6 +631,7 @@ export class Store {
           else if (row.key === 'fontSize') current.fontSize = normalizeFontSize(Number(row.value))
           else if (row.key === 'keybindings') current.keybindings = decodeKeybindings(row.value)
           else if (row.key === 'diffThemes') current.diffThemes = decodeDiffThemes(row.value)
+          else if (row.key === 'crewDefaults') current.crewDefaults = decodeCrewDefaults(row.value)
           else if (row.key === 'defaultAgentId' || row.key === 'defaultModel') {
             current[row.key] = row.value
           }
@@ -716,12 +731,13 @@ export class Store {
 
   updateProject(
     id: string,
-    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip'>> & { checkCommand?: string | null },
+    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup'>> & { checkCommand?: string | null; setupCommand?: string | null },
     workspaceId = this.getActiveWorkspace().id
   ): Project | undefined {
     const db = this.workspaceConnection(workspaceId).db
     if (patch.monthlyTokenLimit === undefined && patch.monthlyCostLimitUsd === undefined && patch.finishOnPush === undefined &&
-      patch.shipPushes === undefined && patch.checkCommand === undefined && patch.autoShip === undefined) {
+      patch.shipPushes === undefined && patch.checkCommand === undefined && patch.autoShip === undefined &&
+      patch.setupCommand === undefined && patch.autoSetup === undefined) {
       return this.getProjects(workspaceId).find((project) => project.id === id)
     }
     db.update(projects).set({
@@ -730,6 +746,8 @@ export class Store {
       finishOnPush: patch.finishOnPush,
       shipPushes: patch.shipPushes,
       checkCommand: patch.checkCommand === undefined ? undefined : patch.checkCommand?.trim() || null,
+      setupCommand: patch.setupCommand === undefined ? undefined : patch.setupCommand?.trim() || null,
+      autoSetup: patch.autoSetup,
       autoShip: patch.autoShip
     }).where(eq(projects.id, id)).run()
     const row = db.select().from(projects).where(eq(projects.id, id)).get()

@@ -1,3 +1,4 @@
+import { DEFAULT_CREW_DEFAULTS } from '@anvil/protocol/crews'
 import { pageTaskEvents } from './task-events'
 import { fixtureAccounts } from './accounts'
 import React, { useState } from 'react'
@@ -250,7 +251,7 @@ window.outputTest = {
   release: (fail = false) => { releaseOutput?.(fail); releaseOutput = null }
 }
 
-let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES }
+let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: DEFAULT_CREW_DEFAULTS }
 
 const fixtureDesign: { design: Design; canvas: DesignCanvas; html: Record<string, string> } | null = query.has('design') ? {
   design: { id: 'design-1', workspaceId: 'default', projectId: null, name: 'Fixture design', createdAt: 0 },
@@ -743,6 +744,9 @@ window.anvil = {
     get: async () => { throw new Error('No crew in the fixture') },
     message: async () => { throw new Error('No crew in the fixture') },
     answer: async () => {},
+    choose: async () => {},
+    pick: async () => {},
+    skills: async () => [{ name: 'triage', text: '# Role: triage' }, { name: 'builder', text: '# Role: builder' }],
     onUpdated: () => () => {}
   },
   analytics: {
@@ -845,8 +849,8 @@ window.anvil = {
       onChanged: () => () => {}
     },
     list: async () => [
-      { id: 'codex', label: 'Codex', description: 'Codex agent', command: 'codex', args: [], defaultModel: 'gpt-5', supportsSteering: true, supportsCompaction: true },
-      { id: 'opencode', label: 'OpenCode', description: 'OpenCode agent', command: 'opencode', args: [], defaultModel: 'provider/model', supportsSteering: true, supportsCompaction: true },
+      { id: 'codex', label: 'Codex', description: 'Codex agent', command: 'codex', args: [], defaultModel: 'gpt-5', supportsSteering: true, supportsCompaction: true, executionProtocol: 'codex-app-server' as const },
+      { id: 'opencode', label: 'OpenCode', description: 'OpenCode agent', command: 'opencode', args: [], defaultModel: 'provider/model', supportsSteering: true, supportsCompaction: true, executionProtocol: 'acp' as const },
       ...(query.has('antigravity') ? [{ id: 'antigravity', label: 'Antigravity', description: 'Antigravity agent', command: 'agy', args: ['acp'], supportsSteering: true }] : []),
       { id: 'legacy-cli', label: 'Legacy CLI', description: 'Legacy CLI agent', command: 'legacy', args: [], defaultModel: 'legacy-model' }
     ],

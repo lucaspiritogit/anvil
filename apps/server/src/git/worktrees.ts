@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs'
 import { mkdir, realpath } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
-import type { GitContext, PreparedCheckout } from './types'
+import type { FinalizedCheckout, FinalizeOptions, GitContext, PreparedCheckout } from './types'
 import { git } from './command'
 import { withRepoLock, repositoryRoot, commonGitDirectory } from './repository'
-import { createInitialCommit } from './commits'
+import { commitCheckout, createInitialCommit } from './commits'
 
 export function taskWorktree(context: GitContext, taskId: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) {
@@ -167,4 +167,132 @@ export function worktreeHead(context: GitContext, taskId: string): string | null
   } catch {
     return null
   }
+}
+
+export function crewCheckoutPath(context: GitContext, ownerTaskId: string, name: string): string {
+  if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error('Invalid crew checkout name')
+  return join(dirname(taskWorktree(context, ownerTaskId)), `${ownerTaskId}-${name}`)
+}
+
+export interface CrewCheckout {
+  /** The worktree root. */
+  path: string
+  /** The project folder inside it, which differs from the root for projects in a subfolder. */
+  cwd: string
+  branchName?: string
+}
+
+/** A disposable detached checkout of one commit, for agents that inspect a task without editing it. */
+export async function addInspectionWorktree(
+  context: GitContext,
+  projectPath: string,
+  ownerTaskId: string,
+  name: string,
+  commit: string,
+  check: () => void = () => {}
+): Promise<CrewCheckout> {
+  const path = crewCheckoutPath(context, ownerTaskId, name)
+  const repoRoot = await repositoryRoot(projectPath)
+  await mkdir(dirname(path), { recursive: true })
+  await withRepoLock(context, repoRoot, async () => {
+    check()
+    if (existsSync(path)) await git(repoRoot, ['worktree', 'remove', '--force', path], [0, 128])
+    await git(repoRoot, ['worktree', 'prune'], [0, 1, 128])
+    check()
+    await git(repoRoot, ['worktree', 'add', '--detach', path, commit])
+  })
+  return { path, cwd: await taskCwd(projectPath, repoRoot, path) }
+}
+
+/** A writable worktree on its own branch, for crew workers that build in parallel. */
+export async function addWorkerWorktree(
+  context: GitContext,
+  projectPath: string,
+  ownerTaskId: string,
+  name: string,
+  baseCommit: string,
+  check: () => void = () => {}
+): Promise<CrewCheckout> {
+  const path = crewCheckoutPath(context, ownerTaskId, name)
+  const branchName = temporaryTaskBranch(`${ownerTaskId}-${name}`)
+  const repoRoot = await repositoryRoot(projectPath)
+  await mkdir(dirname(path), { recursive: true })
+  await withRepoLock(context, repoRoot, async () => {
+    check()
+    if (existsSync(path)) await git(repoRoot, ['worktree', 'remove', '--force', path], [0, 128])
+    await git(repoRoot, ['worktree', 'prune'], [0, 1, 128])
+    check()
+    await git(repoRoot, ['worktree', 'add', '-B', branchName, path, baseCommit])
+  })
+  return { path, cwd: await taskCwd(projectPath, repoRoot, path), branchName }
+}
+
+export async function commitWorkerWorktree(
+  context: GitContext,
+  projectPath: string,
+  ownerTaskId: string,
+  name: string,
+  baseCommit: string,
+  message: string,
+  options: FinalizeOptions = {}
+): Promise<FinalizedCheckout> {
+  const path = crewCheckoutPath(context, ownerTaskId, name)
+  const repoRoot = await repositoryRoot(projectPath)
+  return withRepoLock(context, repoRoot, async () => commitCheckout(path, baseCommit, message, options))
+}
+
+export async function removeCrewCheckout(context: GitContext, projectPath: string, ownerTaskId: string, name: string, deleteBranch = false): Promise<void> {
+  const path = crewCheckoutPath(context, ownerTaskId, name)
+  const repoRoot = await repositoryRoot(projectPath)
+  await withRepoLock(context, repoRoot, async () => {
+    if (existsSync(path)) await git(repoRoot, ['worktree', 'remove', '--force', path], [0, 128])
+    await git(repoRoot, ['worktree', 'prune'], [0, 1, 128])
+    if (deleteBranch) await git(repoRoot, ['branch', '-D', temporaryTaskBranch(`${ownerTaskId}-${name}`)], [0, 1])
+  })
+}
+
+/** Moves the task branch to another commit, e.g. the winning best-of-N candidate. */
+export async function resetTaskWorktree(context: GitContext, projectPath: string, taskId: string, commit: string): Promise<void> {
+  const worktree = taskWorktree(context, taskId)
+  const repoRoot = await repositoryRoot(projectPath)
+  await withRepoLock(context, repoRoot, async () => {
+    await git(worktree, ['reset', '--hard', commit])
+    await git(worktree, ['clean', '-fd'])
+  })
+}
+
+export type TaskMergeResult = { status: 'merged'; headCommit: string } | { status: 'conflicted'; files: string[] }
+
+/** Merges a crew worker's branch into the task branch, leaving conflicts in place for a repair agent. */
+export async function mergeIntoTaskWorktree(context: GitContext, projectPath: string, taskId: string, branch: string, message: string): Promise<TaskMergeResult> {
+  const worktree = taskWorktree(context, taskId)
+  const repoRoot = await repositoryRoot(projectPath)
+  return withRepoLock(context, repoRoot, async () => {
+    const merged = await git(worktree, ['merge', '--no-ff', '-m', message, branch], [0, 1])
+    if (merged.exitCode === 0) return { status: 'merged', headCommit: (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim() }
+    const files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+    if (!files.length) throw new Error(merged.stderr.trim() || merged.stdout.trim() || `Could not merge ${branch}`)
+    return { status: 'conflicted', files }
+  })
+}
+
+/** Commits a merge a repair agent resolved; returns the files still unmerged, if any. */
+export async function concludeTaskMerge(context: GitContext, projectPath: string, taskId: string): Promise<{ unresolved: string[]; headCommit: string }> {
+  const worktree = taskWorktree(context, taskId)
+  const repoRoot = await repositoryRoot(projectPath)
+  return withRepoLock(context, repoRoot, async () => {
+    const unresolved = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+    if (unresolved.length) return { unresolved, headCommit: '' }
+    const merging = (await git(worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], [0, 1])).exitCode === 0
+    if (merging) {
+      await git(worktree, ['add', '--all'])
+      await git(worktree, ['commit', '--no-edit'])
+    }
+    return { unresolved: [], headCommit: (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim() }
+  })
+}
+
+export async function changedFiles(projectPath: string, from: string, to: string): Promise<string[]> {
+  const repoRoot = await repositoryRoot(projectPath)
+  return (await git(repoRoot, ['diff', '--name-only', `${from}..${to}`])).stdout.split('\n').map((line) => line.trim()).filter(Boolean)
 }

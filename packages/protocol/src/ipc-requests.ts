@@ -76,7 +76,7 @@ export interface IpcRequests {
   'projects:import-cancel': string
   'projects:clone': { url: string; workspaceId?: string }
   'projects:create': { name: string; workspaceId?: string }
-  'projects:update': { id: string; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; autoShip?: boolean }
+  'projects:update': { id: string; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; setupCommand?: string | null; autoSetup?: boolean; autoShip?: boolean }
   'projects:remove': string
   'projects:reveal': string
   'terminals:create': { projectId?: string; taskId?: string; cols: number; rows: number }
@@ -104,6 +104,9 @@ export interface IpcRequests {
   'crews:get': string
   'crews:message': import('./crews').CrewMessageInput
   'crews:answer': import('./crews').CrewAnswerInput
+  'crews:choose': { taskId: string; pattern: import('./crews').CrewPattern }
+  'crews:pick': { taskId: string; workerId: string }
+  'crews:skills': undefined
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }
