@@ -67,6 +67,25 @@ export function parseTriage(args: Record<string, unknown>, sources: string[]): T
   }
 }
 
+export interface RouteChoice {
+  action: 'deliver' | 'start_builder' | 'answer' | 'start_crew'
+  recipients: string[]
+  reply?: string
+  reason: string
+}
+
+export function parseRoute(args: Record<string, unknown>): RouteChoice {
+  if (args.action !== 'deliver' && args.action !== 'start_builder' && args.action !== 'answer' && args.action !== 'start_crew') throw new Error('action must be start_crew, deliver, start_builder or answer')
+  const recipients = [...new Set(list(args.recipients, 'recipients').map((entry) => String(entry).trim().toLowerCase()).filter(Boolean))]
+  if (args.action === 'deliver' && !recipients.length) throw new Error('Name at least one recipient to deliver to')
+  return {
+    action: args.action,
+    recipients,
+    ...(args.action === 'answer' ? { reply: text(args.reply, 'reply') } : {}),
+    reason: text(args.reason, 'reason', 300)
+  }
+}
+
 function normalizePath(path: string): string {
   return path.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
 }

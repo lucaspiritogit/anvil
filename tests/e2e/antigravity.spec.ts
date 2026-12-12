@@ -31,7 +31,7 @@ test('Antigravity models are listed with their creators and thinking levels', as
   await page.screenshot({ path: testInfo.outputPath('antigravity-models.png') })
   await models.getByRole('button', { name: 'Gemini 3.0 Pro', exact: true }).click()
   await expect(page.getByRole('main').getByRole('button', { name: 'Model: Gemini 3.0 Pro', exact: true })).toBeVisible()
-  await expect(page.getByRole('main').getByRole('combobox', { name: 'Reasoning effort' }).first()).toHaveText('high')
+  await expect(page.getByRole('main').getByRole('button', { name: 'Model: Gemini 3.0 Pro', exact: true }).locator('[data-effort]')).toHaveText('· high')
 })
 
 test('a signed-out Antigravity workspace offers to connect instead of an empty model list', async ({ page }, testInfo) => {

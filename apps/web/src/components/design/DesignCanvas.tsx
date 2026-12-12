@@ -1,4 +1,4 @@
-import type { DragEvent as ReactDragEvent, JSX, PointerEvent as ReactPointerEvent } from 'react'
+import type { DragEvent as ReactDragEvent, JSX, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { DesignElementEdit, DesignFrame, DesignFramePatch, DesignHistoryState } from '@anvil/protocol/design'
@@ -8,6 +8,7 @@ import { draggingFiles, droppedDesignBundle } from '../../state/design-bundle-fi
 import { StatusGlyph } from '../StatusGlyph'
 import { cn } from '../../ui'
 import { DeleteConfirmationDialog } from '../DeleteConfirmationDialog'
+import type { FrameAnchor } from './DesignDock'
 import { DesignInspector } from './DesignInspector'
 import { DesignFrameView, GhostFrame, type CanvasTool, type FrameCommand, type FrameInspect, type FramePointerReport, type FrameReselect, type FrameTextEdit, type GesturePhase, type GesturePoint } from './DesignFrameView'
 import { resizeRect, roundRect, snapRect, type Guide, type Rect, type ResizeHandle } from './frame-geometry'
@@ -17,6 +18,7 @@ const MAX_ZOOM = 2
 const DRAG_THRESHOLD = 3
 const SNAP_DISTANCE = 6
 const NUDGE_COMMIT_MS = 300
+const DOCK_INSET = 170
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 const TOOLS: Array<{ id: CanvasTool; label: string; key: string; title: string }> = [
   { id: 'design', label: 'design', key: 'v', title: 'Design (V): click elements in a frame to select them. Drag moves or reorders, Alt-drag and arrow keys offset, double-click or Enter edits text, Shift-click adds, Escape selects the parent.' },
@@ -39,7 +41,8 @@ const rectOf = ({ x, y, width, height }: Rect): Rect => ({ x, y, width, height }
 
 const clampZoom = (zoom: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
-export function DesignCanvas(): JSX.Element {
+export function DesignCanvas({ overlay }: { overlay?: (anchor: FrameAnchor | null) => ReactNode }): JSX.Element {
+  const inset = overlay ? DOCK_INSET : 0
   const workspaceId = useStore((state) => state.activeWorkspaceId)
   const designId = useStore((state) => state.activeDesignId)
   const surface = useRef<HTMLDivElement>(null)
@@ -122,9 +125,10 @@ export function DesignCanvas(): JSX.Element {
     const top = Math.min(...list.map((frame) => frame.y))
     const width = Math.max(...list.map((frame) => frame.x + frame.width)) - left
     const height = Math.max(...list.map((frame) => frame.y + frame.height)) - top
-    const zoom = clampZoom(Math.min((box.width - 80) / width, (box.height - 100) / height, 1))
-    setView({ zoom, x: (box.width - width * zoom) / 2 - left * zoom, y: (box.height - height * zoom) / 2 - top * zoom })
-  }, [])
+    const room = Math.max(box.height - inset, 200)
+    const zoom = clampZoom(Math.min((box.width - 80) / width, (room - 100) / height, 1))
+    setView({ zoom, x: (box.width - width * zoom) / 2 - left * zoom, y: (room - height * zoom) / 2 - top * zoom })
+  }, [inset])
 
   const loadFrame = useCallback(async (frameId: string, onlyMissing = false): Promise<void> => {
     if (!workspaceId || !designId) return
@@ -666,6 +670,16 @@ export function DesignCanvas(): JSX.Element {
     else if (!frame.locked || (patch.width === undefined && patch.height === undefined)) commitFrame(frame.id, patch)
   }
   const deletingFrame = deletingId ? canvas?.frames.find((frame) => frame.id === deletingId) : undefined
+  const anchorId = selectedId ?? (selection.length && selection.every((entry) => entry.frameId === selection[0]!.frameId) ? selection[0]!.frameId : null)
+  const anchorFrame = anchorId && !gesture.current ? frames?.find((frame) => frame.id === anchorId) : undefined
+  const anchorKey = anchorFrame ? JSON.stringify([anchorFrame.id, anchorFrame.name,
+    anchorFrame.x * view.zoom + view.x, anchorFrame.y * view.zoom + view.y,
+    (anchorFrame.x + anchorFrame.width) * view.zoom + view.x, (anchorFrame.y + anchorFrame.height) * view.zoom + view.y]) : null
+  const anchor = useMemo((): FrameAnchor | null => {
+    if (!anchorKey) return null
+    const [id, name, left, top, right, bottom] = JSON.parse(anchorKey) as [string, string, number, number, number, number]
+    return { id, name, left, top, right, bottom }
+  }, [anchorKey])
   const grid = 24 * view.zoom
   return (
     <main className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-void">
@@ -712,7 +726,7 @@ export function DesignCanvas(): JSX.Element {
         {error && <p role="alert" className="absolute inset-x-0 top-4 text-center font-mono text-xs text-danger">✕ {error}</p>}
       </div>
       {designId && <div role="toolbar" aria-label="Canvas controls"
-        className="absolute right-3 bottom-3 flex items-center border border-line-strong bg-canvas font-mono text-[11px] shadow-[0_4px_16px_rgb(0_0_0/0.35)]">
+        className={cn('absolute flex items-center border border-line-strong bg-canvas font-mono text-[11px] shadow-[0_4px_16px_rgb(0_0_0/0.35)]', overlay ? 'top-3 left-3' : 'right-3 bottom-3')}>
         <div role="group" aria-label="Canvas tool" className="flex">
           {TOOLS.map((entry) => (
             <button key={entry.id} type="button" className={cn(ZOOM_BUTTON, tool === entry.id && 'bg-overlay text-accent')}
@@ -729,6 +743,7 @@ export function DesignCanvas(): JSX.Element {
         <span className="w-10 text-center text-dim tabular-nums">{Math.round(view.zoom * 100)}%</span>
         <button type="button" className={ZOOM_BUTTON} aria-label="Zoom in" onClick={() => zoomBy(1.25)}>+</button>
       </div>}
+      {overlay?.(anchor)}
       {inspectorSlot && (pickedElement || inspectedFrame) && createPortal(
         <DesignInspector frame={inspectedFrame ?? null} frameReason={frameReason} frameLocked={Boolean(inspectedFrame?.locked)}
           element={pickedElement} elementReason={elementReason}

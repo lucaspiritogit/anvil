@@ -17,7 +17,7 @@ import type {
 } from '@anvil/protocol/types'
 import type { TaskResultNoticeKind } from '@anvil/protocol/types'
 import { CREW_ITEM_KINDS, CREW_PATTERNS, CREW_RESULT_KINDS, CREW_ROLES, CREW_STATUSES, CREW_WORKER_STATUSES } from '@anvil/protocol/crews'
-import type { CrewAssignment, CrewItemKind, CrewPattern, CrewResultKind, CrewRole, CrewStatus, CrewWorkerStatus, CrewWorkflow } from '@anvil/protocol/crews'
+import type { CrewAssignment, CrewItemKind, CrewPattern, CrewResultKind, CrewRole, CrewRoute, CrewStatus, CrewTurn, CrewWorkerStatus, CrewWorkflow } from '@anvil/protocol/crews'
 
 /**
  * Renders a TypeScript union as a SQL `IN (...)` list for a CHECK constraint.
@@ -396,7 +396,8 @@ export const crewWorkers = sqliteTable('crew_workers', {
   contextSize: integer('context_size'),
   createdAt: integer('created_at').notNull(),
   startedAt: integer('started_at'),
-  endedAt: integer('ended_at')
+  endedAt: integer('ended_at'),
+  turns: text('turns', { mode: 'json' }).$type<CrewTurn[]>()
 }, (table) => [
   index('crew_workers_task_idx').on(table.taskId, table.createdAt),
   check('crew_workers_role_valid', oneOf(table.role, CREW_ROLES)),
@@ -408,6 +409,7 @@ export const crewMessages = sqliteTable('crew_messages', {
   taskId: text('task_id').notNull().references(() => crews.taskId, { onDelete: 'cascade' }),
   text: text('text').notNull(),
   targets: text('targets', { mode: 'json' }).$type<string[]>().notNull(),
+  route: text('route', { mode: 'json' }).$type<CrewRoute>(),
   createdAt: integer('created_at').notNull()
 }, (table) => [index('crew_messages_task_idx').on(table.taskId, table.createdAt)])
 

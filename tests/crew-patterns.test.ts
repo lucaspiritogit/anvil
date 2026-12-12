@@ -55,14 +55,22 @@ function fixture(options: { checkCommand?: string; passing?: (cwd: string, comma
   const tick = async (): Promise<void> => {
     for (let index = 0; index < 25; index++) await new Promise<void>((resolve) => setTimeout(resolve, 2))
   }
+  const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
+  /** Starts a crew; for a hand-picked pattern the orchestrator hands the request to the crew straight away. */
   const start = async (prompt: string, crew: CrewStartInput): Promise<Task> => {
     const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew }) as Task
     await tick()
+    const router = (await snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')
+    if (router) {
+      await crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_crew', reason: 'A change request.' })
+      agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+      await tick()
+    }
     return store.getTask(task.id)!
   }
-  const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
+  /** The agents doing the work; the routing orchestrator is left out. */
   const workers = async (taskId: string, role?: CrewRole): Promise<CrewWorker[]> =>
-    (await snapshot(taskId)).workers.filter((worker) => !role || worker.role === role)
+    (await snapshot(taskId)).workers.filter((worker) => worker.assignment.duty !== 'route' && (!role || worker.role === role))
   const running = async (taskId: string, role: CrewRole) => (await workers(taskId, role)).filter((worker) => worker.status === 'running')
   const tool = (worker: CrewWorker, name: string, args: Record<string, unknown>) =>
     crews.callTool({ taskId: worker.taskId, workerId: worker.id, role: worker.role }, name, args)

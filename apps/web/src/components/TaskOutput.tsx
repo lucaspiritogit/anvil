@@ -28,6 +28,8 @@ interface TaskOutputProps {
   presentation: ReturnType<typeof taskIssuePresentation>
   onOpenChanges?: () => void
   crew?: CrewOutputFilter
+  /** Shown inside another surface, such as a dialog: no tab panel id and no worker picker. */
+  embedded?: boolean
 }
 
 /** Narrows the output to one crew worker's session. */
@@ -37,13 +39,13 @@ export interface CrewOutputFilter {
   onChange: (workerId: string | null) => void
 }
 
-export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew }: TaskOutputProps): JSX.Element {
+export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew, embedded }: TaskOutputProps): JSX.Element {
   const frozenEvents = useRef<TaskEvent[] | undefined>(undefined)
   const events = useStore(useCallback((state) => visible ? state.eventsByTask[task.id] : frozenEvents.current, [task.id, visible]))
   useLayoutEffect(() => {
     if (visible) frozenEvents.current = events
   }, [events, visible])
-  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} />
+  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} embedded={embedded} />
 }, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible)
 
 type Row =
@@ -102,13 +104,14 @@ function isToolResult(event: TaskEvent): boolean {
   return event.category === 'tool_result' || event.id.startsWith('tool-result:')
 }
 
-function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew }: {
+function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, embedded }: {
   task: Task
   visible: boolean
   presentation: ReturnType<typeof taskIssuePresentation>
   events: TaskEvent[] | undefined
   onOpenChanges?: () => void
   crew?: CrewOutputFilter
+  embedded?: boolean
 }): JSX.Element {
   const frozenHistory = useRef<ReturnType<typeof useStore.getState>['taskEventHistory']>(null)
   const history = useStore(useCallback((state) => {
@@ -400,7 +403,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   }, [])
 
   return (
-    <section id="task-panel-output" aria-label="Output" className={cn('relative flex flex-1 min-h-0 min-w-0', !visible && 'hidden')}
+    <section id={embedded ? undefined : 'task-panel-output'} aria-label="Output" className={cn('relative flex flex-1 min-h-0 min-w-0', !visible && 'hidden')}
       onKeyDown={(event) => {
         if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
         const target = event.target as HTMLElement
@@ -445,7 +448,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               className="w-44 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-faint" />
           </label>
         </div>
-        {crew && crew.workers.length > 0 && <div role="toolbar" aria-label="Crew workers" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-1.5">
+        {crew && !embedded && crew.workers.length > 0 && <div role="toolbar" aria-label="Crew workers" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-1.5">
           <button aria-pressed={workerFilter === null} onClick={() => crew.onChange(null)}
             className={cn('border px-2 py-0.5 font-mono text-[11px] transition-colors',
               workerFilter === null ? 'border-line-strong bg-overlay text-fg' : 'border-line/50 text-dim hover:text-fg')}>All agents</button>

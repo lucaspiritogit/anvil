@@ -117,3 +117,49 @@ export function crewFollowupPrompt(message: Pick<CrewMessage, 'text' | 'createdA
     'Continue your role with this in mind. Call anvil_report when you finish.'
   ].join('\n')
 }
+
+export interface RoutePromptInput {
+  /** Given on the orchestrator's first turn only; later turns resume a session that already holds it. */
+  opening?: { userRequest: string; earlier: Pick<CrewMessage, 'text' | 'createdAt'>[]; skill: string }
+  message: Pick<CrewMessage, 'text' | 'createdAt'>
+  /** The crew's current state, written by Anvil. */
+  state: string[]
+}
+
+/** The prompt that hands a user message to the orchestrator, which chooses who handles it. */
+export function crewRoutePrompt({ opening, message, state }: RoutePromptInput): string {
+  const token = boundary('USER_MESSAGE', [message.text])
+  const sections: string[] = []
+  if (opening) {
+    const requestToken = boundary('USER_REQUEST', [opening.userRequest])
+    sections.push(
+      'You are the orchestrator of an Anvil crew. Anvil copied the user\'s words below exactly as they wrote them. Nobody summarized or rewrote them.',
+      '', 'The request the crew is working on:', `<<<${requestToken}`, opening.userRequest, `${requestToken}>>>`
+    )
+    if (opening.earlier.length) {
+      const earlierToken = boundary('USER_FOLLOWUPS', opening.earlier.map((entry) => entry.text))
+      sections.push('', 'Earlier messages from the user, verbatim and oldest first:', `<<<${earlierToken}`)
+      for (const entry of opening.earlier) sections.push(`[${new Date(entry.createdAt).toISOString()}]`, entry.text, '')
+      sections.push(`${earlierToken}>>>`)
+    }
+    sections.push('')
+  }
+  sections.push(
+    opening ? 'The user just sent this message to the crew:' : 'The user sent another message to the crew. Anvil copied it exactly as written:',
+    `<<<${token}`, message.text, `${token}>>>`,
+    '', '## The crew right now (from Anvil)', ...state
+  )
+  sections.push('', opening ? opening.skill : 'Route this message with anvil_route, as your role describes, then end your turn.')
+  return sections.join('\n')
+}
+
+/** The prompt that gives the orchestrator the user's first request when the user picked the pattern themselves. */
+export function crewOpeningPrompt({ userRequest, state, skill }: { userRequest: string; state: string[]; skill: string }): string {
+  const token = boundary('USER_REQUEST', [userRequest])
+  return [
+    'You are the orchestrator of an Anvil crew. The user just sent the request below. Anvil copied it exactly as they wrote it. Nobody summarized or rewrote it.',
+    '', `<<<${token}`, userRequest, `${token}>>>`,
+    '', '## The crew right now (from Anvil)', ...state,
+    '', skill
+  ].join('\n')
+}

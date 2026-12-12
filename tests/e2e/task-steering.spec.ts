@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseMenuOption, expectMenuOptions, restoreComposerSelection } from './composer-setup'
+import { chooseEffort, effortOf, expectEfforts, restoreComposerSelection } from './composer-setup'
 
 async function captureSteering(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -182,12 +182,17 @@ test('follow-up sends the model and thinking level chosen in the task composer',
   await expect(picker.locator('svg, img').first()).toBeVisible()
   await expect(picker).not.toHaveAttribute('title', /next turn/)
   await captureSteering(page)
-  await chooseTaskModel(page, 'gpt-5-mini')
-  await expect(composer.getByRole('button', { name: 'Model: GPT 5.0 Mini' })).toBeVisible()
-  const effort = composer.getByRole('combobox', { name: 'Reasoning effort' })
-  await expect(effort).toHaveText('high')
-  await expectMenuOptions(effort, ['high', 'max'])
-  await chooseMenuOption(effort, 'max')
+  await picker.click()
+  await page.screenshot({ path: testInfo.outputPath('task-composer-thinking.png') })
+  await page.keyboard.press('Escape')
+  await chooseEffort(picker, 'max', 'GPT 5.0 Mini')
+  const chosen = composer.getByRole('button', { name: 'Model: GPT 5.0 Mini' })
+  await expect(effortOf(chosen)).toHaveText('· max')
+  await expectEfforts(chosen, ['high', 'max'])
+  await chooseEffort(chosen, 'high')
+  await expect(effortOf(chosen)).toHaveText('· high')
+  await chooseEffort(chosen, 'max')
+  await expect(composer.getByRole('combobox')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('task-composer-model.png') })
   await input.fill('Use the smaller model')
   await input.press('Enter')

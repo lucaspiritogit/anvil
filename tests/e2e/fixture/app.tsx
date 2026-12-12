@@ -234,7 +234,11 @@ const events = (taskId: string): TaskEvent[] => {
   }))
   if (taskId === 'review') return [
     { id: 'review-user', taskId, ts: now - 2000, stream: 'system', kind: 'output', category: 'system', text: 'You:\nKeep existing keyboard shortcuts working.' },
-    { id: 'review-agent', taskId, ts: now - 1000, stream: 'stdout', kind: 'output', category: 'message', text: 'The sidebar spacing is updated. Keyboard shortcuts are unchanged and the changes are ready for review.' }
+    { id: 'review-agent', taskId, ts: now - 1000, stream: 'stdout', kind: 'output', category: 'message', text: 'The sidebar spacing is updated. Keyboard shortcuts are unchanged and the changes are ready for review.' },
+    ...(query.has('crewEvents') ? [
+      { id: 'crew-builder', taskId, ts: now - 900, stream: 'stdout' as const, kind: 'output' as const, category: 'message' as const, workerId: 'builder', text: 'Added the limiter and wired it into the export route.' },
+      { id: 'crew-security', taskId, ts: now - 800, stream: 'stdout' as const, kind: 'output' as const, category: 'message' as const, workerId: 'security', text: 'The counters live in memory, so a restart clears every limit.' }
+    ] : [])
   ]
   if (taskId !== 'output' || query.has('emptyOutput')) return []
   if (query.has('tools')) return [

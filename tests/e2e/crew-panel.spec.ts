@@ -2,6 +2,10 @@ import { expect, test, type Page } from '@playwright/test'
 import type { CrewResult, CrewSnapshot, CrewWorker } from '@anvil/protocol/crews'
 
 const TASK = 'review'
+const START = Date.now() - 14 * 60_000
+const at = (minutes: number): number => START + minutes * 60_000
+const ran = (from: number, to?: number): Partial<CrewWorker> =>
+  ({ startedAt: at(from), ...(to === undefined ? {} : { endedAt: at(to) }), turns: [{ startedAt: at(from), ...(to === undefined ? {} : { endedAt: at(to) }) }] })
 
 function worker(id: string, role: CrewWorker['role'], label: string, extra: Partial<CrewWorker> = {}): CrewWorker {
   return {
@@ -27,7 +31,7 @@ function snapshot(patch: Partial<CrewSnapshot> & { crew?: Partial<CrewSnapshot['
 
 async function openCrew(page: Page, crew: CrewSnapshot): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('/tests/e2e/fixture/?scenario=review')
+  await page.goto('/tests/e2e/fixture/?scenario=review&crewEvents')
   await expect(page.getByRole('tab', { name: 'Output', exact: true })).toBeVisible()
   await page.evaluate(async ({ crew, taskId }) => {
     window.crewTest.snapshot = crew
@@ -40,12 +44,17 @@ async function openCrew(page: Page, crew: CrewSnapshot): Promise<void> {
 test('the crew tab leads with blocking issues the user can dismiss or send to the builder', async ({ page }, testInfo) => {
   await openCrew(page, snapshot({
     workers: [
-      worker('builder', 'builder', 'Builder', { sessionId: 's', assignment: { quotes: ['dont touch the auth middleware'], round: 1 } }),
-      worker('security', 'reviewer', 'Security reviewer · round 1', { lens: 'security' }),
-      worker('edge', 'reviewer', 'Edge cases reviewer · round 1', { lens: 'edge-cases' })
+      worker('builder', 'builder', 'Builder', { sessionId: 's', assignment: { quotes: ['dont touch the auth middleware'], round: 1 }, ...ran(0.5, 6) }),
+      worker('security', 'reviewer', 'Security reviewer · round 1', { lens: 'security', ...ran(6.2, 8) }),
+      worker('edge', 'reviewer', 'Edge cases reviewer · round 1', { lens: 'edge-cases', ...ran(6.2, 9) }),
+      worker('router', 'orchestrator', 'Orchestrator', { assignment: { quotes: [], round: 1, duty: 'route' }, ...ran(9.5, 9.8) })
+    ],
+    messages: [
+      { id: 'm1', taskId: TASK, text: 'also log every rejected request', targets: [], createdAt: at(9.4), route: { action: 'deliver', workerIds: ['builder'], reason: 'The builder wrote the limiter.' } },
+      { id: 'm2', taskId: TASK, text: 'where do the counters live?', targets: [], createdAt: at(9.5), route: { action: 'answer', workerIds: [], reason: 'A question that needs no change.', reply: 'In an in-memory Map in src/export/limiter.ts.' } }
     ],
     items: [
-      { id: 'q', taskId: TASK, workerId: 'builder', kind: 'question', title: 'Should the limit apply to admin users too?', createdAt: 3 },
+      { id: 'q', taskId: TASK, workerId: 'builder', kind: 'question', title: 'Should the limit apply to admin users too?', createdAt: at(8) },
       { id: 'd', taskId: TASK, kind: 'done', title: 'Reviewed by Security, Edge cases: 1 high, 1 medium, 1 low', createdAt: 2 }
     ],
     results: [
@@ -71,7 +80,31 @@ test('the crew tab leads with blocking issues the user can dismiss or send to th
   await issues.getByRole('button', { name: 'Blocking 2' }).click()
   await expect(issues.getByRole('listitem')).toHaveCount(2)
   await issues.getByRole('button', { name: 'All 3' }).click()
-  await panel.getByRole('button', { name: 'Show its 2 issues' }).last().click()
+
+  const sent = panel.getByRole('region', { name: 'Your messages' })
+  await expect(sent.getByText('where do the counters live?')).toBeVisible()
+  await expect(sent.getByText('In an in-memory Map in src/export/limiter.ts.')).toBeVisible()
+  await expect(sent.getByText('Why: A question that needs no change.')).toBeVisible()
+  await sent.getByRole('button', { name: 'Show 1 earlier' }).click()
+  await expect(sent.getByText('The orchestrator sent this to')).toBeVisible()
+  await expect(sent.getByRole('button', { name: 'Builder' })).toBeVisible()
+  await sent.getByRole('button', { name: 'Show latest only' }).click()
+
+  const timeline = panel.getByRole('region', { name: 'Timeline' })
+  await expect(timeline.getByRole('listitem')).toHaveCount(4)
+  await expect(timeline.getByText(/^Waiting on you ·/)).toBeVisible()
+  await timeline.getByRole('button', { name: /Security reviewer/ }).click()
+  const dialog = page.getByRole('dialog', { name: /Security reviewer · round 1/ })
+  const log = dialog.getByRole('log', { name: 'Task output' })
+  await expect(log.getByText('The counters live in memory, so a restart clears every limit.')).toBeVisible()
+  await expect(log.getByText('Added the limiter and wired it into the export route.')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('crew-worker-output.png') })
+  await dialog.getByRole('button', { name: 'Next agent' }).click()
+  const next = page.getByRole('dialog', { name: /Edge cases reviewer · round 1/ })
+  await next.getByRole('button', { name: 'Brief' }).click()
+  await expect(next.getByText('Same spot')).toBeVisible()
+  await next.getByRole('button', { name: 'Show its 2 issues' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(issues.getByRole('listitem')).toHaveCount(2)
   await panel.getByRole('button', { name: /^Only Edge cases reviewer/ }).click()
 
@@ -91,7 +124,7 @@ test('the crew tab compares best-of-N candidates and keeps another on request', 
   const score = (workerId: string, extra: object) => result(`s-${workerId}`, 'score', { workerId, headCommit: workerId, changed: true, checkPassed: true, evalPassed: true, additions: 100, deletions: 10, filesChanged: 3, ...extra }, workerId)
   await openCrew(page, snapshot({
     crew: { pattern: 'best-of-n', workflow: { roles: {}, maxRounds: 1, evalCommand: 'npm run bench' } },
-    workers: [worker('a', 'candidate', 'Candidate 1 · round 1'), worker('b', 'candidate', 'Candidate 2 · round 1'), worker('c', 'candidate', 'Candidate 3 · round 1')],
+    workers: [worker('a', 'candidate', 'Candidate 1 · round 1', ran(0, 7)), worker('b', 'candidate', 'Candidate 2 · round 1', ran(0, 9.5)), worker('c', 'candidate', 'Candidate 3 · round 1', ran(0, 5))],
     results: [score('a', { additions: 148, deletions: 12, winner: true }), score('b', { additions: 304, deletions: 41, filesChanged: 5 }), score('c', { additions: 86, deletions: 9, checkPassed: false, evalPassed: false })]
   }))
   const candidates = page.getByRole('region', { name: 'Candidates' })
@@ -105,7 +138,7 @@ test('the crew tab compares best-of-N candidates and keeps another on request', 
 test('the crew tab asks the user to confirm or override the triage pattern', async ({ page }, testInfo) => {
   await openCrew(page, snapshot({
     crew: { stage: 'Confirm', status: 'running', workflow: { roles: {}, maxRounds: 1, auto: true, confirmTriage: true } },
-    workers: [worker('t', 'orchestrator', 'Triage · round 1')],
+    workers: [worker('t', 'orchestrator', 'Triage · round 1', ran(13.2, 13.9))],
     results: [result('t1', 'triage', {
       complexity: 'medium', pattern: 'builder-verifier', reviewers: true, reasons: ['Touches a public endpoint', 'One clear way to build it'], quotes: [],
       signals: { hasCheckCommand: true, parts: [], mentionedParts: [], requestWords: 20, fileReferences: 0, images: 0, designRequest: false }

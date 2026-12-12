@@ -50,13 +50,26 @@ function fixture() {
   const tick = async (): Promise<void> => {
     for (let index = 0; index < 25; index++) await new Promise<void>((resolve) => setTimeout(resolve, 2))
   }
-  const start = async (prompt: string, crew: CrewStartInput = SINGLE): Promise<Task> => {
+  const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
+  /** The crew with its routing orchestrator set apart from the agents that do the work. */
+  const team = async (taskId: string) => {
+    const current = await snapshot(taskId)
+    return { ...current, workers: current.workers.filter((worker) => worker.assignment.duty !== 'route'), router: current.workers.find((worker) => worker.assignment.duty === 'route')! }
+  }
+  const route = async (taskId: string, args: Record<string, unknown>): Promise<unknown> =>
+    crews.callTool({ taskId, workerId: (await team(taskId)).router.id, role: 'orchestrator' }, 'anvil_route', args)
+  /** Starts a crew; unless told otherwise, the orchestrator hands the request to the crew straight away. */
+  const start = async (prompt: string, crew: CrewStartInput = SINGLE, handOff = true): Promise<Task> => {
     const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew }) as Task
     await tick()
+    if (handOff && crew.pattern !== 'auto') {
+      await route(task.id, { action: 'start_crew', reason: 'A change request.' })
+      agentProcesses.finishWorker(task.id, (await team(task.id)).router.id, { sessionId: 'router-session' })
+      await tick()
+    }
     return store.getTask(task.id)!
   }
-  const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
-  return { store, registry, agentProcesses, gitDelivery, crews, sent, tick, start, snapshot }
+  return { store, registry, agentProcesses, gitDelivery, crews, sent, tick, start, snapshot, team, route }
 }
 
 test('runs a single-builder crew as a worker session and delivers the task', async () => {
@@ -66,11 +79,11 @@ test('runs a single-builder crew as a worker session and delivers the task', asy
   expect(task.crewPattern).toBe('single')
   expect(task.deliveryStatus).toBe('working')
 
-  const { crew, workers } = await f.snapshot(task.id)
+  const { crew, workers } = await f.team(task.id)
   expect(crew).toMatchObject({ pattern: 'single', status: 'running', stage: 'Build', userRequest: request })
   expect(workers).toHaveLength(1)
   expect(workers[0]).toMatchObject({ role: 'builder', agentId: 'codex', model: 'gpt-5.6-sol', status: 'running' })
-  const [turn] = f.agentProcesses.starts
+  const turn = f.agentProcesses.starts.find((entry) => entry.workerId === workers[0].id)
   expect(turn).toMatchObject({ taskId: task.id, workerId: workers[0].id, issueTracker: false, model: 'gpt-5.6-sol' })
   expect(turn.prompt).toContain(`\n${request}\n`)
   expect(turn.prompt).toContain('# Role: builder')
@@ -81,7 +94,7 @@ test('runs a single-builder crew as a worker session and delivers the task', asy
 
   f.agentProcesses.finishWorker(task.id, workers[0].id, { sessionId: 'builder-session' })
   await f.tick()
-  const finished = await f.snapshot(task.id)
+  const finished = await f.team(task.id)
   expect(finished.crew.status).toBe('complete')
   expect(finished.workers[0]).toMatchObject({ status: 'succeeded', sessionId: 'builder-session', totalTokens: 15 })
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable' })
@@ -92,45 +105,176 @@ test('runs a single-builder crew as a worker session and delivers the task', asy
 test('routes follow-ups verbatim to the worker session and reopens the crew', async () => {
   const f = fixture()
   const task = await f.start('Build the page')
-  const [worker] = (await f.snapshot(task.id)).workers
+  const [worker] = (await f.team(task.id)).workers
   f.agentProcesses.finishWorker(task.id, worker.id, { sessionId: 'builder-session' })
   await f.tick()
 
   await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Now  rename\r\nthe button' })
   await f.tick()
+  const { router } = await f.team(task.id)
+  expect(router).toMatchObject({ role: 'orchestrator', label: 'Orchestrator', status: 'running' })
+  const routing = f.agentProcesses.starts.at(-1)
+  expect(routing).toMatchObject({ workerId: router.id, resumeSessionId: 'router-session' })
+  expect(routing.prompt).toContain('\nNow  rename\r\nthe button\n')
+  expect(routing.prompt).toContain('- agent-2: Builder · role builder')
+  expect(routing.prompt).not.toContain('Build the page')
+  expect((await f.snapshot(task.id)).crew).toMatchObject({ status: 'running', stage: 'Routing' })
+  const route = (args: Record<string, unknown>) => f.route(task.id, args)
+  await expect(route({ action: 'deliver', recipients: ['agent-9'], reason: 'x' })).rejects.toThrow('agent-9 cannot receive the message')
+  await expect(route({ action: 'deliver', recipients: ['agent-1'], reason: 'x' })).rejects.toThrow('agent-1 cannot receive the message')
+  await expect(route({ action: 'start_crew', reason: 'x' })).rejects.toThrow('The crew has already started')
+  await expect(f.crews.callTool({ taskId: task.id, workerId: worker.id, role: 'builder' }, 'anvil_route', { action: 'answer', reply: 'x', reason: 'x' })).rejects.toThrow('Only the orchestrator')
+
+  await route({ action: 'deliver', recipients: ['agent-2'], reason: 'The builder owns the page.' })
   const resumed = f.agentProcesses.starts.at(-1)
   expect(resumed).toMatchObject({ workerId: worker.id, resumeSessionId: 'builder-session' })
   expect(resumed.prompt).toContain('\nNow  rename\r\nthe button\n')
+  await expect(route({ action: 'deliver', recipients: ['agent-2'], reason: 'again' })).rejects.toThrow('No message is waiting')
+  f.agentProcesses.finishWorker(task.id, router.id)
+  await f.tick()
   const snapshot = await f.snapshot(task.id)
-  expect(snapshot.crew.status).toBe('running')
-  expect(snapshot.messages).toMatchObject([{ text: 'Now  rename\r\nthe button', targets: [] }])
+  expect(snapshot.crew).toMatchObject({ status: 'running', stage: 'Build', round: 2 })
+  expect(snapshot.messages).toMatchObject([{ text: 'Now  rename\r\nthe button', targets: [], route: { action: 'deliver', workerIds: [worker.id], reason: 'The builder owns the page.' } }])
   expect(f.store.getTask(task.id)?.status).toBe('running')
+
+  f.agentProcesses.finishWorker(task.id, worker.id)
+  await f.tick()
+  expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'And the footer' })
+  await f.tick()
+  const again = f.agentProcesses.starts.at(-1)
+  expect(again).toMatchObject({ workerId: router.id, resumeSessionId: 'router-session' })
+  expect(again.prompt).toContain('\nAnd the footer\n')
+})
+
+test('the orchestrator receives the first request of a hand-picked pattern and hands it to the crew', async () => {
+  const f = fixture()
+  const request = 'Add a toggle.\r\nKeep "Système" untranslated.'
+  const task = await f.start(request, SINGLE, false)
+  let team = await f.team(task.id)
+  expect(team.crew).toMatchObject({ pattern: 'single', status: 'running', stage: 'Handoff' })
+  expect(team.workers).toHaveLength(0)
+  expect(team.router).toMatchObject({ role: 'orchestrator', label: 'Orchestrator', status: 'running' })
+  const [opening] = f.agentProcesses.starts
+  expect(opening).toMatchObject({ workerId: team.router.id })
+  expect(opening.prompt).toContain(`\n${request}\n`)
+  expect(opening.prompt).toContain('The user chose the pattern: Single.')
+  expect(opening.prompt).toContain('# Role: orchestrator (routing)')
+  await expect(f.route(task.id, { action: 'start_builder', reason: 'x' })).rejects.toThrow('Use start_crew')
+
+  await f.route(task.id, { action: 'start_crew', reason: 'A change request.' })
+  team = await f.team(task.id)
+  expect(team.crew.stage).toBe('Build')
+  expect(team.workers).toMatchObject([{ role: 'builder', status: 'running' }])
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain(`\n${request}\n`)
+  expect(team.items.at(-1)).toMatchObject({ kind: 'done', title: 'The orchestrator handed your request to the crew', body: 'A change request.' })
+  f.agentProcesses.finishWorker(task.id, team.router.id)
+  await f.tick()
+  expect((await f.team(task.id)).workers).toMatchObject([{ role: 'builder', status: 'running' }])
+})
+
+test('the orchestrator answers a first request that needs no change, and starts the crew itself when it stays silent', async () => {
+  const f = fixture()
+  const asked = await f.start('Which file holds the button?', SINGLE, false)
+  await f.route(asked.id, { action: 'answer', reply: 'src/Button.tsx.', reason: 'Only a question.' })
+  f.agentProcesses.finishWorker(asked.id, (await f.team(asked.id)).router.id)
+  await f.tick()
+  const answered = await f.team(asked.id)
+  expect(answered.crew.status).toBe('complete')
+  expect(answered.workers).toHaveLength(0)
+  expect(answered.items.find((item) => item.kind === 'answer')).toMatchObject({ title: 'Which file holds the button?', reply: 'src/Button.tsx.' })
+  expect(f.store.getTask(asked.id)?.status).toBe('succeeded')
+
+  const silent = await f.start('Build the page', SINGLE, false)
+  const { router } = await f.team(silent.id)
+  f.agentProcesses.finishWorker(silent.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: router.id, resumeSessionId: 'router-session' })
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain('start_crew or answer')
+  f.agentProcesses.finishWorker(silent.id, router.id)
+  await f.tick()
+  const started = await f.team(silent.id)
+  expect(started.crew.stage).toBe('Build')
+  expect(started.workers).toMatchObject([{ role: 'builder', status: 'running' }])
+})
+
+test('the orchestrator answers a question itself and leaves a finished crew as it was', async () => {
+  const f = fixture()
+  const task = await f.start('Build the page')
+  const [worker] = (await f.team(task.id)).workers
+  f.agentProcesses.finishWorker(task.id, worker.id, { sessionId: 'builder-session' })
+  await f.tick()
+  const before = f.store.getTask(task.id)!
+  expect(before).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable' })
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Which file holds the button?' })
+  await f.tick()
+  expect(f.store.getTask(task.id)?.status).toBe('running')
+  const { router } = await f.team(task.id)
+  const route = (args: Record<string, unknown>) => f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', args)
+  await expect(route({ action: 'answer', reason: 'A question' })).rejects.toThrow('reply must not be empty')
+  await route({ action: 'answer', reply: 'It is in src/Button.tsx.', reason: 'A question that needs no change.' })
+  const starts = f.agentProcesses.starts.length
+  f.agentProcesses.finishWorker(task.id, router.id)
+  await f.tick()
+
+  const snapshot = await f.snapshot(task.id)
+  expect(f.agentProcesses.starts).toHaveLength(starts)
+  expect(snapshot.crew).toMatchObject({ status: 'complete', stage: 'Done', round: 1 })
+  expect(snapshot.messages[0].route).toStrictEqual({ action: 'answer', workerIds: [], reason: 'A question that needs no change.', reply: 'It is in src/Button.tsx.' })
+  expect(snapshot.items.at(-1)).toMatchObject({ kind: 'answer', workerId: router.id, title: 'Which file holds the button?', reply: 'It is in src/Button.tsx.' })
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable', endedAt: before.endedAt })
+  expect(f.store.readEvents(task.id).some((event) => event.text === 'Orchestrator:\nIt is in src/Button.tsx.')).toBe(true)
+})
+
+test('falls back to the fixed route when the orchestrator does not choose', async () => {
+  const f = fixture()
+  const task = await f.start('Build the page')
+  const [worker] = (await f.team(task.id)).workers
+  f.agentProcesses.finishWorker(task.id, worker.id, { sessionId: 'builder-session' })
+  await f.tick()
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Rename the button' })
+  await f.tick()
+  const { router } = await f.team(task.id)
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: router.id, resumeSessionId: 'router-session' })
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain('without calling anvil_route')
+  f.agentProcesses.finishWorker(task.id, router.id)
+  await f.tick()
+  const resumed = f.agentProcesses.starts.at(-1)
+  expect(resumed).toMatchObject({ workerId: worker.id, resumeSessionId: 'builder-session' })
+  expect(resumed.prompt).toContain('\nRename the button\n')
+  const snapshot = await f.snapshot(task.id)
+  expect(snapshot.crew).toMatchObject({ status: 'running', stage: 'Build', round: 2 })
+  expect(snapshot.messages[0].route).toMatchObject({ action: 'default', workerIds: [worker.id] })
 })
 
 test('puts worker questions on the checklist and sends the answer back to that worker', async () => {
   const f = fixture()
   const task = await f.start('Build the page')
-  const [worker] = (await f.snapshot(task.id)).workers
+  const [worker] = (await f.team(task.id)).workers
   f.crews.callTool({ taskId: task.id, workerId: worker.id, role: 'builder' }, 'anvil_ask_user', { question: 'Which color?' })
   f.crews.callTool({ taskId: task.id, workerId: worker.id, role: 'builder' }, 'anvil_report', { status: 'in_progress', summary: 'Layout done' })
   let snapshot = await f.snapshot(task.id)
-  expect(snapshot.items.map((item) => [item.kind, item.title])).toStrictEqual([['question', 'Which color?'], ['in_progress', 'Builder: Layout done']])
+  expect(snapshot.items.map((item) => [item.kind, item.title])).toStrictEqual([['done', 'The orchestrator handed your request to the crew'], ['question', 'Which color?'], ['in_progress', 'Builder: Layout done']])
 
   f.agentProcesses.finishWorker(task.id, worker.id, { sessionId: 'builder-session' })
   await f.tick()
-  const question = snapshot.items[0]
+  const question = snapshot.items[1]
   await f.registry.invoke('crews:answer', { taskId: task.id, itemId: question.id, reply: 'Ember orange' })
   await f.tick()
-  snapshot = await f.snapshot(task.id)
-  expect(snapshot.items[0]).toMatchObject({ kind: 'answer', reply: 'Ember orange' })
+  snapshot = await f.team(task.id)
+  expect(snapshot.items[1]).toMatchObject({ kind: 'answer', reply: 'Ember orange' })
   expect(snapshot.messages).toMatchObject([{ text: 'Ember orange', targets: [worker.id] }])
+  expect(snapshot.workers[0].turns).toStrictEqual([{ startedAt: expect.any(Number), endedAt: expect.any(Number) }, { startedAt: expect.any(Number) }])
   expect(f.agentProcesses.starts.at(-1).prompt).toContain('\nEmber orange\n')
 })
 
 test('cancels every worker and stops at the budget', async () => {
   const f = fixture()
   const task = await f.start('Build the page', { ...SINGLE, workflow: { ...SINGLE.workflow, budgetUsd: 1 } })
-  const [worker] = (await f.snapshot(task.id)).workers
+  const [worker] = (await f.team(task.id)).workers
   f.agentProcesses.emit('worker-usage', { taskId: task.id, workerId: worker.id, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, costUsd: 1.5 })
   await f.tick()
   const snapshot = await f.snapshot(task.id)
@@ -215,7 +359,7 @@ test('builder + verifier: a fresh verifier checks the committed work in its own 
 
   const done = await f.snapshot(task.id)
   expect(done.crew.status).toBe('complete')
-  expect(done.items).toMatchObject([{ kind: 'done', title: 'Verified in round 1' }])
+  expect(done.items).toMatchObject([{ kind: 'done', title: 'The orchestrator handed your request to the crew' }, { kind: 'done', title: 'Verified in round 1' }])
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable' })
 })
 
@@ -291,6 +435,10 @@ test('builder + verifier: reminds a silent verifier once and routes follow-ups o
   expect(snapshot.items.at(-1)).toMatchObject({ kind: 'question', title: 'No verifier returned a verdict' })
 
   await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Also add a tooltip' })
+  await f.tick()
+  const { router } = await f.team(task.id)
+  await f.route(task.id, { action: 'deliver', recipients: ['agent-2'], reason: 'The builder made the toggle.' })
+  f.agentProcesses.finishWorker(task.id, router.id)
   await f.tick()
   const builder = await f.latest(task.id, 'builder')
   expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: builder.id, resumeSessionId: 'builder-session' })

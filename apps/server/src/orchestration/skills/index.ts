@@ -3,6 +3,7 @@ import builder from './builder.md?raw'
 import verifier from './verifier.md?raw'
 import orchestrator from './orchestrator.md?raw'
 import triage from './triage.md?raw'
+import route from './route.md?raw'
 import lane from './lane.md?raw'
 import candidate from './candidate.md?raw'
 import seat from './seat.md?raw'
@@ -24,8 +25,8 @@ const LENS_SKILLS: Record<ReviewLens, string> = {
   security, 'edge-cases': edgeCases, simplicity, ux, tests, performance
 }
 
-/** Skills that are not tied to one role: triage runs as the orchestrator, merge repair as a builder. */
-const TASK_SKILLS = { triage, 'merge-repair': mergeRepair } as const
+/** Skills that are not tied to one role: triage and routing run as the orchestrator, merge repair as a builder. */
+const TASK_SKILLS = { triage, route, 'merge-repair': mergeRepair } as const
 export type CrewTaskSkill = keyof typeof TASK_SKILLS
 
 export function isReviewLens(value: unknown): value is ReviewLens {
@@ -45,6 +46,7 @@ export function crewSkill(role: CrewRole, options: { lens?: string; task?: CrewT
 export function crewSkills(): { name: string; text: string }[] {
   return [
     { name: 'triage', text: triage.trim() },
+    { name: 'route', text: route.trim() },
     ...Object.entries(ROLE_SKILLS).filter(([role]) => role !== 'reviewer').map(([name, text]) => ({ name, text: text.trim() })),
     { name: 'merge-repair', text: mergeRepair.trim() },
     ...REVIEW_LENSES.map((lens) => ({ name: `reviewer: ${lens}`, text: crewSkill('reviewer', { lens }) }))

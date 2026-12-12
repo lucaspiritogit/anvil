@@ -67,6 +67,21 @@ export const CREW_TOOLS: Tool[] = [
     }
   },
   {
+    name: 'anvil_route',
+    description: 'Choose who handles the user\'s request or latest message, exactly once for each. Anvil delivers the user\'s words itself, exactly as written; you only choose the recipient.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start_crew', 'deliver', 'start_builder', 'answer'] },
+        recipients: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1 }, description: 'For "deliver": handles of the agents that receive the message, such as "agent-2".' },
+        reply: { type: 'string', description: 'For "answer": your whole reply to the user.' },
+        reason: { type: 'string', minLength: 1, maxLength: 300, description: 'One short sentence on why, shown to the user.' }
+      },
+      required: ['action', 'reason'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'anvil_define_lanes',
     description: 'Split the task into lanes that can be built at the same time. Paths must not overlap between lanes. quotes must be exact substrings of the user\'s request.',
     inputSchema: {
@@ -150,7 +165,7 @@ export const CREW_TOOLS: Tool[] = [
 
 /** Which crew tools each role may call. */
 export const CREW_ROLE_TOOLS: Record<CrewRole, string[]> = {
-  orchestrator: ['anvil_choose_pattern', 'anvil_define_lanes', 'anvil_submit_proposal', 'anvil_ask_user'],
+  orchestrator: ['anvil_choose_pattern', 'anvil_define_lanes', 'anvil_submit_proposal', 'anvil_route', 'anvil_ask_user'],
   builder: ['anvil_ask_user', 'anvil_report'],
   verifier: ['anvil_submit_verdict'],
   reviewer: ['anvil_submit_findings'],

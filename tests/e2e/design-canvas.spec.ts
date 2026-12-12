@@ -206,7 +206,7 @@ test('frames move by their label, their empty body and the arrow keys with one c
   await expect.poll(async () => (await frameCalls(page)).at(-1)).toEqual({ type: 'update', frameId: 'home', patch: { x: moved.x, y: near(230) } })
 
   const box = (await page.locator('iframe[title^="Home"]').boundingBox())!
-  await dragBy(page, { x: box.x + box.width - 6, y: box.y + box.height - 6 }, 20 * zoom, 30 * zoom)
+  await dragBy(page, { x: box.x + 6, y: box.y + box.height - 6 }, 20 * zoom, 30 * zoom)
   await expect.poll(async () => (await frameCalls(page)).at(-1)).toEqual({ type: 'update', frameId: 'home', patch: { x: near(70), y: near(260) } })
   const dropped = (await frameCalls(page)).at(-1)!.patch!
   expect((await frameCalls(page)).length).toBe(3)

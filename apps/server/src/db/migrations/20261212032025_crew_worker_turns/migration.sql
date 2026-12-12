@@ -1,0 +1,1 @@
+ALTER TABLE `crew_workers` ADD `turns` text;

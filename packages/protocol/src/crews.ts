@@ -72,6 +72,8 @@ export interface CrewAssignment {
   scope?: string[]
   /** The crew round the worker was started in. */
   round?: number
+  /** Set on the orchestrator that receives every user message and chooses who handles it. */
+  duty?: 'route'
 }
 
 export interface Crew {
@@ -85,6 +87,12 @@ export interface Crew {
   userRequest: string
   createdAt: number
   updatedAt: number
+}
+
+/** One uninterrupted stretch of a worker's session; a resumed worker has several. */
+export interface CrewTurn {
+  startedAt: number
+  endedAt?: number
 }
 
 export interface CrewWorker {
@@ -111,15 +119,30 @@ export interface CrewWorker {
   createdAt: number
   startedAt?: number
   endedAt?: number
+  turns?: CrewTurn[]
 }
 
 /** A user message kept verbatim, with the workers it was routed to. */
+export const CREW_ROUTE_ACTIONS = ['deliver', 'start', 'answer', 'default'] as const
+export type CrewRouteAction = typeof CREW_ROUTE_ACTIONS[number]
+
+/** Where the orchestrator sent a user message. Anvil delivers the words itself; the orchestrator only chooses. */
+export interface CrewRoute {
+  /** deliver: to existing agents. start: a new builder. answer: the orchestrator replied itself. default: Anvil's fixed rule, when the orchestrator did not decide. */
+  action: CrewRouteAction
+  workerIds: string[]
+  reason: string
+  reply?: string
+}
+
 export interface CrewMessage {
   id: string
   taskId: string
   text: string
   /** Worker ids, or empty for every worker. */
   targets: string[]
+  /** Missing while the orchestrator is still deciding, and on messages the user addressed themselves. */
+  route?: CrewRoute
   createdAt: number
 }
 

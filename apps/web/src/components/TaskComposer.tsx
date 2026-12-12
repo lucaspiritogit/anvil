@@ -12,8 +12,6 @@ import { useTaskComposerDraft } from '../state/task-composer-drafts'
 import { useComposerAttachments } from '../state/composer-attachments'
 import { cn } from '../ui'
 import { ComposerModelPicker } from './ComposerModelPicker'
-import { ComposerOverflowOptions } from './ComposerOverflowOptions'
-import { MenuSelect } from './MenuSelect'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
 import { DEFAULT_CREW_DEFAULTS, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewPatternChoice, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
@@ -332,6 +330,12 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
               value={model}
               onChange={preferences.setSelection}
               ghost
+              effort={{
+                value: reasoningEffort,
+                options: reasoningOptions,
+                onChange: setReasoningEffort,
+                note: loadingEfforts ? 'Loading efforts…' : catalogue?.error || (model && !capabilities) ? 'Reasoning unavailable' : undefined
+              }}
             />
             <ComposerCrewPicker
               pattern={crewPattern}
@@ -342,20 +346,6 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
               builder={builderSeat}
               unavailable={crewUnavailable}
             />
-            <ComposerOverflowOptions containerRef={composerRef}>
-              <MenuSelect
-                label="Reasoning effort"
-                title="Thinking"
-                aside={model.trim() || undefined}
-                icon="brain"
-                ghost
-                value={reasoningEffort ?? ''}
-                placeholder={loadingEfforts ? 'Loading efforts…' : catalogue?.error || (model && !capabilities) ? 'Reasoning unavailable' : 'Agent default'}
-                disabled={loadingEfforts || !reasoningOptions.length}
-                options={reasoningOptions.map((option, index) => ({ value: option.id, label: option.level, meter: { level: index + 1, max: reasoningOptions.length } }))}
-                onChange={(effort) => setReasoningEffort(agentId, model, effort)}
-              />
-            </ComposerOverflowOptions>
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
               <button
                 type="button"

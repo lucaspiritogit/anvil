@@ -1,24 +1,17 @@
 import { useState, type JSX, type ReactNode } from 'react'
 import {
-  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, REVIEW_LENS_LABEL, crewIssues, crewTotals,
-  type CrewFindingSet, type CrewIssue, type CrewItem, type CrewLanePlan, type CrewPattern, type CrewProposal, type CrewResult, type CrewScore,
-  type CrewSnapshot, type CrewTriage, type CrewVerdict, type CrewVote, type CrewWorker, type CrewWorkerStatus, type ReviewLens
+  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, crewIssues, crewTotals,
+  type CrewIssue, type CrewItem, type CrewLanePlan, type CrewMessage, type CrewPattern, type CrewProposal, type CrewScore,
+  type CrewSnapshot, type CrewTriage, type CrewVerdict, type CrewWorker
 } from '@anvil/protocol/crews'
+import type { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
+import type { Task } from '@anvil/protocol/types'
 import { btn, cn, field } from '../ui'
 import { formatCost, formatTokens } from '../format'
 import { useStore } from '../state/store'
-import { StatusGlyph, type StatusGlyphName } from './StatusGlyph'
-import { CrewWorkerLogo, useCrewModelName } from './CrewWorkerChip'
+import { StatusGlyph } from './StatusGlyph'
+import { CAP, CARD, CrewTimeline, CrewWorkerModal, SMALL, TAG, WORKER_WORD, latest, shortLabel } from './CrewTimeline'
 
-const WORKER_GLYPH: Record<CrewWorkerStatus, StatusGlyphName> = {
-  queued: 'queued', running: 'running', succeeded: 'done', failed: 'failed', cancelled: 'cancelled', blocked: 'warn'
-}
-const WORKER_TONE: Record<CrewWorkerStatus, string> = {
-  queued: 'text-dim', running: 'text-run', succeeded: 'text-ok', failed: 'text-danger', cancelled: 'text-faint', blocked: 'text-warn'
-}
-const WORKER_WORD: Record<CrewWorkerStatus, string> = {
-  queued: 'queued', running: 'working', succeeded: 'done', failed: 'failed', cancelled: 'stopped', blocked: 'blocked'
-}
 const SEVERITY: Record<CrewIssue['severity'], { label: string; tone: string }> = {
   high: { label: 'High', tone: 'bg-danger-tint text-danger-text' },
   medium: { label: 'Medium', tone: 'bg-warn-tint text-warn-text' },
@@ -37,23 +30,16 @@ const RUNNING_HEADLINE: Record<string, string> = {
   Proposals: 'The council is writing proposals', Vote: 'The council is voting', Synthesis: 'Writing the plan for the builder',
   Plan: 'Splitting the task into lanes', Build: 'Building the change', Fix: 'The builder is fixing what the verifier found',
   'Follow-up': 'Working on your follow-up', Integrate: 'Merging the lanes', Verify: 'Verifying the change', Score: 'Scoring the candidates',
-  Review: 'Reviewers are reading the change', 'Review fix': 'The builder is fixing the issues'
+  Review: 'Reviewers are reading the change', 'Review fix': 'The builder is fixing the issues', Routing: 'The orchestrator is reading your message',
+  Handoff: 'The orchestrator is reading your request'
 }
 const STAGE_STEP: Record<string, StepId> = {
   Triage: 'triage', Confirm: 'triage', Proposals: 'plan', Vote: 'plan', Synthesis: 'plan', Plan: 'plan', Build: 'build', Fix: 'build',
   'Follow-up': 'build', Integrate: 'build', Verify: 'check', Score: 'check', Review: 'review', 'Review fix': 'review', Done: 'done'
 }
-const CAP = 'font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-dim'
-const TAG = 'shrink-0 px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.08em]'
-const CARD = 'border border-line bg-raised'
-const SMALL = cn(btn.ghost, 'bg-transparent px-2.5 py-1 text-xs')
-
 type StepId = 'triage' | 'plan' | 'build' | 'check' | 'review' | 'done'
 type StepState = 'done' | 'running' | 'needs' | 'stopped' | 'upcoming'
 interface Step { id: StepId; label: string; state: StepState; title: string; detail: string }
-
-const STEP_WORD: Record<StepState, string> = { done: 'done', running: 'working', needs: 'waiting on you', stopped: 'stopped', upcoming: 'next' }
-const STEP_TONE: Record<StepState, string> = { done: 'text-ok-text', running: 'text-run-text', needs: 'text-ember-300', stopped: 'text-danger-text', upcoming: 'text-dim' }
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`
@@ -61,14 +47,6 @@ function plural(count: number, word: string): string {
 
 function failure(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function shortLabel(worker: CrewWorker): string {
-  return worker.label.replace(/ · round \d+$/, '')
-}
-
-function latest<T>(results: CrewResult[], kind: CrewResult['kind'], workerId?: string): T | undefined {
-  return [...results].reverse().find((result) => result.kind === kind && (workerId === undefined || result.workerId === workerId))?.payload as T | undefined
 }
 
 function useAction(): { busy: boolean; error: string | null; run: (action: () => Promise<unknown>) => void } {
@@ -83,24 +61,6 @@ function useAction(): { busy: boolean; error: string | null; run: (action: () =>
       action().catch((caught: unknown) => setError(failure(caught))).finally(() => setBusy(false))
     }
   }
-}
-
-function highlightQuotes(text: string, quotes: string[]): (string | JSX.Element)[] {
-  const normalized = text.replace(/\r\n?/g, '\n')
-  const ranges = quotes.flatMap((quote) => {
-    const start = normalized.indexOf(quote)
-    return start < 0 ? [] : [[start, start + quote.length] as const]
-  }).sort((a, b) => a[0] - b[0])
-  const parts: (string | JSX.Element)[] = []
-  let cursor = 0
-  for (const [start, end] of ranges) {
-    if (start < cursor) continue
-    parts.push(normalized.slice(cursor, start))
-    parts.push(<mark key={start} className="bg-accent/20 text-fg">{normalized.slice(start, end)}</mark>)
-    cursor = end
-  }
-  parts.push(normalized.slice(cursor))
-  return parts
 }
 
 function workerSummary(workers: CrewWorker[]): string {
@@ -179,42 +139,86 @@ function buildSteps(snapshot: CrewSnapshot, issues: CrewIssue[]): Step[] {
   }))
 }
 
-function Pipeline({ steps }: { steps: Step[] }): JSX.Element {
+function routeSummary(message: CrewMessage, byId: Map<string, CrewWorker>): string {
+  const names = (ids: string[]): string => ids.map((id) => byId.get(id)?.label ?? 'an agent').join(', ')
+  if (message.targets.length) return `You sent this to ${names(message.targets)}`
+  const { route } = message
+  if (!route) return 'Waiting for the orchestrator to choose who handles it'
+  if (route.action === 'answer') return 'Answered by the orchestrator'
+  if (!route.workerIds.length) return 'Kept for the agents that start next'
+  return route.action === 'default' ? `Sent to ${names(route.workerIds)} by Anvil's default route` : `The orchestrator sent this to ${names(route.workerIds)}`
+}
+
+/** Every follow-up with where it went: the user's words verbatim, then the orchestrator's choice and its reason. */
+function Messages({ snapshot, onOpen }: { snapshot: CrewSnapshot; onOpen: (workerId: string) => void }): JSX.Element | null {
+  const { messages, workers } = snapshot
+  const [all, setAll] = useState(false)
+  if (!messages.length) return null
+  const byId = new Map(workers.map((worker) => [worker.id, worker]))
+  const router = workers.find((worker) => worker.assignment.duty === 'route')
+  const newestFirst = [...messages].reverse()
+  const shown = all ? newestFirst : newestFirst.slice(0, 1)
   return (
-    <ol aria-label="Pipeline" className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-2">
-      {steps.map((step, index) => (
-        <li key={step.id} aria-current={step.state === 'running' || step.state === 'needs' ? 'step' : undefined}
-          className={cn('flex min-w-0 flex-col gap-1 border px-3.5 py-3',
-            step.state === 'needs' ? 'border-accent bg-ember-950' : step.state === 'running' ? 'border-run/50 bg-run-tint' : step.state === 'upcoming' ? 'border-dashed border-line-strong' : CARD)}>
-          <p className={cn(CAP, STEP_TONE[step.state])}>{index + 1} · {step.label} · {STEP_WORD[step.state]}</p>
-          <p className={cn('truncate text-sm font-semibold', step.state === 'upcoming' && 'text-soft')}>{step.title}</p>
-          <p className="truncate text-[13px] text-dim">{step.detail}</p>
-        </li>
-      ))}
-    </ol>
+    <section aria-label="Your messages" className={cn(CARD, 'flex flex-col gap-3 px-4 py-3.5')}>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className={CAP}>Your messages</h3>
+        {messages.length > 1 && <button type="button" className={SMALL} aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show latest only' : `Show ${messages.length - 1} earlier`}
+        </button>}
+      </div>
+      <ol className="flex flex-col gap-3">
+        {shown.map((message) => {
+          const { route } = message
+          const recipients = (message.targets.length ? message.targets : route?.workerIds ?? []).map((id) => byId.get(id)).filter((worker): worker is CrewWorker => Boolean(worker))
+          const lead = message.targets.length ? 'You sent this to'
+            : !route ? null
+              : route.action === 'answer' ? 'Answered by'
+                : !recipients.length ? 'Kept for the agents that start next'
+                  : route.action === 'default' ? 'Sent to' : 'The orchestrator sent this to'
+          return (
+            <li key={message.id} className="flex flex-col gap-2 border-l-2 border-line-strong pl-3">
+              <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed">{message.text}</p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
+                {!route && !message.targets.length && <>
+                  <StatusGlyph glyph="running" className="text-run" />
+                  <span className="text-soft">The orchestrator is choosing who handles this</span>
+                </>}
+                {lead && <span className="text-soft">{lead}</span>}
+                {recipients.map((worker) => (
+                  <button key={worker.id} type="button" className={SMALL} aria-haspopup="dialog" onClick={() => onOpen(worker.id)}>{shortLabel(worker)}</button>
+                ))}
+                {route?.action === 'default' && recipients.length > 0 && <span className="text-dim">by Anvil's default route</span>}
+                {router && (route?.action === 'answer' || (!route && !message.targets.length)) && <button type="button" className={SMALL} aria-haspopup="dialog" onClick={() => onOpen(router.id)}>Orchestrator</button>}
+              </div>
+              {route?.reply && <p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words border border-line bg-canvas px-3 py-2.5 text-[13.5px] leading-relaxed">{route.reply}</p>}
+              {route && <p className="break-words text-xs text-dim">{route.action === 'default' ? route.reason : `Why: ${route.reason}`}</p>}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
   )
 }
 
-function RequestBar({ snapshot, quotes }: { snapshot: CrewSnapshot; quotes: string[] }): JSX.Element {
+function RequestBar({ snapshot }: { snapshot: CrewSnapshot }): JSX.Element {
   const { crew, messages, workers } = snapshot
   const [open, setOpen] = useState(false)
-  const shown = open || quotes.length > 0
   const byId = new Map(workers.map((worker) => [worker.id, worker]))
   return (
     <section aria-label="Your request" className={cn(CARD, 'flex items-start gap-4 px-4 py-3')}>
       <p className={cn(CAP, 'shrink-0 pt-0.5')}>Your request</p>
       <div className="min-w-0 flex-1">
-        <p className={cn('font-mono text-[12.5px] leading-relaxed text-soft', shown ? 'whitespace-pre-wrap break-words' : 'truncate')}>
-          {shown ? highlightQuotes(crew.userRequest, quotes) : crew.userRequest.replace(/\s+/g, ' ')}
+        <p className={cn('font-mono text-[12.5px] leading-relaxed text-soft', open ? 'whitespace-pre-wrap break-words' : 'truncate')}>
+          {open ? crew.userRequest : crew.userRequest.replace(/\s+/g, ' ')}
         </p>
-        {shown && messages.length > 0 && <ol className="mt-2 space-y-1.5 text-xs">
+        {open && messages.length > 0 && <ol className="mt-2 space-y-1.5 text-xs">
           {messages.map((message) => <li key={message.id} className="border-l-2 border-line-strong pl-2">
             <p className="whitespace-pre-wrap break-words font-mono">{message.text}</p>
-            <p className="mt-0.5 text-[11px] text-dim">Follow-up {message.targets.length ? `to ${message.targets.map((id) => byId.get(id)?.label ?? 'worker').join(', ')}` : 'to every worker'}</p>
+            <p className="mt-0.5 text-[11px] text-dim">{routeSummary(message, byId)}</p>
           </li>)}
         </ol>}
       </div>
-      <button type="button" className={cn(SMALL, 'shrink-0')} aria-expanded={shown} onClick={() => setOpen(!open)}>
+      <button type="button" className={cn(SMALL, 'shrink-0')} aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Collapse' : messages.length ? `Show all · ${plural(messages.length, 'follow-up')}` : 'Show all'}
       </button>
     </section>
@@ -366,86 +370,6 @@ function CouncilTally({ snapshot }: { snapshot: CrewSnapshot }): JSX.Element | n
   )
 }
 
-function WorkerBadge({ worker, results }: { worker: CrewWorker; results: CrewResult[] }): JSX.Element {
-  const verdict = latest<CrewVerdict>(results, 'verdict', worker.id)
-  if (verdict) return <span className={cn(TAG, verdict.verdict === 'pass' ? 'bg-ok-tint text-ok-text' : 'bg-danger-tint text-danger-text')}>{verdict.verdict}</span>
-  const findings = latest<CrewFindingSet>(results, 'finding', worker.id)
-  if (findings) return <span className={cn(TAG, findings.findings.length ? 'bg-warn-tint text-warn-text' : 'bg-ok-tint text-ok-text')}>{findings.findings.length ? `${findings.findings.length} found` : 'clean'}</span>
-  const score = latest<CrewScore>(results, 'score', worker.id)
-  if (score) return <span className={cn(TAG, score.winner ? 'bg-ember-800 text-ember-300' : 'bg-hover text-soft')}>{score.winner ? 'kept' : score.checkPassed === false ? 'checks failed' : score.changed ? 'scored' : 'no change'}</span>
-  const proposal = latest<CrewProposal>(results, 'proposal', worker.id)
-  if (proposal) return <span className={cn(TAG, 'bg-hover text-soft')}>{proposal.synthesis ? 'plan' : proposal.label ? `proposal ${proposal.label}` : 'proposal'}</span>
-  if (latest<CrewVote>(results, 'vote', worker.id)) return <span className={cn(TAG, 'bg-hover text-soft')}>voted</span>
-  return <span className={cn(TAG, 'bg-hover', WORKER_TONE[worker.status] === 'text-faint' ? 'text-dim' : WORKER_TONE[worker.status])}>{WORKER_WORD[worker.status]}</span>
-}
-
-function AgentCard({ worker, results, issueCount, filtered, open, onToggle, onFilter, onFilterOutput }: {
-  worker: CrewWorker
-  results: CrewResult[]
-  issueCount: number
-  filtered: boolean
-  open: boolean
-  onToggle: () => void
-  onFilter: () => void
-  onFilterOutput?: (workerId: string) => void
-}): JSX.Element {
-  const model = useCrewModelName(worker)
-  const verdict = latest<CrewVerdict>(results, 'verdict', worker.id)
-  const findings = latest<CrewFindingSet>(results, 'finding', worker.id)
-  const proposal = latest<CrewProposal>(results, 'proposal', worker.id)
-  const vote = latest<CrewVote>(results, 'vote', worker.id)
-  const { assignment } = worker
-  const hasDetails = Boolean(assignment.quotes.length || assignment.summary || assignment.scope?.length || verdict || findings || proposal || vote)
-  return (
-    <li className={cn(CARD, 'flex flex-col gap-2 px-3.5 py-3', filtered && 'border-fg')}>
-      <div className="flex min-w-0 items-center gap-2">
-        <StatusGlyph glyph={WORKER_GLYPH[worker.status]} className={WORKER_TONE[worker.status]} />
-        <CrewWorkerLogo worker={worker} />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{worker.label}</span>
-        <WorkerBadge worker={worker} results={results} />
-      </div>
-      <p className="truncate font-mono text-xs text-dim">
-        {model} · {formatTokens(worker.totalTokens)}{worker.costUsd !== null && ` · ${formatCost(worker.costUsd)}`}
-      </p>
-      {worker.error && <p className="break-words text-xs text-danger">{worker.error}</p>}
-      <div className="flex flex-wrap gap-1.5">
-        {issueCount > 0 && <button type="button" className={SMALL} aria-pressed={filtered} onClick={onFilter}>{filtered ? 'Show all issues' : `Show its ${plural(issueCount, 'issue')}`}</button>}
-        {onFilterOutput && <button type="button" className={SMALL} onClick={() => onFilterOutput(worker.id)}>Output</button>}
-        {hasDetails && <button type="button" className={SMALL} aria-expanded={open} onClick={onToggle}>{open ? 'Hide brief' : 'Brief'}</button>}
-      </div>
-      {open && <div className="space-y-2 border-t border-line pt-2 text-xs text-dim">
-        {assignment.quotes.length > 0 && <div>
-          <p className={CAP}>Quoted from your request</p>
-          {assignment.quotes.map((quote) => <blockquote key={quote} className="mt-1 whitespace-pre-wrap border-l-2 border-accent/60 pl-2 text-fg">{quote}</blockquote>)}
-        </div>}
-        {assignment.summary && <div>
-          <p className={CAP}>Orchestrator summary · not your words</p>
-          <p className="mt-1 whitespace-pre-wrap">{assignment.summary}</p>
-        </div>}
-        {assignment.scope?.length ? <p className="break-all font-mono">Scope: {assignment.scope.join(', ')}</p> : null}
-        {verdict && <div>
-          <p className={CAP}>Verdict · {verdict.verdict}</p>
-          <p className="mt-1 whitespace-pre-wrap text-fg">{verdict.summary}</p>
-        </div>}
-        {findings && <div>
-          <p className={CAP}>{REVIEW_LENS_LABEL[findings.lens as ReviewLens] ?? findings.lens} review</p>
-          <p className="mt-1 whitespace-pre-wrap text-fg">{findings.summary}</p>
-        </div>}
-        {proposal && <div>
-          <p className={CAP}>{proposal.synthesis ? 'Plan for the builder' : `Proposal${proposal.label ? ` ${proposal.label}` : ''}`}</p>
-          <p className="mt-1 font-medium text-fg">{proposal.title}</p>
-          <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap">{proposal.body}</p>
-        </div>}
-        {vote && <div>
-          <p className={CAP}>Ranking</p>
-          <p className="mt-1 font-mono text-fg">{vote.ranking.join(' > ')}</p>
-          <p className="mt-1 whitespace-pre-wrap">{vote.rationale}</p>
-        </div>}
-      </div>}
-    </li>
-  )
-}
-
 function PatternCards({ value, suggested, onChange }: { value: CrewPattern; suggested?: CrewPattern; onChange: (pattern: CrewPattern) => void }): JSX.Element {
   return (
     <div role="group" aria-label="Crew pattern" className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3">
@@ -469,12 +393,12 @@ function PatternSwitch({ taskId, current }: { taskId: string; current: CrewPatte
   const [pattern, setPattern] = useState<CrewPattern>(current)
   const action = useAction()
   return (
-    <form className="flex flex-col gap-2 border border-line px-3.5 py-3" onSubmit={(event) => {
+    <form className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-line px-4 py-3" onSubmit={(event) => {
       event.preventDefault()
       action.run(() => window.anvil.crews.choose({ taskId, pattern }))
     }}>
       <p className={CAP}>Not working? Try another pattern</p>
-      <div className="flex gap-1.5">
+      <div className="flex min-w-0 flex-[1_1_240px] gap-1.5">
         <select aria-label="Crew pattern" value={pattern} onChange={(event) => setPattern(event.target.value as CrewPattern)} className={cn(field.control, 'min-w-0 flex-1 px-2 py-1 text-xs')}>
           {AVAILABLE_CREW_PATTERNS.map((value) => <option key={value} value={value}>{CREW_PATTERN_LABEL[value]}</option>)}
         </select>
@@ -488,16 +412,17 @@ function PatternSwitch({ taskId, current }: { taskId: string; current: CrewPatte
 
 type IssueFilter = 'all' | 'blocking' | 'minor'
 
-/** A crew at a glance: what it needs from the human first, then where it is, then who is working. */
-export function CrewPanel({ snapshot, error, active, onFilterOutput, onOpenChanges }: {
+/** A crew at a glance: what it needs from the human first, then every agent on a timeline, then the problems they found. */
+export function CrewPanel({ task, presentation, snapshot, error, active, onOpenChanges }: {
+  task: Task
+  presentation: ReturnType<typeof taskIssuePresentation>
   snapshot: CrewSnapshot | null
   error: string | null
   active: boolean
-  onFilterOutput?: (workerId: string) => void
   onOpenChanges?: () => void
 }): JSX.Element {
   const cancelTask = useStore((state) => state.cancelTask)
-  const [briefWorker, setBriefWorker] = useState<string | null>(null)
+  const [openWorker, setOpenWorker] = useState<string | null>(null)
   const [filter, setFilter] = useState<IssueFilter>('all')
   const [agentFilter, setAgentFilter] = useState<string | null>(null)
   const [picked, setPicked] = useState<Record<string, boolean>>({})
@@ -556,7 +481,6 @@ export function CrewPanel({ snapshot, error, active, onFilterOutput, onOpenChang
   const shown = issues.filter((issue) =>
     (filter === 'all' || (filter === 'blocking') === (issue.severity !== 'low')) && (!agentFilter || issue.workerIds.includes(agentFilter)))
   const filterCount = (value: IssueFilter): number => issues.filter((issue) => value === 'all' || (value === 'blocking') === (issue.severity !== 'low')).length
-  const quotes = byId.get(briefWorker ?? '')?.assignment.quotes ?? []
   const resolve = (keys: string[], state: 'open' | 'dismissed'): Promise<void> => window.anvil.crews.resolve({ taskId, keys, state })
   const canSend = stopped && !confirming
 
@@ -595,8 +519,10 @@ export function CrewPanel({ snapshot, error, active, onFilterOutput, onOpenChang
           {(primary.error || secondary.error) && <p role="alert" className="w-full text-sm text-danger">{primary.error ?? secondary.error}</p>}
         </header>
 
-        <Pipeline steps={buildSteps(snapshot, issues)} />
-        <RequestBar snapshot={snapshot} quotes={quotes} />
+        <RequestBar snapshot={snapshot} />
+        <Messages snapshot={snapshot} onOpen={setOpenWorker} />
+        <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker}
+          upcoming={crew.stage === 'Routing' ? [] : buildSteps(snapshot, issues).filter((step) => step.state === 'upcoming' && step.id !== 'done')} />
 
         {confirming && triage && <>
           <section aria-label="Why triage picked this" className={cn(CARD, 'flex flex-wrap items-start gap-x-6 gap-y-3 px-4 py-3.5')}>
@@ -609,8 +535,7 @@ export function CrewPanel({ snapshot, error, active, onFilterOutput, onOpenChang
           <PatternCards value={pattern} suggested={triage.pattern} onChange={setChosenPattern} />
         </>}
 
-        {!confirming && <div className="flex flex-wrap items-start gap-6">
-          <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-6">
+        {!confirming && <>
             {questions.length > 0 && <ul aria-label="Questions" className="flex flex-col gap-3">
               {questions.map((item) => <QuestionCard key={item.id} item={item} worker={item.workerId ? byId.get(item.workerId) : undefined}
                 onAnswer={(reply) => window.anvil.crews.answer({ taskId, itemId: item.id, reply })} />)}
@@ -669,22 +594,16 @@ export function CrewPanel({ snapshot, error, active, onFilterOutput, onOpenChang
                 })}
               </ol>
             </details>}
-          </div>
-
-          <aside aria-label="Agents" className="flex min-w-0 flex-[1_1_280px] flex-col gap-3">
-            <h3 className="text-base font-semibold">Agents</h3>
-            <ul className="flex flex-col gap-3">
-              {workers.map((worker) => <AgentCard key={worker.id} worker={worker} results={results}
-                issueCount={issues.filter((issue) => issue.workerIds.includes(worker.id)).length}
-                filtered={agentFilter === worker.id} open={briefWorker === worker.id}
-                onToggle={() => setBriefWorker((current) => current === worker.id ? null : worker.id)}
-                onFilter={() => setAgentFilter((current) => current === worker.id ? null : worker.id)}
-                onFilterOutput={onFilterOutput} />)}
-              {workers.length === 0 && <li className="border border-dashed border-line-strong px-3.5 py-3 text-[13px] text-dim">No agents started yet.</li>}
-            </ul>
-            {stopped && <PatternSwitch taskId={taskId} current={crew.pattern} />}
-          </aside>
-        </div>}
+          {stopped && <PatternSwitch taskId={taskId} current={crew.pattern} />}
+        </>}
+        {openWorker && <CrewWorkerModal task={task} presentation={presentation} snapshot={snapshot} workerId={openWorker}
+          issueCount={issues.filter((issue) => issue.workerIds.includes(openWorker)).length}
+          onSelect={setOpenWorker} onOpenChanges={onOpenChanges} onClose={() => setOpenWorker(null)}
+          onShowIssues={() => {
+            setAgentFilter(openWorker)
+            setFilter('all')
+            setOpenWorker(null)
+          }} />}
       </div>
     </section>
   )

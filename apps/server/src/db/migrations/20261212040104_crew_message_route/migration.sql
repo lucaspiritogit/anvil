@@ -1,0 +1,1 @@
+ALTER TABLE `crew_messages` ADD `route` text;

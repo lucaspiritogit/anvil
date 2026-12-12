@@ -65,3 +65,34 @@ export async function expectMenuOptions(trigger: import('@playwright/test').Loca
   await trigger.page().keyboard.press('Escape')
   await expect(listbox).toBeHidden()
 }
+
+/** The thinking level shown on a model picker's trigger, next to the model name. */
+export function effortOf(trigger: import('@playwright/test').Locator): import('@playwright/test').Locator {
+  return trigger.locator('[data-effort]')
+}
+
+/** The thinking levels on a model's row in the open picker; the selected model's row when no name is given. */
+export function effortRow(dialog: import('@playwright/test').Locator, model?: string): import('@playwright/test').Locator {
+  const rows = dialog.locator('[data-model-row]')
+  const row = model ? rows.filter({ has: dialog.page().getByRole('button', { name: model, exact: true }) }) : rows.filter({ has: dialog.page().locator('button[aria-pressed="true"]') })
+  return row.getByRole('radio')
+}
+
+/** Open the model picker, check the thinking levels on the selected model's row, then close it. */
+export async function expectEfforts(trigger: import('@playwright/test').Locator, names: string[]): Promise<void> {
+  await trigger.click()
+  const dialog = trigger.page().getByRole('dialog', { name: 'Choose model', exact: true })
+  const levels = effortRow(dialog)
+  await expect(levels).toHaveCount(names.length)
+  for (const [index, name] of names.entries()) await expect(levels.nth(index)).toHaveAccessibleName(name)
+  await trigger.page().keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+}
+
+/** Pick a thinking level in the model picker: on the selected model's row, or on another model's row to choose both at once. */
+export async function chooseEffort(trigger: import('@playwright/test').Locator, name: string, model?: string): Promise<void> {
+  await trigger.click()
+  const dialog = trigger.page().getByRole('dialog', { name: 'Choose model', exact: true })
+  await effortRow(dialog, model).filter({ hasText: name }).and(dialog.getByRole('radio', { name, exact: true })).click()
+  await expect(dialog).toBeHidden()
+}

@@ -676,12 +676,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       <div className="relative flex flex-1 min-h-0 min-w-0">
         {worktree && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
-        {crewTask && <CrewPanel snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
-          onOpenChanges={showsDiff && !split ? openChanges : undefined}
-          onFilterOutput={(workerId) => {
-            setOutputWorker(workerId)
-            setActivePanel('output')
-          }} />}
+        {crewTask && <CrewPanel task={task} presentation={presentation} snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
+          onOpenChanges={showsDiff && !split ? openChanges : undefined} />}
 
         {!split && changesSection}
 

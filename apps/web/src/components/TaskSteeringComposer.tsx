@@ -3,7 +3,6 @@ import type { Task, TaskComment, TaskQueuedPrompt, TaskSteerMode } from '@anvil/
 import { useStore } from '../state/store'
 import { useAgentModels, useModelLabel } from '../state/agent-models'
 import { ComposerModelPicker } from './ComposerModelPicker'
-import { MenuSelect } from './MenuSelect'
 import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
 
@@ -201,10 +200,10 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   return (
     <form
       aria-label="Steer task"
-      className="shrink-0 px-5 pt-2 pb-5"
+      className="shrink-0 px-5 pt-2 pb-3"
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
-      <div className="border border-line-strong bg-raised transition-colors focus-within:border-accent/60">
+      <div className="border border-line-strong border-l-2 border-l-accent bg-raised transition-colors focus-within:border-accent">
         <QueuedPrompts task={task} running={running} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
@@ -216,9 +215,11 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             </button>}
           </li>)}
         </ul>}
+        <div className="flex min-w-0 flex-wrap items-end gap-x-3 py-1 pr-2 pl-3">
+        <span aria-hidden="true" className="flex h-8 items-center self-start font-mono text-sm text-ember-400 select-none">›</span>
         <textarea
           aria-label="Message to agent"
-          className="block max-h-40 min-h-11 w-full min-w-0 resize-none overflow-y-auto bg-transparent px-4 py-[11px] text-sm leading-[22px] text-fg outline-none field-sizing-content placeholder:text-faint disabled:text-faint"
+          className="block max-h-40 min-h-8 min-w-0 flex-[1_1_280px] resize-none overflow-y-auto bg-transparent py-1.5 text-sm leading-5 text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
           rows={1}
           value={message}
           disabled={sending || unavailable}
@@ -231,7 +232,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             }
           }}
         />
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-dashed border-line px-3 py-1.5 font-mono text-[11px] text-dim">
+        <div className="ml-auto flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 font-mono text-[11px] text-dim">
           {agent ? <span className="flex min-w-0 flex-wrap items-center gap-1.5">
             <ComposerModelPicker
               agentId={agent.id}
@@ -241,19 +242,8 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               onChange={(_, next) => setChosenModel(next)}
               ghost
               hint={nextTurnHint}
+              effort={{ value: reasoningEffort, options: reasoningOptions, onChange: (_, __, effort) => setChosenEffort(effort) }}
             />
-            {reasoningOptions.length > 0 && <span className="flex min-w-0" title={nextTurnHint}>
-              <MenuSelect
-                label="Reasoning effort"
-                title="Thinking"
-                aside={model || undefined}
-                icon="brain"
-                ghost
-                value={reasoningEffort ?? ''}
-                options={reasoningOptions.map((option, index) => ({ value: option.id, label: option.level, meter: { level: index + 1, max: reasoningOptions.length } }))}
-                onChange={setChosenEffort}
-              />
-            </span>}
           </span> : <span className="min-w-0 truncate">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
           <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
             {contextControl && <TaskContextControl {...contextControl} />}
@@ -285,7 +275,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
                 type="submit"
                 aria-label={running ? (canSteer ? 'Steer message' : 'Queue message') : 'Send message'}
                 title={primaryTitle}
-                className="inline-flex h-6 items-center gap-1.5 px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent enabled:[&:not(:hover)]:text-ember-400 disabled:text-faint"
+                className="inline-flex h-6 items-center gap-1.5 px-2.5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent enabled:bg-accent enabled:text-canvas enabled:hover:brightness-110 disabled:border disabled:border-line disabled:font-normal disabled:text-dim"
                 disabled={sending || unavailable || !hasContent}
               >
                 {sending ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↵</span>}
@@ -293,6 +283,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               </button>
             )}
           </span>
+        </div>
         </div>
       </div>
       {(error || contextControl?.error) && <p role="alert" className="mt-1.5 max-h-16 overflow-y-auto text-xs text-danger">{error || contextControl?.error}</p>}

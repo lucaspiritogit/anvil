@@ -436,7 +436,7 @@ export function DesignFrameView({ base, frame, html, revision, resync, failed, a
               style={{ fontSize: 10 * pixel }}>{entry.component ?? entry.tag}{reason && ' · locked'}</span>
             {!reason && resizable && entry.offset && !elementDrag && (
               <button type="button" data-reset-offset="" title="Reset offset: put the element back where the layout places it"
-                className="pointer-events-auto absolute bottom-full right-0 bg-accent px-[0.4em] font-mono whitespace-nowrap text-canvas"
+                className="pointer-events-auto absolute bottom-full right-0 z-10 bg-accent px-[0.4em] font-mono whitespace-nowrap text-canvas"
                 style={{ fontSize: 10 * pixel }} onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => postToFrame({ type: 'anvil:command', command: 'resetOffset' })}>reset offset</button>
             )}

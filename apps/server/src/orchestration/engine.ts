@@ -1,7 +1,7 @@
 import {
   AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewIssues, crewTotals,
   type Crew, type CrewAnswerInput, type CrewFinding, type CrewFindingState, type CrewFixInput, type CrewIssue, type CrewMessage, type CrewResolveInput, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
-  type CrewSnapshot, type CrewStartInput, type CrewVerdict, type CrewWorker, type CrewWorkflow
+  type CrewSnapshot, type CrewStartInput, type CrewTurn, type CrewVerdict, type CrewWorker, type CrewWorkflow
 } from '@anvil/protocol/crews'
 import { randomUUID } from 'node:crypto'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
@@ -21,11 +21,13 @@ import {
 import { CrewStore } from './crew-store'
 import { crewSkill, type CrewTaskSkill } from './skills'
 import type { CrewToolOwner } from './tools'
-import { crewFollowupPrompt, crewWorkerPrompt } from './verbatim'
+import { crewFollowupPrompt, crewOpeningPrompt, crewRoutePrompt, crewWorkerPrompt } from './verbatim'
 import { CREW_PATTERN_RUNNERS } from './patterns'
 import { handleCrewTool } from './tool-calls'
 import { startTriage, triageWorkerFinished } from './triage'
 import { completeWithReview, issueFixPrompt, reviewWorkerFinished } from './review'
+
+import { parseRoute, type RouteChoice } from './results'
 
 export { parseVerdict } from './results'
 
@@ -157,6 +159,29 @@ export function fillWorkflow(pattern: CrewPattern, workflow: CrewWorkflow, fallb
   return { ...workflow, roles }
 }
 
+interface PendingRoute {
+  messageId: string
+  started?: boolean
+  reminded?: boolean
+}
+
+const PATTERN_OPENING: Record<CrewPattern, string> = {
+  single: 'one builder, who makes the change',
+  'builder-verifier': 'a builder, whose work verifiers then check against the request',
+  lanes: 'a planner that splits the request into lanes, each built by its own agent',
+  'best-of-n': 'several builders who each attempt the whole request; Anvil keeps the best attempt',
+  council: 'council seats who each propose a plan; jurors vote and one builder implements the winner',
+  'super-team': 'a council that plans, then a builder, verifiers and reviewers'
+}
+
+const WORKER_STATE: Record<CrewWorker['status'], string> = {
+  queued: 'waiting to start', running: 'working now', succeeded: 'finished its last turn', failed: 'failed', cancelled: 'stopped', blocked: 'blocked'
+}
+
+function closeTurns(turns: CrewTurn[] | undefined): CrewTurn[] | undefined {
+  return turns?.map((turn) => turn.endedAt === undefined ? { ...turn, endedAt: Date.now() } : turn)
+}
+
 function checkoutName(workerId: string): string {
   return `w${workerId.replace(/-/g, '').slice(0, 12)}`
 }
@@ -172,6 +197,16 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const workerSkills = new Map<string, CrewTaskSkill>()
   const mainSetup = new Map<string, SetupResult | undefined>()
   const reminded = new Set<string>()
+  const pendingRoutes = new Map<string, PendingRoute[]>()
+  const idleStates = new Map<string, {
+    status: Crew['status']
+    stage: string
+    task: Pick<Task, 'status' | 'deliveryStatus' | 'error' | 'deliveryError' | 'endedAt'>
+    execution?: Pick<NonNullable<ReturnType<typeof store.getTaskExecution>>, 'phase' | 'error'>
+  }>()
+  const sideTurns = new Set<string>()
+  const openings = new Set<string>()
+  const openingAnswers = new Set<string>()
 
   const broadcast = (taskId: string): void => {
     if (!store.getTask(taskId) || !crews.get(taskId)) return
@@ -220,7 +255,11 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     if (!task || !agent) return
     const state = store.getTaskExecution(taskId)
     const images = !resume && state?.hasImages ? store.taskImages.read(taskId) : undefined
-    crews.updateWorker(taskId, worker.id, { status: 'running', startedAt: worker.startedAt ?? Date.now(), endedAt: undefined, error: undefined })
+    const startedAt = Date.now()
+    crews.updateWorker(taskId, worker.id, {
+      status: 'running', startedAt: worker.startedAt ?? startedAt, endedAt: undefined, error: undefined,
+      turns: [...(crews.worker(taskId, worker.id)?.turns ?? []), { startedAt }]
+    })
     try {
       agentProcesses.start({
         workspace: resolveWorkspaceExecution(store, task.workspaceId),
@@ -239,7 +278,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       recordSystemEvent(taskId, `${workerLabel(worker)} started.`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      crews.updateWorker(taskId, worker.id, { status: 'failed', error: message, endedAt: Date.now() })
+      crews.updateWorker(taskId, worker.id, { status: 'failed', error: message, endedAt: Date.now(), turns: closeTurns(crews.worker(taskId, worker.id)?.turns) })
       recordSystemEvent(taskId, `${workerLabel(worker)} could not start: ${message}`, 'delivery', 'error')
       void handleWorkerExit({ taskId, workerId: worker.id, code: null, cancelled: false, error: message })
     }
@@ -250,8 +289,10 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const dispatch = (taskId: string): void => {
     const crew = crews.get(taskId)
     if (!crew || crew.status !== 'running') return
-    let running = agentProcesses.runningWorkers(taskId).length
-    for (const worker of crews.workers(taskId)) {
+    const workers = crews.workers(taskId)
+    const routers = new Set(workers.filter((worker) => worker.assignment.duty === 'route').map((worker) => worker.id))
+    let running = agentProcesses.runningWorkers(taskId).filter((id) => !routers.has(id)).length
+    for (const worker of workers) {
       if (running >= parallelLimit(crew)) break
       const turn = queuedTurns.get(`${taskId}:${worker.id}`)
       if (worker.status !== 'queued' || !turn) continue
@@ -450,6 +491,11 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const crew = crews.get(taskId)
     if (!crew) return
     finishing.add(taskId)
+    idleStates.delete(taskId)
+    openings.delete(taskId)
+    openingAnswers.delete(taskId)
+    if (outcome === 'cancelled') pendingRoutes.delete(taskId)
+    for (const key of sideTurns) if (key.startsWith(`${taskId}:`)) sideTurns.delete(key)
     try {
       for (const worker of crews.workers(taskId)) {
         if (worker.status === 'queued') {
@@ -537,7 +583,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const worker = crews.worker(taskId, workerId)
     if (!crew || !worker) return
     const status = info.cancelled ? 'cancelled' : info.code === 0 ? 'succeeded' : 'failed'
-    const updated = crews.updateWorker(taskId, workerId, { status, endedAt: Date.now(), ...(info.error ? { error: info.error } : {}) })
+    const updated = crews.updateWorker(taskId, workerId, { status, endedAt: Date.now(), turns: closeTurns(worker.turns), ...(info.error ? { error: info.error } : {}) })
     recordSystemEvent(taskId, `${workerLabel(updated)} ${status === 'succeeded' ? 'finished' : status}${info.error ? `: ${info.error}` : '.'}`,
       'delivery', status === 'failed' ? 'error' : 'system')
     broadcast(taskId)
@@ -547,7 +593,25 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (!agentProcesses.isTaskActive(taskId)) await finish(taskId, 'cancelled')
       return
     }
+    if (isRouter(updated)) {
+      try {
+        await routerFinished(taskId, updated, info)
+      } catch (error) {
+        recordSystemEvent(taskId, `Could not route your message: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
+      }
+      return
+    }
     if (current.status !== 'running') return
+    if (!info.cancelled && queuedTurns.has(`${taskId}:${workerId}`)) {
+      crews.updateWorker(taskId, workerId, { status: 'queued', endedAt: undefined })
+      broadcast(taskId)
+      dispatch(taskId)
+      return
+    }
+    if (sideTurns.delete(`${taskId}:${workerId}`)) {
+      settleIdle(taskId)
+      return
+    }
     const required = requiredResult(current, updated)
     if (status === 'succeeded' && required && !result(taskId, required.kind, workerId, current.round)) {
       const key = `${taskId}:${workerId}:${current.round}:${required.kind}`
@@ -651,7 +715,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       requireRunning()
       const crew = setStage(taskId, 'Starting')
       if (crew.workflow.auto) await startTriage(patternContext, crew)
-      else await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
+      else startOpening(taskId)
     } catch (error) {
       failPreparation(taskId, error)
     }
@@ -704,6 +768,288 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     queueTurn(taskId, worker, prompt, true)
   }
 
+  const isRouter = (worker: CrewWorker): boolean => worker.assignment.duty === 'route'
+
+  /** Whether a user message can still reach this worker: it is running, or its session can be resumed in the crew worktree. */
+  const canReceive = (task: Task, worker: CrewWorker): boolean =>
+    !isRouter(worker) && (agentProcesses.isRunning(task.id, worker.id) || worker.status === 'queued' || (Boolean(worker.sessionId) && !ownsCheckout(task, worker)))
+
+  /** Remembers how a stopped crew looked, so a message the orchestrator answers itself leaves it as it was. */
+  const holdIdle = (task: Task, crew: Crew): void => {
+    if (crew.status === 'running' || idleStates.has(task.id)) return
+    const execution = store.getTaskExecution(task.id)
+    idleStates.set(task.id, {
+      status: crew.status,
+      stage: crew.stage,
+      task: { status: task.status, deliveryStatus: task.deliveryStatus, error: task.error, deliveryError: task.deliveryError, endedAt: task.endedAt },
+      ...(execution ? { execution: { phase: execution.phase, error: execution.error } } : {})
+    })
+  }
+
+  const restoreIdle = (taskId: string): void => {
+    const held = idleStates.get(taskId)
+    if (!held) return
+    idleStates.delete(taskId)
+    crews.update(taskId, { status: held.status, stage: held.stage })
+    const execution = store.getTaskExecution(taskId)
+    if (execution && held.execution) store.saveTaskExecution({ ...execution, ...held.execution })
+    const restored = store.updateTask(taskId, held.task)
+    if (restored) send('task:updated', restored)
+    broadcast(taskId)
+  }
+
+  /** Puts a held crew back once routing started no work and nothing is running. */
+  const settleIdle = (taskId: string): void => {
+    if (!idleStates.has(taskId) || pendingRoutes.get(taskId)?.length || agentProcesses.isTaskActive(taskId)) return
+    if (crews.workers(taskId).some((worker) => worker.status === 'queued' || worker.status === 'running')) return
+    restoreIdle(taskId)
+  }
+
+  const crewState = (task: Task, crew: Crew, idle: boolean): string[] => {
+    const items = crews.items(task.id)
+    const entries = crews.workers(task.id).map((worker, index) => {
+      const agent = getAgent(worker.agentId)
+      const report = [...items].reverse().find((item) => item.workerId === worker.id && (item.kind === 'done' || item.kind === 'in_progress'))
+      const line = [
+        `- agent-${index + 1}: ${worker.label}`,
+        `role ${worker.role}${worker.lens ? ` (${worker.lens})` : ''}`,
+        `${agent?.label ?? worker.agentId}${worker.model ? ` ${worker.model}` : ''}`,
+        agentProcesses.isRunning(task.id, worker.id) ? 'working now' : WORKER_STATE[worker.status],
+        ...(worker.assignment.scope?.length ? [`owns ${worker.assignment.scope.join(', ')}`] : []),
+        ...(report ? [`last report: ${report.title.slice(0, 200)}`] : [])
+      ].join(' · ')
+      return { worker, line }
+    }).filter(({ worker }) => !isRouter(worker))
+    const open = entries.filter(({ worker }) => canReceive(task, worker))
+    const closed = entries.filter(({ worker }) => !canReceive(task, worker))
+    return [
+      `Pattern: ${CREW_PATTERN_LABEL[crew.pattern]}. Stage: ${idleStates.get(task.id)?.stage ?? crew.stage}.`,
+      idle ? 'The crew is idle: its last run has ended and nothing is running.' : 'The crew is working now.',
+      '',
+      'Agents that can receive the message:',
+      ...(open.length ? open.map((entry) => entry.line) : ['- none']),
+      ...(closed.length ? ['', 'Agents that cannot receive it (their part is finished and their checkout is gone):', ...closed.map((entry) => entry.line)] : []),
+      '',
+      idle ? 'You may also start a new builder, or answer the user yourself.' : 'The crew is working, so a new builder cannot start now. Deliver to an agent above, or answer the user yourself.'
+    ]
+  }
+
+  const ensureRouter = (task: Task, crew: Crew): CrewWorker => {
+    const existing = crews.workers(task.id).find(isRouter)
+    if (existing) return existing
+    const seat = crew.workflow.roles.orchestrator?.[0] ?? fallbackSeat(crew)
+    return crews.addWorker({
+      taskId: task.id, role: 'orchestrator', label: 'Orchestrator', agentId: seat.agentId,
+      ...(seat.model ? { model: seat.model } : {}),
+      ...(seat.reasoningEffort ? { reasoningEffort: seat.reasoningEffort } : {}),
+      status: 'queued', assignment: { quotes: [], round: crew.round, duty: 'route' }, cwd: task.cwd
+    })
+  }
+
+  /** Gives the user's first request to the orchestrator, which hands it to the pattern the user picked or answers it. */
+  const startOpening = (taskId: string): void => {
+    const task = store.getTask(taskId)
+    if (!task) return
+    const crew = setStage(taskId, 'Handoff')
+    openings.add(taskId)
+    const context = userContext(task, crew)
+    const prompt = crewOpeningPrompt({
+      userRequest: crew.userRequest,
+      state: [
+        `The user chose the pattern: ${CREW_PATTERN_LABEL[crew.pattern]}.`,
+        `Handing the request to the crew starts ${PATTERN_OPENING[crew.pattern]}.`,
+        'No agent has started yet. Hand the request to the crew, or answer the user yourself when it needs no change to the code.'
+      ],
+      skill: crewSkill('orchestrator', { task: 'route' })
+    })
+    runTurn(taskId, ensureRouter(task, crew), context ? `${prompt}\n\n## Context the user attached\n${context}` : prompt, false)
+  }
+
+  const startPattern = async (taskId: string): Promise<void> => {
+    try {
+      const crew = setStage(taskId, 'Starting')
+      await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
+    } catch (error) {
+      failPreparation(taskId, error)
+    }
+  }
+
+  const answerUser = (router: CrewWorker, question: string, reply: string): void => {
+    const item = crews.addItem(router.taskId, { workerId: router.id, kind: 'answer', title: question.trim().split('\n')[0].slice(0, 160) })
+    crews.updateItem(router.taskId, item.id, { reply, resolvedAt: Date.now() })
+    recordSystemEvent(router.taskId, `Orchestrator:\n${reply}`)
+  }
+
+  const applyOpening = async (router: CrewWorker, choice: RouteChoice): Promise<unknown> => {
+    const taskId = router.taskId
+    if (choice.action !== 'start_crew' && choice.action !== 'answer') throw new Error('This is the user\'s first request and no agent has started. Use start_crew to hand it to the crew, or answer it yourself.')
+    openings.delete(taskId)
+    if (choice.action === 'answer') {
+      answerUser(router, crews.require(taskId).userRequest, choice.reply!)
+      openingAnswers.add(taskId)
+      note(taskId, 'done', 'The orchestrator answered without starting the crew', choice.reason, router.id)
+    } else {
+      note(taskId, 'done', 'The orchestrator handed your request to the crew', choice.reason, router.id)
+      recordSystemEvent(taskId, `Orchestrator handed your request to the crew: ${choice.reason}`)
+      await startPattern(taskId)
+    }
+    broadcast(taskId)
+    return { ok: true, next: 'End your turn now.' }
+  }
+
+  /** Hands the oldest unrouted message to the orchestrator. It runs outside the parallel limit so steering never waits behind builders. */
+  const startRouting = (taskId: string): void => {
+    const queue = pendingRoutes.get(taskId)
+    const pending = queue?.[0]
+    const task = store.getTask(taskId)
+    const crew = crews.get(taskId)
+    if (!queue || !pending || !task || !crew) return
+    const messages = crews.messages(taskId)
+    const position = messages.findIndex((entry) => entry.id === pending.messageId)
+    if (position < 0) {
+      queue.shift()
+      startRouting(taskId)
+      return
+    }
+    const router = ensureRouter(task, crew)
+    if (agentProcesses.isRunning(taskId, router.id)) return
+    pending.started = true
+    const prompt = crewRoutePrompt({
+      message: messages[position],
+      state: crewState(task, crew, idleStates.has(taskId)),
+      ...(router.sessionId ? {} : { opening: { userRequest: crew.userRequest, earlier: messages.slice(0, position), skill: crewSkill('orchestrator', { task: 'route' }) } })
+    })
+    runTurn(taskId, router, prompt, Boolean(router.sessionId))
+  }
+
+  /** Anvil's fixed route, used before the crew has a checkout and whenever the orchestrator does not decide. */
+  const routeByRule = async (taskId: string, saved: CrewMessage, idle: boolean): Promise<string[]> => {
+    const task = store.getTask(taskId)!
+    const crew = crews.require(taskId)
+    const workers = crews.workers(taskId).filter((worker) => !isRouter(worker))
+    const runner = CREW_PATTERN_RUNNERS[crew.pattern]
+    idleStates.delete(taskId)
+    if (idle) runner.onUserMessage?.(patternContext, crew)
+    const recipients = (runner.recipients?.(crew, workers) ?? workers.filter((worker) => worker.role !== 'orchestrator'))
+      .filter((worker) => !ownsCheckout(task, worker))
+    if (recipients.length) {
+      for (const worker of recipients) await deliver(taskId, worker, saved)
+      return recipients.map((worker) => worker.id)
+    }
+    if (idle) {
+      const next = setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
+      return [(await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next) })).id]
+    }
+    const running = workers.filter((entry) => entry.status === 'running')
+    for (const worker of running) await deliver(taskId, worker, saved)
+    return running.map((worker) => worker.id)
+  }
+
+  /** Carries out the orchestrator's choice. The user's words are delivered by Anvil, never by the orchestrator. */
+  const applyRoute = async (router: CrewWorker, args: Record<string, unknown>): Promise<unknown> => {
+    const taskId = router.taskId
+    if (!isRouter(router)) throw new Error('Only the orchestrator that receives user messages can route them')
+    if (openings.has(taskId)) return applyOpening(router, parseRoute(args))
+    const queue = pendingRoutes.get(taskId)
+    const pending = queue?.[0]
+    const task = store.getTask(taskId)
+    const message = pending?.started ? crews.messages(taskId).find((entry) => entry.id === pending.messageId) : undefined
+    if (!queue || !task || !message) throw new Error('No message is waiting to be routed')
+    if (finishing.has(taskId) || task.deliveryStatus === 'finalizing') throw new Error('The crew is finishing its last run. Call anvil_route again in a few seconds.')
+    const choice = parseRoute(args)
+    if (choice.action === 'start_crew') throw new Error('The crew has already started. Deliver the message, start a builder, or answer it yourself.')
+    const crew = crews.require(taskId)
+    const stopped = crew.status !== 'running'
+    const idle = stopped || idleStates.has(taskId)
+    const workers = crews.workers(taskId)
+    const recipients = choice.action === 'deliver' ? choice.recipients.map((handle) => {
+      const worker = workers[Number(/^agent-(\d+)$/.exec(handle)?.[1]) - 1] as CrewWorker | undefined
+      if (!worker || !canReceive(task, worker)) throw new Error(`${handle} cannot receive the message. Choose from the agents Anvil listed as able to receive it.`)
+      return worker
+    }) : []
+    if (choice.action === 'start_builder' && !idle) throw new Error('The crew is working, so a new builder cannot start now. Deliver the message to a working agent, or answer it yourself.')
+    queue.shift()
+    let workerIds = recipients.map((worker) => worker.id)
+    if (choice.action === 'answer') {
+      answerUser(router, message.text, choice.reply!)
+    } else {
+      if (stopped) reopen(task, crew)
+      if (choice.action === 'start_builder') {
+        idleStates.delete(taskId)
+        const next = setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
+        workerIds = [(await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next) })).id]
+      } else {
+        const builds = (worker: CrewWorker): boolean => worker.role === 'builder' && !ownsCheckout(task, worker)
+        if (idle && recipients.some(builds)) {
+          idleStates.delete(taskId)
+          const runner = CREW_PATTERN_RUNNERS[crew.pattern]
+          if (runner.onUserMessage) runner.onUserMessage(patternContext, crews.require(taskId))
+          else setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
+        }
+        for (const worker of recipients) {
+          if (!builds(worker) && !agentProcesses.isRunning(taskId, worker.id) && worker.status !== 'queued') sideTurns.add(`${taskId}:${worker.id}`)
+          await deliver(taskId, worker, message)
+        }
+      }
+      const names = crews.workers(taskId).filter((worker) => workerIds.includes(worker.id)).map((worker) => worker.label).join(', ')
+      recordSystemEvent(taskId, `Orchestrator sent your message to ${names}: ${choice.reason}`)
+    }
+    crews.routeMessage(taskId, message.id, {
+      action: choice.action === 'start_builder' ? 'start' : choice.action, workerIds, reason: choice.reason, ...(choice.reply ? { reply: choice.reply } : {})
+    })
+    broadcast(taskId)
+    return { ok: true, next: 'End your turn now.' }
+  }
+
+  const routerFinished = async (taskId: string, router: CrewWorker, info: ExitInfo): Promise<void> => {
+    const queue = pendingRoutes.get(taskId) ?? []
+    if (info.cancelled) {
+      pendingRoutes.delete(taskId)
+      openings.delete(taskId)
+      settleIdle(taskId)
+      return
+    }
+    if (openings.has(taskId)) {
+      const key = `${taskId}:opening`
+      if (info.code === 0 && router.sessionId && !reminded.has(key)) {
+        reminded.add(key)
+        runTurn(taskId, router, 'You ended your turn without calling anvil_route. Call it now with start_crew or answer, then end your turn.', true)
+        return
+      }
+      openings.delete(taskId)
+      recordSystemEvent(taskId, `The orchestrator did not hand off your request${info.error ? ` (${info.error})` : ''}, so Anvil started the crew itself.`, 'delivery', 'error')
+      await startPattern(taskId)
+      return
+    }
+    if (openingAnswers.delete(taskId)) {
+      await finish(taskId, 'succeeded')
+      return
+    }
+    const pending = queue[0]
+    if (pending?.started) {
+      if (info.code === 0 && router.sessionId && !pending.reminded) {
+        pending.reminded = true
+        runTurn(taskId, router, 'You ended your turn without calling anvil_route. Call it now for the user\'s latest message, then end your turn.', true)
+        return
+      }
+      queue.shift()
+      const message = crews.messages(taskId).find((entry) => entry.id === pending.messageId)
+      const task = store.getTask(taskId)
+      if (message && task) {
+        const crew = crews.require(taskId)
+        const idle = crew.status !== 'running' || idleStates.has(taskId)
+        reopen(task, crew)
+        const workerIds = await routeByRule(taskId, message, idle)
+        const reason = `The orchestrator did not choose${info.error ? ` (${info.error})` : ''}, so Anvil used its default route.`
+        crews.routeMessage(taskId, message.id, { action: 'default', workerIds, reason })
+        recordSystemEvent(taskId, reason, 'delivery', 'error')
+      }
+    }
+    broadcast(taskId)
+    if (queue.length) startRouting(taskId)
+    else settleIdle(taskId)
+  }
+
   const message: CrewEngine['message'] = async ({ taskId, text, targets = [] }) => {
     const task = store.getTask(taskId)
     if (!task) throw new Error('Task not found')
@@ -715,23 +1061,21 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     if (crew.stage === 'Confirm') throw new Error('Accept or change the triage choice in the Crew panel first.')
     const saved = crews.addMessage(taskId, text, targets)
     recordSystemEvent(taskId, `You${targets.length ? ` (to ${targets.map((id) => workers.find((worker) => worker.id === id)!.label).join(', ')})` : ''}:\n${text}`)
-    const runner = CREW_PATTERN_RUNNERS[crew.pattern]
-    const idle = crew.status !== 'running'
-    if (idle) runner.onUserMessage?.(patternContext, crew)
-    reopen(task, crew)
+    const idle = crew.status !== 'running' || idleStates.has(taskId)
     if (targets.length) {
+      idleStates.delete(taskId)
+      if (idle) CREW_PATTERN_RUNNERS[crew.pattern].onUserMessage?.(patternContext, crew)
+      reopen(task, crew)
       for (const worker of workers.filter((entry) => targets.includes(entry.id))) await deliver(taskId, worker, saved)
+    } else if (!task.cwd || (!idle && !workers.some((worker) => canReceive(task, worker)))) {
+      reopen(task, crew)
+      await routeByRule(taskId, saved, idle)
     } else {
-      const recipients = (runner.recipients?.(crew, workers) ?? workers.filter((worker) => worker.role !== 'orchestrator'))
-        .filter((worker) => !ownsCheckout(task, worker))
-      if (recipients.length) {
-        for (const worker of recipients) await deliver(taskId, worker, saved)
-      } else if (idle) {
-        const next = setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
-        await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next) })
-      } else {
-        for (const worker of workers.filter((entry) => entry.status === 'running')) await deliver(taskId, worker, saved)
-      }
+      holdIdle(task, crew)
+      reopen(task, crew)
+      if (crew.status !== 'running') setStage(taskId, 'Routing')
+      pendingRoutes.set(taskId, [...(pendingRoutes.get(taskId) ?? []), { messageId: saved.id }])
+      startRouting(taskId)
     }
     broadcast(taskId)
     return saved
@@ -812,6 +1156,13 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const cancel: CrewEngine['cancel'] = (taskId) => {
     const crew = crews.get(taskId)
     if (!crew || crew.status === 'complete' || crew.status === 'cancelled') return false
+    if (idleStates.has(taskId)) {
+      pendingRoutes.delete(taskId)
+      recordSystemEvent(taskId, 'Stop requested by user.')
+      agentProcesses.cancel(taskId)
+      restoreIdle(taskId)
+      return true
+    }
     crews.update(taskId, { status: 'cancelled' })
     recordSystemEvent(taskId, 'Stop requested by user.')
     const cancelled = agentProcesses.cancel(taskId)
@@ -822,6 +1173,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const callTool: CrewEngine['callTool'] = (owner, name, args) => {
     const worker = crews.worker(owner.taskId, owner.workerId)
     if (!worker) throw new Error('Crew worker not found')
+    if (name === 'anvil_route') return applyRoute(worker, args)
     return handleCrewTool(patternContext, worker, name, args, store.getTask(owner.taskId), () => broadcast(owner.taskId))
   }
 

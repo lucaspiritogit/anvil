@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq } from 'drizzle-orm'
 import type {
-  Crew, CrewItem, CrewItemKind, CrewMessage, CrewResult, CrewResultKind, CrewSnapshot, CrewWorker
+  Crew, CrewItem, CrewItemKind, CrewMessage, CrewResult, CrewResultKind, CrewRoute, CrewSnapshot, CrewWorker
 } from '@anvil/protocol/crews'
 import { crewItems, crewMessages, crewResults, crewWorkers, crews } from '../db/schema'
 import type { Store } from '../store'
@@ -48,8 +48,13 @@ function toWorker(row: WorkerRow): CrewWorker {
     contextSize: row.contextSize,
     createdAt: row.createdAt,
     ...(row.startedAt === null ? {} : { startedAt: row.startedAt }),
-    ...(row.endedAt === null ? {} : { endedAt: row.endedAt })
+    ...(row.endedAt === null ? {} : { endedAt: row.endedAt }),
+    ...(row.turns === null ? {} : { turns: row.turns })
   }
+}
+
+function toMessage(row: typeof crewMessages.$inferSelect): CrewMessage {
+  return { id: row.id, taskId: row.taskId, text: row.text, targets: row.targets, ...(row.route === null ? {} : { route: row.route }), createdAt: row.createdAt }
 }
 
 function toItem(row: ItemRow): CrewItem {
@@ -115,6 +120,7 @@ export class CrewStore {
       contextSize: worker.contextSize ?? null,
       startedAt: worker.startedAt ?? null,
       endedAt: worker.endedAt ?? null,
+      turns: worker.turns ?? null,
       createdAt: Date.now()
     }).returning().get()
     return toWorker(row)
@@ -141,14 +147,16 @@ export class CrewStore {
   }
 
   addMessage(taskId: string, text: string, targets: string[]): CrewMessage {
-    const row = this.db(taskId).insert(crewMessages).values({ id: randomUUID(), taskId, text, targets, createdAt: Date.now() }).returning().get()
-    return { id: row.id, taskId: row.taskId, text: row.text, targets: row.targets, createdAt: row.createdAt }
+    return toMessage(this.db(taskId).insert(crewMessages).values({ id: randomUUID(), taskId, text, targets, createdAt: Date.now() }).returning().get())
   }
 
   messages(taskId: string): CrewMessage[] {
     return this.db(taskId).select().from(crewMessages).where(eq(crewMessages.taskId, taskId))
-      .orderBy(asc(crewMessages.createdAt)).all()
-      .map((row) => ({ id: row.id, taskId: row.taskId, text: row.text, targets: row.targets, createdAt: row.createdAt }))
+      .orderBy(asc(crewMessages.createdAt)).all().map(toMessage)
+  }
+
+  routeMessage(taskId: string, messageId: string, route: CrewRoute): void {
+    this.db(taskId).update(crewMessages).set({ route }).where(and(eq(crewMessages.taskId, taskId), eq(crewMessages.id, messageId))).run()
   }
 
   /** Messages routed to a worker, in the order the user sent them. */

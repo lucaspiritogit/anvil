@@ -12,7 +12,18 @@ import { ProviderIcon } from './ProviderIcon'
 
 import { catalogueModelOptions, describeModel, groupModelsBySubscription, modelMatchesQuery, type ModelOption } from '../model-options'
 
-export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint }: {
+/** Thinking levels, offered on every model row so a model and its level are picked in one click. */
+export interface ModelEffortChoice {
+  /** The level in use for the selected model, with that model's levels, for the trigger's label. */
+  value?: string
+  options: { id: string; level: string }[]
+  /** Called after the model is selected, when the user picked one of its levels. */
+  onChange: (agentId: string, model: string, effort: string) => void
+  /** Shown in place of a level while there is none to pick, such as while levels load. */
+  note?: string
+}
+
+export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint, effort }: {
   agents: AgentDefinition[]
   agentId: string
   selectedModels: Record<string, string>
@@ -20,12 +31,14 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
   onChange: (agentId: string, model: string) => void
   ghost?: boolean
   hint?: string
+  effort?: ModelEffortChoice
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const catalogue = useAgentModels(agentId)
   const selected = describeModel(value.trim(), agentId, catalogue?.displayByModel?.[value.trim()])
   const agent = agents.find((candidate) => candidate.id === agentId)
+  const effortLabel = effort ? effort.options.find((option) => option.id === effort.value)?.level ?? effort.note : undefined
 
   return (
     <>
@@ -34,7 +47,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
         type="button"
         aria-label={selected.name ? `Model: ${selected.name}` : 'Choose a model'}
         aria-description={agent && selected.name ? agent.label : undefined}
-        title={`${selected.name ? `${agent?.label} · ${selected.name} · ${selected.providerName} credentials` : 'Choose a model'}${hint ? ` · ${hint}` : ''}`}
+        title={`${selected.name ? `${agent?.label} · ${selected.name} · ${selected.providerName} credentials` : 'Choose a model'}${effortLabel ? ` · thinking: ${effortLabel}` : ''}${hint ? ` · ${hint}` : ''}`}
         disabled={!agents.length}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -44,6 +57,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
         {agent && selected.name ? <AgentIcon agentId={agentId} label={agent.label} size={16} />
           : <Icon icon="brain-circuit" size={16} className="shrink-0 text-dim" aria-hidden="true" />}
         <span className="truncate">{selected.name || 'Choose a model'}</span>
+        {selected.name && effortLabel && <span data-effort className="shrink-0 text-dim">· {effortLabel}</span>}
         <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" aria-hidden="true" />
       </button>
       {open && (
@@ -52,6 +66,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
           agentId={agentId}
           agents={agents}
           selectedModels={selectedModels}
+          effort={effort}
           onClose={() => setOpen(false)}
           onSelect={(providerId, model) => {
             onChange(providerId, model)
@@ -70,9 +85,10 @@ export interface ModelPickerDialogProps {
   selectedModels: Record<string, string>
   onClose: () => void
   onSelect: (agentId: string, model: string) => void
+  effort?: ModelEffortChoice
 }
 
-export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, onClose, onSelect }: ModelPickerDialogProps): JSX.Element {
+export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, onClose, onSelect, effort }: ModelPickerDialogProps): JSX.Element {
   const [providerId, setProviderId] = useState(agentId || agents.find((agent) => agent.id === 'codex')?.id || agents[0]?.id || '')
   const providerListRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -90,6 +106,19 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const allowCustom = !models?.length && !loading && !signInRequired
   const options = useMemo(() => catalogueModelOptions(catalogue, providerId, value), [providerId, catalogue, value])
   const selectModel = (model: string): void => onSelect(providerId, model)
+  const levelsOf = (model: string): { id: string; level: string }[] => effort && !catalogue?.error ? catalogue?.reasoningByModel?.[model]?.options ?? [] : []
+  const selectLevel = (model: string, level: string): void => {
+    onSelect(providerId, model)
+    effort?.onChange(providerId, model, level)
+  }
+  const rowProps = (option: ModelOption) => ({
+    option,
+    selected: option.id === value,
+    onSelect: selectModel,
+    levels: levelsOf(option.id),
+    level: providerId === agentId && option.id === value ? effort?.value : undefined,
+    onLevel: selectLevel
+  })
 
   const browseProvider = (id: string): void => {
     setProviderId(id)
@@ -169,14 +198,22 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
             aria-busy={loading}
             className="min-h-0 flex-1 overflow-y-auto p-2"
             onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') {
+              const active = document.activeElement as HTMLElement | null
+              const row = active?.closest('[data-model-row]')
+              if (!row) return
+              const inLevels = active?.getAttribute('role') === 'radio'
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                const stops = [...row.querySelectorAll<HTMLButtonElement>('button')]
+                const next = stops[stops.indexOf(active as HTMLButtonElement) + (event.key === 'ArrowRight' ? 1 : -1)]
+                if (!next && event.key === 'ArrowRight') return
                 event.preventDefault()
-                focusProvider()
+                if (next) next.focus()
+                else focusProvider()
                 return
               }
               if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-              const buttons = [...event.currentTarget.querySelectorAll('button')]
-              const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+              const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-model]')]
+              const index = buttons.indexOf(inLevels ? row.querySelector<HTMLButtonElement>('button[data-model]')! : active as HTMLButtonElement)
               if (index < 0) return
               event.preventDefault()
               if (event.key === 'ArrowUp' && index === 0) {
@@ -195,13 +232,9 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
             {providerId === 'opencode' ? subscriptionGroups.map((group) => (
               <div key={group.id} role="group" aria-label={group.id === 'other' ? group.title : `${group.title} models`} className="border-t border-line pb-2 first:border-t-0 last:pb-0">
                 <h3 className="px-3 pb-2 pt-3 text-[11px] font-medium text-dim">{group.title}</h3>
-                {group.models.map((option) => (
-                  <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} />
-                ))}
+                {group.models.map((option) => <ModelRow key={option.id} {...rowProps(option)} />)}
               </div>
-            )) : filtered.map((option) => (
-              <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} />
-            ))}
+            )) : filtered.map((option) => <ModelRow key={option.id} {...rowProps(option)} />)}
             {loading && <p role="status" className="px-3 py-4 text-xs text-dim">Loading models…</p>}
             {signInRequired && (
               <div role="status" className="flex flex-col items-center gap-3 px-3 py-6 text-center text-xs text-dim">
@@ -230,7 +263,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
                       selectModel(customModel.trim())
                     } else if (event.key === 'ArrowUp') {
                       event.preventDefault()
-                      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('button')
+                      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-model]')
                       const lastModel = buttons?.item((buttons?.length ?? 0) - 1)
                       const previousControl = lastModel || searchRef.current
                       previousControl?.focus()
@@ -245,7 +278,8 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
             </div>
           )}
           <div className="border-t border-line px-4 py-2 text-[11px] text-dim">
-            {signInRequired ? 'Sign-in required' : error ? <p role="status">Could not list models: {error}</p> : `${filtered.length} ${filtered.length === 1 ? 'model' : 'models'}`}
+            {signInRequired ? 'Sign-in required' : error ? <p role="status">Could not list models: {error}</p>
+              : `${filtered.length} ${filtered.length === 1 ? 'model' : 'models'}${effort && filtered.some((option) => levelsOf(option.id).length) ? ' · pick a thinking level on a row to choose both at once' : ''}`}
           </div>
         </div>
       </div>
@@ -253,24 +287,41 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   )
 }
 
-function ModelRow({ option, selected, onSelect }: {
+function ModelRow({ option, selected, onSelect, levels, level, onLevel }: {
   option: ModelOption
   selected: boolean
   onSelect: (model: string) => void
+  levels: { id: string; level: string }[]
+  level?: string
+  onLevel: (model: string, level: string) => void
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      aria-label={option.name}
-      aria-description={`Uses ${option.providerName} credentials`}
-      aria-pressed={selected}
-      title={option.id}
-      onClick={() => onSelect(option.id)}
-      className={cn('mb-1 flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-accent', selected && 'bg-hover')}
-    >
-      <ProviderIcon company={option.company} size={16} />
-      <span className="min-w-0 flex-1 truncate text-xs font-medium">{option.name}</span>
-      {selected && <Icon icon="check" size={16} className="shrink-0 text-accent" aria-hidden="true" />}
-    </button>
+    <div data-model-row className={cn('mb-1 flex items-center gap-2 pr-3 hover:bg-hover focus-within:bg-hover', selected && 'bg-hover')}>
+      <button
+        type="button"
+        data-model
+        aria-label={option.name}
+        aria-description={`Uses ${option.providerName} credentials`}
+        aria-pressed={selected}
+        title={option.id}
+        onClick={() => onSelect(option.id)}
+        className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-3 text-left focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <ProviderIcon company={option.company} size={16} />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">{option.name}</span>
+      </button>
+      {levels.length > 0 && <div role="radiogroup" aria-label={`Thinking for ${option.name}`} className="flex shrink-0 gap-1">
+        {levels.map((entry) => (
+          <button key={entry.id} type="button" role="radio" aria-checked={entry.id === level} tabIndex={-1}
+            title={`${option.name} · thinking: ${entry.level}`}
+            onClick={() => onLevel(option.id, entry.id)}
+            className={cn('border px-2 py-0.5 font-mono text-[11px] focus-visible:outline-2 focus-visible:outline-accent',
+              entry.id === level ? 'border-accent bg-ember-950 text-ember-300' : 'border-line text-dim hover:border-line-strong hover:bg-overlay hover:text-fg')}>
+            {entry.level}
+          </button>
+        ))}
+      </div>}
+      <Icon icon="check" size={16} className={cn('shrink-0 text-accent', !selected && 'invisible')} aria-hidden="true" />
+    </div>
   )
 }
