@@ -97,3 +97,21 @@ test('Source control settings save the dependency setup for new worktrees', asyn
   await page.getByText('Install dependencies in new worktrees', { exact: true }).click()
   await expect(setup).toBeDisabled()
 })
+
+test('composer starts a crew in the current checkout', async ({ page }) => {
+  await restoreComposerSelection(page)
+  await page.addInitScript(() => localStorage.setItem('anvil.composerCheckoutMode', 'local'))
+  await page.goto('/tests/e2e/fixture/')
+  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
+  const composer = page.getByTestId('project-overview').getByRole('form', { name: 'Start a task' })
+  const pattern = composer.getByRole('combobox', { name: 'Pattern', exact: true })
+  await expect(pattern).toBeEnabled()
+  await pattern.click()
+  await page.getByRole('option', { name: /Builder \+ verifier/ }).click()
+  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Add a dark mode toggle')
+  await composer.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1))).toMatchObject({
+    checkoutMode: 'local',
+    crew: { pattern: 'builder-verifier' }
+  })
+})

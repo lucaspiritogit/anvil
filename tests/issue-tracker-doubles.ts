@@ -178,12 +178,27 @@ export class GitDeliveryManager {
     this.workerBases.delete(name)
   }
   async resetTaskWorktree(_projectPath: string, _taskId: string, commit: string): Promise<void> { this.resets.push(commit) }
-  async mergeIntoTaskWorktree(_projectPath: string, _taskId: string, branch: string): Promise<any> {
+  snapshots = 0
+  applied: [string, string][] = []
+  mergeCheckouts: (string | undefined)[] = []
+  localChanges = ['src/local.ts']
+  async snapshotCheckout(): Promise<string> { return `snapshot-${this.snapshots}` }
+  async applyToCheckout(_projectPath: string, from: string, to: string): Promise<void> {
+    this.applied.push([from, to])
+    this.snapshots++
+  }
+  async changedPaths(_projectPath: string, from: string, to: string): Promise<string[]> { return from === to ? [] : this.localChanges }
+  async dropCheckoutSnapshots(): Promise<void> {}
+  async mergeIntoTaskWorktree(_projectPath: string, _taskId: string, branch: string, _message?: string, checkout?: string): Promise<any> {
     this.merges.push(branch)
+    this.mergeCheckouts.push(checkout)
     if (this.conflicts.delete(branch)) return { status: 'conflicted', files: ['shared.ts'] }
     return { status: 'merged', headCommit: 'merged' }
   }
-  async concludeTaskMerge(): Promise<any> { return { unresolved: this.unresolved, headCommit: 'merged' } }
+  async concludeTaskMerge(_projectPath?: string, _taskId?: string, checkout?: string): Promise<any> {
+    this.mergeCheckouts.push(checkout)
+    return { unresolved: this.unresolved, headCommit: 'merged' }
+  }
   async changedFiles(_projectPath: string, _from: string, to: string): Promise<string[]> { return this.changed.get(to) ?? [] }
   async finalizeBranch(): Promise<any> {
     if (GitDeliveryManager.failFinalize) throw new Error('finalize failed')

@@ -4,9 +4,11 @@ import {
   type CrewSnapshot, type CrewStartInput, type CrewTurn, type CrewVerdict, type CrewWorker, type CrewWorkflow
 } from '@anvil/protocol/crews'
 import { randomUUID } from 'node:crypto'
+import { join, relative } from 'node:path'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
 import type { Task, TaskUsage } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
+import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { getAgent } from '../agents/registry'
 import { resolveWorkspaceExecution } from '../agents/workspace-execution'
 import type { ExitInfo, SessionInfo, UsageInfo, WorkerContextInfo } from '../agents/process-manager'
@@ -21,7 +23,7 @@ import {
 import { CrewStore } from './crew-store'
 import { crewSkill, type CrewTaskSkill } from './skills'
 import type { CrewToolOwner } from './tools'
-import { crewFollowupPrompt, crewOpeningPrompt, crewRoutePrompt, crewWorkerPrompt } from './verbatim'
+import { COMMIT_THEN_REPORT, LEAVE_UNCOMMITTED_THEN_REPORT, crewFollowupPrompt, crewOpeningPrompt, crewRoutePrompt, crewWorkerPrompt } from './verbatim'
 import { CREW_PATTERN_RUNNERS } from './patterns'
 import { handleCrewTool } from './tool-calls'
 import { startTriage, triageWorkerFinished } from './triage'
@@ -72,6 +74,8 @@ export interface CrewPatternContext {
   mergeWorker(taskId: string, workerId: string, message: string): Promise<TaskMergeResult>
   concludeMerge(taskId: string): Promise<{ unresolved: string[]; headCommit: string }>
   changedFiles(taskId: string, from: string, to: string): Promise<string[]>
+  workerBaseCommit(taskId: string, workerId: string): string | undefined
+  mergeCwd(taskId: string): string | undefined
   runCommand(command: string, cwd: string): Promise<SetupResult>
   verdict(taskId: string, workerId: string, round: number): CrewVerdict | undefined
   result<T>(taskId: string, kind: CrewResultKind, workerId: string, round: number): T | undefined
@@ -182,6 +186,15 @@ function closeTurns(turns: CrewTurn[] | undefined): CrewTurn[] | undefined {
   return turns?.map((turn) => turn.endedAt === undefined ? { ...turn, endedAt: Date.now() } : turn)
 }
 
+const MERGE_CHECKOUT = 'merge'
+
+interface MergeCheckout {
+  path: string
+  cwd: string
+  base: string
+  branchName?: string
+}
+
 function checkoutName(workerId: string): string {
   return `w${workerId.replace(/-/g, '').slice(0, 12)}`
 }
@@ -196,6 +209,9 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const workerContext = new Map<string, string[]>()
   const workerSkills = new Map<string, CrewTaskSkill>()
   const mainSetup = new Map<string, SetupResult | undefined>()
+  const workerBases = new Map<string, string>()
+  const mergeCheckouts = new Map<string, MergeCheckout>()
+  const landed = new Map<string, string>()
   const reminded = new Set<string>()
   const pendingRoutes = new Map<string, PendingRoute[]>()
   const idleStates = new Map<string, {
@@ -240,7 +256,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       role: worker.role,
       label: worker.label,
       assignment: worker.assignment,
-      skill: crewSkill(worker.role, { lens: worker.lens, task: workerSkills.get(key) }),
+      skill: crewSkill(worker.role, { lens: worker.lens, task: workerSkills.get(key), local: sharesLocalCheckout(task, worker.cwd) }),
       anvilContext: workerContext.get(key)
     })
     const context = userContext(task, crew)
@@ -248,6 +264,11 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   }
 
   const projectFor = (task: Task) => store.getProjects(task.workspaceId).find((project) => project.id === task.projectId)
+
+  const sharesLocalCheckout = (task: Task, cwd: string | undefined): boolean => isLocalTask(task) && (cwd ?? task.cwd) === task.cwd
+
+  const forCheckout = (task: Task, cwd: string | undefined, text: string): string =>
+    sharesLocalCheckout(task, cwd) ? text.replaceAll(COMMIT_THEN_REPORT, LEAVE_UNCOMMITTED_THEN_REPORT) : text
 
   const runTurn = (taskId: string, worker: CrewWorker, prompt: string, resume: boolean): void => {
     const task = store.getTask(taskId)
@@ -334,6 +355,17 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const recordSetup = (taskId: string) => (text: string, failed: boolean): void =>
     recordSystemEvent(taskId, text, undefined, failed ? 'error' : undefined)
 
+  const shareDependencies = async (task: Task, project: NonNullable<ReturnType<typeof projectFor>>, checkout: { path: string; cwd: string }): Promise<string> => {
+    const local = isLocalTask(task)
+    if (task.cwd && await lockfileFingerprint(task.cwd) === await lockfileFingerprint(checkout.cwd)) {
+      const root = local ? join(task.cwd, relative(checkout.cwd, checkout.path)) : gitDelivery.taskWorktreePath(task.id)
+      const links = await linkDependencies(root, checkout.path)
+      if (!local) return setupNote(undefined, 'the crew worktree')
+      if (links.length) return setupNote(undefined, 'the user\'s local checkout')
+    }
+    return setupNote(await installDependencies(project, checkout.cwd, recordSetup(task.id)))
+  }
+
   const spawnWorker: CrewPatternContext['spawnWorker'] = async (taskId, options) => {
     const { task, project } = requireProject(taskId)
     const crew = crews.require(taskId)
@@ -359,22 +391,22 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     broadcast(taskId)
     let dependencies: string
     try {
+      const merge = mergeCheckouts.get(taskId)
       if (options.inspectCommit) {
         const checkout = await gitDelivery.addInspectionWorktree(project.path, taskId, checkoutName(worker.id), options.inspectCommit, stillRunning(taskId))
         worker = crews.updateWorker(taskId, worker.id, { cwd: checkout.cwd })
-        const root = gitDelivery.taskWorktreePath(taskId)
-        if (task.cwd && await lockfileFingerprint(task.cwd) === await lockfileFingerprint(checkout.cwd)) {
-          await linkDependencies(root, checkout.path)
-          dependencies = setupNote(undefined, 'the crew worktree')
-        } else {
-          dependencies = setupNote(await installDependencies(project, checkout.cwd, recordSetup(taskId)))
-        }
+        dependencies = await shareDependencies(task, project, checkout)
       } else if (options.isolate) {
-        if (!task.baseCommit) throw new Error('The crew has no starting commit')
-        const checkout = await gitDelivery.addWorkerWorktree(project.path, taskId, checkoutName(worker.id), task.baseCommit, stillRunning(taskId))
+        const base = isLocalTask(task) ? await gitDelivery.snapshotCheckout(project.path, taskId) : task.baseCommit
+        if (!base) throw new Error('The crew has no starting commit')
+        workerBases.set(key, base)
+        if (isLocalTask(task)) landed.set(taskId, base)
+        const checkout = await gitDelivery.addWorkerWorktree(project.path, taskId, checkoutName(worker.id), base, stillRunning(taskId))
         worker = crews.updateWorker(taskId, worker.id, { cwd: checkout.cwd })
         recordSystemEvent(taskId, `${worker.label} checkout: ${checkout.cwd}\nBranch: ${checkout.branchName}`)
         dependencies = setupNote(await installDependencies(project, checkout.cwd, recordSetup(taskId)))
+      } else if (merge && worker.cwd === merge.cwd) {
+        dependencies = await shareDependencies(task, project, merge)
       } else {
         dependencies = mainSetup.has(taskId) ? setupNote(mainSetup.get(taskId)) : ''
       }
@@ -384,14 +416,15 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       broadcast(taskId)
       throw error
     }
-    workerContext.set(key, [...(options.anvilContext ?? []), ...(dependencies ? [dependencies] : [])])
+    workerContext.set(key, [...(options.anvilContext ?? []).map((line) => forCheckout(task, worker.cwd, line)), ...(dependencies ? [dependencies] : [])])
     if (crews.get(taskId)?.status !== 'running') return worker
     queueTurn(taskId, worker, initialPrompt(task, crew, worker), false)
     return crews.worker(taskId, worker.id) ?? worker
   }
 
   const ownsCheckout = (task: Task, worker: CrewWorker): boolean =>
-    Boolean(worker.cwd && worker.cwd !== task.cwd && worker.cwd.includes(`${task.id}-${checkoutName(worker.id)}`))
+    Boolean(worker.cwd && worker.cwd !== task.cwd &&
+      (worker.cwd.includes(`${task.id}-${checkoutName(worker.id)}`) || worker.cwd.includes(`${task.id}-${MERGE_CHECKOUT}`)))
 
   const releaseWorker: CrewPatternContext['releaseWorker'] = async (taskId, workerId, deleteBranch = false) => {
     const task = store.getTask(taskId)
@@ -410,7 +443,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const resumeWorker: CrewPatternContext['resumeWorker'] = (taskId, workerId, prompt) => {
     const worker = crews.worker(taskId, workerId)
     if (!worker) throw new Error('Crew worker not found')
-    queueTurn(taskId, worker, prompt, Boolean(worker.sessionId))
+    const task = store.getTask(taskId)
+    queueTurn(taskId, worker, task ? forCheckout(task, worker.cwd, prompt) : prompt, Boolean(worker.sessionId))
   }
 
   const updateDelivery = (taskId: string, delivery: FinalizedCheckout): void => {
@@ -420,8 +454,50 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     if (updated) send('task:updated', updated)
   }
 
+  const releaseMergeCheckout = async (taskId: string, deleteBranch: boolean): Promise<void> => {
+    const merge = mergeCheckouts.get(taskId)
+    const task = store.getTask(taskId)
+    const project = task && projectFor(task)
+    if (!merge) return
+    mergeCheckouts.delete(taskId)
+    if (!project) return
+    try {
+      await removeDependencyLinks(merge.path)
+      await gitDelivery.removeCrewCheckout(project.path, taskId, MERGE_CHECKOUT, deleteBranch)
+    } catch (error) {
+      console.warn('Could not remove a crew merge checkout:', error)
+    }
+  }
+
+  const landMerge = async (taskId: string, task: Task, projectPath: string): Promise<void> => {
+    const merge = mergeCheckouts.get(taskId)
+    if (!merge) return
+    const merged = await gitDelivery.commitWorkerWorktree(projectPath, taskId, MERGE_CHECKOUT, merge.base, task.title)
+    try {
+      await gitDelivery.applyToCheckout(projectPath, merge.base, merged.headCommit)
+    } catch (error) {
+      await releaseMergeCheckout(taskId, false)
+      throw new Error(`${error instanceof Error ? error.message : String(error)}${merge.branchName ? ` The merged lanes are kept on the branch ${merge.branchName}.` : ''}`)
+    }
+    await releaseMergeCheckout(taskId, true)
+  }
+
+  const commitLocal = async (taskId: string, task: Task, projectPath: string): Promise<string> => {
+    await landMerge(taskId, task, projectPath)
+    const headCommit = await gitDelivery.snapshotCheckout(projectPath, taskId)
+    const changed = task.baseCommit ? await gitDelivery.changedPaths(projectPath, task.baseCommit, headCommit) : []
+    const current = store.getTask(taskId) ?? task
+    const diff = await gitDelivery.getWorkingTreeDiff(projectPath, [...new Set([...(current.reviewPaths ?? []), ...changed])])
+    const updated = store.updateTask(taskId, {
+      headCommit, reviewPaths: diff.paths, filesChanged: diff.filesChanged, additions: diff.additions, deletions: diff.deletions
+    })
+    if (updated) send('task:updated', updated)
+    return headCommit
+  }
+
   const commitWork: CrewPatternContext['commitWork'] = async (taskId) => {
     const { task, project } = requireProject(taskId)
+    if (isLocalTask(task)) return commitLocal(taskId, task, project.path)
     if (!task.branchName || !task.baseCommit) throw new Error('The crew has no branch to commit to')
     const delivery = await gitDelivery.finalizeBranch(project.path, taskId, task.branchName, task.baseBranch, task.baseCommit, task.title, {
       onFinisherCommand: (command) => recordSystemEvent(taskId, command, 'did_not_commit')
@@ -433,27 +509,47 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const commitWorker: CrewPatternContext['commitWorker'] = async (taskId, workerId) => {
     const { task, project } = requireProject(taskId)
     const worker = crews.worker(taskId, workerId)
-    if (!worker || !task.baseCommit) throw new Error('Crew worker not found')
-    return gitDelivery.commitWorkerWorktree(project.path, taskId, checkoutName(workerId), task.baseCommit, `${task.title} (${worker.label})`, {
+    const base = workerBases.get(`${taskId}:${workerId}`) ?? task.baseCommit
+    if (!worker || !base) throw new Error('Crew worker not found')
+    return gitDelivery.commitWorkerWorktree(project.path, taskId, checkoutName(workerId), base, `${task.title} (${worker.label})`, {
       onFinisherCommand: (command) => recordSystemEvent(taskId, `${worker.label}: ${command}`, 'did_not_commit')
     })
   }
 
   const resetCrewBranch: CrewPatternContext['resetCrewBranch'] = async (taskId, commit) => {
-    const { project } = requireProject(taskId)
-    await gitDelivery.resetTaskWorktree(project.path, taskId, commit)
+    const { task, project } = requireProject(taskId)
+    if (isLocalTask(task)) {
+      const from = landed.get(taskId) ?? task.headCommit ?? task.baseCommit
+      if (!from) throw new Error('The crew has no starting commit')
+      await gitDelivery.applyToCheckout(project.path, from, commit)
+      landed.set(taskId, commit)
+    } else {
+      await gitDelivery.resetTaskWorktree(project.path, taskId, commit)
+    }
     await commitWork(taskId)
   }
 
   const mergeWorker: CrewPatternContext['mergeWorker'] = async (taskId, workerId, message) => {
-    const { project } = requireProject(taskId)
-    return gitDelivery.mergeIntoTaskWorktree(project.path, taskId, temporaryTaskBranch(`${taskId}-${checkoutName(workerId)}`), message)
+    const { task, project } = requireProject(taskId)
+    const branch = temporaryTaskBranch(`${taskId}-${checkoutName(workerId)}`)
+    if (!isLocalTask(task)) return gitDelivery.mergeIntoTaskWorktree(project.path, taskId, branch, message)
+    if (!mergeCheckouts.has(taskId)) {
+      const base = await gitDelivery.snapshotCheckout(project.path, taskId)
+      const checkout = await gitDelivery.addWorkerWorktree(project.path, taskId, MERGE_CHECKOUT, base, stillRunning(taskId))
+      mergeCheckouts.set(taskId, { ...checkout, base })
+    }
+    return gitDelivery.mergeIntoTaskWorktree(project.path, taskId, branch, message, MERGE_CHECKOUT)
   }
 
   const concludeMerge: CrewPatternContext['concludeMerge'] = async (taskId) => {
-    const { project } = requireProject(taskId)
-    return gitDelivery.concludeTaskMerge(project.path, taskId)
+    const { task, project } = requireProject(taskId)
+    return gitDelivery.concludeTaskMerge(project.path, taskId, isLocalTask(task) ? MERGE_CHECKOUT : undefined)
   }
+
+  const workerBaseCommit: CrewPatternContext['workerBaseCommit'] = (taskId, workerId) =>
+    workerBases.get(`${taskId}:${workerId}`) ?? store.getTask(taskId)?.baseCommit
+
+  const mergeCwd: CrewPatternContext['mergeCwd'] = (taskId) => mergeCheckouts.get(taskId)?.cwd
 
   const changedFiles: CrewPatternContext['changedFiles'] = async (taskId, from, to) => {
     const { project } = requireProject(taskId)
@@ -504,6 +600,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         }
       }
       for (const worker of crews.workers(taskId)) await releaseWorker(taskId, worker.id)
+      await releaseMergeCheckout(taskId, false)
       crews.update(taskId, { status: outcome === 'succeeded' ? 'complete' : outcome === 'cancelled' ? 'cancelled' : 'blocked', stage: outcome === 'succeeded' ? 'Done' : crew.stage })
       const state = store.getTaskExecution(taskId)
       if (state) store.saveTaskExecution({ ...state, phase: outcome === 'succeeded' ? 'complete' : 'blocked', error: error ?? null })
@@ -540,7 +637,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   }
 
   const patternContext: CrewPatternContext = {
-    crews, spawnWorker, resumeWorker, commitWork, commitWorker, releaseWorker, resetCrewBranch, mergeWorker, concludeMerge, changedFiles,
+    crews, spawnWorker, resumeWorker, commitWork, commitWorker, releaseWorker, resetCrewBranch, mergeWorker, concludeMerge, changedFiles, workerBaseCommit, mergeCwd,
     runCommand, verdict, result, addResult, workersOf, checkCommand, taskBaseCommit, task, imageCount, addDiffNotes, fallbackSeat, finish, complete, switchPattern,
     setStage, note, recordEvent
   }
@@ -702,6 +799,19 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     try {
       const project = projectFor(task)
       if (!project) throw new Error('Crews need a project')
+      if (isLocalTask(task)) {
+        if (!(await gitDelivery.status(project.path)).isRepository) throw new Error('Crews need a Git repository')
+        requireRunning()
+        const baseCommit = await gitDelivery.snapshotCheckout(project.path, taskId)
+        const updated = store.updateTask(taskId, { cwd: project.path, deliveryStatus: 'unavailable', baseCommit })
+        if (updated) send('task:updated', updated)
+        recordSystemEvent(taskId, `Crew checkout: ${project.path} (local checkout)\nStarting snapshot: ${baseCommit}`)
+        requireRunning()
+        const crew = setStage(taskId, 'Starting')
+        if (crew.workflow.auto) await startTriage(patternContext, crew)
+        else startOpening(taskId)
+        return
+      }
       const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
       const prepared = await gitDelivery.prepareBranch(project.path, taskId, requireRunning, base)
       const updated = store.updateTask(taskId, {
@@ -745,7 +855,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     crews.update(task.id, { status: 'running' })
     const state = store.getTaskExecution(task.id)
     if (state) store.saveTaskExecution({ ...state, phase: 'working', error: null })
-    const reopened = store.updateTask(task.id, { status: 'running', deliveryStatus: 'working', error: undefined, deliveryError: undefined, endedAt: undefined })
+    const reopened = store.updateTask(task.id, { status: 'running', deliveryStatus: isLocalTask(task) ? 'unavailable' : 'working', error: undefined, deliveryError: undefined, endedAt: undefined })
     if (reopened) send('task:updated', reopened)
   }
 

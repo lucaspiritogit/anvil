@@ -1,6 +1,7 @@
 import type { Crew, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
 import type { ExitInfo } from '../../agents/process-manager'
 import type { CrewPatternContext, CrewPatternRunner } from '../engine'
+import { COMMIT_THEN_REPORT } from '../verbatim'
 
 /** The round each verification cycle started at; a user follow-up starts a new cycle with a fresh fix budget. */
 const cycleStart = new Map<string, number>()
@@ -25,7 +26,7 @@ export function fixPrompt(round: number, failing: { worker: CrewWorker; verdict:
     '',
     ...blocks,
     '',
-    `This is fix round ${round}. Fix every valid finding against the user's original request. If you are sure a finding is wrong, leave the code as it is and explain why in your report. Commit your work, then call anvil_report.`
+    `This is fix round ${round}. Fix every valid finding against the user's original request. If you are sure a finding is wrong, leave the code as it is and explain why in your report. ${COMMIT_THEN_REPORT}`
   ].join('\n')
 }
 

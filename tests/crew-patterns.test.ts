@@ -57,8 +57,8 @@ function fixture(options: { checkCommand?: string; passing?: (cwd: string, comma
   }
   const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
   /** Starts a crew; for a hand-picked pattern the orchestrator hands the request to the crew straight away. */
-  const start = async (prompt: string, crew: CrewStartInput): Promise<Task> => {
-    const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew }) as Task
+  const start = async (prompt: string, crew: CrewStartInput, checkoutMode?: 'worktree' | 'local'): Promise<Task> => {
+    const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew, ...(checkoutMode ? { checkoutMode } : {}) }) as Task
     await tick()
     const router = (await snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')
     if (router) {
@@ -383,4 +383,99 @@ test('super team: council, then builder + verifier, then the required reviewers'
   const snapshot = await f.snapshot(task.id)
   expect(snapshot.crew.status).toBe('complete')
   expect(snapshot.items.map((item) => item.title)).toEqual(expect.arrayContaining(['Verified in round 2', expect.stringMatching(/^Reviewed by Security: 0 high/)]))
+})
+
+test('local checkout: the builder works uncommitted in the project folder and verifiers inspect snapshots of it', async () => {
+  const f = fixture()
+  const task = await f.start('Add a toggle', { pattern: 'builder-verifier', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } }, 'local')
+  expect(task).toMatchObject({ checkoutMode: 'local', cwd: f.root, deliveryStatus: 'unavailable', baseCommit: 'snapshot-0' })
+  expect(task.branchName).toBeUndefined()
+  const [builder] = await f.workers(task.id, 'builder')
+  expect(builder.cwd).toBe(f.root)
+  expect(f.promptOf(builder)).toContain('leave your changes uncommitted')
+  expect(f.promptOf(builder)).not.toContain('commit finished work')
+
+  f.gitDelivery.snapshots++
+  await f.finish(builder, 'builder-session')
+  const [first] = await f.workers(task.id, 'verifier')
+  expect(first.cwd).not.toBe(f.root)
+  expect(f.gitDelivery.inspections.get(first.cwd!)).toBe('snapshot-1')
+  expect(f.promptOf(first)).toContain('Builder commit under review: snapshot-1')
+  expect(f.promptOf(first)).toContain('git diff snapshot-0 snapshot-1')
+  expect(f.store.getTask(task.id)).toMatchObject({ headCommit: 'snapshot-1', reviewPaths: ['src/local.ts'], filesChanged: 1 })
+  f.tool(first, 'anvil_submit_verdict', { verdict: 'fail', summary: 'Not saved', findings: [{ severity: 'high', body: 'The toggle is never stored' }] })
+  await f.finish(first)
+
+  expect(f.promptOf(builder)).toContain('Leave your work uncommitted, then call anvil_report.')
+  expect(f.promptOf(builder)).not.toContain('Commit your work')
+  await f.finish(builder)
+  const second = (await f.workers(task.id, 'verifier')).at(-1)!
+  f.tool(second, 'anvil_submit_verdict', { verdict: 'pass', summary: 'Stored now' })
+  await f.finish(second)
+
+  expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable', reviewPaths: ['src/local.ts'], cwd: f.root })
+  expect(f.gitDelivery.inspections.size).toBe(0)
+  expect(f.gitDelivery.resets).toHaveLength(0)
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Also add a label' })
+  await f.tick()
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'running', deliveryStatus: 'unavailable' })
+})
+
+test('local checkout: best of N builds in worktrees from a snapshot and applies the winner to the project folder', async () => {
+  const f = fixture({ checkCommand: 'npm test' })
+  const task = await f.start('Speed up search', { pattern: 'best-of-n', workflow: { roles: { candidate: [codex, claude] }, maxRounds: 1 } }, 'local')
+  const candidates = await f.workers(task.id, 'candidate')
+  expect(candidates.every((worker) => worker.cwd !== f.root)).toBe(true)
+  const names = candidates.map((worker) => worker.cwd!.split('-').at(-1)!)
+  expect(names.map((name) => f.gitDelivery.workerBases.get(name))).toStrictEqual(['snapshot-0', 'snapshot-0'])
+  f.gitDelivery.commitResults.set(names[0], { headCommit: 'big', hasChanges: true, filesChanged: 3, additions: 50, deletions: 2 })
+  f.gitDelivery.commitResults.set(names[1], { headCommit: 'small', hasChanges: true, filesChanged: 1, additions: 8, deletions: 1 })
+  for (const candidate of candidates) await f.finish(candidate)
+
+  expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+  expect(f.gitDelivery.applied).toStrictEqual([['snapshot-0', 'small']])
+  expect(f.gitDelivery.resets).toHaveLength(0)
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable', reviewPaths: ['src/local.ts'] })
+
+  await f.registry.invoke('crews:pick', { taskId: task.id, workerId: candidates[0].id })
+  expect(f.gitDelivery.applied.at(-1)).toStrictEqual(['small', 'big'])
+})
+
+test('local checkout: lanes merge in a separate checkout, repair runs there, and the result lands uncommitted', async () => {
+  const f = fixture()
+  mkdirSync(join(f.root, 'web'))
+  mkdirSync(join(f.root, 'server'))
+  const task = await f.start('Add a /health endpoint and show it in the web footer', { pattern: 'lanes', workflow: { roles: { orchestrator: [claude], lane: [codex, claude], builder: [codex] }, maxRounds: 1 } }, 'local')
+  const [planner] = await f.workers(task.id, 'orchestrator')
+  f.tool(planner, 'anvil_define_lanes', { lanes: [{ name: 'api', paths: ['server'], quotes: [] }, { name: 'ui', paths: ['web'], quotes: [] }] })
+  await f.finish(planner)
+  const lanes = await f.workers(task.id, 'lane')
+  const names = lanes.map((worker) => worker.cwd!.split('-').at(-1)!)
+  f.gitDelivery.conflicts.add(`anvil-tmp/${task.id}-${names[1]}`)
+  for (const lane of lanes) await f.finish(lane)
+
+  expect(f.gitDelivery.mergeCheckouts).toStrictEqual(['merge', 'merge'])
+  expect(f.gitDelivery.workerBases.get('merge')).toBe('snapshot-0')
+  const repair = (await f.workers(task.id, 'builder')).at(-1)!
+  expect(repair.label).toBe('Merge repair: ui')
+  expect(repair.cwd).not.toBe(f.root)
+  expect(repair.cwd).toContain(`${task.id}-merge`)
+  expect(f.promptOf(repair)).toContain('# Role: merge repair')
+  expect(f.gitDelivery.applied).toHaveLength(0)
+  await f.finish(repair)
+
+  expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+  expect(f.gitDelivery.applied).toStrictEqual([['snapshot-0', 'head-merge']])
+  expect(f.gitDelivery.workerBases.size).toBe(0)
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable', reviewPaths: ['src/local.ts'] })
+})
+
+test('local checkout: a crew needs a Git repository', async () => {
+  const f = fixture()
+  GitDeliveryManager.repository = false
+  const task = await f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'x', checkoutMode: 'local', crew: { pattern: 'single', workflow: { roles: { builder: [codex] }, maxRounds: 1 } } }) as Task
+  await f.tick()
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'pending', deliveryStatus: 'failed', deliveryError: 'Crews need a Git repository' })
 })

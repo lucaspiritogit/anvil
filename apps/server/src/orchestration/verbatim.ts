@@ -8,6 +8,9 @@ export function normalizeLineEndings(text: string): string {
 
 export class QuoteError extends Error {}
 
+export const COMMIT_THEN_REPORT = 'Commit your work, then call anvil_report.'
+export const LEAVE_UNCOMMITTED_THEN_REPORT = 'Leave your work uncommitted, then call anvil_report.'
+
 /**
  * Accepts quotes only when each is an exact substring of the user's own words,
  * so an orchestrator can point at what the user said but never paraphrase it.
