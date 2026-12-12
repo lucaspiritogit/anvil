@@ -628,6 +628,18 @@ export type TaskUsage = Pick<
   'inputTokens' | 'outputTokens' | 'cachedTokens' | 'totalTokens' | 'costUsd'
 >
 
+/** Usage of one agent turn: one run of the task's agent, or of one crew worker. */
+export interface TaskTurnUsage extends TaskUsage {
+  id: string
+  taskId: string
+  /** Set when a crew worker ran the turn. */
+  workerId: string | null
+  agentId: string
+  model: string | null
+  startedAt: number
+  updatedAt: number
+}
+
 export interface AnalyticsRange {
   startAt: number
   endAt: number

@@ -105,6 +105,7 @@ export interface IpcRequests {
   'tasks:media-token': string
   'tasks:media': string
   'tasks:diff': string
+  'tasks:usage-turns': string
   'tasks:issue-diff': { taskId: string; issueId: string }
   'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
   'crews:get': string

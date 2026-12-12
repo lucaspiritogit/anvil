@@ -49,7 +49,7 @@ test('runs native Claude streams with images, tools, subscription usage and curr
   expect(result.status, result.error).toBe('succeeded')
   expect(result.output).toBe('Hello Claude\nSecond block')
   expect(result.changedFiles).toEqual(['file.ts'])
-  expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 20, cachedTokens: 70, totalTokens: 100, costUsd: null })
+  expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 20, cachedTokens: 70, totalTokens: 100, costUsd: 0.01 })
   expect(accepted).toBe(1)
   const messages = events.filter((event) => event.type === 'output' && event.event.category === 'message')
   expect(messages.map((event) => event.type === 'output' ? event.event.text : '')).toEqual(['Hello Claude', 'Second block'])
@@ -71,7 +71,7 @@ test('subtracts resumed session usage rather than charging old model requests ag
   const events: TaskEvent[] = []
   const result = await f.client.execute({ ...f.input, resumeSessionId: 'saved-session' }, (event) => { events.push(event) })
   expect(result).toMatchObject({ status: 'succeeded', sessionId: 'saved-session',
-    usage: { inputTokens: 10, outputTokens: 20, cachedTokens: 70, totalTokens: 100, costUsd: null } })
+    usage: { inputTokens: 10, outputTokens: 20, cachedTokens: 70, totalTokens: 100, costUsd: 0.01 } })
   expect(events.filter((event) => event.type === 'usage')).toHaveLength(1)
   expect((await f.entries())[0].args).toEqual(expect.arrayContaining(['--resume', 'saved-session']))
 })

@@ -54,7 +54,11 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
   })
 
   const usageBaselines = new Map<string, Pick<Task, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'totalTokens' | 'costUsd'>>()
-  const forgetUsage = (taskId: string): void => { usageBaselines.delete(taskId) }
+  const turns = new Map<string, { id: string; startedAt: number }>()
+  const forgetUsage = (taskId: string): void => {
+    usageBaselines.delete(taskId)
+    turns.delete(taskId)
+  }
   agentProcesses.on('usage-boundary', forgetUsage)
   agentProcesses.on('exit', (info: ExitInfo) => { forgetUsage(info.taskId) })
   agentProcesses.on('usage', (info: UsageInfo) => {
@@ -63,6 +67,12 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
     if (!current) return
     const baseline = usageBaselines.get(taskId) ?? current
     usageBaselines.set(taskId, baseline)
+    const turn = turns.get(taskId) ?? { id: randomUUID(), startedAt: Date.now() }
+    turns.set(taskId, turn)
+    store.saveTurnUsage({
+      ...turn, taskId, workerId: null, agentId: current.agentId, model: current.model ?? null, updatedAt: Date.now(),
+      inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens, totalTokens: usage.totalTokens, costUsd: usage.costUsd
+    })
     const task = store.updateTask(taskId, {
       inputTokens: baseline.inputTokens + usage.inputTokens,
       outputTokens: baseline.outputTokens + usage.outputTokens,

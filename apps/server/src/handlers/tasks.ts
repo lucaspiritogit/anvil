@@ -174,6 +174,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
   })
   ipc.handle('tasks:media', (taskId: string): TaskMediaEntry[] => store.readEventMedia(taskId))
   ipc.handle('tasks:events-page', (input): TaskEventsPage => store.readEventsPage(input))
+  ipc.handle('tasks:usage-turns', (taskId: string) => store.getTurnUsage(taskId))
+
   ipc.handle('tasks:diff', async (taskId: string): Promise<TaskDiff> => {
     const task = store.getTask(taskId)
     if (!task) throw new Error('Task not found')

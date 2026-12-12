@@ -228,6 +228,30 @@ export const taskReports = sqliteTable('task_reports', {
   reportedAt: integer('reported_at')
 })
 
+export const taskTurnUsage = sqliteTable(
+  'task_turn_usage',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workerId: text('worker_id'),
+    agentId: text('agent_id').notNull(),
+    model: text('model'),
+    startedAt: integer('started_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    cachedTokens: integer('cached_tokens').notNull().default(0),
+    totalTokens: integer('total_tokens').notNull().default(0),
+    costUsd: real('cost_usd')
+  },
+  (table) => [
+    index('task_turn_usage_task_idx').on(table.taskId, table.startedAt),
+    index('task_turn_usage_started_idx').on(table.startedAt)
+  ]
+)
+
 export const taskComments = sqliteTable(
   'task_comments',
   {

@@ -206,6 +206,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const { store, agentProcesses, gitDelivery, send, recordSystemEvent, finishTask } = deps
   const crews = new CrewStore(store)
   const usageBaselines = new Map<string, TaskUsage>()
+  const usageTurns = new Map<string, { id: string; startedAt: number }>()
   const finishing = new Set<string>()
   const queuedTurns = new Map<string, { prompt: string; resume: boolean }>()
   const workerContext = new Map<string, string[]>()
@@ -697,6 +698,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const { taskId, workerId } = info
     if (!workerId) return
     usageBaselines.delete(`${taskId}:${workerId}`)
+    usageTurns.delete(`${taskId}:${workerId}`)
     if (!store.getTask(taskId)) {
       if (!agentProcesses.isTaskActive(taskId)) void gitDelivery.releaseWorktree(taskId)
       return
@@ -795,6 +797,9 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const key = `${taskId}:${workerId}`
     const baseline = usageBaselines.get(key) ?? worker
     usageBaselines.set(key, { inputTokens: baseline.inputTokens, outputTokens: baseline.outputTokens, cachedTokens: baseline.cachedTokens, totalTokens: baseline.totalTokens, costUsd: baseline.costUsd })
+    const turn = usageTurns.get(key) ?? { id: randomUUID(), startedAt: Date.now() }
+    usageTurns.set(key, turn)
+    store.saveTurnUsage({ ...turn, taskId, workerId, agentId: worker.agentId, model: worker.model ?? null, updatedAt: Date.now(), ...usage })
     crews.updateWorker(taskId, workerId, {
       inputTokens: baseline.inputTokens + usage.inputTokens,
       outputTokens: baseline.outputTokens + usage.outputTokens,

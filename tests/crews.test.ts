@@ -112,12 +112,15 @@ test('runs a single-builder crew as a worker session and delivers the task', asy
 
   f.agentProcesses.emit('worker-usage', { taskId: task.id, workerId: workers[0].id, inputTokens: 10, outputTokens: 5, cachedTokens: 0, totalTokens: 15, costUsd: 0.5 })
   expect(f.store.getTask(task.id)).toMatchObject({ totalTokens: 15, costUsd: 0.5 })
+  f.agentProcesses.emit('worker-usage', { taskId: task.id, workerId: workers[0].id, inputTokens: 12, outputTokens: 6, cachedTokens: 0, totalTokens: 18, costUsd: 0.6 })
+  expect(f.store.getTurnUsage(task.id)).toEqual([expect.objectContaining({ workerId: workers[0].id, agentId: 'codex', model: 'gpt-5.6-sol', totalTokens: 18, costUsd: 0.6 })])
+  expect(f.store.getTask(task.id)).toMatchObject({ totalTokens: 18, costUsd: 0.6 })
 
   f.agentProcesses.finishWorker(task.id, workers[0].id, { sessionId: 'builder-session' })
   await f.tick()
   const finished = await f.team(task.id)
   expect(finished.crew.status).toBe('complete')
-  expect(finished.workers[0]).toMatchObject({ status: 'succeeded', sessionId: 'builder-session', totalTokens: 15 })
+  expect(finished.workers[0]).toMatchObject({ status: 'succeeded', sessionId: 'builder-session', totalTokens: 18 })
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', deliveryStatus: 'reviewable' })
   const events = f.store.readEvents(task.id)
   expect(events.some((event) => event.workerId === workers[0].id && event.text === 'Done.')).toBe(true)

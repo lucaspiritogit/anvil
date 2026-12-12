@@ -18,7 +18,7 @@ const record = (entry) => appendFileSync(transcript, `${JSON.stringify({ pid: pr
 const usage = (extra = 0) => ({ fable: {
   inputTokens: baseline + extra, outputTokens: baseline + extra * 2,
   cacheReadInputTokens: baseline + extra * 3, cacheCreationInputTokens: baseline + extra * 4,
-  costUSD: 25, contextWindow: 200000
+  costUSD: (baseline + extra) / 1000, contextWindow: 200000
 } })
 const userTurns = []
 record({ event: 'spawn', cwd: process.cwd(), config: process.env.CLAUDE_CONFIG_DIR, args })

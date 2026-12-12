@@ -21,7 +21,7 @@ import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settleme
 import { advanceTaskWorkingTime, isTaskWorking, type TaskWorkingTime } from '@anvil/protocol/task-timing'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import { DEFAULT_KEYBINDINGS, normalizeKeybindings } from '@anvil/protocol/keybindings'
-import type { Project, Task, TaskComment, TaskEvent, Settings, TaskExecutionState, Workspace, WorkspacePreferences, ComposerPreferences, TaskResultNotice, TaskResultNoticeChange, TaskResultNoticeKind } from '@anvil/protocol/types'
+import type { Project, Task, TaskComment, TaskEvent, TaskTurnUsage, Settings, TaskExecutionState, Workspace, WorkspacePreferences, ComposerPreferences, TaskResultNotice, TaskResultNoticeChange, TaskResultNoticeKind } from '@anvil/protocol/types'
 import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_COLOR_PATTERN, isWallpaperId } from '@anvil/protocol/appearance'
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL, isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, normalizeDiffThemes, isDiffThemeName } from '@anvil/protocol/diff-themes'
@@ -127,7 +127,7 @@ function decodeDiffThemes(value: string): Settings['diffThemes'] {
   }
 }
 
-const { projects, taskComments, taskEvents, taskReports, taskResultNotices, tasks, workspaceSettings: settings, workspacePreferences } = schema
+const { projects, taskComments, taskTurnUsage, taskEvents, taskReports, taskResultNotices, tasks, workspaceSettings: settings, workspacePreferences } = schema
 
 type ProjectRow = typeof projects.$inferSelect
 type TaskRow = typeof tasks.$inferSelect
@@ -1120,6 +1120,19 @@ export class Store {
       .orderBy(asc(taskComments.createdAt))
       .all()
       .map(toTaskComment)
+  }
+
+  saveTurnUsage(turn: TaskTurnUsage): void {
+    if (!this.getTask(turn.taskId)) return
+    const { id, ...values } = turn
+    this.taskConnection(turn.taskId).db.insert(taskTurnUsage).values(turn)
+      .onConflictDoUpdate({ target: taskTurnUsage.id, set: values }).run()
+  }
+
+  getTurnUsage(taskId: string): TaskTurnUsage[] {
+    if (!this.getTask(taskId)) return []
+    return this.taskConnection(taskId).db.select().from(taskTurnUsage)
+      .where(eq(taskTurnUsage.taskId, taskId)).orderBy(asc(taskTurnUsage.startedAt)).all()
   }
 
   addComment(comment: TaskComment): TaskComment {

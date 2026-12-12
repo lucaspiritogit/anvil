@@ -1342,6 +1342,7 @@ window.anvil = {
       }
       return pageTaskEvents(taskHistory(input.taskId), input)
     },
+    usageTurns: async () => [],
     diff: async () => {
       diffRequests += 1
       if (query.has('diffFailure') && diffRequests === 1) throw new Error('Could not load the task diff')

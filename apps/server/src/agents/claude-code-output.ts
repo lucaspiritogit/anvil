@@ -24,7 +24,7 @@ function tokenCount(value: unknown): number | undefined {
 
 function modelUsage(value: unknown): TaskUsage | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const usage: TaskUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null }
+  const usage: TaskUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0 }
   for (const model of Object.values(value)) {
     const fields = claudeObject(model)
     const input = tokenCount(fields.inputTokens)
@@ -35,6 +35,8 @@ function modelUsage(value: unknown): TaskUsage | undefined {
     usage.inputTokens += input
     usage.outputTokens += output
     usage.cachedTokens += cachedRead + cachedWrite
+    const cost = fields.costUSD
+    usage.costUsd = usage.costUsd !== null && typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? usage.costUsd + cost : null
   }
   usage.totalTokens = usage.inputTokens + usage.outputTokens + usage.cachedTokens
   return usage
@@ -116,6 +118,9 @@ export class ClaudeCodeOutput {
     for (const key of ['inputTokens', 'outputTokens', 'cachedTokens', 'totalTokens'] as const) {
       if (total[key] < this.baseline[key]) return
       usage[key] = total[key] - this.baseline[key]
+    }
+    if (total.costUsd !== null && this.baseline.costUsd !== null && total.costUsd >= this.baseline.costUsd) {
+      usage.costUsd = Math.round((total.costUsd - this.baseline.costUsd) * 1e6) / 1e6
     }
     this.usage = usage
     this.onEvent({ type: 'usage', taskId: this.input.taskId, usage })

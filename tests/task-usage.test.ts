@@ -53,6 +53,10 @@ test('replays cumulative usage without double counting and preserves totals on r
       agentProcesses.emit('exit', { taskId: 'task', code: 0, cancelled: false })
     }
     const task = store.getTask('task')!
+    const turns = store.getTurnUsage('task')
+    expect(turns.map((turn) => turn.inputTokens)).toEqual([161255, 527554])
+    expect(turns.reduce((sum, turn) => sum + turn.totalTokens, 0), 'Turns add up to the task total').toBe(692448)
+    expect(turns[0]).toMatchObject({ taskId: 'task', workerId: null, agentId: 'codex' })
     expect(task.inputTokens).toBe(688809)
     expect(task.outputTokens).toBe(3639)
     expect(task.cachedTokens).toBe(638208)
