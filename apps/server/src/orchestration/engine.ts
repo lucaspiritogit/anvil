@@ -27,10 +27,10 @@ import { COMMIT_THEN_REPORT, LEAVE_UNCOMMITTED_THEN_REPORT, crewFollowupPrompt, 
 import { CREW_PATTERN_RUNNERS } from './patterns'
 import { handleCrewTool } from './tool-calls'
 import { formatAnswers, questionReply } from './questions'
-import { startTriage, triageWorkerFinished } from './triage'
+import { applyTriage, recordTriage, routerTriageLines, startTriage, triageWorkerFinished } from './triage'
 import { completeWithReview, issueFixPrompt, reviewWorkerFinished } from './review'
 
-import { parseRoute, type RouteChoice } from './results'
+import { parseRoute, parseTriage, type TriageChoice } from './results'
 
 export { parseVerdict } from './results'
 
@@ -75,6 +75,8 @@ export interface CrewPatternContext {
   mergeWorker(taskId: string, workerId: string, message: string): Promise<TaskMergeResult>
   concludeMerge(taskId: string): Promise<{ unresolved: string[]; headCommit: string }>
   changedFiles(taskId: string, from: string, to: string): Promise<string[]>
+  /** Lines that put the change itself in a worker's prompt, so checking it does not start with exploring it. */
+  changeContext(taskId: string, from: string | undefined, to: string): Promise<string[]>
   workerBaseCommit(taskId: string, workerId: string): string | undefined
   mergeCwd(taskId: string): string | undefined
   runCommand(command: string, cwd: string): Promise<SetupResult>
@@ -163,6 +165,11 @@ export function fillWorkflow(pattern: CrewPattern, workflow: CrewWorkflow, fallb
   }
   return { ...workflow, roles }
 }
+
+/** Builders compact well before the model's full window, since every turn re-reads the whole context. */
+const BUILDER_COMPACT_WINDOW = 160_000
+const INLINE_DIFF_CHARS = 40_000
+const BUILDING_ROLES = new Set<CrewRole>(['builder', 'lane', 'candidate'])
 
 interface PendingRoute {
   messageId: string
@@ -307,6 +314,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         cwd: worker.cwd ?? task.cwd,
         projectPath: projectFor(task)?.path,
         issueTracker: false,
+        ...(BUILDING_ROLES.has(worker.role) ? { compactWindow: BUILDER_COMPACT_WINDOW } : {}),
         ...(resume && worker.sessionId ? { resumeSessionId: worker.sessionId } : {})
       })
       recordSystemEvent(taskId, `${workerLabel(worker)} started.`)
@@ -582,6 +590,23 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     return gitDelivery.changedFiles(project.path, from, to)
   }
 
+  const changeContext: CrewPatternContext['changeContext'] = async (taskId, from, to) => {
+    if (!from) return []
+    try {
+      const { project } = requireProject(taskId)
+      const diff = await gitDelivery.changeDiff(project.path, from, to, INLINE_DIFF_CHARS)
+      if (!diff.stat) return []
+      return [
+        '', 'Files changed (git diff --stat):', diff.stat,
+        ...(diff.patch
+          ? ['', 'The full diff follows, so you do not need to fetch it again:', '```diff', diff.patch.trimEnd(), '```']
+          : ['', `The diff is too large to include here. Read it one file at a time with \`git diff ${from} ${to} -- <file>\`.`])
+      ]
+    } catch {
+      return []
+    }
+  }
+
   const runCommand: CrewPatternContext['runCommand'] = (command, cwd) => (deps.runCommand ?? runSetupCommand)(command, cwd)
 
   const result: CrewPatternContext['result'] = <T>(taskId: string, kind: CrewResultKind, workerId: string, round: number) =>
@@ -663,7 +688,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   }
 
   const patternContext: CrewPatternContext = {
-    crews, spawnWorker, resumeWorker, commitWork, commitWorker, releaseWorker, resetCrewBranch, mergeWorker, concludeMerge, changedFiles, workerBaseCommit, mergeCwd,
+    crews, spawnWorker, resumeWorker, commitWork, commitWorker, releaseWorker, resetCrewBranch, mergeWorker, concludeMerge, changedFiles, changeContext, workerBaseCommit, mergeCwd,
     runCommand, verdict, result, addResult, workersOf, checkCommand, taskBaseCommit, task, imageCount, addDiffNotes, fallbackSeat, finish, complete, switchPattern,
     setStage, note, recordEvent
   }
@@ -920,7 +945,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const crewStarted = (taskId: string): boolean => crews.workers(taskId).some((worker) => !isRouter(worker))
 
   const crewStartLines = (crew: Crew): string[] => crew.workflow.auto
-    ? ['The user chose Auto: handing the request to the crew first runs triage, which picks how many agents work on it and how.']
+    ? ['The user chose Auto: when you hand the request to the crew with start_crew, you also choose how many agents work on it and how.', ...routerTriageLines(patternContext, crew)]
     : [`The user chose the pattern: ${CREW_PATTERN_LABEL[crew.pattern]}.`, `Handing the request to the crew starts ${PATTERN_OPENING[crew.pattern]}.`]
 
   /** Whether a user message can still reach this worker: it is running, or its session can be resumed in the crew worktree. */
@@ -1019,15 +1044,27 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         ...crewStartLines(crew),
         'No agent has started yet. Hand the request to the crew, or answer the user yourself when it needs no change to the code.'
       ],
-      skill: crewSkill('orchestrator', { task: 'route' })
+      skill: routeSkill(crew)
     })
     runTurn(taskId, ensureRouter(task, crew), context ? `${prompt}\n\n## Context the user attached\n${context}` : prompt, false)
   }
 
-  const startPattern = async (taskId: string): Promise<void> => {
+  const routeSkill = (crew: Crew): string => crewSkill('orchestrator', { task: crew.workflow.auto ? 'route-triage' : 'route' })
+
+  /** In Auto, the orchestrator triages in the same call that starts the crew, so no separate triage session runs. */
+  const routerTriage = (crew: Crew, args: Record<string, unknown>): TriageChoice | undefined => {
+    if (!crew.workflow.auto) return undefined
+    if (args.pattern === undefined) throw new Error('The user chose Auto: call anvil_route again with start_crew and also set complexity, pattern, reviewers, reasons and quotes, as your role describes.')
+    return parseTriage(args, [crew.userRequest, ...crews.messages(crew.taskId).map((message) => message.text)])
+  }
+
+  const startPattern = async (taskId: string, triage?: { choice: TriageChoice; workerId: string }): Promise<void> => {
     try {
       const crew = setStage(taskId, 'Starting')
-      if (crew.workflow.auto) await startTriage(patternContext, crew)
+      if (crew.workflow.auto && triage) {
+        const next = setStage(taskId, 'Triage', crew.round + 1)
+        await applyTriage(patternContext, next, recordTriage(patternContext, next, triage.workerId, triage.choice, store.getTask(taskId)))
+      } else if (crew.workflow.auto) await startTriage(patternContext, crew)
       else await CREW_PATTERN_RUNNERS[crew.pattern].start(patternContext, crew)
     } catch (error) {
       failPreparation(taskId, error)
@@ -1040,9 +1077,11 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     recordSystemEvent(router.taskId, `Orchestrator:\n${reply}`)
   }
 
-  const applyOpening = async (router: CrewWorker, choice: RouteChoice): Promise<unknown> => {
+  const applyOpening = async (router: CrewWorker, args: Record<string, unknown>): Promise<unknown> => {
     const taskId = router.taskId
+    const choice = parseRoute(args)
     if (choice.action !== 'start_crew' && choice.action !== 'answer') throw new Error('This is the user\'s first request and no agent has started. Use start_crew to hand it to the crew, or answer it yourself.')
+    const triage = choice.action === 'start_crew' ? routerTriage(crews.require(taskId), args) : undefined
     openings.delete(taskId)
     if (choice.action === 'answer') {
       answerUser(router, crews.require(taskId).userRequest, choice.reply!)
@@ -1051,7 +1090,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     } else {
       note(taskId, 'done', 'The orchestrator handed your request to the crew', choice.reason, router.id)
       recordSystemEvent(taskId, `Orchestrator handed your request to the crew: ${choice.reason}`)
-      await startPattern(taskId)
+      await startPattern(taskId, triage && { choice: triage, workerId: router.id })
     }
     broadcast(taskId)
     return { ok: true, next: 'End your turn now.' }
@@ -1077,7 +1116,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const prompt = crewRoutePrompt({
       message: messages[position],
       state: crewState(task, crew, idleStates.has(taskId)),
-      ...(router.sessionId ? {} : { opening: { userRequest: crew.userRequest, earlier: messages.slice(0, position), skill: crewSkill('orchestrator', { task: 'route' }) } })
+      ...(router.sessionId ? {} : { opening: { userRequest: crew.userRequest, earlier: messages.slice(0, position), skill: routeSkill(crew) } })
     })
     runTurn(taskId, router, prompt, Boolean(router.sessionId))
   }
@@ -1109,7 +1148,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const applyRoute = async (router: CrewWorker, args: Record<string, unknown>): Promise<unknown> => {
     const taskId = router.taskId
     if (!isRouter(router)) throw new Error('Only the orchestrator that receives user messages can route them')
-    if (openings.has(taskId)) return applyOpening(router, parseRoute(args))
+    if (openings.has(taskId)) return applyOpening(router, args)
     const queue = pendingRoutes.get(taskId)
     const pending = queue?.[0]
     const task = store.getTask(taskId)
@@ -1121,13 +1160,14 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     if (!crewStarted(taskId)) {
       if (choice.action === 'deliver' || choice.action === 'start_builder') throw new Error('The crew has not started yet. Use start_crew to hand it the request, or answer it yourself.')
       if (choice.action === 'start_crew') {
+        const triage = routerTriage(crew, args)
         queue.shift()
         idleStates.delete(taskId)
         reopen(task, crew)
         crews.routeMessage(taskId, message.id, { action: 'start', workerIds: [], reason: choice.reason })
         note(taskId, 'done', 'The orchestrator handed your request to the crew', choice.reason, router.id)
         recordSystemEvent(taskId, `Orchestrator handed your request to the crew: ${choice.reason}`)
-        await startPattern(taskId)
+        await startPattern(taskId, triage && { choice: triage, workerId: router.id })
         broadcast(taskId)
         return { ok: true, next: 'End your turn now.' }
       }

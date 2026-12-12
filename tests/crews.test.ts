@@ -474,6 +474,34 @@ test('builder + verifier: failing findings go verbatim to the builder session, t
   expect((await f.snapshot(task.id)).crew.status).toBe('complete')
 })
 
+test('builder + verifier: a builder with a large context gets a fresh fixer session that reads only the diff', async () => {
+  const f = verifierFixture()
+  const task = await f.start('Add a toggle', VERIFY)
+  const builder = await f.latest(task.id, 'builder')
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: builder.id, compactWindow: 160_000 })
+  f.agentProcesses.emit('worker-context', { taskId: task.id, workerId: builder.id, contextUsed: 150_000, contextSize: 400_000 })
+  f.agentProcesses.finishWorker(task.id, builder.id, { sessionId: 'builder-session' })
+  await f.tick()
+  const verifier = await f.latest(task.id, 'verifier')
+  expect(f.agentProcesses.starts.at(-1).compactWindow).toBeUndefined()
+  f.verdict(task.id, verifier.id, { verdict: 'fail', summary: 'The toggle is not saved', findings: [{ severity: 'high', file: 'src/settings.ts', line: 12, body: 'setTheme never writes to storage' }] })
+  f.agentProcesses.finishWorker(task.id, verifier.id)
+  await f.tick()
+
+  const fixer = await f.latest(task.id, 'builder')
+  expect(fixer.id).not.toBe(builder.id)
+  expect(fixer).toMatchObject({ label: 'Fixer · round 2', agentId: builder.agentId })
+  const start = f.agentProcesses.starts.at(-1)
+  expect(start.workerId).toBe(fixer.id)
+  expect(start.resumeSessionId).toBeUndefined()
+  expect(start.prompt).toContain('An earlier builder session already did the work in this checkout')
+  expect(start.prompt).toContain("Anvil had the builder's work checked")
+  expect(start.prompt).toContain('- [high] src/settings.ts:12 setTheme never writes to storage')
+  f.agentProcesses.finishWorker(task.id, fixer.id)
+  await f.tick()
+  expect((await f.latest(task.id, 'verifier')).label).toBe('Verifier · round 2')
+})
+
 test('builder + verifier: stops after the fix budget and asks the human, and any failing verifier fails the round', async () => {
   const f = verifierFixture()
   const crew: CrewStartInput = { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { ...VERIFY.workflow.roles, verifier: [{ agentId: 'claude' }, { agentId: 'opencode' }] } } }

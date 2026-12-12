@@ -75,15 +75,26 @@ export function signalLines(signals: CrewSignals, checkCommand?: string): string
 
 const signalsByTask = new Map<string, CrewSignals>()
 
+function crewSignals(context: CrewPatternContext, crew: Crew): CrewSignals {
+  const task = context.task(crew.taskId)
+  const request = [crew.userRequest, ...context.crews.messages(crew.taskId).filter((message) => !message.targets.length).map((message) => message.text)].join('\n\n')
+  const signals = computeSignals({ root: task?.cwd, request, checkCommand: context.checkCommand(crew.taskId), images: context.imageCount(crew.taskId) })
+  signalsByTask.set(crew.taskId, signals)
+  return signals
+}
+
+/** The signals the orchestrator reads when it triages while handing the request to the crew. */
+export function routerTriageLines(context: CrewPatternContext, crew: Crew): string[] {
+  return signalLines(crewSignals(context, crew), context.checkCommand(crew.taskId))
+}
+
 export async function startTriage(context: CrewPatternContext, crew: Crew): Promise<void> {
   const task = context.task(crew.taskId)
   const base = context.taskBaseCommit(crew.taskId)
   if (!task || !base) throw new Error('The crew has no checkout to triage')
   const next = context.setStage(crew.taskId, 'Triage', crew.round + 1)
   const checkCommand = context.checkCommand(crew.taskId)
-  const request = [crew.userRequest, ...context.crews.messages(crew.taskId).filter((message) => !message.targets.length).map((message) => message.text)].join('\n\n')
-  const signals = computeSignals({ root: task.cwd, request, checkCommand, images: context.imageCount(crew.taskId) })
-  signalsByTask.set(crew.taskId, signals)
+  const signals = crewSignals(context, crew)
   await context.spawnWorker(crew.taskId, {
     role: 'orchestrator',
     label: `Triage · round ${next.round}`,
@@ -95,7 +106,7 @@ export async function startTriage(context: CrewPatternContext, crew: Crew): Prom
 }
 
 /** Stores the triage decision after code applies the rules the model cannot overrule. */
-export function recordTriage(context: CrewPatternContext, crew: Crew, worker: CrewWorker, choice: TriageChoice, task: Task | undefined): CrewTriage {
+export function recordTriage(context: CrewPatternContext, crew: Crew, workerId: string, choice: TriageChoice, task: Task | undefined): CrewTriage {
   const signals = signalsByTask.get(crew.taskId) ?? computeSignals({ root: task?.cwd, request: crew.userRequest, checkCommand: context.checkCommand(crew.taskId), images: 0 })
   let pattern = choice.pattern
   let adjusted: string | undefined
@@ -107,7 +118,7 @@ export function recordTriage(context: CrewPatternContext, crew: Crew, worker: Cr
     adjusted = 'Lanes need at least two parts of the repository, so Anvil uses builder + verifier instead.'
   }
   const triage: CrewTriage = { ...choice, pattern, signals, ...(adjusted ? { adjusted } : {}) }
-  context.addResult(crew.taskId, 'triage', triage, worker.id)
+  context.addResult(crew.taskId, 'triage', triage, workerId)
   return triage
 }
 
@@ -121,6 +132,12 @@ export async function triageWorkerFinished(context: CrewPatternContext, crew: Cr
     await context.switchPattern(crew.taskId, fallback, `Triage did not decide${exit.error ? ` (${exit.error})` : ''}, so Anvil uses ${CREW_PATTERN_LABEL[fallback]}.`)
     return
   }
+  await applyTriage(context, crew, triage)
+}
+
+/** Starts the pattern triage chose, or waits for the user to confirm it. */
+export async function applyTriage(context: CrewPatternContext, crew: Crew, triage: CrewTriage): Promise<void> {
+  signalsByTask.delete(crew.taskId)
   let workflow = crew.workflow
   if (triage.reviewers && !workflow.roles.reviewer?.length) {
     const seat = context.fallbackSeat(crew)

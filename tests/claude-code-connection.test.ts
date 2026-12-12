@@ -59,6 +59,21 @@ test('native sessions and version probes share the workspace profile with a usab
   expect(new Set(observedProfiles).size).toBe(2)
 })
 
+test('caps the context Claude holds before compacting when Anvil asks for it', async () => {
+  const workspace = testWorkspace('claude-compact-window')
+  const transcript = join(workspace.home, 'claude-environment.jsonl')
+  const client = new ClaudeCodeConnection({
+    workspace, cwd: workspace.home, command: process.execPath,
+    args: [resolve('tests/fixtures/claude-code-connection.cjs'), 'environment', transcript],
+    noSessionPersistence: true, readOnly: true, requestTimeoutMs: 2_000, compactWindow: 160_000
+  }, { message: () => {} })
+  onTestCleanup(() => client.close())
+  await client.initialize()
+  await client.close()
+  const launches = (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+  expect(launches.find((launch) => launch.phase === 'connection')?.compactWindow).toBe('160000')
+})
+
 test('distinguishes a Claude control rejection from transport failure', async () => {
   const { client } = connection()
   await client.initialize()

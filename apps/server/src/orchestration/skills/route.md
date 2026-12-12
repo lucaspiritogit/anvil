@@ -8,7 +8,7 @@ Anvil delivers the user's message itself, exactly as they wrote it. You never re
 
 When Anvil gives you the user's first request and no agent has started, choose between two actions only:
 
-- `start_crew`: hand the request to the crew. Anvil starts it with the user's exact words, in the way the user chose; with Auto, triage first picks how the crew works. Choose it when the request asks for a change to the code or for work in the repository.
+- `start_crew`: hand the request to the crew. Anvil starts it with the user's exact words, in the way the user chose. Choose it when the request asks for a change to the code or for work in the repository.
 - `answer`: reply yourself when the request is a question or asks for advice, an explanation or options, and asks for no change yet. Read the repository first so the reply fits this project. The crew does not start, and the user can ask it to start later.
 
 ## Before the crew has started

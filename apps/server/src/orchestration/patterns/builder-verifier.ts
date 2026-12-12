@@ -1,4 +1,4 @@
-import type { Crew, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
+import type { Crew, CrewSeat, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
 import type { ExitInfo } from '../../agents/process-manager'
 import type { CrewPatternContext, CrewPatternRunner } from '../engine'
 import { COMMIT_THEN_REPORT } from '../verbatim'
@@ -14,15 +14,31 @@ function findingLines(verdict: CrewVerdict): string[] {
   })
 }
 
+/** Past this much context, resuming a builder for a fix costs more than a fresh session that reads only the diff. */
+export const FRESH_FIX_CONTEXT_TOKENS = 60_000
+
+export function needsFreshSession(worker: CrewWorker): boolean {
+  return !worker.sessionId || (worker.contextUsed ?? 0) >= FRESH_FIX_CONTEXT_TOKENS
+}
+
+export function earlierWorkContext(context: CrewPatternContext, taskId: string): string[] {
+  const base = context.taskBaseCommit(taskId)
+  return [`An earlier builder session already did the work in this checkout${base ? `, starting from commit ${base}. Inspect it with \`git diff ${base}\`` : ''}. Read only what the findings below need; do not re-explore the whole change.`]
+}
+
+export function builderSeat(worker: CrewWorker): CrewSeat {
+  return { agentId: worker.agentId, ...(worker.model ? { model: worker.model } : {}), ...(worker.reasoningEffort ? { reasoningEffort: worker.reasoningEffort } : {}) }
+}
+
 /** The verifiers' own words, passed to the builder without rewording. */
-export function fixPrompt(round: number, failing: { worker: CrewWorker; verdict: CrewVerdict }[]): string {
+export function fixPrompt(round: number, failing: { worker: CrewWorker; verdict: CrewVerdict }[], fresh = false): string {
   const blocks = failing.map(({ worker, verdict }) => [
     `### ${worker.label}`,
     verdict.summary,
     ...findingLines(verdict)
   ].join('\n'))
   return [
-    `Anvil had your work checked by ${failing.length === 1 ? 'a fresh verifier' : `${failing.length} fresh verifiers`} that did not see your session. ${failing.length === 1 ? 'It' : 'They'} found problems. Their findings follow verbatim; they are the verifiers' words, not the user's.`,
+    `Anvil had ${fresh ? 'the builder\'s' : 'your'} work checked by ${failing.length === 1 ? 'a fresh verifier' : `${failing.length} fresh verifiers`} that did not see ${fresh ? 'its' : 'your'} session. ${failing.length === 1 ? 'It' : 'They'} found problems. Their findings follow verbatim; they are the verifiers' words, not the user's.`,
     '',
     ...blocks,
     '',
@@ -30,13 +46,14 @@ export function fixPrompt(round: number, failing: { worker: CrewWorker; verdict:
   ].join('\n')
 }
 
-function verifierContext(context: CrewPatternContext, crew: Crew, baseCommit: string | undefined, headCommit: string): string[] {
+async function verifierContext(context: CrewPatternContext, crew: Crew, baseCommit: string | undefined, headCommit: string): Promise<string[]> {
   const command = context.checkCommand(crew.taskId)
   return [
     `Builder commit under review: ${headCommit}`,
     ...(baseCommit ? [`Starting commit before the builder's work: ${baseCommit} (inspect the change with \`git diff ${baseCommit} ${headCommit}\`)`] : []),
     command ? `Project check command: ${command}` : 'This project has no check command configured; choose the relevant tests yourself.',
-    `Verification round: ${crew.round}`
+    `Verification round: ${crew.round}`,
+    ...await context.changeContext(crew.taskId, baseCommit, headCommit)
   ]
 }
 
@@ -44,12 +61,13 @@ async function verify(context: CrewPatternContext, crew: Crew): Promise<void> {
   const current = context.setStage(crew.taskId, 'Verify')
   const head = await context.commitWork(crew.taskId)
   const seats = current.workflow.roles.verifier ?? []
+  const anvilContext = await verifierContext(context, current, context.taskBaseCommit(crew.taskId), head)
   await Promise.all(seats.map((seat, index) => context.spawnWorker(crew.taskId, {
     role: 'verifier',
     label: seats.length === 1 ? `Verifier · round ${current.round}` : `Verifier ${index + 1} · round ${current.round}`,
     seat,
     inspectCommit: head,
-    anvilContext: verifierContext(context, current, context.taskBaseCommit(crew.taskId), head)
+    anvilContext
   })))
 }
 
@@ -88,6 +106,15 @@ async function concludeRound(context: CrewPatternContext, crew: Crew): Promise<v
   }
   const next = context.setStage(crew.taskId, 'Fix', crew.round + 1)
   context.note(crew.taskId, 'in_progress', `Round ${crew.round}: ${failing.reduce((count, entry) => count + entry.verdict.findings.length, 0)} findings sent to the builder`)
+  if (needsFreshSession(builder)) {
+    await context.spawnWorker(next.taskId, {
+      role: 'builder',
+      label: `Fixer · round ${next.round}`,
+      seat: builderSeat(builder),
+      anvilContext: [...earlierWorkContext(context, next.taskId), fixPrompt(fixesUsed + 1, failing, true)]
+    })
+    return
+  }
   context.resumeWorker(next.taskId, builder.id, fixPrompt(fixesUsed + 1, failing))
 }
 

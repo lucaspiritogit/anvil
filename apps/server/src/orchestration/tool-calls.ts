@@ -53,7 +53,7 @@ export function handleCrewTool(
     case 'anvil_choose_pattern': {
       if (crew.stage !== 'Triage' || worker.role !== 'orchestrator') throw new Error('Triage is not running')
       once(context, taskId, 'triage', worker, crew.round, 'a triage decision')
-      const triage = recordTriage(context, crew, worker, parseTriage(args, sources), task)
+      const triage = recordTriage(context, crew, worker.id, parseTriage(args, sources), task)
       return { ok: true, pattern: triage.pattern, ...(triage.adjusted ? { note: triage.adjusted } : {}), next: 'End your turn now.' }
     }
     case 'anvil_define_lanes': {

@@ -23,6 +23,7 @@ export interface ClaudeCodeConnectionOptions {
   noSessionPersistence?: boolean
   safeMode?: boolean
   requestTimeoutMs?: number
+  compactWindow?: number
 }
 
 export interface ClaudeCodeConnectionHandlers {
@@ -105,7 +106,7 @@ export class ClaudeCodeConnection {
     this.failure = new Promise<never>((_, reject) => { this.rejectFailure = reject })
     void this.failure.catch(() => {})
     this.child = spawn(resolved.command, args, {
-      cwd: options.cwd, env: { ...claudeWorkspaceEnvironment(options.workspace), PWD: options.cwd, NO_COLOR: '1', FORCE_COLOR: '0', CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' },
+      cwd: options.cwd, env: { ...claudeWorkspaceEnvironment(options.workspace), PWD: options.cwd, NO_COLOR: '1', FORCE_COLOR: '0', CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1', ...(options.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(options.compactWindow) } : {}) },
       windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']
     })
     this.closed = new Promise<void>((resolve) => { this.child.once('close', () => resolve()) })

@@ -19,7 +19,7 @@ import type {
   BranchSyncStatus
 } from '@anvil/protocol/types'
 import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, withRepoLock, defaultBranch } from './repository'
-import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, prepareShipCheckout, releaseShipCheckout, type CrewCheckout, type ShipCheckout, type TaskMergeResult } from './worktrees'
+import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, changeDiff, prepareShipCheckout, releaseShipCheckout, type CrewCheckout, type ShipCheckout, type TaskMergeResult } from './worktrees'
 import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
@@ -122,6 +122,10 @@ export class GitDeliveryManager {
 
   changedFiles(projectPath: string, from: string, to: string): Promise<string[]> {
     return changedFiles(projectPath, from, to)
+  }
+
+  changeDiff(projectPath: string, from: string, to: string, maxPatchChars: number): Promise<{ stat: string; patch?: string }> {
+    return changeDiff(projectPath, from, to, maxPatchChars)
   }
 
   prepareBranch(
