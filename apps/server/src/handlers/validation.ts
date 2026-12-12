@@ -7,7 +7,7 @@ import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import { DESIGN_BUNDLE_MAX_BYTES, DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
 import { DESIGN_PDF_MAX_FRAMES } from '@anvil/protocol/browser-host'
-import { CREW_PATTERNS, isCrewRole, normalizeCrewDefaults, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
+import { CREW_PATTERNS, MAX_CREW_QUESTION_OPTIONS, MAX_CREW_QUESTIONS, isCrewRole, normalizeCrewDefaults, type CrewQuestionAnswer, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
 type Check<T> = (value: unknown, field: string) => T
@@ -356,7 +356,18 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   },
   'crews:get': id,
   'crews:message': object({ taskId: id, text: text(100_000), targets: optional(array(id, 64)) }),
-  'crews:answer': object({ taskId: id, itemId: id, reply: text(100_000) }),
+  'crews:answer': (value, field) => value && typeof value === 'object' && Object.hasOwn(value, 'answers')
+    ? object<{ taskId: string; answers: CrewQuestionAnswer[] }>({
+      taskId: id,
+      answers: (answers, name) => {
+        const parsed = array(object<CrewQuestionAnswer>({ itemId: id, option: optional(number(0, MAX_CREW_QUESTION_OPTIONS - 1)), reply: optional(text(100_000)) }), MAX_CREW_QUESTIONS * 4)(answers, name)
+        parsed.forEach((answer, index) => {
+          if ((answer.option === undefined) === (answer.reply === undefined)) invalid(`${name}[${index}]`, 'needs exactly one of option or reply')
+        })
+        return parsed
+      }
+    })(value, field)
+    : object<{ taskId: string; itemId: string; reply: string }>({ taskId: id, itemId: id, reply: text(100_000) })(value, field),
   'crews:choose': object({ taskId: id, pattern: oneOf(...CREW_PATTERNS) }),
   'crews:pick': object({ taskId: id, workerId: id }),
   'crews:resolve': object({ taskId: id, keys: array(text(200), 500), state: oneOf('open', 'dismissed') }),

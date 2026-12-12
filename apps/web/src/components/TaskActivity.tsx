@@ -2,6 +2,7 @@ import type { taskIssuePresentation } from '@anvil/protocol/task-issue-presentat
 import type { JSX } from 'react'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { StatusGlyph } from './StatusGlyph'
+import { cn } from '../ui'
 
 function activityLabel(task: Task, event?: TaskEvent): string {
   if (task.deliveryStatus === 'preparing') return 'Preparing branch…'
@@ -22,15 +23,15 @@ function activityLabel(task: Task, event?: TaskEvent): string {
   }
 }
 
-export function TaskActivity({ task, event, presentation }: { presentation?: ReturnType<typeof taskIssuePresentation>; task: Task; event?: TaskEvent }): JSX.Element | null {
+export function TaskActivity({ task, event, presentation, className }: { presentation?: ReturnType<typeof taskIssuePresentation>; task: Task; event?: TaskEvent; className?: string }): JSX.Element | null {
   if (task.deliveryStatus !== 'merge_conflict' && (task.status !== 'running' || (presentation && presentation.status !== 'working'))) return null
   const label = activityLabel(task, event)
 
   return (
-    <div role="status" aria-label="Agent activity" aria-live="polite" aria-atomic="true" className="my-2 bg-run-tint px-3 py-1.5 text-xs">
+    <div role="status" aria-label="Agent activity" aria-live="polite" aria-atomic="true" className={cn('bg-run-tint px-3 py-1.5 text-xs', className ?? 'my-2')}>
       <span className="flex items-center gap-2 motion-safe:animate-breathe">
         <StatusGlyph glyph="running" className="text-run" />
-        <span className="block truncate font-mono text-run-text" title={label}>{label}</span>
+        <span className="block truncate font-mono leading-[18px] text-run-text" title={label}>{label}</span>
       </span>
     </div>
   )

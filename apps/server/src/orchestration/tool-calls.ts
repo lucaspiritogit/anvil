@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import type { CrewFindingSet, CrewLanePlan, CrewProposal, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
 import type { Task } from '@anvil/protocol/types'
 import type { CrewPatternContext } from './engine'
 import { parseFindingSet, parseLanePlan, parseProposal, parseTriage, parseVerdict } from './results'
 import { recordTriage } from './triage'
+import { parseQuestions } from './questions'
 import { castVote } from './patterns/council'
 
 function once(context: CrewPatternContext, taskId: string, kind: Parameters<CrewPatternContext['result']>[1], worker: CrewWorker, round: number, what: string): void {
@@ -24,10 +26,12 @@ export function handleCrewTool(
   const sources = [crew.userRequest, ...crews.messages(taskId).map((message) => message.text)]
   switch (name) {
     case 'anvil_ask_user': {
-      const question = String(args.question ?? '').trim()
-      if (!question) throw new Error('Ask a non-empty question')
-      context.note(taskId, 'question', question, undefined, worker.id)
-      return { ok: true, note: 'The question is on the checklist. Continue on a safe assumption; the reply will arrive as a new message.' }
+      const questions = parseQuestions(args)
+      const groupId = randomUUID()
+      for (const entry of questions) crews.addItem(taskId, { workerId: worker.id, kind: 'question', title: entry.question, groupId, ...(entry.options ? { options: entry.options } : {}) })
+      broadcast()
+      const many = questions.length > 1
+      return { ok: true, note: `The ${many ? 'questions are' : 'question is'} on the checklist. Continue on a safe assumption; the ${many ? 'answers' : 'reply'} will arrive as a new message once the user answers.` }
     }
     case 'anvil_report': {
       const summary = String(args.summary ?? '').trim()

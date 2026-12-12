@@ -292,6 +292,65 @@ test('puts worker questions on the checklist and sends the answer back to that w
   expect(f.agentProcesses.starts.at(-1).prompt).toContain('\nEmber orange\n')
 })
 
+test('asks grouped questions with options and delivers every answer in one message', async () => {
+  const f = fixture()
+  const task = await f.start('Build the page')
+  const [worker] = (await f.team(task.id)).workers
+  const owner = { taskId: task.id, workerId: worker.id, role: 'builder' as const }
+  f.crews.callTool(owner, 'anvil_ask_user', { questions: [
+    { question: 'Which color?', options: ['Ember orange', 'Slate'] },
+    { question: 'Which layout?', options: ['Grid', 'List', 'Grid'] },
+    { question: 'Anything else?' }
+  ] })
+  let snapshot = await f.snapshot(task.id)
+  const questions = snapshot.items.filter((item) => item.kind === 'question')
+  expect(questions.map((item) => [item.title, item.options])).toStrictEqual([
+    ['Which color?', ['Ember orange', 'Slate']], ['Which layout?', ['Grid', 'List']], ['Anything else?', undefined]
+  ])
+  expect(new Set(questions.map((item) => item.groupId)).size).toBe(1)
+  expect(questions[0].groupId).toEqual(expect.any(String))
+
+  f.agentProcesses.finishWorker(task.id, worker.id, { sessionId: 'builder-session' })
+  await f.tick()
+  await f.registry.invoke('crews:answer', { taskId: task.id, itemId: questions[2].id, reply: 'No' })
+  await f.tick()
+  snapshot = await f.team(task.id)
+  expect(snapshot.messages).toStrictEqual([])
+
+  await f.registry.invoke('crews:answer', { taskId: task.id, answers: [
+    { itemId: questions[0].id, option: 1 },
+    { itemId: questions[1].id, reply: 'Masonry' }
+  ] })
+  await f.tick()
+  snapshot = await f.team(task.id)
+  const answered = snapshot.items.filter((item) => item.groupId === questions[0].groupId)
+  expect(answered.map((item) => [item.kind, item.reply, item.custom])).toStrictEqual([
+    ['answer', 'Slate', false], ['answer', 'Masonry', true], ['answer', 'No', true]
+  ])
+  expect(snapshot.messages).toHaveLength(1)
+  expect(snapshot.messages[0]).toMatchObject({ targets: [worker.id] })
+  expect(snapshot.messages[0].text).toBe('The user answered your 3 questions:\n\n1. Which color?\n› Slate\n\n2. Which layout?\n› Masonry (custom answer, not one of your options)\n\n3. Anything else?\n› No')
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain('› Masonry (custom answer')
+})
+
+test('rejects malformed questions and answers', async () => {
+  const f = fixture()
+  const task = await f.start('Build the page')
+  const [worker] = (await f.team(task.id)).workers
+  const owner = { taskId: task.id, workerId: worker.id, role: 'builder' as const }
+  expect(() => f.crews.callTool(owner, 'anvil_ask_user', { questions: [{ question: 'Color?', options: ['Only one'] }] })).toThrow('2 to 4 distinct options')
+  expect(() => f.crews.callTool(owner, 'anvil_ask_user', { questions: Array.from({ length: 6 }, (_, index) => ({ question: `Q${index}` })) })).toThrow('at most 5')
+  expect(() => f.crews.callTool(owner, 'anvil_ask_user', { question: 'A?', questions: [{ question: 'B?' }] })).toThrow('either question or questions')
+  f.crews.callTool(owner, 'anvil_ask_user', { questions: [{ question: 'Color?', options: ['Red', 'Blue'] }] })
+  const question = (await f.snapshot(task.id)).items.find((item) => item.kind === 'question')!
+  await expect((async () => f.registry.invoke('crews:answer', { taskId: task.id, answers: [{ itemId: question.id, option: 3 }] }))()).rejects.toThrow('has no option 4')
+  await expect((async () => f.registry.invoke('crews:answer', { taskId: task.id, answers: [{ itemId: question.id, option: 0, reply: 'Red' }] }))()).rejects.toThrow('exactly one of option or reply')
+  await f.registry.invoke('crews:answer', { taskId: task.id, itemId: question.id, reply: 'Blue' })
+  const snapshot = await f.team(task.id)
+  expect(snapshot.items.find((item) => item.id === question.id)).toMatchObject({ kind: 'answer', reply: 'Blue', custom: false })
+  expect(snapshot.messages.at(-1)?.text).toBe('The user answered your question:\n\n1. Color?\n› Blue')
+})
+
 test('cancels every worker and stops at the budget', async () => {
   const f = fixture()
   const task = await f.start('Build the page', { ...SINGLE, workflow: { ...SINGLE.workflow, budgetUsd: 1 } })

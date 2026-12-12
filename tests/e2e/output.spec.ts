@@ -9,7 +9,7 @@ test('tool calls show a name and gray input, with one expandable result per call
   await expect(tool).toHaveCount(1)
   await expect(tool.getByText('Shell', { exact: true })).toBeVisible()
   const command = tool.getByText('pwd && rg --files', { exact: true })
-  await expect(command).toHaveClass(/text-dim/)
+  await expect(command).toHaveClass(/text-soft/)
   const nameBounds = await tool.getByText('Shell', { exact: true }).boundingBox()
   const commandBounds = await command.boundingBox()
   expect(Math.abs(commandBounds!.y - nameBounds!.y)).toBeLessThan(3)
@@ -146,4 +146,32 @@ test('file links render as file badges with icons and copy their path on click',
   await inspectBadge.click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('apps/server/src/design/inspect-headless.ts')
   await expect(row).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('edits render one tool block with an inline diff that truncates added lines', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1')
+  const output = page.getByRole('log', { name: 'Task output' })
+  await expect(output).toHaveAttribute('aria-busy', 'false')
+  const added = Array.from({ length: 20 }, (_, index) => `+added ${index}`)
+  const emit = (detail: TaskEvent) => page.evaluate((event) => {
+    window.dispatchEvent(new CustomEvent('fixture:output', { detail: event }))
+  }, detail)
+  const base = { taskId: 'output', ts: Date.now(), stream: 'stdout', kind: 'output' } as const
+  await emit({
+    ...base, id: 'tool-use:edit', category: 'tool_use', text: 'Edit\nsrc/limits.tsx',
+    edits: [{ path: 'src/limits.tsx', additions: 20, deletions: 1, hunks: ['@@ -14,2 +14,21 @@', ' keep', '-old', ...added].join('\n') }]
+  })
+  await emit({ ...base, id: 'tool-result:edit', category: 'tool_result', text: 'Applied' })
+  const tool = output.locator('[data-event-id="tool-use:edit"]')
+  await expect(tool).toContainText('Edit')
+  await expect(tool).toContainText('+20')
+  await expect(tool).toContainText('−1')
+  await expect(tool).toContainText('✓')
+  const diff = tool.getByRole('group', { name: 'Changes in src/limits.tsx' })
+  await expect(diff).toContainText('@@ -14,2 +14,21 @@')
+  await expect(diff).toContainText('added 8')
+  await expect(diff).not.toContainText('added 9')
+  await diff.getByRole('button', { name: 'Show 11 more added lines' }).click()
+  await expect(diff).toContainText('added 19')
+  await expect(diff.getByRole('button', { name: /more added lines/ })).toHaveCount(0)
 })

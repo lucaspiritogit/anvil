@@ -11,6 +11,7 @@ import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon } from '../icons'
 import { TaskActivity } from './TaskActivity'
+import { StatusGlyph } from './StatusGlyph'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -102,9 +103,9 @@ const OUTPUT_DETAILS_KEY = 'anvil:output-details'
 function storedOutputDetails(): { edits: boolean; results: boolean } {
   try {
     const stored = JSON.parse(window.localStorage.getItem(OUTPUT_DETAILS_KEY) ?? '{}') as { edits?: unknown; results?: unknown }
-    return { edits: stored.edits === true, results: stored.results === true }
+    return { edits: stored.edits !== false, results: stored.results === true }
   } catch {
-    return { edits: false, results: false }
+    return { edits: true, results: false }
   }
 }
 
@@ -556,7 +557,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             const label = category === 'mcp_tool' ? 'mcp_tool' : CATEGORY_LABEL[category]
             return <button key={category} aria-pressed={!silent}
               title={`${silent ? 'Show' : 'Hide'} ${label} events`}
-              className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] transition-colors',
+              className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors',
                 silent ? 'border-line/50 text-faint/60' : 'border-line-strong bg-overlay text-dim hover:text-fg')}
               onClick={() => setSilentCategories((current) => {
                 const next = new Set(current)
@@ -571,7 +572,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               <span aria-hidden className="text-faint">{categoryCounts.get(category) ?? 0}</span>
             </button>
           })}
-          <span className="ml-auto flex items-center gap-1.5">
+          <span className="ml-1.5 flex items-center gap-1.5">
             <DetailToggle label="edits" shortcut="e" pressed={details.edits} onToggle={() => toggleDetail('edits')} />
             <DetailToggle label="results" shortcut="r" pressed={details.results} onToggle={() => toggleDetail('results')} />
           </span>
@@ -579,7 +580,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             <Icon icon="search" size={12} aria-hidden="true" />
             <input type="text" value={query} aria-label="Filter output" placeholder="Filter output…"
               onChange={(event) => setQuery(event.target.value)}
-              className="w-44 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-faint" />
+              className="w-40 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-faint" />
           </label>
         </div>
         {crew && !embedded && crew.workers.length > 0 && <div role="toolbar" aria-label="Crew workers" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-1.5">
@@ -635,7 +636,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                     </div>}
                   </> : item.index === displayedRows.length + 1 ? <>
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
-                    <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} />
+                    <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} className="mb-2 mt-2 ml-[26px]" />
                   </> : row?.kind === 'tool'
                     ? <ToolRow use={row.use} result={row.result} cwd={task.cwd} onOpenChanges={onOpenChanges}
                       useExpanded={isExpanded(row.use)} resultExpanded={isExpanded(row.result)}
@@ -719,12 +720,10 @@ const CATEGORY_LABEL: Record<TaskEventCategory, string> = {
   error: 'error'
 }
 
-/* One colour per stream, so a log skims by kind. A row that reports the agent
- * never committing is amber whatever category carried it. */
 const KIND_TONE: Record<TaskEventCategory, string> = {
   message: 'text-accent',
   thinking: 'text-run',
-  tool_use: 'text-violet',
+  tool_use: 'text-review',
   tool_result: 'text-cyan',
   system: 'text-ok',
   error: 'text-danger'
@@ -734,13 +733,15 @@ const KIND_GLYPH: Record<TaskEventCategory, string> = {
   message: '◇',
   thinking: '∴',
   tool_use: '$',
-  tool_result: '↳',
+  tool_result: '✓',
   system: '•',
   error: '✕'
 }
 
 const MCP_GLYPH = '◈'
-const EDIT_GLYPH = <Icon icon="pencil" size={13} className="shrink-0" />
+const EDIT_GLYPH = <Icon icon="pencil" size={12} />
+const READ_GLYPH = <Icon icon="file" size={12} />
+const READ_TOOL = /^read\b/i
 
 const TEXT_TONE: Record<TaskEventCategory, string> = {
   message: 'text-fg',
@@ -751,14 +752,11 @@ const TEXT_TONE: Record<TaskEventCategory, string> = {
   error: 'text-danger'
 }
 
-/* Prose categories read in the UI font; the machine streams stay monospace. */
 const PROSE: Partial<Record<TaskEventCategory, string>> = {
-  message: 'font-sans text-[13px] leading-relaxed',
-  thinking: 'font-sans'
+  message: 'font-sans text-[13px] leading-[21px]',
+  thinking: 'font-sans text-[13px] leading-[21px]'
 }
 
-/* How much of each stream shows before a row offers expansion. Agent messages
- * get room to speak; tool results stay a single skim line. */
 const CLAMP_LINES: Record<TaskEventCategory, number> = {
   message: 15,
   thinking: 6,
@@ -775,6 +773,8 @@ const LINE_CLAMP: Record<number, string> = {
   6: 'line-clamp-6',
   15: 'line-clamp-15'
 }
+
+const EVENT_ROW = 'group relative grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-[5px] outline-none transition-[background-color,box-shadow] duration-300 hover:bg-hover/40 focus-visible:bg-hover/40'
 
 function toggleFromClick(event: ReactMouseEvent<HTMLElement>, onToggle: () => void): void {
   if (event.defaultPrevented) return
@@ -803,37 +803,35 @@ function rowToggleProps(expandable: boolean, expanded: boolean, onToggle: () => 
   }
 }
 
-/* Copies one event's text; revealed on row hover so the stream stays clean. */
-function CopyButton({ copied, onCopy }: { copied: boolean; onCopy: () => void }): JSX.Element {
+function CopyButton({ copied, onCopy, group = 'row' }: { copied: boolean; onCopy: () => void; group?: 'row' | 'result' }): JSX.Element {
   return (
     <button type="button" aria-label={copied ? 'Copied' : 'Copy event'}
       onClick={(event) => {
         event.stopPropagation()
         onCopy()
       }}
-      className={cn('absolute right-1 top-1 z-10 flex size-5 items-center justify-center border border-line-strong bg-overlay text-dim transition-opacity hover:text-fg focus-visible:opacity-100',
-        copied ? 'opacity-100 text-ok' : 'opacity-0 group-hover:opacity-100')}>
+      className={cn('absolute right-0 z-10 flex size-5 items-center justify-center border border-line-strong bg-overlay text-dim transition-opacity hover:text-fg focus-visible:opacity-100',
+        group === 'row' ? 'top-[5px]' : 'top-0.5 right-1',
+        copied ? 'opacity-100 text-ok' : group === 'row' ? 'opacity-0 group-hover:opacity-100' : 'opacity-0 group-hover/result:opacity-100')}>
       <Icon icon={copied ? 'check' : 'copy'} size={11} aria-hidden="true" />
     </button>
   )
 }
 
-function Gutter({ event, label, glyph, tone }: {
-  event: TaskEvent
-  label: string
-  glyph: ReactNode
-  tone: string
-}): JSX.Element {
+function EventGlyph({ label, glyph, tone, tall }: { label: string; glyph: ReactNode; tone: string; tall?: boolean }): JSX.Element {
   return (
-    <>
-      <time dateTime={new Date(event.ts).toISOString()} className="select-none pt-px text-[11px] leading-5 text-faint tabular-nums max-[700px]:hidden">
-        {timeFormat.format(event.ts)}
-      </time>
-      <span className="flex min-w-0 select-none items-center gap-1.5 leading-5">
-        <span aria-hidden="true" className={cn('flex w-3 shrink-0 items-center justify-center', tone)}>{glyph}</span>
-        <span className={cn('truncate text-[11px]', tone)}>{label}</span>
-      </span>
-    </>
+    <span title={label} className={cn('grid select-none place-items-center font-mono text-xs', tall ? 'h-[30px]' : 'h-[21px]', tone)}>
+      <span aria-hidden="true" className="grid place-items-center">{glyph}</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
+function EventTime({ ts, tall }: { ts: number; tall?: boolean }): JSX.Element {
+  return (
+    <time dateTime={new Date(ts).toISOString()} className={cn('select-none whitespace-nowrap font-mono text-[11px] text-dim tabular-nums max-[700px]:hidden', tall ? 'leading-[30px]' : 'leading-[21px]')}>
+      {timeFormat.format(ts)}
+    </time>
   )
 }
 
@@ -859,9 +857,6 @@ function countLines(text: string): number {
   return count
 }
 
-/* The clamp class is always applied while collapsed and the row measures whether
- * it actually bites, so the fade and expand affordances only appear on genuinely
- * truncated text — never on a single line that merely could wrap. */
 function ClampedText({ text, lines, expanded, className, markdown, cwd, showMoreLink, onToggle, onTruncated }: {
   text: string
   lines: number
@@ -912,13 +907,12 @@ function ClampedText({ text, lines, expanded, className, markdown, cwd, showMore
         className="mt-0.5 block text-[11px] text-faint hover:text-fg">
         … {remainingLines > 0 ? `${remainingLines} more line${remainingLines === 1 ? '' : 's'}` : 'more'} · show all
       </button>}
-      {!expanded && truncated && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-canvas to-transparent" />}
       {showMoreLink && truncated && onToggle && <button type="button" aria-expanded={expanded}
         onClick={(event) => {
           event.stopPropagation()
           onToggle()
         }}
-        className="mt-0.5 text-[11px] text-accent hover:underline">
+        className="mt-0.5 font-mono text-[11px] text-accent hover:underline">
         {expanded ? 'Show less' : 'Show more'}
       </button>}
     </span>
@@ -930,10 +924,15 @@ function relativePath(path: string, cwd: string): string {
   return path.startsWith(root) ? path.slice(root.length) : path
 }
 
+function PathLabel({ path }: { path: string }): JSX.Element {
+  const slash = path.lastIndexOf('/')
+  return <span className="min-w-0 truncate">{slash >= 0 && <span className="text-dim">{path.slice(0, slash + 1)}</span>}{path.slice(slash + 1)}</span>
+}
+
 function DetailToggle({ label, shortcut, pressed, onToggle }: { label: string; shortcut: string; pressed: boolean; onToggle: () => void }): JSX.Element {
   return (
     <button type="button" aria-pressed={pressed} title={`${pressed ? 'Hide' : 'Show'} ${label} by default (${shortcut})`} onClick={onToggle}
-      className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] transition-colors',
+      className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors',
         pressed ? 'border-accent bg-ember-950 text-ember-300' : 'border-line-strong bg-overlay text-dim hover:text-fg')}>
       <span aria-hidden="true" className={cn("grid size-3 place-items-center border text-[9px] leading-none", pressed ? "border-accent text-accent after:content-['✓']" : 'border-faint')} />
       {label}
@@ -946,33 +945,44 @@ const EDIT_PREVIEW_LINES = 12
 function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: string; onOpenChanges?: () => void }): JSX.Element {
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set())
   return (
-    <div className="mt-1 mb-1 space-y-2 border-l border-line-strong font-mono text-[11.5px] leading-[18px]">
-      {edits.map((edit) => {
+    <div className="cursor-default border-t border-line text-[12px] leading-5">
+      {edits.map((edit, editIndex) => {
         const lines = taskEventEditLines(edit)
         const showAll = complete.has(edit.path)
         const shown = showAll ? lines : lines.slice(0, EDIT_PREVIEW_LINES)
-        const remaining = lines.length - shown.length + (edit.omitted ?? 0)
-        return <div key={edit.path} aria-label={`Changes in ${relativePath(edit.path, cwd)}`} role="group">
-          {edits.length > 1 && <div className="flex min-w-0 gap-2 px-2.5 text-dim">
-            <span className="min-w-0 truncate">{relativePath(edit.path, cwd)}</span>
-            {edit.additions > 0 && <span className="shrink-0 text-ok">+{edit.additions}</span>}
-            {edit.deletions > 0 && <span className="shrink-0 text-danger-text">−{edit.deletions}</span>}
+        const hidden = lines.slice(shown.length)
+        const hiddenAdds = hidden.filter((line) => line.kind === 'add').length
+        const hiddenChanges = hidden.filter((line) => line.kind !== 'hunk').length
+        const omitted = edit.omitted ?? 0
+        return <div key={edit.path} aria-label={`Changes in ${relativePath(edit.path, cwd)}`} role="group" className={cn(editIndex > 0 && 'border-t border-line')}>
+          {edits.length > 1 && <div className="flex h-[23px] min-w-0 items-center gap-2.5 px-2.5 text-soft">
+            <PathLabel path={relativePath(edit.path, cwd)} />
+            <span className="ml-auto flex shrink-0 gap-2.5">
+              {edit.additions > 0 && <span className="text-ok">+{edit.additions}</span>}
+              {edit.deletions > 0 && <span className="text-danger-text">−{edit.deletions}</span>}
+            </span>
           </div>}
-          {shown.map((line, index) => line.kind === 'hunk'
-            ? line.text === '@@' ? (index > 0 && <div key={index} aria-hidden="true" className="px-2.5 text-faint">⋯</div>)
-              : <div key={index} className="px-2.5 text-faint">{line.text}</div>
-            : <div key={index} className={cn('grid grid-cols-[36px_14px_minmax(0,1fr)] gap-x-1.5 pr-2.5',
-              line.kind === 'add' ? 'bg-ok-tint text-soft' : line.kind === 'delete' ? 'bg-danger-tint text-soft' : 'text-dim')}>
-              <span className="select-none text-right text-faint tabular-nums">{line.kind === 'add' ? line.newLine : line.oldLine}</span>
-              <span aria-hidden="true" className={cn('select-none', line.kind === 'add' ? 'text-ok' : line.kind === 'delete' ? 'text-danger-text' : 'text-faint')}>
-                {line.kind === 'add' ? '+' : line.kind === 'delete' ? '−' : ''}
-              </span>
-              <span className="overflow-hidden whitespace-pre text-ellipsis">{line.text || ' '}</span>
-            </div>)}
-          {remaining > 0 && <div className="flex gap-3 px-2.5 text-faint">
-            {!showAll && lines.length > shown.length
-              ? <button type="button" className="hover:text-fg" onClick={() => setComplete((current) => new Set(current).add(edit.path))}>… {remaining} more lines</button>
-              : <span>… {remaining} more lines</span>}
+          <div className="py-1">
+            {shown.map((line, index) => line.kind === 'hunk'
+              ? line.text === '@@' ? (index > 0 && <div key={index} aria-hidden="true" className="px-2.5 text-dim">⋯</div>)
+                : <div key={index} className="truncate px-2.5 text-dim">{line.text}</div>
+              : <div key={index} className={cn('grid grid-cols-[34px_34px_16px_minmax(0,1fr)] whitespace-pre',
+                line.kind === 'add' ? 'bg-ok/11 text-fg' : line.kind === 'delete' ? 'bg-danger/11 text-fg' : 'text-soft')}>
+                <span className="select-none pr-2 text-right text-dim tabular-nums">{line.oldLine ?? ''}</span>
+                <span className="select-none pr-2 text-right text-dim tabular-nums">{line.newLine ?? ''}</span>
+                <span aria-hidden="true" className={cn('select-none text-center', line.kind === 'add' ? 'text-ok' : line.kind === 'delete' ? 'text-danger-text' : '')}>
+                  {line.kind === 'add' ? '+' : line.kind === 'delete' ? '−' : ' '}
+                </span>
+                <code className="overflow-hidden text-ellipsis font-[inherit]">{line.text || ' '}</code>
+              </div>)}
+          </div>
+          {hiddenChanges > 0 && <button type="button" onClick={() => setComplete((current) => new Set(current).add(edit.path))}
+            className="flex h-[26px] w-full items-center gap-1.5 border-t border-line px-2.5 text-left text-[11px] text-dim hover:bg-hover hover:text-fg">
+            <Icon icon="chevron-down" size={13} aria-hidden="true" />
+            {hiddenAdds === hiddenChanges ? `Show ${hiddenAdds} more added line${hiddenAdds === 1 ? '' : 's'}` : `Show ${hiddenChanges} more line${hiddenChanges === 1 ? '' : 's'}`}
+          </button>}
+          {hiddenChanges === 0 && omitted > 0 && <div className="flex h-[26px] items-center gap-3 border-t border-line px-2.5 text-[11px] text-dim">
+            <span>… {omitted} more lines</span>
             {onOpenChanges && <button type="button" className="text-ember-400 hover:text-ember-300 hover:underline" onClick={onOpenChanges}>open in Diff ↗</button>}
           </div>}
         </div>
@@ -981,50 +991,46 @@ function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: 
   )
 }
 
-function ToolUseContent({ event, expanded, cwd, onOpenChanges, onToggle }: {
-  event: TaskEvent
-  expanded: boolean
-  cwd: string
-  onOpenChanges?: () => void
-  onToggle: (id: string) => void
-}): JSX.Element {
-  const [toolName, ...toolDescription] = event.text.split('\n')
-  const description = toolDescription.join('\n')
+function toolParts(event: TaskEvent, cwd: string): { verb: string; target: string; description: string } {
+  const [toolName, ...rest] = event.text.split('\n')
+  const description = rest.join('\n')
   const edits = event.edits
   if (edits?.length) {
-    const additions = edits.reduce((sum, edit) => sum + edit.additions, 0)
-    const deletions = edits.reduce((sum, edit) => sum + edit.deletions, 0)
-    return (
-      <span className="block min-w-0">
-        <span className="flex min-w-0 items-baseline gap-2 leading-5">
-          <span className="shrink-0">{toolName}</span>
-          <span className="min-w-0 truncate text-dim">{relativePath(edits[0].path, cwd)}{edits.length > 1 ? ` +${edits.length - 1} ${edits.length === 2 ? 'file' : 'files'}` : ''}</span>
-          {additions > 0 && <span className="shrink-0 text-ok">+{additions}</span>}
-          {deletions > 0 && <span className="shrink-0 text-danger-text">−{deletions}</span>}
-        </span>
-        {expanded && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
-      </span>
-    )
+    const more = edits.length > 1 ? ` +${edits.length - 1} ${edits.length === 2 ? 'file' : 'files'}` : ''
+    return { verb: toolName, target: `${relativePath(edits[0].path, cwd)}${more}`, description }
   }
-  if (!expanded) {
-    return (
-      <span className="flex min-w-0 items-baseline gap-2 leading-5">
-        <span className="shrink-0">{toolName}</span>
-        {description && <span className="min-w-0 truncate text-dim">{description.split('\n', 1)[0]}</span>}
-      </span>
-    )
-  }
+  return { verb: toolName, target: relativePath(description.split('\n', 1)[0] ?? '', cwd), description }
+}
+
+function EditCounts({ edits }: { edits: TaskEventEdit[] }): JSX.Element {
+  const additions = edits.reduce((sum, edit) => sum + edit.additions, 0)
+  const deletions = edits.reduce((sum, edit) => sum + edit.deletions, 0)
   return (
-    <span className="min-w-0">
-      <span className="block break-words">{toolName}</span>
-      {description && <ClampedText text={description} lines={CLAMP_LINES.tool_use} expanded={expanded}
-        className="text-dim" onToggle={() => onToggle(event.id)} />}
+    <span className="ml-auto flex shrink-0 items-center gap-2.5">
+      {additions > 0 && <span className="text-ok">+{additions}</span>}
+      {deletions > 0 && <span className="text-danger-text">−{deletions}</span>}
     </span>
   )
 }
 
-function ToolResultRow({ result, expanded, hidden, copied, onToggle, onCopy }: {
+function ToolOutcome({ use, result }: { use: TaskEvent; result: TaskEvent }): JSX.Element {
+  const failed = result.category === 'error'
+  const pending = !failed && !result.text && !result.media?.length
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-2.5 text-dim">
+      {use.edits?.length ? <EditCounts edits={use.edits} /> : null}
+      {use.edits?.length ? !pending && !failed && <span>applied</span> : null}
+      {pending ? <StatusGlyph glyph="running" className="text-run" /> : failed
+        ? <span className="text-danger" title="Failed">✕</span>
+        : <span className="text-ok" title="Succeeded">✓</span>}
+    </span>
+  )
+}
+
+function ToolResultRow({ result, read, readPaths, expanded, hidden, copied, onToggle, onCopy }: {
   result: TaskEvent
+  read: boolean
+  readPaths: string[]
   expanded: boolean
   hidden: boolean
   copied: boolean
@@ -1033,17 +1039,20 @@ function ToolResultRow({ result, expanded, hidden, copied, onToggle, onCopy }: {
 }): JSX.Element {
   const failed = result.category === 'error'
   const lineCount = useMemo(() => countLines(result.text), [result.text])
+  const files = read && !failed && !expanded && readPaths.length > 0
   return (
     <div data-event-id={result.id} data-output-category={result.category} {...rowToggleProps(true, expanded, () => onToggle(result.id))}
-      className={cn('group/result relative mt-0.5 flex cursor-pointer items-start gap-2 border-l border-dashed border-line-strong pl-2.5 outline-none hover:bg-hover/60 focus-visible:bg-hover/60', hidden && 'hidden')}>
-      <span aria-hidden="true" className={cn('w-3 shrink-0 select-none text-center leading-5', failed ? 'text-danger' : KIND_TONE.tool_result)}>{failed ? '✕' : '↳'}</span>
+      className={cn('group/result relative flex cursor-pointer items-start gap-2.5 border-t border-line px-2.5 py-0.5 outline-none hover:bg-hover/60 focus-visible:bg-hover/60',
+        (hidden || (!result.text && !result.media?.length)) && 'hidden')}>
       <span className="sr-only">{failed ? 'Error' : 'Result'}</span>
-      <span className="min-w-0 flex-1 leading-5">
-        <ClampedText text={result.text} lines={CLAMP_LINES.tool_result} expanded={expanded}
-          className={failed ? 'text-danger' : 'text-dim'} onToggle={() => onToggle(result.id)} />
+      <span className="min-w-0 flex-1">
+        {files
+          ? readPaths.map((path) => <span key={path} className="flex h-[23px] min-w-0 items-center text-soft"><PathLabel path={path} /></span>)
+          : <ClampedText text={result.text} lines={CLAMP_LINES.tool_result} expanded={expanded}
+            className={failed ? 'text-danger' : 'text-dim'} onToggle={() => onToggle(result.id)} />}
       </span>
-      {!expanded && lineCount > 1 && <span className="shrink-0 select-none text-[11px] leading-5 text-faint tabular-nums">{lineCount} lines</span>}
-      <CopyButton copied={copied} onCopy={() => onCopy(result.id, result.text)} />
+      {!expanded && lineCount > 1 && <span className={cn('shrink-0 select-none text-dim tabular-nums', files && 'leading-[23px]')}>{lineCount} lines</span>}
+      <CopyButton copied={copied} group="result" onCopy={() => onCopy(result.id, result.text)} />
     </div>
   )
 }
@@ -1068,16 +1077,32 @@ const ToolRow = memo(function ToolRow({ use, result, cwd, onOpenChanges, useExpa
   onOpenMedia: (key: string) => void
 }): JSX.Element {
   const mcpTool = isMcpTool(use)
+  const edits = use.edits?.length ? use.edits : undefined
+  const { verb, target, description } = toolParts(use, cwd)
+  const read = !edits && !mcpTool && READ_TOOL.test(verb)
+  const readPaths = read ? description.split('\n').map((line) => relativePath(line.trim(), cwd)).filter(Boolean) : []
+  const label = mcpTool ? 'mcp_tool' : edits ? 'edit' : 'tool_use'
+  const glyph = mcpTool ? MCP_GLYPH : edits ? EDIT_GLYPH : read ? READ_GLYPH : KIND_GLYPH.tool_use
   return (
     <div data-output-category={mcpTool ? 'mcp_tool' : 'tool_use'} data-event-id={use.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(true, useExpanded, () => onToggle(use.id))}
-      className={cn('group relative grid cursor-pointer grid-cols-[52px_120px_minmax(0,1fr)] items-start gap-x-3 px-2 py-1 outline-none transition-[background-color,box-shadow] duration-300 hover:bg-hover/60 focus-visible:bg-hover/60 max-[700px]:grid-cols-[104px_minmax(0,1fr)]',
-        animate && 'motion-safe:animate-row-in', useHidden && 'hidden', highlight && JUMP_HIGHLIGHT)}>
-      <Gutter event={use} label={mcpTool ? 'mcp_tool' : use.edits?.length ? 'edit' : 'tool_use'} glyph={mcpTool ? MCP_GLYPH : use.edits?.length ? EDIT_GLYPH : KIND_GLYPH.tool_use} tone={mcpTool ? 'text-warn' : KIND_TONE.tool_use} />
-      <span className="min-w-0">
-        <ToolUseContent event={use} expanded={useExpanded} cwd={cwd} onOpenChanges={onOpenChanges} onToggle={onToggle} />
-        <ToolResultRow result={result} expanded={resultExpanded} hidden={resultHidden} copied={resultCopied} onToggle={onToggle} onCopy={onCopy} />
-        {media && !resultHidden && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default pl-2.5" />}
-      </span>
+      className={cn(EVENT_ROW, 'cursor-pointer', animate && 'motion-safe:animate-row-in', useHidden && 'hidden', highlight && JUMP_HIGHLIGHT)}>
+      <EventGlyph label={label} glyph={glyph} tone={mcpTool ? 'text-warn' : KIND_TONE.tool_use} tall />
+      <div className="min-w-0">
+        <div className="border border-line bg-raised font-mono text-xs leading-5">
+          <div className="flex h-7 min-w-0 items-center gap-2.5 px-2.5">
+            <span className="shrink-0 font-semibold">{verb}</span>
+            {target && <span className="min-w-0 truncate text-soft">{target}</span>}
+            <ToolOutcome use={use} result={result} />
+          </div>
+          {useExpanded && !edits && description && <div className="border-t border-line px-2.5 py-1">
+            <ClampedText text={description} lines={CLAMP_LINES.tool_use} expanded className="text-soft" />
+          </div>}
+          {edits && useExpanded && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
+          <ToolResultRow result={result} read={read} readPaths={readPaths} expanded={resultExpanded} hidden={resultHidden} copied={resultCopied} onToggle={onToggle} onCopy={onCopy} />
+        </div>
+        {media && !resultHidden && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default" />}
+      </div>
+      <EventTime ts={use.ts} tall />
       <CopyButton copied={useCopied} onCopy={() => onCopy(use.id, use.text)} />
     </div>
   )
@@ -1107,26 +1132,36 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, h
   const [truncated, setTruncated] = useState(false)
   const onTruncated = useCallback((value: boolean): void => setTruncated(value), [])
   const expandable = tool || toolResult || truncated
+  const edits = tool && event.edits?.length ? event.edits : undefined
+  const parts = tool ? toolParts(event, cwd) : null
   return (
     <div data-output-category={mcpTool ? 'mcp_tool' : event.category} data-event-id={event.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(expandable, expanded, () => onToggle(event.id))}
-      className={cn('group relative grid grid-cols-[52px_120px_minmax(0,1fr)] items-start gap-x-3 px-2 py-1 outline-none transition-[background-color,box-shadow] duration-300 hover:bg-hover/60 focus-visible:bg-hover/60 max-[700px]:grid-cols-[104px_minmax(0,1fr)]',
-        expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT,
+      className={cn(EVENT_ROW, expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT,
         animate && 'motion-safe:animate-row-in', hidden && 'hidden')}>
-      <Gutter event={event} label={mcpTool ? 'mcp_tool' : event.edits?.length ? 'edit' : CATEGORY_LABEL[event.category]}
-        glyph={uncommitted ? '▲' : mcpTool ? MCP_GLYPH : event.edits?.length ? EDIT_GLYPH : KIND_GLYPH[event.category]}
-        tone={uncommitted ? 'text-warn' : mcpTool ? 'text-warn' : KIND_TONE[event.category]} />
-      <span className="min-w-0">
-        {tool ? <ToolUseContent event={event} expanded={expanded} cwd={cwd} onOpenChanges={onOpenChanges} onToggle={onToggle} /> :
-          <span className={cn('block min-w-0', event.category === 'message' && 'border-l-2 border-ember-800 py-0.5 pl-3')}>
-            <ClampedText text={event.text} lines={lines} expanded={expanded}
-              className={cn(prose, uncommitted ? 'text-warn' : TEXT_TONE[event.category])}
-              markdown={event.category === 'message' || event.category === 'thinking'}
-              cwd={cwd}
-              showMoreLink={event.category === 'message' || event.category === 'thinking'}
-              onToggle={() => onToggle(event.id)} onTruncated={onTruncated} />
-          </span>}
+      <EventGlyph label={mcpTool ? 'mcp_tool' : edits ? 'edit' : CATEGORY_LABEL[event.category]}
+        glyph={uncommitted ? '▲' : mcpTool ? MCP_GLYPH : edits ? EDIT_GLYPH : KIND_GLYPH[event.category]}
+        tone={uncommitted ? 'text-warn' : mcpTool ? 'text-warn' : KIND_TONE[event.category]} tall={tool} />
+      <div className="min-w-0">
+        {parts ? <div className="border border-line bg-raised font-mono text-xs leading-5">
+          <div className="flex h-7 min-w-0 items-center gap-2.5 px-2.5">
+            <span className="shrink-0 font-semibold">{parts.verb}</span>
+            {parts.target && <span className="min-w-0 truncate text-soft">{parts.target}</span>}
+            {edits && <EditCounts edits={edits} />}
+          </div>
+          {expanded && !edits && parts.description && <div className="border-t border-line px-2.5 py-1">
+            <ClampedText text={parts.description} lines={CLAMP_LINES.tool_use} expanded className="text-soft" />
+          </div>}
+          {edits && expanded && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
+        </div>
+          : <ClampedText text={event.text} lines={lines} expanded={expanded}
+            className={cn(prose ?? 'leading-[21px]', uncommitted ? 'text-warn' : TEXT_TONE[event.category])}
+            markdown={event.category === 'message' || event.category === 'thinking'}
+            cwd={cwd}
+            showMoreLink={event.category === 'message' || event.category === 'thinking'}
+            onToggle={() => onToggle(event.id)} onTruncated={onTruncated} />}
         {media && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default" />}
-      </span>
+      </div>
+      <EventTime ts={event.ts} tall={tool} />
       <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
     </div>
   )

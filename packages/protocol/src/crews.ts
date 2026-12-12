@@ -154,6 +154,9 @@ export interface CrewItem {
   title: string
   body?: string
   reply?: string
+  options?: string[]
+  groupId?: string
+  custom?: boolean
   createdAt: number
   resolvedAt?: number
 }
@@ -182,11 +185,19 @@ export interface CrewMessageInput {
   targets?: string[]
 }
 
-export interface CrewAnswerInput {
-  taskId: string
+export const MAX_CREW_QUESTIONS = 5
+export const MIN_CREW_QUESTION_OPTIONS = 2
+export const MAX_CREW_QUESTION_OPTIONS = 4
+
+export interface CrewQuestionAnswer {
   itemId: string
-  reply: string
+  option?: number
+  reply?: string
 }
+
+export type CrewAnswerInput =
+  | { taskId: string; itemId: string; reply: string }
+  | { taskId: string; answers: CrewQuestionAnswer[] }
 
 export function isCrewPattern(value: unknown): value is CrewPattern {
   return typeof value === 'string' && (CREW_PATTERNS as readonly string[]).includes(value)

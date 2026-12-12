@@ -66,6 +66,9 @@ function toItem(row: ItemRow): CrewItem {
     title: row.title,
     ...(row.body === null ? {} : { body: row.body }),
     ...(row.reply === null ? {} : { reply: row.reply }),
+    ...(row.options === null ? {} : { options: row.options }),
+    ...(row.groupId === null ? {} : { groupId: row.groupId }),
+    ...(row.custom === null ? {} : { custom: row.custom }),
     createdAt: row.createdAt,
     ...(row.resolvedAt === null ? {} : { resolvedAt: row.resolvedAt })
   }
@@ -164,10 +167,10 @@ export class CrewStore {
     return this.messages(taskId).filter((message) => message.targets.length === 0 || message.targets.includes(workerId))
   }
 
-  addItem(taskId: string, item: { workerId?: string; kind: CrewItemKind; title: string; body?: string }): CrewItem {
+  addItem(taskId: string, item: { workerId?: string; kind: CrewItemKind; title: string; body?: string; options?: string[]; groupId?: string }): CrewItem {
     const row = this.db(taskId).insert(crewItems).values({
       id: randomUUID(), taskId, workerId: item.workerId ?? null, kind: item.kind, title: item.title,
-      body: item.body ?? null, reply: null, createdAt: Date.now(), resolvedAt: null
+      body: item.body ?? null, reply: null, options: item.options ?? null, groupId: item.groupId ?? null, custom: null, createdAt: Date.now(), resolvedAt: null
     }).returning().get()
     return toItem(row)
   }
@@ -177,7 +180,7 @@ export class CrewStore {
       .orderBy(asc(crewItems.createdAt)).all().map(toItem)
   }
 
-  updateItem(taskId: string, itemId: string, patch: Partial<Pick<CrewItem, 'kind' | 'title' | 'body' | 'reply' | 'resolvedAt'>>): CrewItem {
+  updateItem(taskId: string, itemId: string, patch: Partial<Pick<CrewItem, 'kind' | 'title' | 'body' | 'reply' | 'custom' | 'resolvedAt'>>): CrewItem {
     const values: Partial<typeof crewItems.$inferInsert> = {}
     for (const [key, value] of Object.entries(patch)) (values as Record<string, unknown>)[key] = value === undefined ? null : value
     const row = this.db(taskId).update(crewItems).set(values)

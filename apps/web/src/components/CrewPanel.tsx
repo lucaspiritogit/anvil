@@ -1,7 +1,7 @@
 import { useState, type JSX, type ReactNode } from 'react'
 import {
   AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, crewIssues, crewTotals,
-  type CrewIssue, type CrewItem, type CrewLanePlan, type CrewMessage, type CrewPattern, type CrewProposal, type CrewScore,
+  type CrewIssue, type CrewLanePlan, type CrewPattern, type CrewProposal, type CrewScore,
   type CrewSnapshot, type CrewTriage, type CrewVerdict, type CrewWorker
 } from '@anvil/protocol/crews'
 import type { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
@@ -11,12 +11,15 @@ import { formatCost, formatTokens } from '../format'
 import { useStore } from '../state/store'
 import { StatusGlyph } from './StatusGlyph'
 import { CrewScreenshots } from './CrewScreenshots'
-import { CAP, CARD, CrewTimeline, CrewWorkerModal, SMALL, TAG, WORKER_WORD, latest, shortLabel } from './CrewTimeline'
+import { AskCard, askGroups, type AskDrafts } from './CrewAsk'
+import {
+  BLK_DEFAULT, BLK_GHOST, BLK_PRIMARY, CAP, CARD, CrewTimeline, CrewWorkerModal, DOT_EMBER, SMALL, SectionHead, TAG, WORKER_WORD, latest, shortLabel
+} from './CrewTimeline'
 
-const SEVERITY: Record<CrewIssue['severity'], { label: string; tone: string }> = {
-  high: { label: 'High', tone: 'bg-danger-tint text-danger-text' },
-  medium: { label: 'Medium', tone: 'bg-warn-tint text-warn-text' },
-  low: { label: 'Low', tone: 'bg-hover text-soft' }
+const SEVERITY: Record<CrewIssue['severity'], { label: string; title: string; tone: string }> = {
+  high: { label: 'Hi', title: 'High severity', tone: 'bg-danger text-canvas' },
+  medium: { label: 'Md', title: 'Medium severity', tone: 'bg-warn text-canvas' },
+  low: { label: 'Lo', title: 'Low severity', tone: 'bg-line-strong text-fg' }
 }
 const PATTERN_HELP: Record<CrewPattern, { what: string; crew: string }> = {
   single: { what: 'One agent does the whole task. Best for small, low-risk changes.', crew: '1 builder' },
@@ -140,93 +143,120 @@ function buildSteps(snapshot: CrewSnapshot, issues: CrewIssue[]): Step[] {
   }))
 }
 
-function routeSummary(message: CrewMessage, byId: Map<string, CrewWorker>): string {
-  const names = (ids: string[]): string => ids.map((id) => byId.get(id)?.label ?? 'an agent').join(', ')
-  if (message.targets.length) return `You sent this to ${names(message.targets)}`
-  const { route } = message
-  if (!route) return 'Waiting for the orchestrator to choose who handles it'
-  if (route.action === 'answer') return 'Answered by the orchestrator'
-  if (!route.workerIds.length) return 'Kept for the agents that start next'
-  return route.action === 'default' ? `Sent to ${names(route.workerIds)} by Anvil's default route` : `The orchestrator sent this to ${names(route.workerIds)}`
+const LOG_LATEST = 4
+
+interface LogEntry { key: string; at: number; mark: string; markTone: string; who: ReactNode; you?: boolean; body: ReactNode }
+
+function WorkerLink({ worker, onOpen }: { worker: CrewWorker; onOpen: (workerId: string) => void }): JSX.Element {
+  return <button type="button" aria-haspopup="dialog" onClick={() => onOpen(worker.id)}
+    className="font-semibold text-fg underline-offset-2 hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{shortLabel(worker)}</button>
 }
 
-/** Every follow-up with where it went: the user's words verbatim, then the orchestrator's choice and its reason. */
-function Messages({ snapshot, onOpen }: { snapshot: CrewSnapshot; onOpen: (workerId: string) => void }): JSX.Element | null {
-  const { messages, workers } = snapshot
-  const [all, setAll] = useState(false)
-  if (!messages.length) return null
+function joinLinks(workers: CrewWorker[], onOpen: (workerId: string) => void): ReactNode {
+  return workers.map((worker, index) => <span key={worker.id}>{index > 0 && ', '}<WorkerLink worker={worker} onOpen={onOpen} /></span>)
+}
+
+function logEntries(snapshot: CrewSnapshot, onOpen: (workerId: string) => void): LogEntry[] {
+  const { messages, workers, items } = snapshot
   const byId = new Map(workers.map((worker) => [worker.id, worker]))
   const router = workers.find((worker) => worker.assignment.duty === 'route')
-  const newestFirst = [...messages].reverse()
-  const shown = all ? newestFirst : newestFirst.slice(0, 1)
+  const orchestrator: ReactNode = router
+    ? <button type="button" aria-haspopup="dialog" onClick={() => onOpen(router.id)} className="text-left hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">orchestrator</button>
+    : 'orchestrator'
+  const entries: LogEntry[] = []
+  for (const message of messages) {
+    const targets = message.targets.map((id) => byId.get(id)).filter((worker): worker is CrewWorker => Boolean(worker))
+    entries.push({
+      key: `${message.id}:you`, at: message.createdAt, mark: '›', markTone: 'text-ember-400', who: 'you', you: true,
+      body: <>
+        <span className="whitespace-pre-wrap break-words">{message.text}</span>
+        {targets.length > 0 && <span className="block text-dim">You sent this to {joinLinks(targets, onOpen)}</span>}
+      </>
+    })
+    if (targets.length) continue
+    const { route } = message
+    const recipients = (route?.workerIds ?? []).map((id) => byId.get(id)).filter((worker): worker is CrewWorker => Boolean(worker))
+    entries.push({
+      key: `${message.id}:route`, at: message.createdAt + 1, mark: '‹', markTone: 'text-ember-400', who: orchestrator,
+      body: !route
+        ? <span className="flex items-center gap-2 text-dim"><StatusGlyph glyph="running" className="text-run" />The orchestrator is choosing who handles this</span>
+        : <>
+          {route.action === 'answer'
+            ? <span className="block max-h-72 overflow-y-auto whitespace-pre-wrap break-words">{route.reply ?? 'Answered by the orchestrator'}</span>
+            : <span className="block">
+              {!recipients.length ? 'Kept for the agents that start next'
+                : <>{route.action === 'default' ? 'Sent to' : 'The orchestrator sent this to'} {joinLinks(recipients, onOpen)}{route.action === 'default' && <span className="text-dim"> by Anvil's default route</span>}</>}
+            </span>}
+          <span className="block break-words text-dim">{route.action === 'default' ? route.reason : `Why: ${route.reason}`}</span>
+        </>
+    })
+  }
+  for (const item of items) {
+    if (item.kind === 'question') continue
+    const worker = item.workerId ? byId.get(item.workerId) : undefined
+    if (item.kind === 'answer') {
+      entries.push({
+        key: item.id, at: item.resolvedAt ?? item.createdAt, mark: '›', markTone: 'text-ember-400', who: 'you', you: true,
+        body: <>
+          <span className="whitespace-pre-wrap break-words">{item.reply}</span>
+          {item.custom && item.options?.length ? <span className="ml-2 bg-hover px-1 text-[11px] uppercase tracking-[0.08em] text-soft">custom</span> : null}
+          <span className="block break-words text-dim">Answered {worker ? <WorkerLink worker={worker} onOpen={onOpen} /> : 'an agent'}: {item.title}</span>
+        </>
+      })
+      continue
+    }
+    entries.push({
+      key: item.id, at: item.createdAt, mark: item.kind === 'done' ? '✓' : '◐', markTone: item.kind === 'done' ? 'text-ok' : 'text-warn',
+      who: worker ? <button type="button" aria-haspopup="dialog" onClick={() => onOpen(worker.id)} className="truncate text-left lowercase hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">{shortLabel(worker)}</button> : 'anvil',
+      body: <>
+        <span className="whitespace-pre-wrap break-words">{item.title}</span>
+        {item.body && <details className="text-dim">
+          <summary className="cursor-pointer select-none hover:text-fg">Details</summary>
+          <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words">{item.body}</p>
+        </details>}
+      </>
+    })
+  }
+  return entries.sort((a, b) => a.at - b.at)
+}
+
+function LogRow({ entry }: { entry: LogEntry }): JSX.Element {
   return (
-    <section aria-label="Your messages" className={cn(CARD, 'flex flex-col gap-3 px-4 py-3.5')}>
-      <div className="flex items-center justify-between gap-3">
-        <h3 className={CAP}>Your messages</h3>
-        {messages.length > 1 && <button type="button" className={SMALL} aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? 'Show latest only' : `Show ${messages.length - 1} earlier`}
-        </button>}
-      </div>
-      <ol className="flex flex-col gap-3">
-        {shown.map((message) => {
-          const { route } = message
-          const recipients = (message.targets.length ? message.targets : route?.workerIds ?? []).map((id) => byId.get(id)).filter((worker): worker is CrewWorker => Boolean(worker))
-          const lead = message.targets.length ? 'You sent this to'
-            : !route ? null
-              : route.action === 'answer' ? 'Answered by'
-                : !recipients.length ? 'Kept for the agents that start next'
-                  : route.action === 'default' ? 'Sent to' : 'The orchestrator sent this to'
-          return (
-            <li key={message.id} className="flex flex-col gap-2 border-l-2 border-line-strong pl-3">
-              <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed">{message.text}</p>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
-                {!route && !message.targets.length && <>
-                  <StatusGlyph glyph="running" className="text-run" />
-                  <span className="text-soft">The orchestrator is choosing who handles this</span>
-                </>}
-                {lead && <span className="text-soft">{lead}</span>}
-                {recipients.map((worker) => (
-                  <button key={worker.id} type="button" className={SMALL} aria-haspopup="dialog" onClick={() => onOpen(worker.id)}>{shortLabel(worker)}</button>
-                ))}
-                {route?.action === 'default' && recipients.length > 0 && <span className="text-dim">by Anvil's default route</span>}
-                {router && (route?.action === 'answer' || (!route && !message.targets.length)) && <button type="button" className={SMALL} aria-haspopup="dialog" onClick={() => onOpen(router.id)}>Orchestrator</button>}
-              </div>
-              {route?.reply && <p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words border border-line bg-canvas px-3 py-2.5 text-[13.5px] leading-relaxed">{route.reply}</p>}
-              {route && <p className="break-words text-xs text-dim">{route.action === 'default' ? route.reason : `Why: ${route.reason}`}</p>}
-            </li>
-          )
-        })}
+    <li className={cn('grid grid-cols-[14px_110px_minmax(0,1fr)] gap-2', entry.you ? 'text-fg' : 'text-soft')}>
+      <span aria-hidden="true" className={entry.markTone}>{entry.mark}</span>
+      <span className="min-w-0 truncate text-dim">{entry.who}</span>
+      <div className="min-w-0">{entry.body}</div>
+    </li>
+  )
+}
+
+/** The request, every follow-up and where it went, answers and progress, as compact rows with the latest first in view. */
+function Log({ snapshot, onOpen }: { snapshot: CrewSnapshot; onOpen: (workerId: string) => void }): JSX.Element {
+  const { crew } = snapshot
+  const [all, setAll] = useState(false)
+  const entries = logEntries(snapshot, onOpen)
+  const hidden = all ? 0 : Math.max(0, entries.length - LOG_LATEST)
+  const extra = entries.length > LOG_LATEST
+  const longRequest = crew.userRequest.length > 160 || crew.userRequest.includes('\n')
+  const request: LogEntry = {
+    key: 'request', at: crew.createdAt, mark: '›', markTone: 'text-ember-400', who: 'you · request', you: true,
+    body: <span className={cn('block break-words', all ? 'whitespace-pre-wrap' : 'line-clamp-2')}>{all ? crew.userRequest : crew.userRequest.replace(/\s+/g, ' ')}</span>
+  }
+  return (
+    <section aria-label="Log">
+      <SectionHead title="Log" count={entries.length + 1} />
+      <ol className="flex flex-col gap-1 font-mono text-xs leading-[18px]">
+        <LogRow entry={request} />
+        {entries.slice(hidden).map((entry) => <LogRow key={entry.key} entry={entry} />)}
       </ol>
+      {(extra || longRequest) && <button type="button" className={cn(BLK_GHOST, 'mt-1.5')} aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? (extra ? 'Show latest' : 'Collapse') : extra ? `+ ${entries.length - LOG_LATEST} earlier` : 'Full request'}
+      </button>}
     </section>
   )
 }
 
-function RequestBar({ snapshot }: { snapshot: CrewSnapshot }): JSX.Element {
-  const { crew, messages, workers } = snapshot
-  const [open, setOpen] = useState(false)
-  const byId = new Map(workers.map((worker) => [worker.id, worker]))
-  return (
-    <section aria-label="Your request" className={cn(CARD, 'flex items-start gap-4 px-4 py-3')}>
-      <p className={cn(CAP, 'shrink-0 pt-0.5')}>Your request</p>
-      <div className="min-w-0 flex-1">
-        <p className={cn('font-mono text-[12.5px] leading-relaxed text-soft', open ? 'whitespace-pre-wrap break-words' : 'truncate')}>
-          {open ? crew.userRequest : crew.userRequest.replace(/\s+/g, ' ')}
-        </p>
-        {open && messages.length > 0 && <ol className="mt-2 space-y-1.5 text-xs">
-          {messages.map((message) => <li key={message.id} className="border-l-2 border-line-strong pl-2">
-            <p className="whitespace-pre-wrap break-words font-mono">{message.text}</p>
-            <p className="mt-0.5 text-[11px] text-dim">{routeSummary(message, byId)}</p>
-          </li>)}
-        </ol>}
-      </div>
-      <button type="button" className={cn(SMALL, 'shrink-0')} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Collapse' : messages.length ? `Show all · ${plural(messages.length, 'follow-up')}` : 'Show all'}
-      </button>
-    </section>
-  )
-}
-
-function IssueCard({ issue, selected, selectable, onSelect, onResolve, onOpenChanges }: {
+function IssueRow({ issue, selected, selectable, onSelect, onResolve, onOpenChanges }: {
   issue: CrewIssue
   selected: boolean
   selectable: boolean
@@ -239,50 +269,31 @@ function IssueCard({ issue, selected, selectable, onSelect, onResolve, onOpenCha
   const action = useAction()
   const severity = SEVERITY[issue.severity]
   const id = `crew-issue-${issue.key}`
+  const checked = selected && issue.state === 'open'
+  const off = !checked
   return (
-    <li className={cn(CARD, 'flex flex-wrap items-start gap-3 px-4 py-3.5', issue.state !== 'open' && 'opacity-60', selected && issue.state === 'open' && 'border-ember-800')}>
-      <input type="checkbox" id={id} className="mt-0.5 size-[18px] shrink-0 accent-accent" checked={selected && issue.state === 'open'}
-        disabled={!selectable || issue.state !== 'open'} onChange={(event) => onSelect(event.target.checked)} />
-      <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-1.5">
-        <div className="flex items-start gap-2">
-          <span className={cn(TAG, severity.tone)}>{severity.label}</span>
-          {issue.state === 'sent' && <span className={cn(TAG, 'bg-run-tint text-run-text')}>Sent to builder</span>}
-          {issue.state === 'dismissed' && <span className={cn(TAG, 'bg-hover text-soft')}>Dismissed</span>}
-          <label htmlFor={id} className={cn('min-w-0 flex-1 break-words text-[14.5px] font-semibold', open ? 'whitespace-pre-wrap' : 'line-clamp-2')}>{issue.body}</label>
-        </div>
-        <p className="break-all font-mono text-xs text-dim">
-          {issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''} · ` : ''}found by {issue.sources.join(' + ')}
+    <li className={cn('grid grid-cols-[16px_auto_minmax(0,1fr)_auto] items-start gap-x-3 border-b border-line py-3', issue.state !== 'open' && 'opacity-60')}>
+      <span className="relative mt-0.5 grid size-4 place-items-center">
+        <input type="checkbox" id={id} checked={checked} disabled={!selectable || issue.state !== 'open'} onChange={(event) => onSelect(event.target.checked)}
+          className="peer size-4 cursor-pointer appearance-none border border-line-strong checked:border-accent checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed" />
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="pointer-events-none absolute hidden size-3 fill-none stroke-canvas stroke-[3.5] peer-checked:block" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg>
+      </span>
+      <span title={severity.title} className={cn('inline-grid h-5 min-w-6 place-items-center px-[5px] font-mono text-[11px] font-bold uppercase tracking-[0.06em]', severity.tone)}>{severity.label}</span>
+      <div className="min-w-0">
+        <label htmlFor={id} className={cn('block break-words text-sm font-medium leading-5', open ? 'whitespace-pre-wrap' : 'line-clamp-2', off && 'text-soft')}>{issue.body}</label>
+        <p className="mt-1 break-all font-mono text-[11px] leading-4 text-dim">
+          {issue.state === 'sent' && <span className="mr-2 bg-run-tint px-1 uppercase tracking-[0.08em] text-run-text">Sent to builder</span>}
+          {issue.state === 'dismissed' && <span className="mr-2 bg-hover px-1 uppercase tracking-[0.08em] text-soft">Dismissed</span>}
+          {issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''} · ` : ''}{issue.sources.join(' + ').toLowerCase()}
         </p>
-        {action.error && <p role="alert" className="text-xs text-danger">{action.error}</p>}
+        {action.error && <p role="alert" className="mt-1 text-xs text-danger">{action.error}</p>}
       </div>
-      <div className="flex shrink-0 gap-1.5">
-        {long && <button type="button" className={SMALL} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Less' : 'Details'}</button>}
-        {issue.file && onOpenChanges && <button type="button" className={SMALL} onClick={onOpenChanges}>Open changes</button>}
-        {issue.state !== 'sent' && <button type="button" className={SMALL} disabled={action.busy}
+      <div className="-mt-1.5 flex gap-0.5">
+        {long && <button type="button" className={cn(BLK_GHOST, 'h-7 px-2')} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Less' : 'Details'}</button>}
+        {issue.file && onOpenChanges && <button type="button" className={cn(BLK_GHOST, 'h-7 px-2')} title="Open changes" onClick={onOpenChanges}>Diff</button>}
+        {issue.state !== 'sent' && <button type="button" className={cn(BLK_GHOST, 'h-7 px-2')} disabled={action.busy}
           onClick={() => action.run(() => onResolve(issue.state === 'dismissed' ? 'open' : 'dismissed'))}>{issue.state === 'dismissed' ? 'Restore' : 'Dismiss'}</button>}
       </div>
-    </li>
-  )
-}
-
-function QuestionCard({ item, worker, onAnswer }: { item: CrewItem; worker?: CrewWorker; onAnswer: (reply: string) => Promise<void> }): JSX.Element {
-  const [reply, setReply] = useState('')
-  const action = useAction()
-  return (
-    <li className="flex flex-col gap-2.5 border border-review/30 bg-review-tint px-4 py-3.5">
-      <p className={cn(CAP, 'text-review-text')}>Question{worker ? ` from ${shortLabel(worker)}` : ''}</p>
-      <p className="whitespace-pre-wrap break-words text-[14.5px] font-semibold">{item.title}</p>
-      {item.body && <p className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-[13px] text-soft">{item.body}</p>}
-      {item.workerId && <form className="flex flex-wrap gap-2" onSubmit={(event) => {
-        event.preventDefault()
-        if (!reply.trim() || action.busy) return
-        action.run(() => onAnswer(reply).then(() => setReply('')))
-      }}>
-        <input value={reply} onChange={(event) => setReply(event.target.value)} aria-label={`Reply to: ${item.title}`}
-          placeholder="Type a reply, sent word for word" className={cn(field.control, 'min-w-0 flex-[1_1_220px] px-2.5 py-1.5 text-[13px]')} />
-        <button type="submit" className={cn(btn.ghost, 'px-3 py-1.5 text-[13px]')} disabled={!reply.trim() || action.busy}>{action.busy ? 'Sending…' : 'Reply'}</button>
-      </form>}
-      {action.error && <p role="alert" className="text-xs text-danger">{action.error}</p>}
     </li>
   )
 }
@@ -428,6 +439,7 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
   const [agentFilter, setAgentFilter] = useState<string | null>(null)
   const [picked, setPicked] = useState<Record<string, boolean>>({})
   const [chosenPattern, setChosenPattern] = useState<CrewPattern | null>(null)
+  const [drafts, setDrafts] = useState<AskDrafts>({})
   const primary = useAction()
   const secondary = useAction()
   if (!active) return <section id="task-panel-crew" hidden />
@@ -442,7 +454,6 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
   const isSelected = (issue: CrewIssue): boolean => picked[issue.key] ?? issue.severity !== 'low'
   const selected = open.filter(isSelected)
   const questions = items.filter((item) => item.kind === 'question')
-  const activity = items.filter((item) => item.kind !== 'question').sort((a, b) => b.createdAt - a.createdAt)
   const byId = new Map(workers.map((worker) => [worker.id, worker]))
   const running = crew.status === 'running'
   const confirming = crew.stage === 'Confirm'
@@ -457,16 +468,16 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
   let headline: string
   let subline: string
   if (confirming) {
-    status = { label: 'Needs you', tone: 'bg-warn-tint text-warn-text' }
+    status = { label: 'Needs you', tone: 'bg-warn text-canvas' }
     headline = `Start with ${CREW_PATTERN_LABEL[pattern].toLowerCase()}?`
     subline = pattern === triage?.pattern ? 'This is what triage suggests. Pick another pattern to override it.' : `You are overriding triage, which suggested ${triage ? CREW_PATTERN_LABEL[triage.pattern].toLowerCase() : 'another pattern'}.`
   } else if (running) {
-    status = questions.length ? { label: 'Needs you', tone: 'bg-warn-tint text-warn-text' } : { label: 'Running', tone: 'bg-run-tint text-run-text' }
+    status = questions.length ? { label: 'Needs you', tone: 'bg-warn text-canvas' } : { label: 'Running', tone: 'bg-run text-canvas' }
     headline = RUNNING_HEADLINE[crew.stage] ?? crew.stage
     subline = questions.length ? `${plural(questions.length, 'question')} waiting for your answer below.` : working ? `${working} of ${plural(workers.length, 'agent')} working. Nothing needs you right now.` : 'Nothing needs you right now.'
   } else if (crew.status === 'complete' || crew.status === 'waiting') {
     const needs = blocking.length > 0 || questions.length > 0
-    status = needs ? { label: 'Needs you', tone: 'bg-warn-tint text-warn-text' } : { label: 'Ready', tone: 'bg-ok-tint text-ok-text' }
+    status = needs ? { label: 'Needs you', tone: 'bg-warn text-canvas' } : { label: 'Ready', tone: 'bg-ok text-canvas' }
     headline = blocking.length ? `${plural(blocking.length, 'issue')} block${blocking.length === 1 ? 's' : ''} this change`
       : questions.length ? `${plural(questions.length, 'question')} need${questions.length === 1 ? 's' : ''} your answer`
         : 'Nothing blocks this change'
@@ -474,7 +485,7 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
       : questions.length ? 'Answer below, or send a follow-up from the composer.'
         : open.length ? `${plural(open.length, 'minor issue')} left. Send them to the builder or review the diff and ship.` : 'Review the diff in Changes, then ship.'
   } else {
-    status = { label: 'Stopped', tone: 'bg-danger-tint text-danger-text' }
+    status = { label: 'Stopped', tone: 'bg-danger text-canvas' }
     headline = crew.status === 'cancelled' ? 'You stopped this crew' : 'The crew stopped before finishing'
     subline = crew.status === 'cancelled' ? 'Send a follow-up to continue, or try another pattern.' : lastError ?? 'Send a follow-up to continue, or try another pattern.'
   }
@@ -485,45 +496,57 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
   const resolve = (keys: string[], state: 'open' | 'dismissed'): Promise<void> => window.anvil.crews.resolve({ taskId, keys, state })
   const canSend = stopped && !confirming
 
+  const needsYou = status.label === 'Needs you'
+  const heroCount = confirming ? '?' : String(blocking.length || questions.length || open.length || (running ? working : 0))
+  const countTone = needsYou ? 'bg-accent' : running ? 'bg-run' : status.label === 'Ready' ? 'bg-ok' : 'bg-danger'
+  const meta = [
+    crew.workflow.auto ? 'Auto' : CREW_PATTERN_LABEL[crew.pattern],
+    crew.round > 0 && `R${crew.round}`,
+    workers.length > 0 && plural(workers.length, 'agent'),
+    workers.length > 0 && formatTokens(totals.totalTokens),
+    totals.costUsd !== null && formatCost(totals.costUsd)
+  ].filter(Boolean).join(' · ')
+
   return (
     <section id="task-panel-crew" aria-label="Crew" className="@container/crew flex min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-5 p-5">
-        <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-          <div className="flex min-w-0 flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className={cn(TAG, 'px-2', status.tone)}>{status.label}</span>
-              <span className="text-[13px] text-dim">
-                {crew.workflow.auto ? 'Auto' : CREW_PATTERN_LABEL[crew.pattern]}
-                {crew.round > 0 && ` · round ${crew.round}`}
-                {workers.length > 0 && ` · ${plural(workers.length, 'agent')} · ${formatTokens(totals.totalTokens)}`}
-                {totals.costUsd !== null && ` · ${formatCost(totals.costUsd)}`}
-              </span>
+      <div className="flex w-full min-w-0 flex-col gap-7 px-5 pb-4 [&>*]:shrink-0">
+        <header className="relative -mx-5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-stretch overflow-hidden border-b border-line max-[760px]:grid-cols-[auto_minmax(0,1fr)]">
+          <div aria-hidden="true" className={cn('pointer-events-none absolute inset-0 [mask-image:linear-gradient(100deg,transparent_35%,#000_95%)]', DOT_EMBER)} />
+          <div aria-hidden="true" className={cn('relative grid w-24 place-items-center font-mono text-[52px] font-bold leading-none text-canvas', countTone)}>{heroCount}</div>
+          <div className="relative flex min-w-0 flex-col justify-center gap-1.5 px-5 py-[18px]">
+            <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] uppercase leading-4 tracking-[0.08em] text-dim">
+              <span className={cn('inline-grid h-5 place-items-center px-[5px] font-bold tracking-[0.06em]', status.tone)}>{status.label}</span>
+              <span>{meta}</span>
             </div>
-            <h2 className="text-[26px] font-semibold leading-tight tracking-[-0.01em]">{headline}</h2>
-            <p className="break-words text-sm text-dim">{subline}</p>
+            <h2 className="font-mono text-xl font-semibold leading-[1.2] tracking-[-0.01em]">{headline}</h2>
+            <p className="break-words text-[13px] text-dim">{subline}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {confirming && <button type="button" className={cn(btn.primary, 'px-4 py-2.5')} disabled={primary.busy}
+          <div className="relative flex flex-wrap items-center gap-1.5 px-5 max-[760px]:col-span-2 max-[760px]:pb-4">
+            {confirming && <button type="button" className={BLK_PRIMARY} disabled={primary.busy}
               onClick={() => primary.run(() => window.anvil.crews.choose({ taskId, pattern }))}>{primary.busy ? 'Starting…' : `Start ${CREW_PATTERN_LABEL[pattern].toLowerCase()}`}</button>}
             {canSend && open.length > 0 && <>
-              <button type="button" className={cn(btn.primary, 'px-4 py-2.5')} disabled={!selected.length || primary.busy}
+              <button type="button" className={BLK_PRIMARY} disabled={!selected.length || primary.busy}
                 onClick={() => primary.run(() => window.anvil.crews.fix({ taskId, keys: selected.map((issue) => issue.key) }).then(() => setPicked({})))}>
                 {primary.busy ? 'Sending…' : selected.length ? `Send ${selected.length} to builder` : 'Select issues to fix'}
               </button>
-              <button type="button" className={cn(btn.ghost, 'py-2.5')} disabled={secondary.busy}
-                onClick={() => secondary.run(() => resolve(open.map((issue) => issue.key), 'dismissed'))}>Accept as is</button>
+              <button type="button" className={BLK_DEFAULT} disabled={secondary.busy} title="Dismiss every open issue and keep the change as is"
+                onClick={() => secondary.run(() => resolve(open.map((issue) => issue.key), 'dismissed'))}>Accept</button>
             </>}
-            {onOpenChanges && stopped && !confirming && <button type="button" className={cn(btn.ghost, 'py-2.5')} onClick={onOpenChanges}>Open changes</button>}
-            {running && <button type="button" className={cn(btn.ghost, 'py-2.5')} disabled={secondary.busy}
+            {onOpenChanges && stopped && !confirming && <button type="button" className={BLK_GHOST} title="Open changes" onClick={onOpenChanges}>Changes</button>}
+            {running && <button type="button" className={BLK_GHOST} disabled={secondary.busy}
               onClick={() => secondary.run(() => cancelTask(taskId))}>{confirming ? 'Cancel' : 'Stop crew'}</button>}
           </div>
-          {(primary.error || secondary.error) && <p role="alert" className="w-full text-sm text-danger">{primary.error ?? secondary.error}</p>}
+          {(primary.error || secondary.error) && <p role="alert" className="relative col-span-full px-5 pb-3 text-sm text-danger">{primary.error ?? secondary.error}</p>}
         </header>
 
-        <RequestBar snapshot={snapshot} />
-        <Messages snapshot={snapshot} onOpen={setOpenWorker} />
-        <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker}
-          upcoming={crew.stage === 'Routing' || crew.stage === 'Errand' ? [] : buildSteps(snapshot, issues).filter((step) => step.state === 'upcoming' && step.id !== 'done')} />
+        {!confirming && askGroups(items, workers).map((group) => <AskCard key={group.key} group={group} drafts={drafts}
+          onDraft={(itemId, draft) => setDrafts((current) => {
+            const next = { ...current }
+            if (draft) next[itemId] = draft
+            else delete next[itemId]
+            return next
+          })}
+          onSend={(answers) => window.anvil.crews.answer({ taskId, answers })} />)}
 
         {confirming && triage && <>
           <section aria-label="Why triage picked this" className={cn(CARD, 'flex flex-wrap items-start gap-x-6 gap-y-3 px-4 py-3.5')}>
@@ -537,68 +560,48 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
         </>}
 
         {!confirming && <>
-            {questions.length > 0 && <ul aria-label="Questions" className="flex flex-col gap-3">
-              {questions.map((item) => <QuestionCard key={item.id} item={item} worker={item.workerId ? byId.get(item.workerId) : undefined}
-                onAnswer={(reply) => window.anvil.crews.answer({ taskId, itemId: item.id, reply })} />)}
-            </ul>}
+          <Candidates snapshot={snapshot} />
+          <CouncilTally snapshot={snapshot} />
 
-            <Candidates snapshot={snapshot} />
-            <CouncilTally snapshot={snapshot} />
-
-            <section aria-label="Issues" className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-base font-semibold">Issues</h3>
-                {issues.length > 0 && <div className="flex flex-wrap gap-1.5">
+          <section aria-label="Issues">
+            <SectionHead title="Issues" count={issues.length}>
+              {issues.length > 0 && <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex border border-line-strong">
                   {(['all', 'blocking', 'minor'] as const).map((value) => (
                     <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
-                      className={cn('border px-3 py-1 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
-                        filter === value ? 'border-fg bg-fg text-canvas' : 'border-line-strong text-soft hover:bg-hover')}>
-                      {value === 'all' ? 'All' : value === 'blocking' ? 'Blocking' : 'Minor'} {filterCount(value)}
+                      className={cn('h-[22px] px-2 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&+&]:border-l [&+&]:border-line-strong',
+                        filter === value ? 'bg-fg text-canvas' : 'text-dim hover:text-fg')}>
+                      {value === 'all' ? 'All' : value === 'blocking' ? 'Blocking' : 'Minor'} <span className="font-normal opacity-70">{filterCount(value)}</span>
                     </button>
                   ))}
-                  {agentFilter && <button type="button" className={SMALL} onClick={() => setAgentFilter(null)}>
-                    Only {byId.get(agentFilter) ? shortLabel(byId.get(agentFilter)!) : 'one agent'} ×
-                  </button>}
-                </div>}
-              </div>
-              {shown.length > 0 && <ul className="flex flex-col gap-3">
-                {shown.map((issue) => <IssueCard key={issue.key} issue={issue} selected={isSelected(issue)} selectable={canSend}
-                  onSelect={(value) => setPicked((current) => ({ ...current, [issue.key]: value }))}
-                  onResolve={(state) => resolve([issue.key], state)} onOpenChanges={onOpenChanges} />)}
-              </ul>}
-              {shown.length === 0 && <p className="border border-dashed border-line-strong px-4 py-5 text-sm text-dim">
-                {issues.length ? 'No issues match this filter.'
-                  : running ? 'Problems the verifiers and reviewers find appear here, ready to send back to the builder.'
-                    : 'No verifier or reviewer reported a problem.'}
-              </p>}
-            </section>
-
-            <CrewScreenshots taskId={taskId} workers={workers} agentFilter={agentFilter} onOpenWorker={setOpenWorker} />
-
-            {activity.length > 0 && <details className="text-[13px]">
-              <summary className="cursor-pointer select-none text-dim hover:text-fg">Activity · {plural(activity.length, 'update')}</summary>
-              <ol className={cn(CARD, 'mt-2 divide-y divide-line')}>
-                {activity.map((item) => {
-                  const worker = item.workerId ? byId.get(item.workerId) : undefined
-                  return <li key={item.id} className="px-4 py-2.5">
-                    <p className="flex items-start gap-2">
-                      <span aria-hidden="true" className={cn('w-3 shrink-0 font-mono text-xs leading-5', item.kind === 'done' ? 'text-ok' : item.kind === 'answer' ? 'text-run' : 'text-warn')}>
-                        {item.kind === 'done' ? '✓' : item.kind === 'answer' ? '◆' : '◐'}
-                      </span>
-                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{item.title}</span>
-                      {worker && <span className="shrink-0 text-xs text-dim">{shortLabel(worker)}</span>}
-                    </p>
-                    {item.reply && <p className="ml-5 mt-1 whitespace-pre-wrap border-l-2 border-line-strong pl-2 text-dim">You: {item.reply}</p>}
-                    {item.body && <details className="ml-5 mt-1 text-xs text-dim">
-                      <summary className="cursor-pointer select-none">Details</summary>
-                      <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words">{item.body}</p>
-                    </details>}
-                  </li>
-                })}
-              </ol>
-            </details>}
-          {stopped && <PatternSwitch taskId={taskId} current={crew.pattern} />}
+                </div>
+                {agentFilter && <button type="button" className={cn(BLK_GHOST, 'h-[22px] px-2')} onClick={() => setAgentFilter(null)}>
+                  Only {byId.get(agentFilter) ? shortLabel(byId.get(agentFilter)!) : 'one agent'} ×
+                </button>}
+              </div>}
+            </SectionHead>
+            {shown.length > 0 && <ul className="border-t border-line">
+              {shown.map((issue) => <IssueRow key={issue.key} issue={issue} selected={isSelected(issue)} selectable={canSend}
+                onSelect={(value) => setPicked((current) => ({ ...current, [issue.key]: value }))}
+                onResolve={(state) => resolve([issue.key], state)} onOpenChanges={onOpenChanges} />)}
+            </ul>}
+            {shown.length === 0 && <p className="border border-dashed border-line-strong px-4 py-5 text-sm text-dim">
+              {issues.length ? 'No issues match this filter.'
+                : running ? 'Problems the verifiers and reviewers find appear here, ready to send back to the builder.'
+                  : 'No verifier or reviewer reported a problem.'}
+            </p>}
+          </section>
         </>}
+
+        <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker}
+          upcoming={crew.stage === 'Routing' || crew.stage === 'Errand' ? [] : buildSteps(snapshot, issues).filter((step) => step.state === 'upcoming' && step.id !== 'done')} />
+
+        {!confirming && <CrewScreenshots taskId={taskId} workers={workers} agentFilter={agentFilter} onOpenWorker={setOpenWorker} />}
+
+        <Log snapshot={snapshot} onOpen={setOpenWorker} />
+
+        {!confirming && stopped && <PatternSwitch taskId={taskId} current={crew.pattern} />}
+
         {openWorker && <CrewWorkerModal task={task} presentation={presentation} snapshot={snapshot} workerId={openWorker}
           issueCount={issues.filter((issue) => issue.workerIds.includes(openWorker)).length}
           onSelect={setOpenWorker} onOpenChanges={onOpenChanges} onClose={() => setOpenWorker(null)}

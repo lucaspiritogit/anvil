@@ -422,6 +422,9 @@ export const crewItems = sqliteTable('crew_items', {
   title: text('title').notNull(),
   body: text('body'),
   reply: text('reply'),
+  options: text('options', { mode: 'json' }).$type<string[]>(),
+  groupId: text('group_id'),
+  custom: integer('custom', { mode: 'boolean' }),
   createdAt: integer('created_at').notNull(),
   resolvedAt: integer('resolved_at')
 }, (table) => [

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import {
-  REVIEW_LENS_LABEL,
+  REVIEW_LENS_LABEL, crewIssues,
   type CrewFindingSet, type CrewProposal, type CrewResult, type CrewScore, type CrewSnapshot, type CrewVerdict, type CrewVote, type CrewWorker,
   type CrewWorkerStatus, type ReviewLens
 } from '@anvil/protocol/crews'
@@ -25,16 +25,45 @@ export const CAP = 'font-mono text-[11px] font-medium uppercase tracking-[0.12em
 export const TAG = 'shrink-0 px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.08em]'
 export const CARD = 'border border-line bg-raised'
 export const SMALL = cn(btn.ghost, 'bg-transparent px-2.5 py-1 text-xs')
+export const BLK = 'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border px-3 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed'
+export const BLK_DEFAULT = cn(BLK, 'border-line-strong bg-canvas text-fg enabled:hover:bg-hover disabled:text-dim')
+export const BLK_PRIMARY = cn(BLK, 'border-accent bg-accent text-canvas enabled:hover:brightness-110 disabled:border-line-strong disabled:bg-canvas disabled:text-dim')
+export const BLK_GHOST = cn(BLK, 'border-transparent bg-transparent text-dim enabled:hover:bg-hover enabled:hover:text-fg disabled:text-faint')
+export const DOT_EMBER = 'bg-[radial-gradient(rgb(255_106_31/.55)_.7px,transparent_.9px)] bg-[length:4px_4px]'
+const DOT_LINE = { background: 'radial-gradient(var(--color-line-strong) .7px, transparent .9px) 0 0/4px 4px' }
 
-const TURN_TONE = {
-  done: 'border-ok/40 bg-ok-tint text-ok-text',
-  running: 'border-run bg-run-tint text-run-text',
-  failed: 'border-danger/50 bg-danger-tint text-danger-text',
-  stopped: 'border-line-strong bg-hover text-dim'
+export function SectionHead({ title, count, children }: { title: string; count?: number; children?: ReactNode }): JSX.Element {
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2.5">
+      <h3 className="flex items-baseline gap-2.5 font-mono text-[11px] font-semibold uppercase leading-4 tracking-[0.14em] text-soft">
+        {title}{count !== undefined && <span className="font-normal text-dim">{count}</span>}
+      </h3>
+      <span aria-hidden="true" className="h-2 min-w-6 flex-1" style={DOT_LINE} />
+      {children}
+    </div>
+  )
 }
-const WAIT_STYLE = { backgroundImage: 'repeating-linear-gradient(135deg, var(--color-ember-800) 0 6px, var(--color-ember-950) 6px 12px)' }
+
+export function clock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds % 3600 / 60)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return hours ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`
+}
+
+const BAR_COLOR = {
+  done: 'var(--color-ok)',
+  running: 'var(--color-run)',
+  failed: 'var(--color-danger)',
+  stopped: 'var(--color-line-strong)'
+}
+const SQUARE: Record<CrewWorkerStatus, string> = {
+  queued: 'bg-line-strong', running: 'bg-run', succeeded: 'bg-ok', failed: 'bg-danger', cancelled: 'bg-line-strong', blocked: 'bg-warn'
+}
+const LABEL_WIDTH = 224
 const TICK_STEPS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000, 28_800_000, 86_400_000]
-const LABEL_COLUMN = 'w-[230px] shrink-0 max-[760px]:w-[150px]'
+const ROW = 'grid grid-cols-[224px_minmax(0,1fr)]'
 
 export function shortLabel(worker: CrewWorker): string {
   return worker.label.replace(/ · round \d+$/, '')
@@ -58,7 +87,7 @@ export function WorkerBadge({ worker, results }: { worker: CrewWorker; results: 
 }
 
 interface Span { start: number; end: number }
-interface Turn extends Span { tone: keyof typeof TURN_TONE; label: string }
+interface Turn extends Span { tone: keyof typeof BAR_COLOR; label: string; short: string }
 interface Scale { total: number; compressed: boolean; map: (time: number) => number; breaks: { at: number; idle: number }[] }
 
 function workerTurns(worker: CrewWorker, now: number): Turn[] {
@@ -69,7 +98,12 @@ function workerTurns(worker: CrewWorker, now: number): Turn[] {
     const end = turn.endedAt ?? (open ? now : worker.endedAt ?? turn.startedAt)
     const tone = open ? 'running' : !last || worker.status === 'succeeded' ? 'done' : worker.status === 'failed' ? 'failed' : worker.status === 'running' ? 'done' : 'stopped'
     const duration = formatDurationMs(Math.max(0, end - turn.startedAt))
-    return { start: turn.startedAt, end, tone, label: open ? `Working · ${duration}` : last && tone !== 'done' ? `${WORKER_WORD[worker.status]} · ${duration}` : duration }
+    const short = clock(end - turn.startedAt)
+    return {
+      start: turn.startedAt, end, tone,
+      label: open ? `Working · ${duration}` : last && tone !== 'done' ? `${WORKER_WORD[worker.status]} · ${duration}` : duration,
+      short: last && tone !== 'done' && !open ? `${WORKER_WORD[worker.status]} · ${short}` : short
+    }
   })
 }
 
@@ -120,7 +154,7 @@ function buildScale(spans: Span[], tailTo?: number): Scale {
 function tickLabel(ms: number): string {
   if (ms === 0) return '0'
   if (ms < 60_000) return `${ms / 1000}s`
-  if (ms < 3_600_000) return `${ms / 60_000} min`
+  if (ms < 3_600_000) return `${ms / 60_000}m`
   return `${Math.floor(ms / 3_600_000)}h${ms % 3_600_000 ? ` ${(ms % 3_600_000) / 60_000}m` : ''}`
 }
 
@@ -135,12 +169,48 @@ function useNow(ticking: boolean): number {
   return now
 }
 
-function TimelineRow({ worker, snapshot, scale, width, now, onOpen }: {
+function Bar({ color, left, width, label, title, faded, dashed }: {
+  color: string
+  left: number
+  width: number
+  label?: string
+  title: string
+  faded?: boolean
+  dashed?: boolean
+}): JSX.Element {
+  if (dashed) {
+    return <span title={title} className="absolute inset-y-2 right-0 flex items-center border border-dashed border-line-strong px-1.5 font-mono text-[11px] text-dim" style={{ left: `${left}%` }}>{label}</span>
+  }
+  return (
+    <span title={title} className="absolute inset-y-2 flex min-w-1.5 items-center overflow-hidden whitespace-nowrap"
+      style={{
+        left: `${left}%`, width: `${width}%`, opacity: faded ? 0.55 : 1,
+        background: `linear-gradient(90deg, ${color} calc(100% - 36px), transparent 0), conic-gradient(${color} 25%, transparent 0) right top/4px 4px`
+      }}>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-6 w-3" style={{ background: `conic-gradient(transparent 25%, ${color} 0 75%, transparent 0) 0 0/4px 4px` }} />
+      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-3 w-3" style={{ background: `conic-gradient(transparent 50%, ${color} 0 75%, transparent 0) 0 0/4px 4px` }} />
+      {label && <span className="relative z-[1] ml-1.5 font-mono text-[11px] font-bold leading-[14px] text-[#0a0a0a]">{label}</span>}
+    </span>
+  )
+}
+
+function Track({ ticks, children, dashed }: { ticks: number[]; children: ReactNode; dashed?: boolean }): JSX.Element {
+  return (
+    <div className={cn('relative h-[34px] min-w-0 overflow-hidden bg-void', dashed && 'border border-dashed border-line')}>
+      {ticks.map((left) => <span key={left} aria-hidden="true" className="absolute inset-y-0 w-px bg-line" style={{ left: `${left}%` }} />)}
+      {children}
+    </div>
+  )
+}
+
+function TimelineRow({ worker, snapshot, scale, width, now, ticks, issueCount, onOpen }: {
   worker: CrewWorker
   snapshot: CrewSnapshot
   scale: Scale
   width: number
   now: number
+  ticks: number[]
+  issueCount: number
   onOpen: () => void
 }): JSX.Element {
   const model = useCrewModelName(worker)
@@ -149,36 +219,32 @@ function TimelineRow({ worker, snapshot, scale, width, now, onOpen }: {
   const pauses = waits(snapshot, worker.id, now)
   const waiting = pauses.some((pause) => pause.open)
   return (
-    <li>
+    <li className={ROW}>
       <button type="button" onClick={onOpen} aria-haspopup="dialog" title={`Open ${worker.label}'s output`}
-        className="group flex w-full items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-        <span className={cn(LABEL_COLUMN, 'flex min-w-0 flex-col gap-0.5')}>
-          <span className="flex min-w-0 items-center gap-2">
-            <StatusGlyph glyph={waiting ? 'warn' : WORKER_GLYPH[worker.status]} className={waiting ? 'text-warn' : WORKER_TONE[worker.status]} />
-            <CrewWorkerLogo worker={worker} size={14} />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold group-hover:text-ember-300">{shortLabel(worker)}</span>
-          </span>
-          <span className="flex min-w-0 items-center gap-2 pl-[calc(1ch+8px)]">
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-dim">{model}</span>
-            <WorkerBadge worker={worker} results={snapshot.results} />
-          </span>
+        className="group flex h-[34px] min-w-0 items-center gap-2 pr-3 text-left font-mono text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+        <span aria-hidden="true" className={cn('size-2.5 shrink-0', waiting ? 'bg-warn' : SQUARE[worker.status])} />
+        <span className="shrink-0 text-soft"><CrewWorkerLogo worker={worker} size={14} /></span>
+        <span className="flex min-w-0 flex-1 flex-col gap-px leading-tight">
+          <span className="truncate font-semibold group-hover:text-accent">{shortLabel(worker)}</span>
+          <span className="truncate text-[11px] text-dim">{model}</span>
         </span>
-        <span className="relative h-10 min-w-0 flex-1 overflow-hidden border border-line bg-canvas group-hover:border-line-strong">
-          {turns.map((turn) => {
-            const span = Math.max(0, at(turn.end) - at(turn.start))
-            return <span key={turn.start} title={turn.label} className={cn('absolute inset-y-1.5 min-w-1.5 truncate border text-xs leading-[24px]', span >= 5 && 'px-1.5', TURN_TONE[turn.tone])}
-              style={{ left: `${at(turn.start)}%`, width: `${span}%` }}>{span >= 5 && turn.label}</span>
-          })}
-          {pauses.map((pause) => (
-            <span key={pause.start} style={{ ...WAIT_STYLE, left: `${at(pause.start)}%`, width: `${Math.max(0, at(pause.end) - at(pause.start))}%`, opacity: pause.open ? 1 : 0.55 }}
-              className="absolute inset-y-1.5 min-w-1.5 truncate border border-accent px-1.5 text-xs font-semibold leading-[24px] text-ember-300">
-              {pause.open ? 'Waiting on you' : 'Waited'} · {formatDurationMs(Math.max(0, pause.end - pause.start))}
-            </span>
-          ))}
-          {worker.status === 'queued' && <span className="absolute inset-y-1.5 border border-dashed border-line-strong px-1.5 text-xs leading-[24px] text-dim"
-            style={{ left: `${width}%`, right: 0 }}>Queued</span>}
-        </span>
+        <span className="sr-only">{waiting ? 'waiting on you' : WORKER_WORD[worker.status]}</span>
+        {waiting ? <span className="shrink-0 text-warn">wait</span>
+          : issueCount > 0 && <span className="shrink-0 text-warn" title={`${issueCount} issue${issueCount === 1 ? '' : 's'}`}>{issueCount}</span>}
       </button>
+      <Track ticks={ticks}>
+        {turns.map((turn) => {
+          const span = Math.max(0, at(turn.end) - at(turn.start))
+          return <Bar key={turn.start} color={BAR_COLOR[turn.tone]} left={at(turn.start)} width={span} title={turn.label} label={span >= 4 ? turn.short : undefined} />
+        })}
+        {pauses.map((pause) => {
+          const span = Math.max(0, at(pause.end) - at(pause.start))
+          const duration = pause.end - pause.start
+          return <Bar key={pause.start} color="var(--color-accent)" left={at(pause.start)} width={span} faded={!pause.open}
+            title={`${pause.open ? 'Waiting on you' : 'Waited on you'} · ${formatDurationMs(Math.max(0, duration))}`} label={span >= 4 ? `you · ${clock(duration)}` : undefined} />
+        })}
+        {worker.status === 'queued' && <Bar dashed color="" left={width} width={0} title="Queued" label="Queued" />}
+      </Track>
     </li>
   )
 }
@@ -199,49 +265,46 @@ export function CrewTimeline({ snapshot, upcoming, onOpen }: {
   const width = reserve ? 88 : 100
   const step = TICK_STEPS.find((candidate) => scale.total / candidate <= 6) ?? TICK_STEPS.at(-1)!
   const ticks = scale.compressed ? [] : Array.from({ length: Math.floor(scale.total / step) + 1 }, (_, index) => index * step).filter((tick) => tick <= scale.total * 0.94 || !running)
+  const lines = ticks.filter((tick) => tick > 0).map((tick) => tick / scale.total * width)
   const nowAt = scale.map(now) / scale.total * width
   const live = running && spans.length > 0
+  const issues = crewIssues(snapshot.results).filter((issue) => issue.state === 'open')
+  const column = (fraction: number): string => `calc(${LABEL_WIDTH}px + (100% - ${LABEL_WIDTH}px) * ${fraction})`
   return (
-    <section aria-label="Timeline" className={cn(CARD, 'shrink-0 overflow-x-auto p-4')}>
-      <div className="relative flex min-w-[560px] flex-col gap-1.5">
-        <div className="flex items-end gap-3">
-          <p className={cn(CAP, LABEL_COLUMN)}>Agent</p>
-          <div className="relative h-5 min-w-0 flex-1 font-mono text-[11px] text-dim">
-            {ticks.map((tick) => <span key={tick} className={cn('absolute', tick > 0 && '-translate-x-1/2')} style={{ left: `${tick / scale.total * width}%` }}>{tickLabel(tick)}</span>)}
-            {scale.breaks.map((gap) => <span key={gap.at} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${gap.at / scale.total * width}%` }}>
-              idle {formatDurationMs(gap.idle)}
-            </span>)}
-            {live && <span className="absolute -translate-x-1/2 whitespace-nowrap bg-raised px-1 text-ember-300" style={{ left: `${nowAt}%` }}>now</span>}
+    <section aria-label="Agents" className="shrink-0">
+      <SectionHead title="Agents" count={workers.length} />
+      <div className="overflow-x-auto">
+        <div className="relative flex min-w-[560px] flex-col gap-1">
+          <div className={ROW}>
+            <span />
+            <div className="relative h-4 font-mono text-[11px] leading-4 text-dim">
+              {ticks.map((tick) => <span key={tick} className="absolute" style={{ left: `${tick / scale.total * width}%` }}>{tickLabel(tick)}</span>)}
+              {scale.breaks.map((gap) => <span key={gap.at} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${gap.at / scale.total * width}%` }}>
+                idle {formatDurationMs(gap.idle)}
+              </span>)}
+              {live && <span className="absolute -translate-x-1/2 whitespace-nowrap bg-canvas px-1 text-ember-300" style={{ left: `${nowAt}%` }}>now</span>}
+            </div>
           </div>
-        </div>
-        <ul className="flex flex-col gap-1.5">
-          {workers.map((worker) => <TimelineRow key={worker.id} worker={worker} snapshot={snapshot} scale={scale} width={width} now={now} onOpen={() => onOpen(worker.id)} />)}
-          {upcoming.map((step) => (
-            <li key={step.label} className="flex items-center gap-3">
-              <span className={cn(LABEL_COLUMN, 'flex min-w-0 flex-col gap-0.5 pl-[calc(1ch+8px)]')}>
-                <span className="truncate text-[13px] font-semibold text-soft">{step.label}</span>
-                <span className="truncate text-[11px] text-dim">{step.detail}</span>
-              </span>
-              <span className="relative h-10 min-w-0 flex-1 border border-dashed border-line">
-                <span className="absolute inset-y-1.5 right-0 border border-dashed border-line-strong px-1.5 text-xs leading-[24px] text-dim" style={{ left: `${width}%` }}>Queued</span>
-              </span>
-            </li>
+          <ul className="flex flex-col gap-1">
+            {workers.map((worker) => <TimelineRow key={worker.id} worker={worker} snapshot={snapshot} scale={scale} width={width} now={now} ticks={lines}
+              issueCount={issues.filter((issue) => issue.workerIds.includes(worker.id)).length} onOpen={() => onOpen(worker.id)} />)}
+            {upcoming.map((step) => (
+              <li key={step.label} className={ROW}>
+                <span className="flex h-[34px] min-w-0 flex-col justify-center gap-px pl-[18px] pr-3 font-mono text-xs leading-tight">
+                  <span className="truncate font-semibold text-soft">{step.label}</span>
+                  <span className="truncate text-[11px] text-dim">{step.detail}</span>
+                </span>
+                <Track ticks={[]} dashed><Bar dashed color="" left={width} width={0} title={step.detail} label="Queued" /></Track>
+              </li>
+            ))}
+            {workers.length === 0 && upcoming.length === 0 && <li className="py-2 font-mono text-xs text-dim">No agents started yet.</li>}
+          </ul>
+          {scale.breaks.map((gap) => (
+            <div key={gap.at} aria-hidden="true" className="pointer-events-none absolute bottom-0 top-5 border-l border-dashed border-line-strong"
+              style={{ left: column(gap.at / scale.total * width / 100) }} />
           ))}
-          {workers.length === 0 && upcoming.length === 0 && <li className="px-1 py-2 text-[13px] text-dim">No agents started yet.</li>}
-        </ul>
-        {scale.breaks.map((gap) => (
-          <div key={gap.at} aria-hidden="true" className="pointer-events-none absolute bottom-0 top-6 border-l border-dashed border-line-strong max-[760px]:hidden"
-            style={{ left: `calc(242px + (100% - 242px) * ${gap.at / scale.total * width / 100})` }} />
-        ))}
-        {live && <div aria-hidden="true" className="pointer-events-none absolute bottom-0 top-6 w-px bg-ember-400 max-[760px]:hidden"
-          style={{ left: `calc(242px + (100% - 242px) * ${nowAt / 100})` }} />}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 text-xs text-dim">
-        <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-2.5 w-4 border border-ok/40 bg-ok-tint" />Done</span>
-        <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-2.5 w-4 border border-run bg-run-tint" />Working</span>
-        <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-2.5 w-4 border border-accent" style={WAIT_STYLE} />Waiting on you</span>
-        <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-2.5 w-4 border border-dashed border-line-strong" />Queued</span>
-        <span className="ml-auto">Select a row to open that agent's output</span>
+          {live && <div aria-hidden="true" className="pointer-events-none absolute bottom-0 top-5 w-px bg-ember-400" style={{ left: column(nowAt / 100) }} />}
+        </div>
       </div>
     </section>
   )

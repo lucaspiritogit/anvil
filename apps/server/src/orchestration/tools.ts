@@ -19,8 +19,29 @@ export interface CrewToolOwner {
 export const CREW_TOOLS: Tool[] = [
   {
     name: 'anvil_ask_user',
-    description: 'Ask the user one specific question that only they can answer. It appears on the crew checklist and their reply is sent back to you verbatim. Keep working on a safe assumption meanwhile.',
-    inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1 } }, required: ['question'], additionalProperties: false }
+    description: 'Ask the user what only they can answer. Pass one `question`, or up to 5 related `questions` at once so the user answers them together. When there are obvious choices, offer 2 to 4 short `options` per question; the user picks one or types their own answer. All answers come back to you in one message once every question is answered. Keep working on a safe assumption meanwhile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', minLength: 1, description: 'A single free-text question.' },
+        questions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 5,
+          description: 'Several questions asked together, each with optional suggested answers.',
+          items: {
+            type: 'object',
+            properties: {
+              question: { type: 'string', minLength: 1 },
+              options: { type: 'array', minItems: 2, maxItems: 4, items: { type: 'string', minLength: 1, maxLength: 200 }, description: 'Short, distinct suggested answers. The user may still type their own.' }
+            },
+            required: ['question'],
+            additionalProperties: false
+          }
+        }
+      },
+      additionalProperties: false
+    }
   },
   {
     name: 'anvil_submit_verdict',

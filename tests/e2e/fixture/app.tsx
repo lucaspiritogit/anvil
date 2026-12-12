@@ -399,7 +399,7 @@ declare global {
     }
     workspaceTest: { select: (id: string) => Promise<void>; create: (name: string) => Promise<void> }
     fileMentionTest: { paths: Record<string, string[]>; delay: Record<string, number>; error: string | null; calls: string[] }
-    crewTest: { snapshot: import('@anvil/protocol/crews').CrewSnapshot | null; calls: [string, unknown][] }
+    crewTest: { snapshot: import('@anvil/protocol/crews').CrewSnapshot | null; calls: [string, unknown][]; failAnswer?: string }
     composerTest: {
       starts: IpcRequests['tasks:start'][]
       failNextStart: boolean
@@ -769,13 +769,24 @@ window.anvil = {
       return structuredClone(window.crewTest.snapshot)
     },
     message: async () => { throw new Error('No crew in the fixture') },
-    answer: async (input) => { window.crewTest.calls.push(['answer', input]) },
+    answer: async (input) => {
+      window.crewTest.calls.push(['answer', input])
+      const failure = window.crewTest.failAnswer
+      if (failure) {
+        window.crewTest.failAnswer = undefined
+        throw new Error(failure)
+      }
+    },
     choose: async (input) => { window.crewTest.calls.push(['choose', input]) },
     pick: async (input) => { window.crewTest.calls.push(['pick', input]) },
     resolve: async (input) => { window.crewTest.calls.push(['resolve', input]) },
     fix: async (input) => { window.crewTest.calls.push(['fix', input]) },
     skills: async () => [{ name: 'triage', text: '# Role: triage' }, { name: 'builder', text: '# Role: builder' }],
-    onUpdated: () => () => {}
+    onUpdated: (listener) => {
+      const receive = (event: Event): void => listener((event as CustomEvent<import('@anvil/protocol/crews').CrewSnapshot>).detail)
+      window.addEventListener('fixture:crew-updated', receive)
+      return () => window.removeEventListener('fixture:crew-updated', receive)
+    }
   },
   analytics: {
     get: async (range) => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { CrewResult, CrewSnapshot, CrewWorker } from '@anvil/protocol/crews'
+import type { CrewItem, CrewResult, CrewSnapshot, CrewWorker } from '@anvil/protocol/crews'
 
 const TASK = 'review'
 const START = Date.now() - 14 * 60_000
@@ -74,25 +74,32 @@ test('the crew tab leads with blocking issues the user can dismiss or send to th
   await expect(page.getByRole('tab', { name: /^Crew/ })).toContainText('3')
   const issues = panel.getByRole('region', { name: 'Issues' })
   await expect(issues.getByRole('listitem')).toHaveCount(3)
-  await expect(issues.getByText('found by Security + Edge cases')).toBeVisible()
+  await expect(issues.getByText('src/export/limiter.ts:42 · security + edge cases')).toBeVisible()
+  await expect(issues.getByTitle('High severity')).toHaveText('Hi')
   await page.screenshot({ path: testInfo.outputPath('crew-issues.png') })
 
   await issues.getByRole('button', { name: 'Blocking 2' }).click()
   await expect(issues.getByRole('listitem')).toHaveCount(2)
   await issues.getByRole('button', { name: 'All 3' }).click()
 
-  const sent = panel.getByRole('region', { name: 'Your messages' })
-  await expect(sent.getByText('where do the counters live?')).toBeVisible()
-  await expect(sent.getByText('In an in-memory Map in src/export/limiter.ts.')).toBeVisible()
-  await expect(sent.getByText('Why: A question that needs no change.')).toBeVisible()
-  await sent.getByRole('button', { name: 'Show 1 earlier' }).click()
-  await expect(sent.getByText('The orchestrator sent this to')).toBeVisible()
-  await expect(sent.getByRole('button', { name: 'Builder' })).toBeVisible()
-  await sent.getByRole('button', { name: 'Show latest only' }).click()
+  const crewLog = panel.getByRole('region', { name: 'Log' })
+  await expect(crewLog.getByText(/^add rate limiting to the export endpoint/)).toBeVisible()
+  await expect(crewLog.getByText('where do the counters live?')).toBeVisible()
+  await expect(crewLog.getByText('In an in-memory Map in src/export/limiter.ts.')).toBeVisible()
+  await expect(crewLog.getByText('Why: A question that needs no change.')).toBeVisible()
+  await expect(crewLog.getByText('The orchestrator sent this to')).toBeVisible()
+  await expect(crewLog.getByRole('button', { name: 'Builder' })).toBeVisible()
+  await expect(crewLog.getByText(/^Reviewed by Security/)).toHaveCount(0)
+  await crewLog.getByRole('button', { name: '+ 1 earlier' }).click()
+  await expect(crewLog.getByText(/^Reviewed by Security/)).toBeVisible()
+  await crewLog.getByRole('button', { name: 'Show latest' }).click()
+  await expect(crewLog.getByText(/^Reviewed by Security/)).toHaveCount(0)
 
-  const timeline = panel.getByRole('region', { name: 'Timeline' })
+  const timeline = panel.getByRole('region', { name: 'Agents' })
   await expect(timeline.getByRole('listitem')).toHaveCount(4)
-  await expect(timeline.getByText(/^Waiting on you ·/)).toBeVisible()
+  await expect(timeline.getByText(/^you · \d+:\d\d$/)).toBeVisible()
+  await expect(timeline.getByRole('button', { name: /^Builder/ })).toContainText('wait')
+  await expect(timeline.getByRole('button', { name: /^Security reviewer/ })).toContainText('2')
   await timeline.getByRole('button', { name: /Security reviewer/ }).click()
   const dialog = page.getByRole('dialog', { name: /Security reviewer · round 1/ })
   const log = dialog.getByRole('log', { name: 'Task output' })
@@ -111,12 +118,77 @@ test('the crew tab leads with blocking issues the user can dismiss or send to th
   await issues.getByRole('checkbox').nth(1).uncheck()
   await issues.getByRole('button', { name: 'Dismiss' }).last().click()
   await panel.getByRole('button', { name: 'Send 1 to builder' }).click()
-  await panel.getByRole('textbox', { name: /^Reply to/ }).fill('Yes, everyone')
-  await panel.getByRole('button', { name: 'Reply', exact: true }).click()
+  const legacy = panel.getByRole('region', { name: 'Questions from Builder' })
+  await expect(legacy.getByRole('radio')).toHaveCount(0)
+  await expect(legacy.getByRole('button', { name: 'Send 1 answer' })).toBeDisabled()
+  await legacy.getByRole('textbox', { name: 'Your own answer to question 1' }).fill('Yes, everyone')
+  await legacy.getByRole('button', { name: 'Send 1 answer' }).click()
   await expect.poll(() => page.evaluate(() => window.crewTest.calls)).toStrictEqual([
     ['resolve', { taskId: TASK, keys: ['r2:1'], state: 'dismissed' }],
     ['fix', { taskId: TASK, keys: ['r1:0'] }],
-    ['answer', { taskId: TASK, itemId: 'q', reply: 'Yes, everyone' }]
+    ['answer', { taskId: TASK, answers: [{ itemId: 'q', reply: 'Yes, everyone' }] }]
+  ])
+})
+
+test('the crew tab groups a worker\'s questions and sends option and custom answers together', async ({ page }, testInfo) => {
+  const items: CrewItem[] = [
+    { id: 'a1', taskId: TASK, workerId: 'builder', groupId: 'g', kind: 'answer', title: 'Should the limit apply to admin users too?', options: ['Yes', 'No'], reply: 'No, admins are exempt.', custom: true, createdAt: at(8), resolvedAt: at(8.5) },
+    { id: 'q2', taskId: TASK, workerId: 'builder', groupId: 'g', kind: 'question', title: 'Key the limit per API token or per user account?', options: ['Per API token', 'Per user account'], createdAt: at(8.1) },
+    { id: 'q3', taskId: TASK, workerId: 'builder', groupId: 'g', kind: 'question', title: 'Is 60 exports a minute the right ceiling?', options: ['Keep 60 per minute', 'Make it configurable'], createdAt: at(8.2) }
+  ]
+  const crew = snapshot({
+    crew: { status: 'running', stage: 'Build' },
+    workers: [worker('builder', 'builder', 'Builder', { status: 'running', sessionId: 's', ...ran(0.5) })],
+    items
+  })
+  await openCrew(page, crew)
+  const ask = page.getByRole('region', { name: 'Questions from Builder' })
+  await expect(ask.getByText('Builder asks')).toBeVisible()
+  await expect(ask.getByText('3 questions · 1 answered')).toBeVisible()
+  await expect(ask.getByText('No, admins are exempt.')).toBeVisible()
+  await expect(ask.getByText('custom', { exact: true })).toBeVisible()
+  const log = page.getByRole('region', { name: 'Log' })
+  await expect(log.getByText('No, admins are exempt.')).toBeVisible()
+  await expect(log.getByText('custom', { exact: true })).toBeVisible()
+  await expect(ask.getByText('Builder is paused until all questions are answered')).toBeVisible()
+  const send = ask.getByRole('button', { name: 'Send 2 answers' })
+  await expect(send).toBeDisabled()
+
+  const second = ask.getByRole('radiogroup', { name: 'Answer question 2' })
+  await second.getByRole('radio', { name: 'Per API token' }).click()
+  await expect(second.getByRole('radio', { name: 'Per API token' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(second.getByRole('radio', { name: 'Per user account' })).toHaveAttribute('aria-checked', 'true')
+  await expect(second.getByRole('radio', { name: 'Per user account' })).toBeFocused()
+  await expect(second.getByRole('radio', { name: 'Per API token' })).toHaveAttribute('aria-checked', 'false')
+  await expect(send).toBeDisabled()
+
+  const third = ask.getByRole('radiogroup', { name: 'Answer question 3' })
+  await third.getByRole('radio', { name: 'Keep 60 per minute' }).click()
+  const custom = third.getByRole('textbox', { name: 'Your own answer to question 3' })
+  await custom.fill('60 by default, overridable per workspace')
+  await expect(third.getByRole('radio', { name: 'Keep 60 per minute' })).toHaveAttribute('aria-checked', 'false')
+  await expect(send).toBeEnabled()
+
+  await page.evaluate((next) => window.dispatchEvent(new CustomEvent('fixture:crew-updated', { detail: next })), { ...crew, crew: { ...crew.crew, updatedAt: 3 } })
+  await expect(custom).toHaveValue('60 by default, overridable per workspace')
+  await expect(second.getByRole('radio', { name: 'Per user account' })).toHaveAttribute('aria-checked', 'true')
+  await page.screenshot({ path: testInfo.outputPath('crew-ask.png') })
+
+  await page.evaluate(() => { window.crewTest.failAnswer = 'Crew is not running' })
+  await send.click()
+  await expect(ask.getByRole('alert')).toHaveText('Crew is not running')
+  await expect(custom).toHaveValue('60 by default, overridable per workspace')
+
+  await third.getByRole('radio', { name: 'Make it configurable' }).click()
+  await expect(custom).toHaveValue('')
+  await custom.fill('Configurable per workspace')
+  await expect(third.getByRole('radio', { name: 'Make it configurable' })).toHaveAttribute('aria-checked', 'false')
+  await send.click()
+  const answers = [{ itemId: 'q2', option: 1 }, { itemId: 'q3', reply: 'Configurable per workspace' }]
+  await expect.poll(() => page.evaluate(() => window.crewTest.calls)).toStrictEqual([
+    ['answer', { taskId: TASK, answers: [{ itemId: 'q2', option: 1 }, { itemId: 'q3', reply: '60 by default, overridable per workspace' }] }],
+    ['answer', { taskId: TASK, answers }]
   ])
 })
 
@@ -227,7 +299,7 @@ test('the crew tab shows each worker\'s screenshots, collapses bursts and hides 
   await shots.getByRole('button', { name: 'Show latest 6' }).click()
   await expect(builder.getByRole('listitem')).toHaveCount(6)
 
-  await panel.getByRole('region', { name: 'Timeline' }).getByRole('button', { name: /Security reviewer/ }).click()
+  await panel.getByRole('region', { name: 'Agents' }).getByRole('button', { name: /Security reviewer/ }).click()
   const dialog = page.getByRole('dialog', { name: /Security reviewer · round 1/ })
   await dialog.getByRole('button', { name: 'Brief' }).click()
   await dialog.getByRole('button', { name: /^Show its 1 issue/ }).click()

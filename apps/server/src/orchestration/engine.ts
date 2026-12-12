@@ -1,6 +1,6 @@
 import {
   AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewIssues, crewTotals,
-  type Crew, type CrewAnswerInput, type CrewFinding, type CrewFindingState, type CrewFixInput, type CrewIssue, type CrewMessage, type CrewResolveInput, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
+  type Crew, type CrewAnswerInput, type CrewFinding, type CrewFindingState, type CrewFixInput, type CrewIssue, type CrewItem, type CrewMessage, type CrewResolveInput, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
   type CrewSnapshot, type CrewStartInput, type CrewTurn, type CrewVerdict, type CrewWorker, type CrewWorkflow
 } from '@anvil/protocol/crews'
 import { randomUUID } from 'node:crypto'
@@ -26,6 +26,7 @@ import type { CrewToolOwner } from './tools'
 import { COMMIT_THEN_REPORT, LEAVE_UNCOMMITTED_THEN_REPORT, crewFollowupPrompt, crewOpeningPrompt, crewRoutePrompt, crewWorkerPrompt } from './verbatim'
 import { CREW_PATTERN_RUNNERS } from './patterns'
 import { handleCrewTool } from './tool-calls'
+import { formatAnswers, questionReply } from './questions'
 import { startTriage, triageWorkerFinished } from './triage'
 import { completeWithReview, issueFixPrompt, reviewWorkerFinished } from './review'
 
@@ -1233,13 +1234,32 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     return saved
   }
 
-  const answer: CrewEngine['answer'] = async ({ taskId, itemId, reply }) => {
-    const item = crews.items(taskId).find((entry) => entry.id === itemId)
-    if (!item) throw new Error('Checklist item not found')
-    if (item.kind !== 'question') throw new Error('Only questions can be answered')
-    crews.updateItem(taskId, itemId, { kind: 'answer', reply, resolvedAt: Date.now() })
-    if (item.workerId) await message({ taskId, text: reply, targets: [item.workerId] })
-    else broadcast(taskId)
+  const answer: CrewEngine['answer'] = async (input) => {
+    const { taskId } = input
+    const requested = 'answers' in input ? input.answers : [{ itemId: input.itemId, reply: input.reply }]
+    const items = crews.items(taskId)
+    const resolved = requested.map((entry) => {
+      const item = items.find((candidate) => candidate.id === entry.itemId)
+      if (!item) throw new Error('Checklist item not found')
+      if (item.kind !== 'question') throw new Error('Only questions can be answered')
+      return { item, ...questionReply(item, entry) }
+    })
+    if (new Set(resolved.map(({ item }) => item.id)).size !== resolved.length) throw new Error('Answer each question once')
+    const now = Date.now()
+    for (const { item, reply, custom } of resolved) crews.updateItem(taskId, item.id, { kind: 'answer', reply, custom, resolvedAt: now })
+    const after = crews.items(taskId)
+    const deliveries = new Map<string, CrewItem[]>()
+    for (const { item } of resolved) {
+      if (!item.workerId) continue
+      const group = item.groupId ? after.filter((entry) => entry.groupId === item.groupId) : after.filter((entry) => entry.id === item.id)
+      if (group.some((entry) => entry.kind === 'question')) continue
+      deliveries.set(item.groupId ?? item.id, group)
+    }
+    if (!deliveries.size) {
+      broadcast(taskId)
+      return
+    }
+    for (const group of deliveries.values()) await message({ taskId, text: formatAnswers(group), targets: [group[0].workerId!] })
   }
 
   const choose: CrewEngine['choose'] = async ({ taskId, pattern }) => {
