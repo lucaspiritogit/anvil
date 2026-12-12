@@ -1,7 +1,7 @@
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
-import { implementationPrompt, taskRecoveryPrompt } from '../agents/task-prompts'
+import { freshSessionPrompt, implementationPrompt, taskRecoveryPrompt } from '../agents/task-prompts'
 import { hasIssuePlan, isLocalTask } from '@anvil/protocol/task-checkout'
 import type { ExitInfo } from '../agents/process-manager'
 import type { TaskContext } from './context'
@@ -372,8 +372,8 @@ export function registerTaskExecution(
     }
     const agent = getAgent(task.agentId)
     if (!agent) throw new Error(`Unknown agent: ${task.agentId}`)
-    if (!task.sessionId) throw new Error('This task has no saved agent session to resume')
-    if (!agent.executionProtocol && !agent.resumeArgs) throw new Error('This agent cannot resume its saved session')
+    const resumeSessionId = task.sessionId && (agent.executionProtocol || agent.resumeArgs) ? task.sessionId : undefined
+    const prompt = resumeSessionId ? options.prompt : freshSessionPrompt(task, options.prompt)
     requireProjectCheckoutAvailable(store, task, true)
     let resolveExit!: (info: ExitInfo) => void
     const exit = new Promise<ExitInfo>((resolve) => { resolveExit = resolve })
@@ -387,11 +387,11 @@ export function registerTaskExecution(
         projectPath: options.cwd,
         model: task.model,
         reasoningEffort: state.reasoningEffort,
-        resumeSessionId: task.sessionId,
-        autoCompact: shouldCompactContext(task, store.getSettings(task.workspaceId)),
+        ...(resumeSessionId ? { resumeSessionId } : {}),
+        autoCompact: Boolean(resumeSessionId) && shouldCompactContext(task, store.getSettings(task.workspaceId)),
         issueTracker: false,
         beforeDispatch: options.beforeDispatch,
-        prompt: options.prompt
+        prompt
       })
       return await exit
     } catch (error) {

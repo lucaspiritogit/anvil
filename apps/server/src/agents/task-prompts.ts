@@ -82,6 +82,20 @@ export function withDiffNotes(message: string, comments: TaskComment[]): string 
   return [message, '', 'Notes on specific lines of the diff:', commentNotes(comments)].join('\n')
 }
 
+export function freshSessionPrompt(task: Pick<Task, 'title' | 'prompt' | 'branchName'>, prompt: string): string {
+  return [
+    'You are joining an Anvil task in a new session. Earlier agents did the work; you have none of their conversation.',
+    `Task: ${task.title}`,
+    ...(task.branchName ? [`Task branch: ${JSON.stringify(task.branchName)}`] : []),
+    'The user\'s original request:',
+    task.prompt,
+    '',
+    'Read the repository and its Git history for anything else you need.',
+    '',
+    prompt
+  ].join('\n')
+}
+
 export function mergeConflictRepairPrompt(
   conflict: Pick<TaskMergeConflict, 'sourceBranch' | 'targetBranch' | 'requestedAction'>,
   unresolvedFiles: string[]
@@ -100,7 +114,8 @@ export function mergeConflictRepairPrompt(
     ...(pushing ? [`Do not pull or push yourself. Anvil pushes ${JSON.stringify(conflict.targetBranch)} to origin once the merge is complete.`] : []),
     'Do not checkout or switch branches, reset, abort the merge, create another worktree, or change the task or issue status.',
     'Do not use Anvil issue-tracker tools during this repair.',
-    'Leave the repository clean with the merge completed.'
+    'Leave the repository clean with the merge completed.',
+    'Only if a conflict cannot be resolved without a decision from the user, leave the merge unfinished and end your turn with one short question for the user that names the file and the choice.'
   ].join('\n')
 }
 

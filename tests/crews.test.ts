@@ -69,8 +69,29 @@ function fixture() {
     }
     return store.getTask(task.id)!
   }
-  return { store, registry, agentProcesses, gitDelivery, crews, sent, tick, start, snapshot, team, route }
+  return { store, registry, agentProcesses, gitDelivery, crews, execution, sent, tick, start, snapshot, team, route }
 }
+
+test('a finished crew task without its own agent session still runs ship turns in a fresh session', async () => {
+  const f = fixture()
+  const task = await f.start('Add a toggle')
+  f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).workers.find((worker) => worker.role === 'builder')!.id)
+  await f.tick()
+  const finished = f.store.getTask(task.id)!
+  expect(finished.status).not.toBe('running')
+  expect(finished.sessionId).toBeUndefined()
+
+  const exit = f.execution.runSessionTurn(task.id, { cwd: finished.cwd, prompt: 'Repair the paused merge.' })
+  await f.tick()
+  const turn = f.agentProcesses.starts.at(-1)
+  expect(turn.resumeSessionId).toBeUndefined()
+  expect(turn.autoCompact).toBe(false)
+  expect(turn.prompt).toContain('You are joining an Anvil task in a new session')
+  expect(turn.prompt).toContain('Add a toggle')
+  expect(turn.prompt).toContain('Repair the paused merge.')
+  f.agentProcesses.finishTurn(task.id)
+  await expect(exit).resolves.toMatchObject({ code: 0 })
+})
 
 test('runs a single-builder crew as a worker session and delivers the task', async () => {
   const f = fixture()

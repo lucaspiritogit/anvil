@@ -458,6 +458,8 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         `Agent completed the paused merge of ${conflict.sourceBranch} into ${conflict.targetBranch} at ${mergedCommit}.`, check, shipOf(conflict))
     } catch (error) {
       const latest = store.getTask(task.id)
+      const said = exit.result?.output?.trim()
+      if (auto && said) throw new Error(`The agent left the merge unfinished and said:\n${said}`)
       if (auto || !latest || latest.deliveryStatus !== 'merge_conflict' || latest.mergeConflict?.id !== conflict.id) throw error
       const message = error instanceof Error ? error.message : String(error)
       if (message === 'Task operation was cancelled') {
@@ -635,7 +637,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       return sync.behind > 0 ? sync : undefined
     }
     const behind = await requireSynced()
-    if (behind && !(shipped && shipsInSession(task))) {
+    if (behind && !(shipped && agentCanShip(task))) {
       throw new Error(`origin/${behind.branch} has ${behind.behind} new commit${behind.behind === 1 ? '' : 's'}. Pull before committing and pushing.`)
     }
     const message = await resolveMessage(task, project, behind && { sync: behind, keepUncommitted: true })
@@ -718,9 +720,11 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     return Boolean(task.sessionId && agent && (agent.executionProtocol || agent.resumeArgs))
   }
 
+  const agentCanShip = (task: Task): boolean => Boolean(getAgent(task.agentId))
+
   const shipMessage = async (task: Task, project: Project, diff: () => Promise<TaskDiff>, check: () => void, requested?: string, pull?: ShipPull): Promise<string> => {
     const message = requested?.trim()
-    const inSession = shipsInSession(task)
+    const inSession = shipsInSession(task) || Boolean(pull && agentCanShip(task))
     if (message && !(pull && inSession)) return message
     const workspace = resolveTaskWorkspace(store, task.id)
     const draft = await draftCommitMessageOrTitle(async () => inSession
@@ -807,7 +811,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
           const checkout = await gitDelivery.prepareShipCheckout(project.path, taskId, targetBranch, syncCheck)
           const target = at(project, checkout.cwd)
           const home = at(project, checkout.syncCwd)
-          const diverged = pushNow ? await pullTargetBeforeShip(task, home, syncCheck, checkout.syncCwd === checkout.cwd && shipsInSession(task)) : undefined
+          const diverged = pushNow ? await pullTargetBeforeShip(task, home, syncCheck, checkout.syncCwd === checkout.cwd && agentCanShip(task)) : undefined
           const subject = await shipMessage(task, target, async () => {
             const base = task.baseCommit ?? (await gitDelivery.getMergePreview(checkout.path, branchName, targetBranch)).targetCommit
             return gitDelivery.getDiff(project.path, base, headCommit)
