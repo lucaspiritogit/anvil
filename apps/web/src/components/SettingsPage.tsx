@@ -528,7 +528,11 @@ function ShipBranchRow({ projectId, value, onChange }: {
   onChange: (value: string) => void
 }): JSX.Element {
   const branches = useProjectBranchList(projectId)
-  const names = (branches?.branches ?? []).map((branch) => branch.name).filter((name) => !name.startsWith(temporaryTaskBranchPrefix))
+  const remotePrefix = 'refs/remotes/origin/'
+  const names = [...new Set([
+    ...(branches?.branches ?? []).map((branch) => branch.name),
+    ...(branches?.worktreeBases ?? []).filter((base) => base.remote && base.ref.startsWith(remotePrefix)).map((base) => base.ref.slice(remotePrefix.length))
+  ])].filter((name) => !name.startsWith(temporaryTaskBranchPrefix))
   const defaultBranch = branches?.defaultBranch
   return <SettingRow
     title="Ship target branch"

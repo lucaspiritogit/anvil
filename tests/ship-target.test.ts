@@ -156,6 +156,57 @@ test('keeps the ship checkout while a merge conflict is paused and removes it on
   expect(paused.mergeConflict).toMatchObject({ targetBranch: 'main', repositoryRoot: realpathSync(shipCheckout) })
   expect(git('status', '--porcelain')).toBe('')
   await vi.waitFor(() => expect(store.getTask(task.id)?.deliveryStatus).toBe('reviewable'))
-  expect(existsSync(shipCheckout)).toBe(false)
+  await vi.waitFor(() => expect(existsSync(shipCheckout)).toBe(false))
   expect(git('rev-parse', 'main')).toBe(paused.mergeConflict!.targetCommit)
+})
+
+test('ships while the target branch is checked out with local changes', async () => {
+  const { repo, git, registry, task, shipCheckout } = setup()
+  git('checkout', 'main')
+  writeFileSync(join(repo, 'base.txt'), 'edited locally\n')
+  writeFileSync(join(repo, 'notes.txt'), 'untracked\n')
+
+  const shipped = await registry.invoke('tasks:ship', { taskId: task.id, push: false, message: 'feat: ship' }) as Task
+
+  expect(shipped).toMatchObject({ deliveryStatus: 'approved', shippedBranch: 'main' })
+  expect(git('branch', '--show-current')).toBe('main')
+  expect(git('rev-parse', 'HEAD')).toBe(shipped.shippedCommit)
+  expect(existsSync(join(repo, 'task.txt'))).toBe(true)
+  expect(git('status', '--porcelain', '--untracked-files=all').split('\n').map((line) => line.trim()).sort()).toEqual(['?? notes.txt', 'M base.txt'])
+  expect(existsSync(shipCheckout)).toBe(false)
+})
+
+test('leaves the target alone when local changes overlap the shipped files', async () => {
+  const { repo, git, store, registry, task, events, baseCommit, shipCheckout } = setup()
+  git('checkout', 'main')
+  writeFileSync(join(repo, 'task.txt'), 'in the way\n')
+
+  await expect(registry.invoke('tasks:ship', { taskId: task.id, push: false, message: 'feat: ship' })).rejects.toThrow(/could not be brought into/)
+
+  expect(git('rev-parse', 'main')).toBe(baseCommit)
+  expect(store.getTask(task.id)).toMatchObject({ deliveryStatus: 'reviewable' })
+  expect(events.at(-1)?.text).toMatch(/^Could not ship: /)
+  expect(existsSync(shipCheckout)).toBe(false)
+})
+
+test('rejects target branch names that Git would read as options', async () => {
+  const { git, store, registry, task, baseCommit } = setup()
+  store.updateProject('project', { shipBranch: '-m' })
+
+  await expect(registry.invoke('tasks:ship', { taskId: task.id, push: false, message: 'feat: ship' })).rejects.toThrow(/not a valid ship target branch/)
+
+  expect(git('rev-parse', 'main')).toBe(baseCommit)
+  expect(git('branch', '--show-current')).toBe('task')
+})
+
+test('targets a branch that only exists on origin', async () => {
+  const { git, store, registry, gitDelivery, task, repo, baseCommit } = setup({ origin: true })
+  git('push', 'origin', 'main:develop')
+  git('fetch', 'origin')
+  store.updateProject('project', { shipBranch: 'develop' })
+
+  expect(await gitDelivery.getMergePreview(repo, 'task', 'develop')).toMatchObject({ targetBranch: 'develop', targetCommit: baseCommit })
+
+  const shipped = await registry.invoke('tasks:ship', { taskId: task.id, push: false, message: 'feat: ship' }) as Task
+  expect(git('rev-parse', 'develop')).toBe(shipped.shippedCommit)
 })

@@ -12,10 +12,11 @@ import { usesManagedWorktree, usesProjectCheckout } from '../tasks/checkout'
 import { taskOperationKind } from '../tasks/operations'
 import { githubRemoteGit } from '../github-cli'
 import { git } from '../git/command'
+import { requireBranchName } from '../git/repository'
 import { githubRepository } from '@anvil/protocol/github-repository'
 import { createProjectImporter } from './project-import'
 
-interface ProjectHandlerDependencies extends Pick<TaskContext, 'store' | 'gitDelivery' | 'agentProcesses'> {
+interface ProjectHandlerDependencies extends Pick<TaskContext, 'store' | 'gitDelivery' | 'agentProcesses'>, Partial<Pick<TaskContext, 'send'>> {
   stopTask: TaskExecution['stopTask']
   deferTaskCleanup: TaskExecution['deferTaskCleanup']
   skipTaskCleanup: TaskExecution['skipTaskCleanup']
@@ -76,7 +77,7 @@ async function cloneHttpsRepository(url: string, destination: string): Promise<v
 }
 
 export function registerProjectHandlers(ipc: HandlerRegistry, {
-  store, gitDelivery, agentProcesses, stopTask, deferTaskCleanup, skipTaskCleanup, projectMemory, projectsChanged,
+  store, gitDelivery, agentProcesses, send, stopTask, deferTaskCleanup, skipTaskCleanup, projectMemory, projectsChanged,
   cloneRepository = cloneHttpsRepository
 }: ProjectHandlerDependencies): () => Promise<void> {
   const importer = createProjectImporter(store, projectsChanged)
@@ -228,6 +229,8 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('projects:update', (input) => {
     const workspaceId = input.workspaceId ?? store.getActiveWorkspace().id
+    if (input.shipBranch?.trim()) requireBranchName(input.shipBranch.trim())
+    const previousTarget = store.getProjects(workspaceId).find((item) => item.id === input.id)?.shipBranch
     const project = store.updateProject(input.id, {
       monthlyTokenLimit: input.monthlyTokenLimit,
       monthlyCostLimitUsd: input.monthlyCostLimitUsd,
@@ -239,6 +242,13 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
       autoShip: input.autoShip,
       shipBranch: input.shipBranch
     }, workspaceId)
+    if (project && project.shipBranch !== previousTarget) {
+      for (const task of store.getTasks(workspaceId)) {
+        if (task.projectId !== project.id || task.deliveryStatus !== 'reviewable' || !task.deliveryError?.startsWith('Could not ship:')) continue
+        const cleared = store.updateTask(task.id, { deliveryError: undefined })
+        if (cleared) send?.('task:updated', cleared)
+      }
+    }
     projectsChanged?.(workspaceId)
     return project
   })

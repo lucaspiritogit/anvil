@@ -234,10 +234,10 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     return approved
   }
 
-  const getReviewableMergePreview = async (taskId: string, checkoutPath?: string): Promise<TaskMergePreview> => {
+  const getReviewableMergePreview = async (taskId: string, checkoutPath?: string, targetBranch?: string): Promise<TaskMergePreview> => {
     const { project, branchName, headCommit } = requireReviewableTask(taskId)
     await requireProjectDeliveryAvailable(project, taskId)
-    const preview = await gitDelivery.getMergePreview(checkoutPath ?? project.path, branchName)
+    const preview = await gitDelivery.getMergePreview(checkoutPath ?? project.path, branchName, targetBranch)
     if (preview.sourceCommit !== headCommit) {
       throw new Error('The task branch changed after review. Refresh or restore its finalized commit before merging.')
     }
@@ -505,7 +505,10 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
   ipc.handle('tasks:push', async (input): Promise<Task> => {
     const { taskId, preview } = input
     return reportFailure(taskId, `Could not push ${preview.targetBranch} to origin`, () => withTaskOperation(store, taskId, 'push', async (check) => {
-      const { project, headCommit } = requireApprovedTask(taskId)
+      const { project, headCommit, targetBranch } = requireApprovedTask(taskId)
+      if (targetBranch && preview.targetBranch !== targetBranch) {
+        throw new Error(`This task was shipped to ${targetBranch}, not ${preview.targetBranch}. Refresh and try again.`)
+      }
       await gitDelivery.push(project.path, preview, headCommit, () => {
         check()
         requireApprovedTask(taskId)
@@ -803,17 +806,15 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         try {
           const checkout = await gitDelivery.prepareShipCheckout(project.path, taskId, targetBranch, syncCheck)
           const target = at(project, checkout.cwd)
-          const diverged = pushNow ? await pullTargetBeforeShip(task, target, syncCheck, shipsInSession(task)) : undefined
+          const home = at(project, checkout.syncCwd)
+          const diverged = pushNow ? await pullTargetBeforeShip(task, home, syncCheck, checkout.syncCwd === checkout.cwd && shipsInSession(task)) : undefined
           const subject = await shipMessage(task, target, async () => {
-            const base = task.baseCommit ?? (await gitDelivery.getMergePreview(checkout.path, branchName)).targetCommit
+            const base = task.baseCommit ?? (await gitDelivery.getMergePreview(checkout.path, branchName, targetBranch)).targetCommit
             return gitDelivery.getDiff(project.path, base, headCommit)
           }, check, message, diverged && { sync: diverged, keepUncommitted: false })
           check()
-          if (diverged) await pullTargetBeforeShip(task, target, syncCheck)
-          const preview = await getReviewableMergePreview(taskId, checkout.path)
-          if (preview.targetBranch !== targetBranch) {
-            throw new Error(`The checkout of ${targetBranch} switched to ${preview.targetBranch} while preparing to ship. Try again.`)
-          }
+          if (diverged) await pullTargetBeforeShip(task, home, syncCheck)
+          const preview = await getReviewableMergePreview(taskId, checkout.path, targetBranch)
           const pushPreview = pushNow ? await gitDelivery.getPushPreview(checkout.path, preview.targetBranch) : undefined
           if (pushPreview && pushPreview.targetCommit !== preview.targetCommit) {
             throw new Error('The target branch changed while preparing to ship. Try again.')

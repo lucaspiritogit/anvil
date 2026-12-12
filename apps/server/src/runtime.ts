@@ -320,7 +320,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     invalidateWorkspaceModels(workspaceId)
     broadcast('agents:models:changed', workspaceId)
   })
-  const closeProjectImports = registerProjectHandlers(ipc, { store, gitDelivery, agentProcesses, stopTask: execution.stopTask,
+  const closeProjectImports = registerProjectHandlers(ipc, { store, gitDelivery, agentProcesses, send: context.send, stopTask: execution.stopTask,
     deferTaskCleanup: execution.deferTaskCleanup, skipTaskCleanup: execution.skipTaskCleanup, projectMemory, projectsChanged: (workspaceId) => {
     if (workspaceId === store.getActiveWorkspace().id) broadcast('projects:changed', store.getProjects(workspaceId))
   } })
