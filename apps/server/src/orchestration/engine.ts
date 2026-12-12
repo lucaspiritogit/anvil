@@ -193,6 +193,7 @@ interface MergeCheckout {
   cwd: string
   base: string
   branchName?: string
+  dependencies?: string
 }
 
 function checkoutName(workerId: string): string {
@@ -211,7 +212,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const mainSetup = new Map<string, SetupResult | undefined>()
   const workerBases = new Map<string, string>()
   const mergeCheckouts = new Map<string, MergeCheckout>()
-  const landed = new Map<string, string>()
+  const landed = new Map<string, { commit: string; head: string }>()
   const reminded = new Set<string>()
   const pendingRoutes = new Map<string, PendingRoute[]>()
   const idleStates = new Map<string, {
@@ -400,13 +401,14 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         const base = isLocalTask(task) ? await gitDelivery.snapshotCheckout(project.path, taskId) : task.baseCommit
         if (!base) throw new Error('The crew has no starting commit')
         workerBases.set(key, base)
-        if (isLocalTask(task)) landed.set(taskId, base)
+        if (isLocalTask(task)) landed.set(taskId, { commit: base, head: base })
         const checkout = await gitDelivery.addWorkerWorktree(project.path, taskId, checkoutName(worker.id), base, stillRunning(taskId))
         worker = crews.updateWorker(taskId, worker.id, { cwd: checkout.cwd })
         recordSystemEvent(taskId, `${worker.label} checkout: ${checkout.cwd}\nBranch: ${checkout.branchName}`)
         dependencies = setupNote(await installDependencies(project, checkout.cwd, recordSetup(taskId)))
       } else if (merge && worker.cwd === merge.cwd) {
-        dependencies = await shareDependencies(task, project, merge)
+        merge.dependencies ??= await shareDependencies(task, project, merge)
+        dependencies = merge.dependencies
       } else {
         dependencies = mainSetup.has(taskId) ? setupNote(mainSetup.get(taskId)) : ''
       }
@@ -482,12 +484,13 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     await releaseMergeCheckout(taskId, true)
   }
 
-  const commitLocal = async (taskId: string, task: Task, projectPath: string): Promise<string> => {
+  const commitLocal = async (taskId: string, task: Task, projectPath: string, landing?: string): Promise<string> => {
     await landMerge(taskId, task, projectPath)
     const headCommit = await gitDelivery.snapshotCheckout(projectPath, taskId)
-    const changed = task.baseCommit ? await gitDelivery.changedPaths(projectPath, task.baseCommit, headCommit) : []
-    const current = store.getTask(taskId) ?? task
-    const diff = await gitDelivery.getWorkingTreeDiff(projectPath, [...new Set([...(current.reviewPaths ?? []), ...changed])])
+    if (landing) landed.set(taskId, { commit: landing, head: headCommit })
+    else if (landed.has(taskId) && landed.get(taskId)!.head !== headCommit) landed.set(taskId, { commit: headCommit, head: headCommit })
+    const changed = task.baseCommit ? await gitDelivery.changedPaths(projectPath, task.baseCommit, headCommit) : (store.getTask(taskId) ?? task).reviewPaths ?? []
+    const diff = await gitDelivery.getWorkingTreeDiff(projectPath, changed)
     const updated = store.updateTask(taskId, {
       headCommit, reviewPaths: diff.paths, filesChanged: diff.filesChanged, additions: diff.additions, deletions: diff.deletions
     })
@@ -519,13 +522,13 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const resetCrewBranch: CrewPatternContext['resetCrewBranch'] = async (taskId, commit) => {
     const { task, project } = requireProject(taskId)
     if (isLocalTask(task)) {
-      const from = landed.get(taskId) ?? task.headCommit ?? task.baseCommit
+      const from = landed.get(taskId)?.commit ?? task.headCommit ?? task.baseCommit
       if (!from) throw new Error('The crew has no starting commit')
       await gitDelivery.applyToCheckout(project.path, from, commit)
-      landed.set(taskId, commit)
-    } else {
-      await gitDelivery.resetTaskWorktree(project.path, taskId, commit)
+      await commitLocal(taskId, task, project.path, commit)
+      return
     }
+    await gitDelivery.resetTaskWorktree(project.path, taskId, commit)
     await commitWork(taskId)
   }
 

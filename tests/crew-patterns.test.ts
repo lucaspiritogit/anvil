@@ -441,6 +441,19 @@ test('local checkout: best of N builds in worktrees from a snapshot and applies 
 
   await f.registry.invoke('crews:pick', { taskId: task.id, workerId: candidates[0].id })
   expect(f.gitDelivery.applied.at(-1)).toStrictEqual(['small', 'big'])
+
+  f.gitDelivery.localChanges = ['src/fixed.ts']
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Rename the helper' })
+  await f.tick()
+  const router = (await f.snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')!
+  await f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_builder', reason: 'A change.' })
+  await f.finish(router)
+  const followup = (await f.workers(task.id, 'builder')).at(-1)!
+  f.gitDelivery.snapshots = 7
+  await f.finish(followup)
+  expect(f.store.getTask(task.id)).toMatchObject({ headCommit: 'snapshot-7', reviewPaths: ['src/fixed.ts'] })
+  await f.registry.invoke('crews:pick', { taskId: task.id, workerId: candidates[1].id })
+  expect(f.gitDelivery.applied.at(-1)).toStrictEqual(['snapshot-7', 'small'])
 })
 
 test('local checkout: lanes merge in a separate checkout, repair runs there, and the result lands uncommitted', async () => {
