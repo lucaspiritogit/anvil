@@ -81,6 +81,16 @@ test.each(['working', 'unavailable'] as const)('measures repeated work and pause
   expect(store.updateTask('task', { status: 'succeeded', endedAt: 500_000 })?.workingTimeMs).toBe(8_000)
 })
 
+test('crew tasks without an issue plan measure work while the crew runs', () => {
+  const { store, add, execution, at } = fixture()
+  add({ crewPattern: 'single' })
+  execution({ parentIssueId: '', issueIds: [], currentIssueId: null })
+  expect(store.getTask('task')?.workingStartedAt).toBe(1_000)
+  at(61_000)
+  store.updateTask('task', { status: 'succeeded', deliveryStatus: 'reviewable', endedAt: 61_000 })
+  expect(store.getTask('task')).toMatchObject({ workingTimeMs: 60_000 })
+})
+
 test('task and execution writes publish committed timing together and roll back atomically', () => {
   const { store, add, execution, at } = fixture()
   add()
