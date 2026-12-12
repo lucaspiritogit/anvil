@@ -34,6 +34,8 @@ export interface TaskInput {
   onStarted?: () => void
   /** Internal operational turn; never dispatched as a user prompt. */
   compactOnly?: boolean
+  /** Context tokens the agent may hold before it compacts itself, when it supports a cap. */
+  compactWindow?: number
   saveMedia?: (media: { eventId: string; source: string; bytes: Uint8Array }) => TaskEventMedia
   signal?: AbortSignal
 }

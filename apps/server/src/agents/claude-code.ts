@@ -250,7 +250,7 @@ export class ClaudeCodeClient implements AgentExecutor {
         if (!isAbsolute(input.cwd)) throw new Error('Claude requires an absolute working directory')
         if (input.workspace.workspaceId !== this.options.workspace.workspaceId) throw new Error('Claude execution workspace does not match its owner')
         connection = this.createConnection({ cwd: input.cwd, model: input.model, reasoningEffort: input.reasoningEffort,
-          resumeSessionId: sessionId, mcpServers: input.mcpServers, readOnly: input.readOnly,
+          resumeSessionId: sessionId, mcpServers: input.mcpServers, readOnly: input.readOnly, compactWindow: input.compactWindow,
           noSessionPersistence: input.readOnly, safeMode: input.readOnly }, {
           message: (message) => {
             if (message.type === 'system') trackBackgroundTask(backgroundTasks, message)

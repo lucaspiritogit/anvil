@@ -7,7 +7,8 @@ if (scenario === 'environment') {
     phase: process.argv.includes('--version') ? 'version' : 'connection',
     home: process.env.HOME, userProfile: process.env.USERPROFILE,
     configDir: process.env.CLAUDE_CONFIG_DIR, globalGit: process.env.GIT_CONFIG_GLOBAL,
-    apiKey: process.env.ANTHROPIC_API_KEY, oauthToken: process.env.CLAUDE_CODE_OAUTH_TOKEN
+    apiKey: process.env.ANTHROPIC_API_KEY, oauthToken: process.env.CLAUDE_CODE_OAUTH_TOKEN,
+    compactWindow: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
   }) + '\n')
 }
 if (process.argv.includes('--version')) {

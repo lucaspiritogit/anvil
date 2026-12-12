@@ -57,12 +57,12 @@ function fixture(options: { checkCommand?: string; passing?: (cwd: string, comma
   }
   const snapshot = (taskId: string) => registry.invoke('crews:get', taskId) as Promise<CrewSnapshot>
   /** Starts a crew; for a hand-picked pattern the orchestrator hands the request to the crew straight away. */
-  const start = async (prompt: string, crew: CrewStartInput, checkoutMode?: 'worktree' | 'local'): Promise<Task> => {
+  const start = async (prompt: string, crew: CrewStartInput, checkoutMode?: 'worktree' | 'local', route: Record<string, unknown> | null = {}): Promise<Task> => {
     const task = await registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt, crew, ...(checkoutMode ? { checkoutMode } : {}) }) as Task
     await tick()
     const router = (await snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')
-    if (router) {
-      await crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_crew', reason: 'A change request.' })
+    if (router && route) {
+      await crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_crew', reason: 'A change request.', ...route })
       agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
       await tick()
     }
@@ -82,32 +82,31 @@ function fixture(options: { checkCommand?: string; passing?: (cwd: string, comma
   return { root, store, registry, agentProcesses, gitDelivery, crews, commands, tick, start, snapshot, workers, running, tool, finish, promptOf }
 }
 
-test('triage: the orchestrator picks the pattern with validated quotes, and code switches to it', async () => {
+test('triage: the orchestrator picks the pattern while starting the crew, with validated quotes, and code switches to it', async () => {
   const f = fixture()
   mkdirSync(join(f.root, 'web'))
   mkdirSync(join(f.root, 'server'))
   f.gitDelivery.prepareBranch = async () => ({ cwd: f.root, baseCommit: 'base', branchName: 'task', baseBranch: 'main' })
-  const task = await f.start('Fix the typo in the web header', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
-  expect(task.crewPattern).toBe('single')
-  let snapshot = await f.snapshot(task.id)
-  expect(snapshot.crew).toMatchObject({ stage: 'Triage', round: 1 })
-  const [orchestrator] = await f.workers(task.id, 'orchestrator')
-  expect(orchestrator).toMatchObject({ label: 'Triage · round 1', agentId: 'codex' })
-  expect(orchestrator.cwd).not.toBe(task.cwd)
-  const prompt = f.promptOf(orchestrator)
-  expect(prompt).toContain('# Role: triage')
+  const task = await f.start('Fix the typo in the web header', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } }, undefined, null)
+  const router = (await f.snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')!
+  const prompt = f.promptOf(router)
+  expect(prompt).toContain('## Triage with start_crew')
+  expect(prompt).toContain('## Choosing the pattern')
   expect(prompt).toContain('best of N is not possible')
   expect(prompt).toContain('Signal: parts the request names: web.')
+  const route = (args: Record<string, unknown>) => f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_crew', reason: 'A change.', ...args })
 
-  expect(() => f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['tiny'], quotes: ['fix the typo'] })).toThrow(/Not an exact quote/)
-  expect(() => f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'super-team', reasons: ['x'], quotes: [] })).toThrow(/pattern must be/)
-  expect(f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'medium', pattern: 'best-of-n', reasons: ['Several fixes are possible'], quotes: ['typo in the web header'] }))
-    .toMatchObject({ pattern: 'council', note: expect.stringContaining('needs a check command') })
-  expect(() => f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['x'], quotes: [] })).toThrow(/already submitted/)
-  await f.finish(orchestrator)
+  await expect(Promise.resolve().then(() => route({}))).rejects.toThrow(/chose Auto/)
+  await expect(Promise.resolve().then(() => route({ complexity: 'simple', pattern: 'single', reviewers: false, reasons: ['tiny'], quotes: ['fix the typo'] }))).rejects.toThrow(/Not an exact quote/)
+  await expect(Promise.resolve().then(() => route({ complexity: 'simple', pattern: 'super-team', reviewers: false, reasons: ['x'], quotes: [] }))).rejects.toThrow(/pattern must be/)
+  await route({ complexity: 'medium', pattern: 'best-of-n', reviewers: false, reasons: ['Several fixes are possible'], quotes: ['typo in the web header'] })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
 
-  snapshot = await f.snapshot(task.id)
+  const snapshot = await f.snapshot(task.id)
+  expect(await f.workers(task.id, 'orchestrator')).toHaveLength(0)
   expect(snapshot.crew).toMatchObject({ pattern: 'council', stage: 'Proposals', round: 2, workflow: { auto: false } })
+  expect(snapshot.results.find((result) => result.kind === 'triage')).toMatchObject({ workerId: router.id, payload: { pattern: 'council', adjusted: expect.stringContaining('needs a check command') } })
   expect(snapshot.items.find((item) => item.title === 'Pattern: Council of models')?.body).toContain('Triage: medium → Council of models')
   expect(f.store.getTask(task.id)?.crewPattern).toBe('council')
   expect(await f.workers(task.id, 'seat')).toHaveLength(2)
@@ -115,10 +114,8 @@ test('triage: the orchestrator picks the pattern with validated quotes, and code
 
 test('triage: confirm mode waits for the user, and an explicit pattern skips triage', async () => {
   const f = fixture()
-  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex] }, maxRounds: 1, confirmTriage: true } })
-  const [orchestrator] = await f.workers(task.id, 'orchestrator')
-  f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['One small change'], quotes: ['Add a toggle'] })
-  await f.finish(orchestrator)
+  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex] }, maxRounds: 1, confirmTriage: true } }, undefined,
+    { complexity: 'simple', pattern: 'single', reviewers: false, reasons: ['One small change'], quotes: ['Add a toggle'] })
   let snapshot = await f.snapshot(task.id)
   expect(snapshot.crew).toMatchObject({ status: 'waiting', stage: 'Confirm' })
   expect(snapshot.items.at(-1)).toMatchObject({ kind: 'question', title: expect.stringContaining('Triage: simple → Single') })
@@ -135,16 +132,14 @@ test('triage: confirm mode waits for the user, and an explicit pattern skips tri
 
 test('triage: a single-agent pick stands even when the user chose a verifier', async () => {
   const f = fixture()
-  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
-  const [orchestrator] = await f.workers(task.id, 'orchestrator')
-  expect(f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['Small'], quotes: [] }))
-    .toMatchObject({ pattern: 'single' })
-  await f.finish(orchestrator)
+  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } }, undefined,
+    { complexity: 'simple', pattern: 'single', reviewers: false, reasons: ['Small'], quotes: [] })
   expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'single', stage: 'Build' })
+  expect(await f.workers(task.id, 'orchestrator')).toHaveLength(0)
   expect(await f.workers(task.id, 'verifier')).toHaveLength(0)
 })
 
-test('auto: a question gets an answer without starting the crew, and a later message starts triage', async () => {
+test('auto: a question gets an answer without starting the crew, and a later message starts the crew with triage', async () => {
   const f = fixture()
   f.gitDelivery.prepareBranch = async () => ({ cwd: f.root, baseCommit: 'base', branchName: 'task', baseBranch: 'main' })
   const task = await f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'How should I set up Postgres here?', crew: { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } } }) as Task
@@ -164,27 +159,34 @@ test('auto: a question gets an answer without starting the crew, and a later mes
   await f.tick()
   const routePrompt = f.promptOf(router)
   expect(routePrompt).toContain('The crew has not started')
-  await expect(Promise.resolve().then(() => f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_builder', pipeline: true, reason: 'Build it.' }))).rejects.toThrow('has not started')
-  await f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_crew', reason: 'The user wants it built now.' })
+  expect(routePrompt).toContain('Signal: check command')
+  const route = (args: Record<string, unknown>) => f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', args)
+  await expect(Promise.resolve().then(() => route({ action: 'start_builder', pipeline: true, reason: 'Build it.' }))).rejects.toThrow('has not started')
+  await expect(Promise.resolve().then(() => route({ action: 'start_crew', reason: 'The user wants it built now.' }))).rejects.toThrow(/chose Auto/)
+  await route({ action: 'start_crew', reason: 'The user wants it built now.', complexity: 'medium', pattern: 'builder-verifier', reviewers: false, reasons: ['A real setup'], quotes: ['set it up'] })
   f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
   await f.tick()
   snapshot = await f.snapshot(task.id)
-  expect(snapshot.crew).toMatchObject({ status: 'running', stage: 'Triage' })
+  expect(snapshot.crew).toMatchObject({ status: 'running', pattern: 'builder-verifier', stage: 'Build' })
   expect(snapshot.messages[0].route).toMatchObject({ action: 'start' })
-  const [triage] = await f.workers(task.id, 'orchestrator')
-  const prompt = f.promptOf(triage)
-  expect(prompt).toContain('# Role: triage')
+  expect(await f.workers(task.id, 'orchestrator')).toHaveLength(0)
+  const [builder] = await f.workers(task.id, 'builder')
+  const prompt = f.promptOf(builder)
   expect(prompt).toContain('Go ahead and set it up')
   expect(prompt).toContain('Use docker compose with DATABASE_URL.')
-  f.tool(triage, 'anvil_choose_pattern', { complexity: 'medium', pattern: 'builder-verifier', reasons: ['A real setup'], quotes: ['set it up'] })
-  await f.finish(triage)
-  expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build' })
 })
 
-test('triage: a silent orchestrator falls back to a safe pattern', async () => {
+test('triage: a silent orchestrator falls back to a triage session, then to a safe pattern', async () => {
   const f = fixture()
-  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
+  const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } }, undefined, null)
+  const router = (await f.snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')!
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
   const [orchestrator] = await f.workers(task.id, 'orchestrator')
+  expect(orchestrator).toMatchObject({ label: 'Triage · round 1' })
+  expect(f.promptOf(orchestrator)).toContain('# Role: triage')
   await f.finish(orchestrator, 'triage-session')
   expect(f.promptOf(orchestrator)).toContain('without calling anvil_choose_pattern')
   await f.finish(orchestrator)
@@ -258,6 +260,24 @@ test('reviewers: a large change adds default reviewers even when none were chose
   for (const reviewer of reviewers) await f.finish(reviewer)
   expect(f.store.getComments(task.id)).toMatchObject([{ file: 'src/parse.ts', lineNumber: 9, body: '[low] Edge cases: Name this better', sentAt: null }])
   expect((await f.snapshot(task.id)).crew.status).toBe('complete')
+})
+
+test('reviewers: the diff goes into the reviewer prompt, and a large change after triage adds none', async () => {
+  const f = fixture()
+  f.gitDelivery.finalizeBranch = async () => ({ headCommit: 'big', hasChanges: true, filesChanged: 9, additions: 380, deletions: 40 })
+  ;(f.gitDelivery as any).changeDiff = async () => ({ stat: ' src/parse.ts | 420 +++---', patch: 'diff --git a/src/parse.ts b/src/parse.ts\n+parse()' })
+  const chosen = await f.start('Rewrite the parser', { pattern: 'single', workflow: { roles: { builder: [codex], reviewer: [{ ...claude, lens: 'security' }] }, maxRounds: 1 } })
+  await f.finish((await f.workers(chosen.id, 'builder'))[0])
+  const [reviewer] = await f.workers(chosen.id, 'reviewer')
+  const prompt = f.promptOf(reviewer)
+  expect(prompt).toContain(' src/parse.ts | 420 +++---')
+  expect(prompt).toContain('```diff\ndiff --git a/src/parse.ts b/src/parse.ts\n+parse()\n```')
+
+  const triaged = await f.start('Rewrite the parser', { pattern: 'auto', workflow: { roles: { builder: [codex] }, maxRounds: 1 } }, undefined,
+    { complexity: 'simple', pattern: 'single', reviewers: false, reasons: ['One area'], quotes: [] })
+  await f.finish((await f.workers(triaged.id, 'builder'))[0])
+  expect(await f.workers(triaged.id, 'reviewer')).toHaveLength(0)
+  expect((await f.snapshot(triaged.id)).crew.status).toBe('complete')
 })
 
 test('best of N: candidates build in their own worktrees, a failed check loses, the smaller diff breaks ties, and the user can pick another', async () => {

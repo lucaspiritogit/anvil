@@ -97,7 +97,12 @@ export const CREW_TOOLS: Tool[] = [
         recipients: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1 }, description: 'For "deliver": handles of the agents that receive the message, such as "agent-2".' },
         reply: { type: 'string', description: 'For "answer": your whole reply to the user.' },
         pipeline: { type: 'boolean', description: 'Required for "deliver" and "start_builder". True when the message asks for a code change the crew should build and check again. False when it only asks for an errand, such as opening a pull request, pushing or running a command: the agent does it and the crew does not rerun its checks.' },
-        reason: { type: 'string', minLength: 1, maxLength: 300, description: 'One short sentence on why, shown to the user.' }
+        reason: { type: 'string', minLength: 1, maxLength: 300, description: 'One short sentence on why, shown to the user.' },
+        complexity: { type: 'string', enum: ['simple', 'medium', 'split', 'difficult'], description: 'With "start_crew" when the user chose Auto: how complex the request is.' },
+        pattern: { type: 'string', enum: ['single', 'builder-verifier', 'lanes', 'best-of-n', 'council'], description: 'With "start_crew" when the user chose Auto: how the crew works.' },
+        reviewers: { type: 'boolean', description: 'With "start_crew" when the user chose Auto: true when the change is risky enough for specialist reviewers.' },
+        reasons: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'With "start_crew" when the user chose Auto: why this pattern.' },
+        quotes: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'With "start_crew" when the user chose Auto: exact substrings of the user\'s request that drove the choice.' }
       },
       required: ['action', 'reason'],
       additionalProperties: false

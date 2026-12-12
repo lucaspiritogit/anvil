@@ -364,6 +364,14 @@ export async function concludeTaskMerge(context: GitContext, projectPath: string
   })
 }
 
+export async function changeDiff(projectPath: string, from: string, to: string, maxPatchChars: number): Promise<{ stat: string; patch?: string }> {
+  const repoRoot = await repositoryRoot(projectPath)
+  const range = `${from}..${to}`
+  const stat = (await git(repoRoot, ['diff', '--stat=120', '--no-color', range])).stdout.trim()
+  const patch = (await git(repoRoot, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', range])).stdout
+  return { stat, ...(patch.length <= maxPatchChars ? { patch } : {}) }
+}
+
 export async function changedFiles(projectPath: string, from: string, to: string): Promise<string[]> {
   const repoRoot = await repositoryRoot(projectPath)
   return (await git(repoRoot, ['diff', '--name-only', `${from}..${to}`])).stdout.split('\n').map((line) => line.trim()).filter(Boolean)

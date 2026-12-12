@@ -52,6 +52,7 @@ export interface StartOptions {
   /** Resume this agent session instead of starting a fresh one. */
   resumeSessionId?: string
   autoCompact?: boolean
+  compactWindow?: number
   /** Explicit recovery context for an interrupted task whose saved session is missing. */
   resumeFallbackPrompt?: string
   beforeDispatch?: () => void

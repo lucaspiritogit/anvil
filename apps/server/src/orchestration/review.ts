@@ -6,6 +6,7 @@ import type { ExitInfo } from '../agents/process-manager'
 import type { CrewPatternContext } from './engine'
 import { isReviewLens } from './skills'
 import { COMMIT_THEN_REPORT } from './verbatim'
+import { builderSeat, earlierWorkContext, needsFreshSession } from './patterns/builder-verifier'
 
 /** Rounds whose work has already been through review, so a fix round does not trigger another review. */
 const reviewed = new Set<string>()
@@ -57,7 +58,8 @@ export async function completeWithReview(context: CrewPatternContext, taskId: st
   const changed = (task?.additions ?? 0) + (task?.deletions ?? 0)
   const threshold = crew.workflow.largeChangeLines ?? DEFAULT_LARGE_CHANGE_LINES
   const chosen = Boolean(crew.workflow.roles.reviewer?.length)
-  const large = threshold > 0 && changed >= threshold
+  const triaged = context.crews.results(taskId).some((result) => result.kind === 'triage')
+  const large = !triaged && threshold > 0 && changed >= threshold
   if (reviewed.has(key) || (!chosen && !large) || !(task?.filesChanged)) {
     await context.finish(taskId, 'succeeded')
     return
@@ -68,6 +70,7 @@ export async function completeWithReview(context: CrewPatternContext, taskId: st
   const next = context.setStage(taskId, 'Review')
   if (!chosen) context.note(taskId, 'in_progress', `Large change (${changed} lines): reviewers added`)
   const seats = reviewSeats(next, context.fallbackSeat(next))
+  const change = await context.changeContext(taskId, base, head)
   await Promise.all(seats.map((seat) => context.spawnWorker(taskId, {
     role: 'reviewer',
     label: `${lensLabel(seat.lens!)} reviewer · round ${next.round}`,
@@ -76,7 +79,8 @@ export async function completeWithReview(context: CrewPatternContext, taskId: st
     anvilContext: [
       `Change under review: ${head}`,
       ...(base ? [`Starting commit: ${base} (inspect the change with \`git diff ${base} ${head}\`)`] : []),
-      `Your lens: ${lensLabel(seat.lens!)}`
+      `Your lens: ${lensLabel(seat.lens!)}`,
+      ...change
     ]
   })))
 }
@@ -147,15 +151,15 @@ export async function reviewWorkerFinished(context: CrewPatternContext, crew: Cr
   }
   const task = context.task(taskId)
   const builder = [...context.crews.workers(taskId)].reverse().find((entry) => entry.role === 'builder' && entry.cwd === task?.cwd && entry.sessionId)
-  if (builder) {
+  if (builder && !needsFreshSession(builder)) {
     context.resumeWorker(taskId, builder.id, fixPrompt(blocking))
     return
   }
   await context.spawnWorker(taskId, {
     role: 'builder',
     label: `Review fixer · round ${crew.round}`,
-    seat: crew.workflow.roles.builder?.[0] ?? context.fallbackSeat(crew),
-    anvilContext: [fixPrompt(blocking)]
+    seat: builder ? builderSeat(builder) : crew.workflow.roles.builder?.[0] ?? context.fallbackSeat(crew),
+    anvilContext: [...earlierWorkContext(context, taskId), fixPrompt(blocking)]
   })
 }
 
