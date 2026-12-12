@@ -167,3 +167,50 @@ test('copies a single event from its row copy button', async ({ page, context })
   await result.getByRole('button', { name: 'Copy event' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('/tmp/project\nfirst.ts\nsecond.ts')
 })
+
+test('large tool results mount a bounded preview and expand in two steps', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/tests/e2e/fixture/?scenario=output&crewHistory=6&crewResultLines=3000')
+  await eventTotal(page, 6)
+  const result = output(page).locator('[data-event-id="tool-result:crew-1"]')
+  await expect(result).toContainText('3000 lines')
+  await expect(result).toContainText('File0.tsx')
+  expect((await result.textContent())!.length).toBeLessThan(2000)
+  await result.click()
+  await expect(result).toHaveAttribute('aria-expanded', 'true')
+  const showAll = result.getByRole('button', { name: /\d+ more lines · show all/ })
+  await expect(showAll).toBeVisible()
+  await expect(result).toContainText('File100.tsx')
+  await expect(result).not.toContainText('File2999.tsx')
+  await result.hover()
+  await result.getByRole('button', { name: 'Copy event' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText().then((text) => text.split('\n').length))).toBe(3000)
+  await showAll.click()
+  await expect(result).toContainText('File2999.tsx')
+  await expect(showAll).toBeHidden()
+  await expect(result).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('a long history opens at the tail without mounting its first rows', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&crewHistory=600&task=review')
+  await eventTotal(page, 500)
+  await page.evaluate(() => {
+    const mounted = new Set<string>()
+    ;(window as unknown as { mountedRows: Set<string> }).mountedRows = mounted
+    new MutationObserver((records) => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement)) continue
+        for (const row of [node, ...node.querySelectorAll<HTMLElement>('[data-event-id]')]) if (row.dataset.eventId) mounted.add(row.dataset.eventId)
+      }
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  await page.getByRole('button', { name: 'Open task: Layout test task' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Layout test task')
+  await eventTotal(page, 500)
+  await expect.poll(() => atBottom(page)).toBe(true)
+  await expect(output(page).locator('[data-event-id="crew-599"]')).toBeVisible()
+  const mounted = await page.evaluate(() => [...(window as unknown as { mountedRows: Set<string> }).mountedRows])
+  expect(mounted).toContain('crew-599')
+  expect(mounted).not.toContain('crew-102')
+  expect(mounted.length).toBeLessThan(100)
+})

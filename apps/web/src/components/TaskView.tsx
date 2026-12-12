@@ -1,6 +1,6 @@
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { formatCost, formatDuration, formatTokens, tokenBreakdown } from '../format'
 import { useStore, type TaskPanel } from '../state/store'
@@ -420,7 +420,7 @@ function ResizeHandle({ containerRef, width, onResize }: {
   />
 }
 
-export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element {
+export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element {
   const worktree = !isLocalTask(task)
   const { snapshot } = useTaskIssues(task.id, worktree)
   const workspaceName = useStore((s) => s.workspaces.find((workspace) => workspace.id === task.workspaceId)?.name ?? task.workspaceId)
@@ -509,6 +509,10 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
     if (!next && activePanel === 'changes') setActivePanel('output')
   }
 
+  const changesVisible = split || activePanel === 'changes'
+  const [changesOpened, setChangesOpened] = useState(changesVisible)
+  if (changesVisible && !changesOpened) setChangesOpened(true)
+
   const changesSection = (
     <section id="task-panel-changes" aria-label="Code changes" className={cn('flex flex-col min-h-0 min-w-0 flex-1', !split && activePanel !== 'changes' && 'hidden')}>
       {showsDiff ? <>
@@ -517,8 +521,8 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
           <p>{diffError}</p>
           <button className={cn(btn.ghost, 'mt-3')} onClick={() => void loadTaskDiff(task.id)}>Retry</button>
         </div>}
-        {diff && !approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
-        {diff && <Suspense fallback={<p className="p-5 text-sm text-dim">Loading diff renderer…</p>}>
+        {diff && changesOpened && !approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
+        {diff && changesOpened && <Suspense fallback={<p className="p-5 text-sm text-dim">Loading diff renderer…</p>}>
           <PatchFiles
             key={diff.patch}
             patch={diff.patch}
@@ -698,4 +702,4 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
       </div>
     </div>
   )
-}
+})

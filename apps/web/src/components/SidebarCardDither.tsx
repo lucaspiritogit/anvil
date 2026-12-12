@@ -109,20 +109,24 @@ export function SidebarCardDither(): JSX.Element {
     let settled = reduced
     let startedAt = 0
 
-    const syncSize = (): { cols: number; rows: number } | null => {
+    let size: { cols: number; rows: number } | null = null
+
+    const syncSize = (): void => {
       const rect = canvas.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) return null
+      if (rect.width <= 0 || rect.height <= 0) {
+        size = null
+        return
+      }
       const cols = Math.max(8, Math.round(rect.width / CELL))
       const rows = Math.max(8, Math.round(rect.height / CELL))
       if (canvas.width !== cols || canvas.height !== rows) {
         canvas.width = cols
         canvas.height = rows
       }
-      return { cols, rows }
+      size = { cols, rows }
     }
 
     const draw = (reveal: number): void => {
-      const size = syncSize()
       if (!size) return
       paintDither(ctx, size.cols, size.rows, palette, reveal)
     }
@@ -139,6 +143,7 @@ export function SidebarCardDither(): JSX.Element {
       }
     }
 
+    syncSize()
     if (reduced) {
       draw(1)
     } else {
@@ -147,6 +152,7 @@ export function SidebarCardDither(): JSX.Element {
     }
 
     const observer = new ResizeObserver(() => {
+      syncSize()
       if (settled) draw(1)
     })
     observer.observe(canvas)

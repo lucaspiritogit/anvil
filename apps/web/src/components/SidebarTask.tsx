@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, JSX } from 'react'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
@@ -75,7 +75,7 @@ function relativeAge(timestamp: number, now: number): string {
 
 const LANDING_MS = 2000
 
-export function SidebarTask({ task, snapshot, project, now, active, compact = false, rowProps, onNavigate }: {
+interface SidebarTaskProps {
   task: Task
   snapshot?: TaskIssueSnapshot | null
   project?: Project
@@ -84,7 +84,25 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
   compact?: boolean
   onNavigate?: () => void
   rowProps?: ComponentPropsWithRef<'li'> & { 'data-index'?: number; 'data-task-id'?: string }
-}): JSX.Element {
+}
+
+function shallowEqual(first: object | undefined, second: object | undefined, compare: (key: string, a: unknown, b: unknown) => boolean = (_key, a, b) => Object.is(a, b)): boolean {
+  if (first === second) return true
+  if (!first || !second) return false
+  const a = first as Record<string, unknown>
+  const b = second as Record<string, unknown>
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => key in b && compare(key, a[key], b[key]))
+}
+
+function sameSidebarTaskProps(previous: SidebarTaskProps, next: SidebarTaskProps): boolean {
+  return shallowEqual(previous, next, (key, a, b) => key === 'rowProps'
+    ? shallowEqual(a as object | undefined, b as object | undefined, (rowKey, x, y) => rowKey === 'style'
+      ? shallowEqual(x as object | undefined, y as object | undefined) : Object.is(x, y))
+    : Object.is(a, b))
+}
+
+export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, now, active, compact = false, rowProps, onNavigate }: SidebarTaskProps): JSX.Element {
   const openTask = useStore((state) => state.openTask)
   const settleTask = useStore((state) => state.settleTask)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
@@ -327,4 +345,4 @@ export function SidebarTask({ task, snapshot, project, now, active, compact = fa
       )}
     </li>
   )
-}
+}, sameSidebarTaskProps)

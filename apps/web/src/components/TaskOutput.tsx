@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { Task, TaskEvent, TaskEventCategory } from '@anvil/protocol/types'
 import { TASK_EVENT_CATEGORIES } from '@anvil/protocol/types'
 import { taskEventEditLines, type TaskEventEdit } from '@anvil/protocol/task-event-edits'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import type { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { CrewWorker } from '@anvil/protocol/crews'
 import { CrewWorkerLogo } from './CrewWorkerChip'
@@ -50,11 +50,11 @@ type Row =
   | { kind: 'event'; event: TaskEvent }
   | { kind: 'tool'; use: TaskEvent; result: TaskEvent }
 
-const MCP_TOOL_NAME = /^(?:anvil_issue_tracker|anvil_browser|anvil_crew)(?:[/_]|$)/
+const MCP_TOOL_NAME = /^[^\S\n]*(?:anvil_issue_tracker|anvil_browser|anvil_crew)(?:[/_]|[^\S\n]*(?:\n|$))/
 type OutputFilterCategory = TaskEventCategory | 'mcp_tool'
 const OUTPUT_FILTER_CATEGORIES: OutputFilterCategory[] = [...TASK_EVENT_CATEGORIES, 'mcp_tool']
 function isMcpTool(event: TaskEvent): boolean {
-  return event.category === 'tool_use' && MCP_TOOL_NAME.test(event.text.split('\n', 1)[0].trim())
+  return event.category === 'tool_use' && MCP_TOOL_NAME.test(event.text)
 }
 
 function outputFilterCategory(event: TaskEvent): OutputFilterCategory {
@@ -199,11 +199,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (index === displayedRows.length + 1) return 'output-footer'
     return rowId(displayedRows[index - 1])
   }, [displayedRows])
+  const rangeExtractor = useCallback((range: Range): number[] => {
+    const span = range.endIndex - range.startIndex + 2 * range.overscan
+    const opening = !wasVisible.current || entering.current
+    if (!opening || range.startIndex > 0 || span >= range.count - 1) return defaultRangeExtractor(range)
+    return Array.from({ length: span + 1 }, (_, index) => range.count - 1 - span + index)
+  }, [])
   const virtualizer = useVirtualizer({
     count: displayedRows.length + 2,
     enabled: visible,
     getScrollElement: () => outputRef.current,
     getItemKey,
+    rangeExtractor,
     estimateSize: (index) => index === 0 ? 150 : index === displayedRows.length + 1 ? 80 : 48,
     overscan: 8
   })
@@ -683,6 +690,28 @@ function Gutter({ event, label, glyph, tone }: {
   )
 }
 
+const PREVIEW_CHARS_PER_LINE = 600
+const EXPANDED_LINES = 400
+const EXPANDED_CHARS = 40_000
+
+function headLines(text: string, lines: number, chars: number): string {
+  let end = -1
+  for (let line = 0; line < lines; line++) {
+    const next = text.indexOf('\n', end + 1)
+    if (next < 0 ? text.length > chars : next > chars) return text.slice(0, end > 0 ? end : chars)
+    if (next < 0) return text
+    end = next
+  }
+  return end >= text.length - 1 ? text : text.slice(0, end)
+}
+
+function countLines(text: string): number {
+  if (!text) return 0
+  let count = 1
+  for (let index = text.indexOf('\n'); index >= 0 && index < text.length - 1; index = text.indexOf('\n', index + 1)) count++
+  return count
+}
+
 /* The clamp class is always applied while collapsed and the row measures whether
  * it actually bites, so the fade and expand affordances only appear on genuinely
  * truncated text — never on a single line that merely could wrap. */
@@ -699,16 +728,26 @@ function ClampedText({ text, lines, expanded, className, markdown, cwd, showMore
 }): JSX.Element {
   const textRef = useRef<HTMLDivElement>(null)
   const [truncated, setTruncated] = useState(false)
+  const [complete, setComplete] = useState(false)
+  const shown = useMemo(() => {
+    if (markdown || (expanded && complete)) return text
+    return expanded ? headLines(text, EXPANDED_LINES, EXPANDED_CHARS) : headLines(text, lines + 1, lines * PREVIEW_CHARS_PER_LINE)
+  }, [complete, expanded, markdown, text, lines])
+  const shortened = shown.length < text.length
+  const remainingLines = useMemo(() => expanded && shortened ? countLines(text) - countLines(shown) : 0, [expanded, shortened, shown, text])
   useLayoutEffect(() => {
     const element = textRef.current
     if (!element) return
-    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight)
-    const clamped = expanded
-      ? Number.isFinite(lineHeight) && element.scrollHeight > lineHeight * lines + 1
-      : element.scrollHeight > element.clientHeight + 1
+    let clamped = shortened
+    if (!clamped && expanded) {
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight)
+      clamped = Number.isFinite(lineHeight) && element.scrollHeight > lineHeight * lines + 1
+    } else if (!clamped) {
+      clamped = element.scrollHeight > element.clientHeight + 1
+    }
     setTruncated(clamped)
     onTruncated?.(clamped)
-  }, [expanded, text, lines, onTruncated])
+  }, [expanded, shown, shortened, lines, onTruncated])
   return (
     <span className="relative block min-w-0">
       {markdown
@@ -716,8 +755,16 @@ function ClampedText({ text, lines, expanded, className, markdown, cwd, showMore
           {text ? <MessageMarkdown text={text} cwd={cwd} /> : ' '}
         </div>
         : <div ref={textRef} className={cn('whitespace-pre-wrap break-words [overflow-wrap:anywhere]', expanded ? 'block' : LINE_CLAMP[lines], className)}>
-          {text || ' '}
+          {shown || ' '}
         </div>}
+      {expanded && shortened && <button type="button"
+        onClick={(event) => {
+          event.stopPropagation()
+          setComplete(true)
+        }}
+        className="mt-0.5 block text-[11px] text-faint hover:text-fg">
+        … {remainingLines > 0 ? `${remainingLines} more line${remainingLines === 1 ? '' : 's'}` : 'more'} · show all
+      </button>}
       {!expanded && truncated && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-canvas to-transparent" />}
       {showMoreLink && truncated && onToggle && <button type="button" aria-expanded={expanded}
         onClick={(event) => {
@@ -838,7 +885,7 @@ function ToolResultRow({ result, expanded, hidden, copied, onToggle, onCopy }: {
   onCopy: (id: string, text: string) => void
 }): JSX.Element {
   const failed = result.category === 'error'
-  const lineCount = result.text ? result.text.replace(/\n$/, '').split('\n').length : 0
+  const lineCount = useMemo(() => countLines(result.text), [result.text])
   return (
     <div data-event-id={result.id} data-output-category={result.category} {...rowToggleProps(true, expanded, () => onToggle(result.id))}
       className={cn('group/result relative mt-0.5 flex cursor-pointer items-start gap-2 border-l border-dashed border-line-strong pl-2.5 outline-none hover:bg-hover/60 focus-visible:bg-hover/60', hidden && 'hidden')}>

@@ -217,7 +217,17 @@ const beginConflict = (taskId: string, requestedAction: TaskMergeConflict['reque
   }
   return update({ ...task, deliveryStatus: 'merge_conflict', mergeConflict: activeConflict, reviewedAt: undefined, deliveryError: undefined })
 }
+const crewHistory = (taskId: string, size: number): TaskEvent[] => Array.from({ length: size }, (_, index): TaskEvent => {
+  const workerId = `worker-${index % 4}`
+  const common = { taskId, ts: now - (size - index) * 1000, stream: 'stdout' as const, kind: 'output' as const, workerId }
+  const step = index % 6
+  if (step === 0) return { ...common, id: `crew-${index}`, category: 'thinking', text: `Considering step ${index}.\n\n${'The agent weighs **several** options and reads `apps/web/src/state/store.ts` again. '.repeat(6)}` }
+  if (step === 1 || step === 3) return { ...common, id: `tool-use:crew-${index}`, category: 'tool_use', text: `Bash\nrg -n "pattern-${index}" apps packages --glob "*.ts"` }
+  if (step === 2 || step === 4) return { ...common, id: `tool-result:crew-${index - 1}`, category: 'tool_result', text: Array.from({ length: Number(query.get('crewResultLines') ?? 400) }, (_, line) => `apps/web/src/components/File${line}.tsx:${line}: const value${line} = compute(${index}, ${line}) // ${'x'.repeat(60)}`).join('\n') }
+  return { ...common, id: `crew-${index}`, category: 'message', text: `## Progress ${index}\n\n${Array.from({ length: 12 }, (_, line) => `- Updated [File${line}.tsx](apps/web/src/components/File${line}.tsx:${line}) so that \`value${line}\` is **memoized** and _stable_ across renders, see https://example.com/docs/${line}`).join('\n')}\n\n| File | Change | Notes |\n| --- | --- | --- |\n${Array.from({ length: 8 }, (_, line) => `| \`File${line}.tsx\` | +${line} −${line} | ${'note '.repeat(6)} |`).join('\n')}\n\n\`\`\`ts\n${Array.from({ length: 20 }, (_, line) => `const value${line} = compute(${line})`).join('\n')}\n\`\`\`` }
+})
 const events = (taskId: string): TaskEvent[] => {
+  if (query.has('crewHistory')) return crewHistory(taskId, Number(query.get('crewHistory')))
   if (query.has('historySize')) return Array.from({ length: Number(query.get('historySize')) }, (_, index) => ({
     id: `history-${index + 1}`, taskId, ts: index, stream: 'stdout', kind: 'output', category: 'message',
     text: `History row ${index + 1}`

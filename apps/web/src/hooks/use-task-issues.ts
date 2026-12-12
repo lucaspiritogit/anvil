@@ -53,7 +53,7 @@ export function useSidebarIssueSnapshots(searchSettled: boolean) {
         subscriptions.current.delete(id)
       }
     }
-    setSnapshots((previous) => new Map([...previous].filter(([id]) => ids.has(id))))
+    setSnapshots((previous) => [...previous.keys()].every((id) => ids.has(id)) ? previous : new Map([...previous].filter(([id]) => ids.has(id))))
     for (const id of ids) {
       if (subscriptions.current.has(id)) continue
       const update = (): void => {
