@@ -3,6 +3,7 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { compress } from 'hono/compress'
 import { HTTPException } from 'hono/http-exception'
 import { getMimeType } from 'hono/utils/mime'
 import { readFile } from 'node:fs/promises'
@@ -160,6 +161,11 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     for (const client of clients) client.send(message)
   })
 
+  const compressResponse = compress()
+  app.use('*', async (context, next) => {
+    if (!options.externalOrigin && isLoopbackAddress(getConnInfo(context).remote.address)) return next()
+    return compressResponse(context, next)
+  })
   app.use('*', async (context, next) => {
     const requestServer = server
     context.env.outgoing.once('finish', () => {
@@ -419,7 +425,10 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   if (options.rendererDirectory) {
     app.get('/', serveStatic({ root: options.rendererDirectory, path: 'index.html' }))
     app.get('/closing.html', serveStatic({ root: options.rendererDirectory }))
-    app.get('/assets/*', serveStatic({ root: options.rendererDirectory }))
+    app.get('/assets/*', async (context, next) => {
+      await next()
+      if (context.res.status === 200) context.res.headers.set('Cache-Control', 'private, max-age=31536000, immutable')
+    }, serveStatic({ root: options.rendererDirectory }))
   }
   app.notFound((context) => context.json({ error: 'Not found' }, 404))
   app.onError((error, context) => {

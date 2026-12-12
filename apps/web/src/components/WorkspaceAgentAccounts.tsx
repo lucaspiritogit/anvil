@@ -1,4 +1,4 @@
-import { GhosttyTerminal } from './GhosttyTerminal'
+import { LazyGhosttyTerminal as GhosttyTerminal } from './LazyGhosttyTerminal'
 import { TerminalAuthInput } from './TerminalAuthInput'
 import { CodexCallbackInput } from './CodexCallbackInput'
 import { Select } from './Select'

@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { useStore } from '../apps/web/src/state/store'
+import { resetTaskEventCache, useStore } from '../apps/web/src/state/store'
 import { enqueueWorkspaceRequest } from '../apps/web/src/state/workspace-requests'
 import type { Project, Task, TaskEvent, TaskEventsPage, TaskEventsRequest, WorkspaceSnapshot } from '@anvil/protocol/types'
 import { pageTaskEvents } from './e2e/fixture/task-events'
@@ -33,6 +33,7 @@ const snapshot = (id = 'other'): WorkspaceSnapshot => ({
 
 beforeEach(() => {
   state().showHome()
+  resetTaskEventCache()
   useStore.setState({ ...useStore.getInitialState(), ready: true, activeWorkspaceId: 'default',
     activeProjectId: 'project', projects: [project('project'), project('other')], tasks: [task('a'), task('b', 'other')] })
   vi.stubGlobal('window', { anvil: {
@@ -436,4 +437,132 @@ test('unrelated project/task deletion and blocked composer focus preserve the ac
   await state().deleteTask('b')
   await state().removeProject('other')
   expect(cached()).toBe(retained)
+})
+
+test('revisiting a task shows its cached tail immediately and refreshes it in the background', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 3)))
+  await state().openTask('a')
+  await state().openTask('b')
+  const gate = deferred<TaskEventsPage>()
+  const read = vi.mocked(window.anvil.tasks.eventsPage).mockReturnValueOnce(gate.promise)
+  const reopened = state().openTask('a')
+  expect(cached()).toEqual(rows(1, 3))
+  expect(state().taskEventHistory).toMatchObject({ taskId: 'a', loaded: true, loading: null, followingLatest: true })
+  state().applyEvent(event(7))
+  expect(cached()).toEqual(rows(1, 3))
+  await Promise.resolve()
+  expect(read).toHaveBeenLastCalledWith({ taskId: 'a', limit: 500 })
+  gate.resolve(page(rows(1, 6)))
+  await reopened
+  expect(cached()).toEqual(rows(1, 7))
+  expect(state().taskEventHistory).toMatchObject({ loaded: true, loading: null, hasNewer: false })
+})
+
+test('a failed background refresh keeps the cached tail and can be retried', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 3)))
+  await state().openTask('a')
+  state().showHome()
+  vi.mocked(window.anvil.tasks.eventsPage).mockRejectedValueOnce(new Error('offline'))
+  await state().openTask('a')
+  expect(cached()).toEqual(rows(1, 3))
+  expect(state().taskEventHistory).toMatchObject({ loaded: true, error: 'offline' })
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 4)))
+  await state().loadTaskEvents('a')
+  expect(cached()).toEqual(rows(1, 4))
+  expect(state().taskEventHistory?.error).toBeNull()
+})
+
+test('prefetching fills the cache without touching the active view and is cleared with the workspace', async () => {
+  await state().openTask('b')
+  const read = vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 2)))
+  state().prefetchTaskEvents('a')
+  state().prefetchTaskEvents('a')
+  state().prefetchTaskEvents('b')
+  expect(read).toHaveBeenCalledTimes(2)
+  await vi.waitFor(() => expect(read.mock.results.at(-1)?.type).toBe('return'))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(cached()).toBeUndefined()
+  const gate = deferred<TaskEventsPage>()
+  read.mockReturnValueOnce(gate.promise)
+  const opened = state().openTask('a')
+  expect(cached()).toEqual(rows(1, 2))
+  gate.resolve(page(rows(1, 2)))
+  await opened
+  state().applyWorkspaceSnapshot(snapshot())
+  state().applyWorkspaceSnapshot({ ...snapshot('default'), tasks: [task('a'), task('b', 'other')] })
+  read.mockReturnValueOnce(deferred<TaskEventsPage>().promise)
+  void state().openTask('a')
+  expect(state().taskEventHistory).toMatchObject({ loaded: false, loading: 'initial' })
+})
+
+test('leaving a task that was scrolled away from the tail does not cache a partial window', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 1000)))
+  await state().openTask('a')
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 1000), { taskId: 'a', before: { taskId: 'a', sequence: 501 } }))
+  await state().loadTaskEvents('a', 'older')
+  expect(state().taskEventHistory?.followingLatest).toBe(false)
+  state().showHome()
+  vi.mocked(window.anvil.tasks.eventsPage).mockReturnValueOnce(deferred<TaskEventsPage>().promise)
+  void state().openTask('a')
+  expect(state().taskEventHistory).toMatchObject({ loaded: false, loading: 'initial' })
+})
+
+test('loading earlier events during a background refresh is not swallowed by the refresh', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 1000)))
+  await state().openTask('a')
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 10)))
+  await state().openTask('b')
+  const refresh = deferred<TaskEventsPage>()
+  const read = vi.mocked(window.anvil.tasks.eventsPage).mockReturnValueOnce(refresh.promise)
+  const reopened = state().openTask('a')
+  await Promise.resolve()
+  read.mockResolvedValueOnce(page(rows(1, 1100), { taskId: 'a', before: { taskId: 'a', sequence: 501 } }))
+  await state().loadTaskEvents('a', 'older')
+  expect(read).toHaveBeenLastCalledWith({ taskId: 'a', limit: 500, before: { taskId: 'a', sequence: 501 } })
+  expect(cached()).toEqual(rows(1, 1000))
+  expect(state().taskEventHistory).toMatchObject({ hasNewer: true, followingLatest: false })
+  refresh.resolve(page(rows(1, 1100)))
+  await reopened
+  expect(cached()).toEqual(rows(1, 1000))
+})
+
+test('leaving a task during its background refresh does not cache a partial list', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 3)))
+  await state().openTask('a')
+  state().showHome()
+  vi.mocked(window.anvil.tasks.eventsPage).mockReturnValueOnce(deferred<TaskEventsPage>().promise)
+  void state().openTask('a')
+  await Promise.resolve()
+  state().applyEvent(event(9))
+  expect(cached()).toEqual(rows(1, 3))
+  state().showHome()
+  vi.mocked(window.anvil.tasks.eventsPage).mockReturnValueOnce(deferred<TaskEventsPage>().promise)
+  void state().openTask('a')
+  expect(cached()).toEqual(rows(1, 3))
+})
+
+test('a batch of live events is applied with a single store update', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 2)))
+  await state().openTask('a')
+  const listener = vi.fn()
+  const stop = useStore.subscribe(listener)
+  state().applyEvents([event(3), event(4), event(2, 'a', 'updated'), event(5, 'b')])
+  stop()
+  expect(listener).toHaveBeenCalledTimes(1)
+  expect(cached()).toEqual([event(1), event(2, 'a', 'updated'), event(3), event(4)])
+})
+
+test('live events during a background refresh never leave a hidden gap after loading earlier events', async () => {
+  vi.mocked(window.anvil.tasks.eventsPage).mockResolvedValueOnce(page(rows(1, 1000)))
+  await state().openTask('a')
+  state().showHome()
+  const read = vi.mocked(window.anvil.tasks.eventsPage).mockReturnValueOnce(deferred<TaskEventsPage>().promise)
+  void state().openTask('a')
+  await Promise.resolve()
+  state().applyEvent(event(1051))
+  expect(cached()?.at(-1)).toEqual(event(1000))
+  read.mockResolvedValueOnce(page(rows(1, 1100), { taskId: 'a', before: { taskId: 'a', sequence: 501 } }))
+  await state().loadTaskEvents('a', 'older')
+  expect(cached()?.at(-1)).toEqual(event(1000))
+  expect(state().taskEventHistory).toMatchObject({ hasNewer: true, newestCursor: { taskId: 'a', sequence: 1000 } })
 })

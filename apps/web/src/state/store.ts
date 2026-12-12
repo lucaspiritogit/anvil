@@ -52,9 +52,34 @@ interface HistoryRequest {
   before?: number
   after?: number
   newestLiveSequence: number
+  background?: boolean
 }
 let historyRequest: HistoryRequest | null = null
+const TASK_EVENT_CACHE_SIZE = 8
+const TASK_EVENT_PREFETCH_TTL_MS = 15_000
+interface CachedTaskEvents { events: TaskEvent[]; hasOlder: boolean; at: number }
+const taskEventCache = new Map<string, CachedTaskEvents>()
+const taskEventPrefetches = new Map<string, Promise<void>>()
+const rememberTaskEvents = (taskId: string, events: TaskEvent[], hasOlder: boolean): void => {
+  const tail = events.slice(-DEFAULT_TASK_EVENT_PAGE_SIZE)
+  taskEventCache.delete(taskId)
+  taskEventCache.set(taskId, { events: tail, hasOlder: hasOlder || events.length > tail.length, at: Date.now() })
+  while (taskEventCache.size > TASK_EVENT_CACHE_SIZE) taskEventCache.delete(taskEventCache.keys().next().value!)
+}
+export const resetTaskEventCache = (): void => {
+  taskEventCache.clear()
+  taskEventPrefetches.clear()
+}
+const captureTaskEvents = (): void => {
+  if (historyRequest) return
+  const { view, taskEventHistory: history, eventsByTask } = useStore.getState()
+  if (view.kind !== 'task' || !history || history.taskId !== view.taskId) return
+  if (!history.loaded || history.loading || history.error || history.hasNewer || !history.followingLatest) return
+  const events = eventsByTask[view.taskId]
+  if (events) rememberTaskEvents(view.taskId, events, history.hasOlder)
+}
 const evictTaskEvents = () => {
+  captureTaskEvents()
   taskViewGeneration += 1
   historyRequest?.live.clear()
   historyRequest = null
@@ -261,18 +286,65 @@ interface AnvilState {
   cancelTask: (taskId: string) => Promise<void>
   openTask: (taskId: string, panel?: TaskPanel) => Promise<void>
   loadTaskDiff: (taskId: string) => Promise<void>
+  prefetchTaskEvents: (taskId: string) => void
   showHome: () => void
   showAnalytics: () => void
   showShipQueue: () => void
   focusTaskComposer: () => void
 
   applyEvent: (event: TaskEvent) => void
+  applyEvents: (events: TaskEvent[]) => void
   applyTaskUpdate: (task: Task) => void
   applyTaskDeleted: (taskId: string) => void
 
   saveSettings: (patch: Partial<Settings>, workspaceId?: string) => Promise<void>
   toggleSidebar: () => void
   setSettingsOpen: (open: boolean) => void
+}
+
+function reduceTaskEvent(s: AnvilState, event: TaskEvent): AnvilState | Partial<AnvilState> {
+  const history = s.taskEventHistory
+  if (s.workspaceSwitching || s.view.kind !== 'task' || s.view.taskId !== event.taskId || !history) return s
+  const existing = s.eventsByTask[event.taskId] ?? []
+  // Production IPC always supplies sequence. Unknown ordering must never turn
+  // an old snapshot into an apparent new tail event.
+  const eventIndex = existing.findIndex((entry) => entry.id === event.id)
+  const previous = existing[eventIndex]
+  if (event.sequence === undefined && previous?.sequence === undefined) return s
+  const ordered = { ...event, sequence: event.sequence ?? previous!.sequence }
+  if (historyRequest) {
+    const request = historyRequest
+    request.newestLiveSequence = Math.max(request.newestLiveSequence, ordered.sequence!)
+    // Keep only updates that can overlap the page. A background tail burst
+    // must not evict an in-flight older page's snapshot overrides.
+    if ((request.before === undefined || ordered.sequence! < request.before) &&
+      (request.after === undefined || ordered.sequence! > request.after)) {
+      request.live.set(event.id, ordered)
+      if (request.live.size > MAX_LINES_IN_MEMORY) {
+        let discard: TaskEvent = ordered
+        for (const candidate of request.live.values()) {
+          if (request.direction === 'newer'
+            ? candidate.sequence! > discard.sequence!
+            : candidate.sequence! < discard.sequence!) discard = candidate
+        }
+        request.live.delete(discard.id)
+      }
+    }
+  }
+  const beyondTail = ordered.sequence! > (history.newestCursor?.sequence ?? 0)
+  if (!previous && beyondTail && historyRequest?.background) return s
+  const append = history.followingLatest && beyondTail
+  if (!previous && !append) {
+    if (!beyondTail || history.hasNewer) return s
+    return { taskEventHistory: { ...history, hasNewer: true } }
+  }
+  const merged = previous ? existing.map((entry, index) => index === eventIndex ? ordered : entry) : [...existing, ordered]
+  const events = merged.slice(-MAX_LINES_IN_MEMORY)
+  return {
+    eventsByTask: { [event.taskId]: events },
+    taskEventHistory: { ...history, oldestCursor: eventCursor(events[0]), newestCursor: eventCursor(events.at(-1)),
+      hasOlder: history.hasOlder || merged.length > events.length }
+  }
 }
 
 export const useStore = create<AnvilState>((set, get) => ({
@@ -308,6 +380,7 @@ export const useStore = create<AnvilState>((set, get) => ({
         designs: []
       } : {})
     })
+    if (changed) taskEventCache.clear()
   },
   applySettingsChange: ({ workspaceId, settings }) => {
     if (get().activeWorkspaceId === workspaceId && !get().workspaceSwitching) set({ settings })
@@ -824,6 +897,7 @@ export const useStore = create<AnvilState>((set, get) => ({
         sendingComments: state.sendingComments === taskId ? null : state.sendingComments
       }
     })
+    taskEventCache.delete(taskId)
   },
 
   openTask: async (taskId, panel) => {
@@ -844,9 +918,14 @@ export const useStore = create<AnvilState>((set, get) => ({
     const state = get()
     if (state.workspaceSwitching || state.view.kind !== 'task' || state.view.taskId !== taskId ||
       !state.tasks.some((task) => task.id === taskId)) return Promise.resolve()
+    if (historyRequest?.background && direction !== 'initial') {
+      historyRequest = null
+      const shown = get().taskEventHistory
+      if (shown?.taskId === taskId) set({ taskEventHistory: { ...shown, hasNewer: true } })
+    }
     if (historyRequest) return historyRequest.promise
-    const history = state.taskEventHistory ?? emptyHistory(taskId)
-    if (direction === 'initial' && history.loaded) return Promise.resolve()
+    const history = get().taskEventHistory ?? emptyHistory(taskId)
+    if (direction === 'initial' && history.loaded && !history.error) return Promise.resolve()
     if (direction === 'older' && (!history.hasOlder || !history.oldestCursor)) return Promise.resolve()
     if (direction === 'newer' && (!history.hasNewer || !history.newestCursor)) return Promise.resolve()
     const workspace = workspaceGeneration
@@ -870,7 +949,13 @@ export const useStore = create<AnvilState>((set, get) => ({
       ...(direction === 'older' ? { before: history.oldestCursor! } : {}),
       ...(direction === 'newer' ? { after: history.newestCursor! } : {})
     }
-    set({
+    const cached = direction === 'initial' && !history.loaded ? taskEventCache.get(taskId) : undefined
+    if (cached) request.background = true
+    set(cached ? {
+      eventsByTask: { [taskId]: cached.events },
+      taskEventHistory: { ...emptyHistory(taskId), oldestCursor: eventCursor(cached.events[0]),
+        newestCursor: eventCursor(cached.events.at(-1)), hasOlder: cached.hasOlder, loaded: true }
+    } : {
       eventsByTask: { [taskId]: state.eventsByTask[taskId] ?? [] },
       taskEventHistory: { ...history, loading: direction, error: null,
         followingLatest: direction === 'older' ? false : history.followingLatest }
@@ -910,6 +995,22 @@ export const useStore = create<AnvilState>((set, get) => ({
       }
     })
     return request.promise
+  },
+
+  prefetchTaskEvents: (taskId) => {
+    const state = get()
+    if (state.workspaceSwitching || taskEventPrefetches.has(taskId) || !state.tasks.some((task) => task.id === taskId)) return
+    if (state.view.kind === 'task' && state.view.taskId === taskId) return
+    const cached = taskEventCache.get(taskId)
+    if (cached && Date.now() - cached.at < TASK_EVENT_PREFETCH_TTL_MS) return
+    const generation = workspaceGeneration
+    const startedAt = Date.now()
+    const request = window.anvil.tasks.eventsPage({ taskId, limit: DEFAULT_TASK_EVENT_PAGE_SIZE }).then((page) => {
+      if (generation !== workspaceGeneration || !get().tasks.some((task) => task.id === taskId)) return
+      if ((taskEventCache.get(taskId)?.at ?? 0) > startedAt) return
+      rememberTaskEvents(taskId, page.events, page.hasOlder)
+    }, () => {}).finally(() => { taskEventPrefetches.delete(taskId) })
+    taskEventPrefetches.set(taskId, request)
   },
 
   loadTaskDiff: async (taskId) => {
@@ -1056,50 +1157,15 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   }),
 
-  applyEvent: (event) =>
-    set((s) => {
-      const history = s.taskEventHistory
-      if (s.workspaceSwitching || s.view.kind !== 'task' || s.view.taskId !== event.taskId || !history) return s
-      const existing = s.eventsByTask[event.taskId] ?? []
-      // Production IPC always supplies sequence. Unknown ordering must never turn
-      // an old snapshot into an apparent new tail event.
-      const eventIndex = existing.findIndex((entry) => entry.id === event.id)
-      const previous = existing[eventIndex]
-      if (event.sequence === undefined && previous?.sequence === undefined) return s
-      const ordered = { ...event, sequence: event.sequence ?? previous!.sequence }
-      if (historyRequest) {
-        const request = historyRequest
-        request.newestLiveSequence = Math.max(request.newestLiveSequence, ordered.sequence!)
-        // Keep only updates that can overlap the page. A background tail burst
-        // must not evict an in-flight older page's snapshot overrides.
-        if ((request.before === undefined || ordered.sequence! < request.before) &&
-          (request.after === undefined || ordered.sequence! > request.after)) {
-          request.live.set(event.id, ordered)
-          if (request.live.size > MAX_LINES_IN_MEMORY) {
-            let discard: TaskEvent = ordered
-            for (const candidate of request.live.values()) {
-              if (request.direction === 'newer'
-                ? candidate.sequence! > discard.sequence!
-                : candidate.sequence! < discard.sequence!) discard = candidate
-            }
-            request.live.delete(discard.id)
-          }
-        }
-      }
-      const beyondTail = ordered.sequence! > (history.newestCursor?.sequence ?? 0)
-      const append = history.followingLatest && beyondTail
-      if (!previous && !append) {
-        if (!beyondTail || history.hasNewer) return s
-        return { taskEventHistory: { ...history, hasNewer: true } }
-      }
-      const merged = previous ? existing.map((entry, index) => index === eventIndex ? ordered : entry) : [...existing, ordered]
-      const events = merged.slice(-MAX_LINES_IN_MEMORY)
-      return {
-        eventsByTask: { [event.taskId]: events },
-        taskEventHistory: { ...history, oldestCursor: eventCursor(events[0]), newestCursor: eventCursor(events.at(-1)),
-          hasOlder: history.hasOlder || merged.length > events.length }
-      }
-    }),
+  applyEvent: (event) => set((s) => reduceTaskEvent(s, event)),
+  applyEvents: (events) => set((s) => {
+    let next = s
+    for (const event of events) {
+      const change = reduceTaskEvent(next, event)
+      if (change !== next) next = { ...next, ...change }
+    }
+    return next
+  }),
 
   applyTaskUpdate: (task) =>
     set((s) => {

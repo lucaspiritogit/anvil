@@ -9,16 +9,18 @@ import { Workspace } from './components/Workspace'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
 import { TaskContextMenu } from './components/TaskContextMenu'
 import { CommandPalette } from './components/CommandPalette'
-import { DesignMode } from './components/design/DesignMode'
 import { Toaster } from './components/Toaster'
 import { UpdateNotifier } from './components/UpdateNotifier'
 import { AgentUpdateNotifier } from './components/AgentUpdateNotifier'
 import { matchesAccelerator, isTerminalShortcut } from './keys'
 import { cn } from './ui'
 import { useStore } from './state/store'
+import { frameBatched } from './state/frame-batch'
 import { useComposerPreferences } from './state/composer-preferences'
 import { DEFAULT_KEYBINDINGS, SHORTCUTS } from '@anvil/protocol/keybindings'
 import type { ShortcutId } from '@anvil/protocol/keybindings'
+
+const DesignMode = lazy(async () => ({ default: (await import('./components/design/DesignMode')).DesignMode }))
 
 const SettingsPage = lazy(async () => {
   const { SettingsPage } = await import('./components/SettingsPage')
@@ -56,7 +58,7 @@ export function App(): JSX.Element {
   const workspaceError = useStore((s) => s.workspaceError)
   const ready = useStore((s) => s.ready)
   const load = useStore((s) => s.load)
-  const applyEvent = useStore((s) => s.applyEvent)
+  const applyEvents = useStore((s) => s.applyEvents)
   const applyTaskUpdate = useStore((s) => s.applyTaskUpdate)
   const applyTaskDeleted = useStore((s) => s.applyTaskDeleted)
   const applyTaskResultNoticeChange = useStore((s) => s.applyTaskResultNoticeChange)
@@ -282,17 +284,19 @@ export function App(): JSX.Element {
     mobileNavigation, mobileNavigationOpen, closeMobileNavigation, commandPaletteOpen, terminalOpen, openTerminal])
 
   useEffect(() => {
-    const offEvent = window.anvil.tasks.onEvent(applyEvent)
+    const events = frameBatched(applyEvents)
+    const offEvent = window.anvil.tasks.onEvent(events.push)
     const offUpdate = window.anvil.tasks.onUpdated(applyTaskUpdate)
     const offDelete = window.anvil.tasks.onDeleted(applyTaskDeleted)
     const offResultNotice = window.anvil.taskResultNotices.onChanged(applyTaskResultNoticeChange)
     return () => {
       offEvent()
+      events.dispose()
       offUpdate()
       offDelete()
       offResultNotice()
     }
-  }, [applyEvent, applyTaskUpdate, applyTaskDeleted, applyTaskResultNoticeChange])
+  }, [applyEvents, applyTaskUpdate, applyTaskDeleted, applyTaskResultNoticeChange])
 
   if (!ready) return <AppSkeleton />
 
@@ -341,7 +345,7 @@ export function App(): JSX.Element {
             terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />}
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
-        {design && <div className="contents" inert={switching}><DesignMode key={workspaceId} /></div>}
+        {design && <div className="contents" inert={switching}><Suspense fallback={null}><DesignMode key={workspaceId} /></Suspense></div>}
         {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="p-5 text-sm text-dim">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
       </div>
       {switching && <div role="status" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">Switching workspace…</div>}

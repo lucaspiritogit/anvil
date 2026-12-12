@@ -6,6 +6,7 @@ import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
 import { useStore } from '../state/store'
+import { cancelTaskIntent, intendToOpenTask } from '../state/task-prefetch'
 import { taskName } from '../task-name'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
@@ -214,6 +215,9 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
             compact ? 'items-center gap-2 px-3.5 py-2' : 'flex-col gap-1.5 px-3 py-2.5'
           )}
           onClick={open}
+          onPointerEnter={active ? undefined : () => intendToOpenTask(task.id)}
+          onPointerLeave={cancelTaskIntent}
+          onFocus={active ? undefined : () => intendToOpenTask(task.id)}
           onContextMenu={(event) => openTaskContextMenu(event, task.id)}
           title={title}
         >

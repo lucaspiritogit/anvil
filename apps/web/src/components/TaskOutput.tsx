@@ -54,7 +54,12 @@ export const TaskOutput = memo(function TaskOutput({ task, visible, presentation
     if (visible) frozenEvents.current = events
   }, [events, visible])
   return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} embedded={embedded} />
-}, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible)
+}, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible || sameProps(previous, next))
+
+function sameProps(previous: TaskOutputProps, next: TaskOutputProps): boolean {
+  const keys = Object.keys(next) as (keyof TaskOutputProps)[]
+  return keys.length === Object.keys(previous).length && keys.every((key) => previous[key] === next[key])
+}
 
 type Row =
   | { kind: 'event'; event: TaskEvent }

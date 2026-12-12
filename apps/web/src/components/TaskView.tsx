@@ -70,12 +70,108 @@ const loadDiffRenderer = () => Promise.all([
   import('@pierre/diffs')
 ])
 const DIFF_MOUNT_DELAY_MS = 400
+const DIFF_FILES_FIRST_BATCH = 6
+const NO_ANNOTATIONS: DiffLineAnnotation<NoteMetadata>[] = []
+const NO_COMMENTS: TaskComment[] = []
+const DIFF_FILES_BATCH = 4
+
+function whenIdle(callback: () => void, timeout: number): () => void {
+  if (typeof window.requestIdleCallback !== 'function') {
+    const timer = window.setTimeout(callback, 16)
+    return () => window.clearTimeout(timer)
+  }
+  const idle = window.requestIdleCallback(callback, { timeout })
+  return () => window.cancelIdleCallback(idle)
+}
 
 const PatchFiles = lazy(async () => {
   const [{ FileDiff }, { parsePatchFiles }] = await loadDiffRenderer()
+  type ParsedFile = ReturnType<typeof parsePatchFiles>[number]['files'][number]
+
+  const PatchFileSection = memo(function PatchFileSection({
+    file, viewed, collapsed, pendingRender, annotations, draft, themes,
+    onToggleCollapsed, onMarkViewed, onSelectLine, onSubmit, onRemove
+  }: {
+    file: ParsedFile
+    viewed: boolean
+    collapsed: boolean
+    pendingRender: boolean
+    annotations: DiffLineAnnotation<NoteMetadata>[]
+    draft: CommentDraft | null
+    themes: DiffThemes
+    onToggleCollapsed: (name: string) => void
+    onMarkViewed: (name: string, checked: boolean) => void
+    onSelectLine: (draft: CommentDraft | null) => void
+    onSubmit: (draft: CommentDraft, body: string) => void
+    onRemove: (id: string) => void
+  }): JSX.Element {
+    const name = file.name
+    const options = useMemo(() => ({
+      theme: themes,
+      themeType: 'system' as const,
+      diffStyle: 'unified' as const,
+      overflow: 'wrap' as const,
+      disableFileHeader: true,
+      enableLineSelection: true,
+      onLineSelectionEnd(range: { side?: string; end: number } | null) {
+        if (range === null) return
+        onSelectLine({
+          file: name,
+          side: range.side === 'deletions' ? 'deletions' : 'additions',
+          lineNumber: range.end
+        })
+      }
+    }), [name, onSelectLine, themes])
+    const selectedLines = useMemo(() => draft
+      ? { start: draft.lineNumber, end: draft.lineNumber, side: draft.side }
+      : null, [draft])
+    const renderAnnotation = useCallback(({ metadata }: DiffLineAnnotation<NoteMetadata>) =>
+      metadata.comment ? (
+        <CommentNote comment={metadata.comment} onRemove={() => onRemove(metadata.comment.id)} />
+      ) : (
+        <CommentComposer onCancel={() => onSelectLine(null)} onSubmit={(body) => onSubmit(metadata.draft, body)} />
+      ), [onRemove, onSelectLine, onSubmit])
+    return (
+      <section aria-label={name} data-diff-file={name} className="border-b border-line">
+        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-raised px-4 py-1.5 text-xs">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            title={collapsed ? 'Expand file' : 'Collapse file'}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-fg"
+            onClick={() => onToggleCollapsed(name)}
+          >
+            <Icon icon="chevron-right" size={12} aria-hidden="true"
+              className={cn('shrink-0 text-dim transition-transform duration-150', !collapsed && 'rotate-90')} />
+            <span className={cn('min-w-0 truncate font-mono', viewed && 'text-dim')}>{name}</span>
+          </button>
+          <label className="flex shrink-0 items-center gap-1.5 text-dim hover:text-fg">
+            <input
+              type="checkbox"
+              className="accent-accent"
+              checked={viewed}
+              onChange={(event) => onMarkViewed(name, event.target.checked)}
+            />
+            Viewed
+          </label>
+        </div>
+        {!collapsed && pendingRender && <div aria-hidden="true" className="h-24" />}
+        {!collapsed && !pendingRender && (
+          <FileDiff
+            fileDiff={file}
+            disableWorkerPool
+            lineAnnotations={annotations}
+            selectedLines={selectedLines}
+            renderAnnotation={renderAnnotation}
+            options={options}
+          />
+        )}
+      </section>
+    )
+  })
 
   return {
-    default: function PatchFiles({
+    default: memo(function PatchFiles({
       patch,
       comments,
       draft,
@@ -91,18 +187,23 @@ const PatchFiles = lazy(async () => {
       )
       const [viewed, setViewed] = useState<Set<string>>(() => new Set())
       const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+      const [rendered, setRendered] = useState(DIFF_FILES_FIRST_BATCH)
+      useEffect(() => {
+        if (rendered >= files.length) return
+        return whenIdle(() => setRendered((count) => count + DIFF_FILES_BATCH), 200)
+      }, [files.length, rendered])
       const viewedCount = files.filter((file) => viewed.has(file.name)).length
 
-      const toggleCollapsed = (name: string): void => {
+      const toggleCollapsed = useCallback((name: string): void => {
         setCollapsed((previous) => {
           const next = new Set(previous)
           if (next.has(name)) next.delete(name)
           else next.add(name)
           return next
         })
-      }
+      }, [])
 
-      const markViewed = (name: string, checked: boolean): void => {
+      const markViewed = useCallback((name: string, checked: boolean): void => {
         setViewed((previous) => {
           const next = new Set(previous)
           if (checked) next.add(name)
@@ -115,20 +216,19 @@ const PatchFiles = lazy(async () => {
           else next.delete(name)
           return next
         })
-      }
+      }, [])
 
-      const annotationsFor = (name: string): DiffLineAnnotation<NoteMetadata>[] => [
-        ...comments
-          .filter((comment) => comment.file === name)
-          .map((comment) => ({
-            side: comment.side,
-            lineNumber: comment.lineNumber,
-            metadata: { comment }
-          })),
-        ...(draft && draft.file === name
-          ? [{ side: draft.side, lineNumber: draft.lineNumber, metadata: { draft } }]
-          : [])
-      ]
+      const annotationsByFile = useMemo(() => {
+        const byFile = new Map<string, DiffLineAnnotation<NoteMetadata>[]>()
+        const add = (name: string, annotation: DiffLineAnnotation<NoteMetadata>): void => {
+          const list = byFile.get(name)
+          if (list) list.push(annotation)
+          else byFile.set(name, [annotation])
+        }
+        for (const comment of comments) add(comment.file, { side: comment.side, lineNumber: comment.lineNumber, metadata: { comment } })
+        if (draft) add(draft.file, { side: draft.side, lineNumber: draft.lineNumber, metadata: { draft } })
+        return byFile
+      }, [comments, draft])
 
       if (files.length === 0) return <p className="p-5 text-sm text-dim">No file changes in this range.</p>
       return (
@@ -138,74 +238,27 @@ const PatchFiles = lazy(async () => {
             <span className="ml-auto tabular-nums">{viewedCount} of {files.length} viewed</span>
           </div>
           <div data-diff-scroller className="flex-1 min-h-0 overflow-auto overscroll-contain">
-            {files.map((file) => {
-              const isCollapsed = collapsed.has(file.name)
-              return (
-                <section key={file.name} aria-label={file.name} data-diff-file={file.name} className="border-b border-line">
-                  <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-raised px-4 py-1.5 text-xs">
-                    <button
-                      type="button"
-                      aria-expanded={!isCollapsed}
-                      title={isCollapsed ? 'Expand file' : 'Collapse file'}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-fg"
-                      onClick={() => toggleCollapsed(file.name)}
-                    >
-                      <Icon icon="chevron-right" size={12} aria-hidden="true"
-                        className={cn('shrink-0 text-dim transition-transform duration-150', !isCollapsed && 'rotate-90')} />
-                      <span className={cn('min-w-0 truncate font-mono', viewed.has(file.name) && 'text-dim')}>{file.name}</span>
-                    </button>
-                    <label className="flex shrink-0 items-center gap-1.5 text-dim hover:text-fg">
-                      <input
-                        type="checkbox"
-                        className="accent-accent"
-                        checked={viewed.has(file.name)}
-                        onChange={(event) => markViewed(file.name, event.target.checked)}
-                      />
-                      Viewed
-                    </label>
-                  </div>
-                  {!isCollapsed && (
-                    <FileDiff
-                      fileDiff={file}
-                      disableWorkerPool
-                      lineAnnotations={annotationsFor(file.name)}
-                      selectedLines={
-                        draft && draft.file === file.name
-                          ? { start: draft.lineNumber, end: draft.lineNumber, side: draft.side }
-                          : null
-                      }
-                      renderAnnotation={({ metadata }) =>
-                        metadata.comment ? (
-                          <CommentNote comment={metadata.comment} onRemove={() => onRemove(metadata.comment.id)} />
-                        ) : (
-                          <CommentComposer onCancel={() => onSelectLine(null)} onSubmit={(body) => onSubmit(metadata.draft, body)} />
-                        )
-                      }
-                      options={{
-                        theme: themes,
-                        themeType: 'system',
-                        diffStyle: 'unified',
-                        overflow: 'wrap',
-                        disableFileHeader: true,
-                        enableLineSelection: true,
-                        onLineSelectionEnd(range) {
-                          if (range === null) return
-                          onSelectLine({
-                            file: file.name,
-                            side: range.side === 'deletions' ? 'deletions' : 'additions',
-                            lineNumber: range.end
-                          })
-                        }
-                      }}
-                    />
-                  )}
-                </section>
-              )
-            })}
+            {files.map((file, index) => (
+              <PatchFileSection
+                key={file.name}
+                file={file}
+                viewed={viewed.has(file.name)}
+                collapsed={collapsed.has(file.name)}
+                pendingRender={index >= rendered}
+                annotations={annotationsByFile.get(file.name) ?? NO_ANNOTATIONS}
+                draft={draft && draft.file === file.name ? draft : null}
+                themes={themes}
+                onToggleCollapsed={toggleCollapsed}
+                onMarkViewed={markViewed}
+                onSelectLine={onSelectLine}
+                onSubmit={onSubmit}
+                onRemove={onRemove}
+              />
+            ))}
           </div>
         </div>
       )
-    }
+    })
   }
 })
 
@@ -305,12 +358,27 @@ function StatBlock({ label, value, detail }: {
   )
 }
 
-function TaskDetails({ task, workspaceName, projectName, projectPath, now, mobile = false }: {
+function useTaskClock(task: Task): number {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    if (task.workingStartedAt === undefined) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [task.id, task.workingStartedAt])
+  return now
+}
+
+function ElapsedStat({ task }: { task: Task }): JSX.Element {
+  const now = useTaskClock(task)
+  return <StatBlock label="Elapsed" value={formatDuration(task, now)} />
+}
+
+function TaskDetails({ task, workspaceName, projectName, projectPath, mobile = false }: {
   task: Task
   workspaceName: string
   projectName: string
   projectPath?: string
-  now: number
   mobile?: boolean
 }): JSX.Element {
   const modelLabel = useModelLabel(task.agentId, task.model)
@@ -341,7 +409,7 @@ function TaskDetails({ task, workspaceName, projectName, projectPath, now, mobil
       <div aria-label="Task statistics" role="group" className={mobile
         ? 'grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-2'
         : 'flex flex-wrap items-center gap-x-4 gap-y-1'}>
-        <StatBlock label="Elapsed" value={formatDuration(task, now)} />
+        <ElapsedStat task={task} />
         <StatBlock label="Tokens" detail={tokenBreakdown(task)} value={
           <span className="flex gap-x-1.5">
             <span>{formatTokens(task.inputTokens)} <span className="text-dim">in</span></span>
@@ -460,7 +528,6 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const shipping = useStore((s) => Boolean(s.shippingTaskIds[task.id]))
   const shipTarget = useShipTarget(task)
 
-  const [now, setNow] = useState(Date.now())
   const done = task.status === 'succeeded' && (task.deliveryStatus === 'no_changes' || !worktree)
   const reviewable = task.deliveryStatus === 'reviewable' || approved
   const previewing = !reviewable && hasRunningTaskDiff(task)
@@ -475,6 +542,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     : 0
   const [outputWorker, setOutputWorker] = useState<string | null>(null)
   const openChanges = useCallback(() => setActivePanel('changes'), [])
+  const crewWorkers = crewTask ? crew.snapshot?.workers : undefined
+  const outputCrew = useMemo(() => crewWorkers
+    ? { workers: crewWorkers, workerId: outputWorker, onChange: setOutputWorker }
+    : undefined, [crewWorkers, outputWorker])
   const outputJump = useComposerScreenshots((state) => state.jump?.taskId === task.id ? state.jump : null)
   useEffect(() => {
     if (!outputJump) return
@@ -488,14 +559,6 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   }, [conflictId])
 
   useEffect(() => {
-    setNow(Date.now())
-    // The persisted interval closes during issue review even if status stays running.
-    if (task.workingStartedAt === undefined) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [task.id, task.workingStartedAt])
-
-  useEffect(() => {
     if (showsDiff && !diff && !diffError) void loadTaskDiff(task.id)
   }, [diff, diffError, loadTaskDiff, showsDiff, task.id, task.headCommit, task.baseCommit])
 
@@ -503,9 +566,20 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     if ((worktree || reviewable) && !comments) void loadComments(task.id)
   }, [comments, loadComments, reviewable, task.id, worktree])
 
-  const pending = (comments ?? []).filter((comment) => comment.sentAt === null)
+  const pending = useMemo(() => (comments ?? NO_COMMENTS).filter((comment) => comment.sentAt === null), [comments])
+  const taskId = task.id
+  const readOnlyDiff = approved || previewing
+  const selectLine = useMemo(() => readOnlyDiff ? () => {} : setDraft, [readOnlyDiff])
+  const submitComment = useCallback((target: CommentDraft, body: string) => {
+    void addComment({ taskId, ...target, body })
+    setDraft(null)
+  }, [addComment, taskId])
+  const removeTaskComment = useCallback((id: string) => void removeComment(taskId, id), [removeComment, taskId])
+  const diffTrailing = useMemo(() => readOnlyDiff ? null : <span>{pending.length
+    ? `${pending.length} note${pending.length === 1 ? '' : 's'} waiting in the message box`
+    : 'Select a line to leave a note for the agent'}</span>, [pending.length, readOnlyDiff])
   // Submission is visible immediately, even while the turn is still stopping.
-  const presentation = taskIssuePresentation(task, snapshot)
+  const presentation = useMemo(() => taskIssuePresentation(task, snapshot), [task, snapshot])
 
   const rootRef = useRef<HTMLDivElement>(null)
   const wide = useWideLayout(rootRef)
@@ -526,27 +600,25 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   }
 
   const changesVisible = split || activePanel === 'changes'
-  const [changesOpened, setChangesOpened] = useState(changesVisible)
-  if (changesVisible && !changesOpened) setChangesOpened(true)
+  const [changesOpened, setChangesOpened] = useState(false)
   const diffLoaded = Boolean(diff)
   useEffect(() => {
     if (changesOpened || !diffLoaded) return
     void loadDiffRenderer().catch(() => {})
-    let idle = 0
+    let cancelIdle = (): void => {}
     const timer = window.setTimeout(() => {
-      if (typeof window.requestIdleCallback !== 'function') setChangesOpened(true)
-      else idle = window.requestIdleCallback(() => setChangesOpened(true), { timeout: 1000 })
-    }, DIFF_MOUNT_DELAY_MS)
+      cancelIdle = whenIdle(() => setChangesOpened(true), changesVisible ? 150 : 1000)
+    }, changesVisible ? 0 : DIFF_MOUNT_DELAY_MS)
     return () => {
       window.clearTimeout(timer)
-      if (idle) window.cancelIdleCallback(idle)
+      cancelIdle()
     }
-  }, [changesOpened, diffLoaded])
+  }, [changesOpened, changesVisible, diffLoaded])
 
   const changesSection = (
     <section id="task-panel-changes" aria-label="Code changes" className={cn('flex flex-col min-h-0 min-w-0 flex-1', !split && activePanel !== 'changes' && 'hidden')}>
       {showsDiff ? <>
-        {!diff && !diffError && <p className="p-5 text-sm text-dim">Loading code changes…</p>}
+        {(!diff || !changesOpened) && !diffError && <p className="p-5 text-sm text-dim">Loading code changes…</p>}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
           <p>{diffError}</p>
           <button className={cn(btn.ghost, 'mt-3')} onClick={() => void loadTaskDiff(task.id)}>Retry</button>
@@ -556,18 +628,13 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           <PatchFiles
             key={diff.patch}
             patch={diff.patch}
-            comments={comments ?? []}
+            comments={comments ?? NO_COMMENTS}
             draft={draft}
             themes={settings?.diffThemes ?? DEFAULT_DIFF_THEMES}
-            trailing={<>
-              {!approved && !previewing && <span>{pending.length ? `${pending.length} note${pending.length === 1 ? '' : 's'} waiting in the message box` : 'Select a line to leave a note for the agent'}</span>}
-            </>}
-            onSelectLine={approved || previewing ? () => {} : setDraft}
-            onSubmit={(target, body) => {
-              void addComment({ taskId: task.id, ...target, body })
-              setDraft(null)
-            }}
-            onRemove={(id) => void removeComment(task.id, id)}
+            trailing={diffTrailing}
+            onSelectLine={selectLine}
+            onSubmit={submitComment}
+            onRemove={removeTaskComment}
           />
         </Suspense>}
       </> : <div className={EMPTY_PANEL}>
@@ -618,14 +685,14 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           </div>
         </div>
         <div className="mt-1.5 font-mono text-[11.5px] text-dim @max-[760px]:hidden">
-          <TaskDetails task={task} workspaceName={workspaceName} projectName={project?.name ?? 'No project'} projectPath={project?.path} now={now} />
+          <TaskDetails task={task} workspaceName={workspaceName} projectName={project?.name ?? 'No project'} projectPath={project?.path} />
         </div>
         <details className="group mt-1.5 hidden text-[11.5px] text-dim @max-[760px]:block">
           <summary className="flex w-fit cursor-pointer select-none list-none items-center gap-1 py-1 font-medium text-dim hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
             Details
             <Icon icon="chevron-down" size={14} className="transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <TaskDetails task={task} workspaceName={workspaceName} projectName={project?.name ?? 'No project'} projectPath={project?.path} now={now} mobile />
+          <TaskDetails task={task} workspaceName={workspaceName} projectName={project?.name ?? 'No project'} projectPath={project?.path} mobile />
         </details>
       </header>
 
@@ -697,7 +764,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         {!split && changesSection}
 
         <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
-          crew={crewTask && crew.snapshot ? { workers: crew.snapshot.workers, workerId: outputWorker, onChange: setOutputWorker } : undefined} />
+          crew={outputCrew} />
 
         {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)}
           hint="The agent shares this browser through anvil_browser." />}

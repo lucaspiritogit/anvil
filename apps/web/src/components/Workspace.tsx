@@ -1,10 +1,11 @@
 import type { JSX, RefObject } from 'react'
+import { lazy, Suspense } from 'react'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { TaskView } from './TaskView'
 import { ProjectOverview } from './ProjectOverview'
-import { AnalyticsPage } from './AnalyticsPage'
+const AnalyticsPage = lazy(async () => ({ default: (await import('./AnalyticsPage')).AnalyticsPage }))
 import { ShipQueue } from './ShipQueue'
 import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
 
@@ -40,7 +41,7 @@ export function Workspace({ mobileNavigation, mobileNavigationOpen, navigationBu
         {overview && (
           <ProjectOverview project={project} />
         )}
-        {view.kind === 'analytics' && <AnalyticsPage />}
+        {view.kind === 'analytics' && <Suspense fallback={null}><AnalyticsPage /></Suspense>}
         {view.kind === 'ship-queue' && <ShipQueue />}
         {activeTask && <TaskView key={`${activeTask.id}:${view.kind === 'task' ? view.panel ?? 'default' : 'default'}`} task={activeTask}
           initialPanel={view.kind === 'task' ? view.panel : undefined} />}

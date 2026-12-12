@@ -4,7 +4,7 @@ import type { Task } from '@anvil/protocol/types'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import { taskName } from '../task-name'
-import { GhosttyTerminal } from './GhosttyTerminal'
+import { LazyGhosttyTerminal as GhosttyTerminal } from './LazyGhosttyTerminal'
 import { TerminalCommandInput } from './TerminalCommandInput'
 
 type DockTab = { id: string; taskId?: string; label: string }
