@@ -336,8 +336,8 @@ export async function resetTaskWorktree(context: GitContext, projectPath: string
 export type TaskMergeResult = { status: 'merged'; headCommit: string } | { status: 'conflicted'; files: string[] }
 
 /** Merges a crew worker's branch into the task branch, leaving conflicts in place for a repair agent. */
-export async function mergeIntoTaskWorktree(context: GitContext, projectPath: string, taskId: string, branch: string, message: string): Promise<TaskMergeResult> {
-  const worktree = taskWorktree(context, taskId)
+export async function mergeIntoTaskWorktree(context: GitContext, projectPath: string, taskId: string, branch: string, message: string, checkout?: string): Promise<TaskMergeResult> {
+  const worktree = checkout ? crewCheckoutPath(context, taskId, checkout) : taskWorktree(context, taskId)
   const repoRoot = await repositoryRoot(projectPath)
   return withRepoLock(context, repoRoot, async () => {
     const merged = await git(worktree, ['merge', '--no-ff', '-m', message, branch], [0, 1])
@@ -349,8 +349,8 @@ export async function mergeIntoTaskWorktree(context: GitContext, projectPath: st
 }
 
 /** Commits a merge a repair agent resolved; returns the files still unmerged, if any. */
-export async function concludeTaskMerge(context: GitContext, projectPath: string, taskId: string): Promise<{ unresolved: string[]; headCommit: string }> {
-  const worktree = taskWorktree(context, taskId)
+export async function concludeTaskMerge(context: GitContext, projectPath: string, taskId: string, checkout?: string): Promise<{ unresolved: string[]; headCommit: string }> {
+  const worktree = checkout ? crewCheckoutPath(context, taskId, checkout) : taskWorktree(context, taskId)
   const repoRoot = await repositoryRoot(projectPath)
   return withRepoLock(context, repoRoot, async () => {
     const unresolved = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout.split('\n').map((line) => line.trim()).filter(Boolean)

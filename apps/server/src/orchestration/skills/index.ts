@@ -34,8 +34,12 @@ export function isReviewLens(value: unknown): value is ReviewLens {
 }
 
 /** Built-in instructions that ship with Anvil, for a role, a reviewer lens, or a one-off task. */
-export function crewSkill(role: CrewRole, options: { lens?: string; task?: CrewTaskSkill } = {}): string {
+export const BUILDER_COMMITS = 'Work in small, reviewable steps and commit finished work with clear messages.'
+export const BUILDER_LEAVES_UNCOMMITTED = 'Work in small, reviewable steps. You are in the user\'s own local checkout, not an isolated worktree: leave your changes uncommitted, and do not commit, stash, switch branches or push. Anvil delivers the uncommitted changes for review.'
+
+export function crewSkill(role: CrewRole, options: { lens?: string; task?: CrewTaskSkill; local?: boolean } = {}): string {
   if (options.task) return TASK_SKILLS[options.task].trim()
+  if (role === 'builder' && options.local) return builder.trim().replace(BUILDER_COMMITS, BUILDER_LEAVES_UNCOMMITTED)
   if (role === 'reviewer') {
     const lens = isReviewLens(options.lens) ? options.lens : 'edge-cases'
     return `${reviewerCommon.trim()}\n\n${LENS_SKILLS[lens].trim()}`

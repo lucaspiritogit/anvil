@@ -143,7 +143,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   }, [taskComposerFocusRequest])
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree'
-  const crewUnavailable = !projectId ? 'Crews need a project' : !isolated ? 'Crews need an isolated worktree' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
+  const crewUnavailable = !projectId ? 'Crews need a project' : isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const crewInput = (pattern: CrewPatternChoice): CrewStartInput | undefined => {
     if (crewUnavailable) return undefined

@@ -10,6 +10,7 @@ import { getAgent } from '../agents/registry'
 import { registerTaskStarts } from '../tasks/start'
 import type { TaskMemory } from '../memory/task-memory'
 import type { TaskContext } from '../tasks/context'
+import type { Project } from '@anvil/protocol/types'
 import type { TaskEvents } from '../tasks/events'
 import type { TaskExecution } from '../tasks/task-execution'
 import { withTaskOperation, cancelTaskOperation, taskOperationKind } from '../tasks/operations'
@@ -17,7 +18,7 @@ import { TaskIssues } from '../tasks/task-issues'
 import { titleFor } from '../tasks/task-title'
 import { validateCrewStart, type CrewEngine } from '../orchestration/engine'
 import { TASK_IMAGE_LIMITS, type Task, type TaskDiff, type TaskFileAttachment, type TaskImageAttachment, type TaskIssueSnapshot, type TaskEvent, type TaskEventsPage } from '@anvil/protocol/types'
-import { requireProjectCheckoutAvailable, usesManagedWorktree } from '../tasks/checkout'
+import { requireProjectCheckoutAvailable, usesManagedWorktree, usesProjectCheckout } from '../tasks/checkout'
 
 function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskImageAttachment[] {
   const images: TaskImageAttachment[] = []
@@ -81,9 +82,13 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       void gitDelivery.releaseWorktree(project.path, task.id, task.branchName)
     } else if (task.settledAt !== undefined) void gitDelivery.releaseWorktree(task.id)
   }
+  const dropCrewSnapshots = (task: Task, project: Project | undefined): void => {
+    if (project && task.crewPattern && usesProjectCheckout(task)) void gitDelivery.dropCheckoutSnapshots(project.path, task.id)
+  }
   const settleDueTasks = (): void => {
     for (const task of store.settleDueTasks()) {
       const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
+      dropCrewSnapshots(task, project)
       if (usesManagedWorktree(task)) {
         if (project && task.branchName) void gitDelivery.releaseWorktree(project.path, task.id, task.branchName)
         else void gitDelivery.releaseWorktree(task.id)
@@ -123,6 +128,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       if (project && task.branchName) void gitDelivery.releaseWorktree(project.path, task.id, task.branchName)
       else void gitDelivery.releaseWorktree(task.id)
     }
+    dropCrewSnapshots(task, project)
     send('task:updated', task)
     return task
   })
@@ -147,6 +153,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     }, store.getTask(taskId)?.workspaceId)
     forgetUsage(taskId)
     send('task:deleted', taskId)
+    if (deletedTask) dropCrewSnapshots(deletedTask, project || undefined)
     if (running) agentProcesses.cancel(taskId)
     else if (deletedTask && usesManagedWorktree(deletedTask)) {
       if (project && deletedTask.branchName) void gitDelivery.releaseWorktree(project.path, taskId, deletedTask.branchName)
@@ -215,7 +222,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         if (!crews) throw new Error('Crews are not available')
         if (!project) throw new Error('Crews need a project')
         if (input.designId !== undefined) throw new Error('Design tasks cannot run as a crew')
-        if (input.checkoutMode === 'local') throw new Error('Crews run in an isolated worktree')
         validateCrewStart(input.crew)
       }
       const agent = getAgent(input.agentId)

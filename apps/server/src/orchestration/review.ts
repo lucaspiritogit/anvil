@@ -5,6 +5,7 @@ import {
 import type { ExitInfo } from '../agents/process-manager'
 import type { CrewPatternContext } from './engine'
 import { isReviewLens } from './skills'
+import { COMMIT_THEN_REPORT } from './verbatim'
 
 /** Rounds whose work has already been through review, so a fix round does not trigger another review. */
 const reviewed = new Set<string>()
@@ -86,7 +87,7 @@ function fixPrompt(findings: MergedFinding[]): string {
     '',
     ...findings.map(findingLine),
     '',
-    'Fix every valid finding against the user\'s original request. If a finding is wrong, leave the code and say why in your report. Commit your work, then call anvil_report.'
+    `Fix every valid finding against the user's original request. If a finding is wrong, leave the code and say why in your report. ${COMMIT_THEN_REPORT}`
   ].join('\n')
 }
 
@@ -97,7 +98,7 @@ export function issueFixPrompt(issues: CrewIssue[]): string {
     '',
     ...issues.map((issue) => `- [${issue.severity}] (${issue.sources.join(', ')})${issue.file ? ` ${issue.file}${issue.line ? `:${issue.line}` : ''}` : ''} ${issue.body}`),
     '',
-    'Fix every valid finding against the user\'s original request. If a finding is wrong, leave the code and say why in your report. Commit your work, then call anvil_report.'
+    `Fix every valid finding against the user's original request. If a finding is wrong, leave the code and say why in your report. ${COMMIT_THEN_REPORT}`
   ].join('\n')
 }
 

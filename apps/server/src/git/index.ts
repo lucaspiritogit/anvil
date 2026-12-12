@@ -24,6 +24,7 @@ import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
 import { getSyncStatus, pull, type BranchSyncTarget } from './sync'
+import { snapshotCheckout, applyToCheckout, changedPaths, dropCheckoutSnapshots } from './snapshots'
 import { getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeState } from './diff'
 
 export type { PreparedCheckout, FinalizeOptions, FinalizedCheckout, IssueDiffSource, MergeResult } from './types'
@@ -95,12 +96,28 @@ export class GitDeliveryManager {
     return resetTaskWorktree(this.context, projectPath, taskId, commit)
   }
 
-  mergeIntoTaskWorktree(projectPath: string, taskId: string, branch: string, message: string): Promise<TaskMergeResult> {
-    return mergeIntoTaskWorktree(this.context, projectPath, taskId, branch, message)
+  mergeIntoTaskWorktree(projectPath: string, taskId: string, branch: string, message: string, checkout?: string): Promise<TaskMergeResult> {
+    return mergeIntoTaskWorktree(this.context, projectPath, taskId, branch, message, checkout)
   }
 
-  concludeTaskMerge(projectPath: string, taskId: string): Promise<{ unresolved: string[]; headCommit: string }> {
-    return concludeTaskMerge(this.context, projectPath, taskId)
+  concludeTaskMerge(projectPath: string, taskId: string, checkout?: string): Promise<{ unresolved: string[]; headCommit: string }> {
+    return concludeTaskMerge(this.context, projectPath, taskId, checkout)
+  }
+
+  snapshotCheckout(projectPath: string, taskId: string): Promise<string> {
+    return snapshotCheckout(this.context, projectPath, taskId)
+  }
+
+  applyToCheckout(projectPath: string, from: string, to: string): Promise<void> {
+    return applyToCheckout(this.context, projectPath, from, to)
+  }
+
+  changedPaths(projectPath: string, from: string, to: string): Promise<string[]> {
+    return changedPaths(projectPath, from, to)
+  }
+
+  dropCheckoutSnapshots(projectPath: string, taskId: string): Promise<void> {
+    return dropCheckoutSnapshots(this.context, projectPath, taskId)
   }
 
   changedFiles(projectPath: string, from: string, to: string): Promise<string[]> {

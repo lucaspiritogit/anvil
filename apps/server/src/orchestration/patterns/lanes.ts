@@ -46,6 +46,7 @@ async function mergeNext(context: CrewPatternContext, crew: Crew): Promise<void>
       role: 'builder', label: `Merge repair: ${worker.label.replace(/^Lane: /, '')}`,
       seat: crew.workflow.roles.builder?.[0] ?? crew.workflow.roles.lane?.[0] ?? context.fallbackSeat(crew),
       skill: 'merge-repair',
+      cwd: context.mergeCwd(crew.taskId),
       anvilContext: [`Merging ${worker.label} stopped on conflicts in: ${merged.files.join(', ')}`]
     })
     return
@@ -63,7 +64,6 @@ async function mergeNext(context: CrewPatternContext, crew: Crew): Promise<void>
 
 async function integrate(context: CrewPatternContext, crew: Crew, lanes: CrewWorker[]): Promise<void> {
   context.setStage(crew.taskId, 'Integrate')
-  const base = context.taskBaseCommit(crew.taskId)
   const queue: string[] = []
   const stray: string[] = []
   for (const lane of lanes) {
@@ -73,6 +73,7 @@ async function integrate(context: CrewPatternContext, crew: Crew, lanes: CrewWor
     }
     const delivery = await context.commitWorker(crew.taskId, lane.id)
     if (!delivery.hasChanges) continue
+    const base = context.workerBaseCommit(crew.taskId, lane.id)
     if (base) {
       for (const file of await context.changedFiles(crew.taskId, base, delivery.headCommit)) {
         if (!inLane(file, lane.assignment.scope ?? [])) stray.push(`${lane.label}: ${file}`)
@@ -130,7 +131,7 @@ export const lanesPattern: CrewPatternRunner = {
     if (worker.role === 'builder' && crew.stage === 'Integrate') {
       const merged = await context.concludeMerge(crew.taskId)
       if (merged.unresolved.length || exit.code !== 0) {
-        context.note(crew.taskId, 'question', 'The merge repair left conflicts', merged.unresolved.join('\n') || exit.error || 'Resolve them in the task worktree.')
+        context.note(crew.taskId, 'question', 'The merge repair left conflicts', merged.unresolved.join('\n') || exit.error || (context.mergeCwd(crew.taskId) ? 'The lanes are kept on their own branches.' : 'Resolve them in the task worktree.'))
         await context.finish(crew.taskId, 'failed', 'Lane merge conflicts are unresolved.')
         return
       }
