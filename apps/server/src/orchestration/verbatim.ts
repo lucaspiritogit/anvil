@@ -117,7 +117,7 @@ export function crewFollowupPrompt(message: Pick<CrewMessage, 'text' | 'createdA
     message.text,
     `${token}>>>`,
     '',
-    'Continue your role with this in mind. Call anvil_report when you finish.'
+    'Act on this message. If your earlier work was already finished, do only what the message asks: do not redo or extend that work, and change no code the message does not ask you to change. Call anvil_report when you finish.'
   ].join('\n')
 }
 

@@ -71,6 +71,7 @@ export interface RouteChoice {
   action: 'deliver' | 'start_builder' | 'answer' | 'start_crew'
   recipients: string[]
   reply?: string
+  pipeline?: boolean
   reason: string
 }
 
@@ -78,10 +79,13 @@ export function parseRoute(args: Record<string, unknown>): RouteChoice {
   if (args.action !== 'deliver' && args.action !== 'start_builder' && args.action !== 'answer' && args.action !== 'start_crew') throw new Error('action must be start_crew, deliver, start_builder or answer')
   const recipients = [...new Set(list(args.recipients, 'recipients').map((entry) => String(entry).trim().toLowerCase()).filter(Boolean))]
   if (args.action === 'deliver' && !recipients.length) throw new Error('Name at least one recipient to deliver to')
+  const handsOff = args.action === 'deliver' || args.action === 'start_builder'
+  if (handsOff && typeof args.pipeline !== 'boolean') throw new Error('Set pipeline: true when the message asks for a code change the crew should check again, false when it only asks for an errand such as opening a pull request, pushing or running a command')
   return {
     action: args.action,
     recipients,
     ...(args.action === 'answer' ? { reply: text(args.reply, 'reply') } : {}),
+    ...(handsOff ? { pipeline: args.pipeline as boolean } : {}),
     reason: text(args.reason, 'reason', 300)
   }
 }

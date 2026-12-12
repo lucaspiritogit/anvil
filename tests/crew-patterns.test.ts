@@ -446,7 +446,7 @@ test('local checkout: best of N builds in worktrees from a snapshot and applies 
   await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Rename the helper' })
   await f.tick()
   const router = (await f.snapshot(task.id)).workers.find((worker) => worker.assignment.duty === 'route')!
-  await f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_builder', reason: 'A change.' })
+  await f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_route', { action: 'start_builder', pipeline: true, reason: 'A change.' })
   await f.finish(router)
   const followup = (await f.workers(task.id, 'builder')).at(-1)!
   f.gitDelivery.snapshots = 7

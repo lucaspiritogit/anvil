@@ -721,6 +721,14 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       return
     }
     if (sideTurns.delete(`${taskId}:${workerId}`)) {
+      const task = store.getTask(taskId)
+      if (status === 'succeeded' && task && updated.role === 'builder' && !ownsCheckout(task, updated)) {
+        try {
+          await commitWork(taskId)
+        } catch (error) {
+          recordSystemEvent(taskId, `Could not record ${updated.label}'s changes: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
+        }
+      }
       settleIdle(taskId)
       return
     }
@@ -1097,6 +1105,25 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     let workerIds = recipients.map((worker) => worker.id)
     if (choice.action === 'answer') {
       answerUser(router, message.text, choice.reply!)
+    } else if (idle && !choice.pipeline) {
+      if (stopped) {
+        holdIdle(task, crew)
+        reopen(task, crew)
+      }
+      setStage(taskId, 'Errand')
+      if (choice.action === 'start_builder') {
+        const current = crews.require(taskId)
+        const worker = await spawnWorker(taskId, { role: 'builder', label: `Errand builder · round ${current.round}`, seat: fallbackSeat(current) })
+        sideTurns.add(`${taskId}:${worker.id}`)
+        workerIds = [worker.id]
+      } else {
+        for (const worker of recipients) {
+          if (!agentProcesses.isRunning(taskId, worker.id) && worker.status !== 'queued') sideTurns.add(`${taskId}:${worker.id}`)
+          await deliver(taskId, worker, message)
+        }
+      }
+      const names = crews.workers(taskId).filter((worker) => workerIds.includes(worker.id)).map((worker) => worker.label).join(', ')
+      recordSystemEvent(taskId, `Orchestrator sent your message to ${names} without rerunning the crew's checks: ${choice.reason}`)
     } else {
       if (stopped) reopen(task, crew)
       if (choice.action === 'start_builder') {
@@ -1192,7 +1219,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (idle) CREW_PATTERN_RUNNERS[crew.pattern].onUserMessage?.(patternContext, crew)
       reopen(task, crew)
       for (const worker of workers.filter((entry) => targets.includes(entry.id))) await deliver(taskId, worker, saved)
-    } else if (!task.cwd || (!idle && !workers.some((worker) => canReceive(task, worker)))) {
+    } else if (!task.cwd) {
       reopen(task, crew)
       await routeByRule(taskId, saved, idle)
     } else {

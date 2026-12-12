@@ -75,6 +75,7 @@ export const CREW_TOOLS: Tool[] = [
         action: { type: 'string', enum: ['start_crew', 'deliver', 'start_builder', 'answer'] },
         recipients: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1 }, description: 'For "deliver": handles of the agents that receive the message, such as "agent-2".' },
         reply: { type: 'string', description: 'For "answer": your whole reply to the user.' },
+        pipeline: { type: 'boolean', description: 'Required for "deliver" and "start_builder". True when the message asks for a code change the crew should build and check again. False when it only asks for an errand, such as opening a pull request, pushing or running a command: the agent does it and the crew does not rerun its checks.' },
         reason: { type: 'string', minLength: 1, maxLength: 300, description: 'One short sentence on why, shown to the user.' }
       },
       required: ['action', 'reason'],

@@ -30,7 +30,7 @@ const RUNNING_HEADLINE: Record<string, string> = {
   Proposals: 'The council is writing proposals', Vote: 'The council is voting', Synthesis: 'Writing the plan for the builder',
   Plan: 'Splitting the task into lanes', Build: 'Building the change', Fix: 'The builder is fixing what the verifier found',
   'Follow-up': 'Working on your follow-up', Integrate: 'Merging the lanes', Verify: 'Verifying the change', Score: 'Scoring the candidates',
-  Review: 'Reviewers are reading the change', 'Review fix': 'The builder is fixing the issues', Routing: 'The orchestrator is reading your message',
+  Review: 'Reviewers are reading the change', 'Review fix': 'The builder is fixing the issues', Routing: 'The orchestrator is reading your message', Errand: 'Doing what your message asked, without rerunning the checks',
   Handoff: 'The orchestrator is reading your request'
 }
 const STAGE_STEP: Record<string, StepId> = {
@@ -522,7 +522,7 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
         <RequestBar snapshot={snapshot} />
         <Messages snapshot={snapshot} onOpen={setOpenWorker} />
         <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker}
-          upcoming={crew.stage === 'Routing' ? [] : buildSteps(snapshot, issues).filter((step) => step.state === 'upcoming' && step.id !== 'done')} />
+          upcoming={crew.stage === 'Routing' || crew.stage === 'Errand' ? [] : buildSteps(snapshot, issues).filter((step) => step.state === 'upcoming' && step.id !== 'done')} />
 
         {confirming && triage && <>
           <section aria-label="Why triage picked this" className={cn(CARD, 'flex flex-wrap items-start gap-x-6 gap-y-3 px-4 py-3.5')}>
