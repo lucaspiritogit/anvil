@@ -105,9 +105,6 @@ export function recordTriage(context: CrewPatternContext, crew: Crew, worker: Cr
   } else if (pattern === 'lanes' && signals.parts.length < 2) {
     pattern = 'builder-verifier'
     adjusted = 'Lanes need at least two parts of the repository, so Anvil uses builder + verifier instead.'
-  } else if (pattern === 'single' && crew.workflow.roles.verifier?.length) {
-    pattern = 'builder-verifier'
-    adjusted = 'You chose a verifier for this crew, so Anvil uses builder + verifier instead of a single agent.'
   }
   const triage: CrewTriage = { ...choice, pattern, signals, ...(adjusted ? { adjusted } : {}) }
   context.addResult(crew.taskId, 'triage', triage, worker.id)

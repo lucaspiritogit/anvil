@@ -12,6 +12,7 @@ Pick the smallest pattern that fits. More agents make sequential work worse, not
 | difficult, with deterministic tests | Hard, and the project's check command can tell a right answer from a wrong one. | `best-of-n` |
 | difficult, open-ended | Hard, with no single right answer: architecture, design, an approach to choose. | `council` |
 
+- A verifier seat the user set up does not call for `builder-verifier` on its own: pick `single` when the change is simple.
 - Set `reviewers` to true when the change is large or risky: security, data migrations, money, auth, public APIs, or many files.
 - `quotes` must be exact substrings of the user's request; they are checked. Quote the words that drove your choice.
 - `reasons` are short and specific to this request. Do not restate the table.

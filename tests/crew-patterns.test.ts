@@ -133,14 +133,15 @@ test('triage: confirm mode waits for the user, and an explicit pattern skips tri
   expect((await f.workers(direct.id, 'orchestrator'))).toHaveLength(0)
 })
 
-test('triage: a verifier the user chose turns a single-agent pick into builder + verifier', async () => {
+test('triage: a single-agent pick stands even when the user chose a verifier', async () => {
   const f = fixture()
   const task = await f.start('Add a toggle', { pattern: 'auto', workflow: { roles: { builder: [codex], verifier: [claude] }, maxRounds: 1 } })
   const [orchestrator] = await f.workers(task.id, 'orchestrator')
   expect(f.tool(orchestrator, 'anvil_choose_pattern', { complexity: 'simple', pattern: 'single', reasons: ['Small'], quotes: [] }))
-    .toMatchObject({ pattern: 'builder-verifier', note: expect.stringContaining('You chose a verifier') })
+    .toMatchObject({ pattern: 'single' })
   await f.finish(orchestrator)
-  expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'builder-verifier', stage: 'Build' })
+  expect((await f.snapshot(task.id)).crew).toMatchObject({ pattern: 'single', stage: 'Build' })
+  expect(await f.workers(task.id, 'verifier')).toHaveLength(0)
 })
 
 test('auto: a question gets an answer without starting the crew, and a later message starts triage', async () => {
