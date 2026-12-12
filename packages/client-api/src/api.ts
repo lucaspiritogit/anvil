@@ -40,6 +40,9 @@ import type {
   TaskEvent,
   TaskEventsRequest,
   TaskEventsPage,
+  TaskEventMedia,
+  TaskMediaEntry,
+  TaskMediaToken,
   TaskMergeAndPushPreview,
   TaskMergeConflictSnapshot,
   TaskMergePreview,
@@ -94,6 +97,32 @@ export interface ProjectFolderEntry {
 
 const PROJECT_IMPORT_CHUNK_SIZE = 4 * 1024 * 1024
 
+export function taskMediaUrl(serverUrl: string, token: string, taskId: string, mediaId: string): string {
+  return `${serverUrl.replace(/\/+$/, '')}/task-media/${encodeURIComponent(token)}/${encodeURIComponent(taskId)}/${encodeURIComponent(mediaId)}`
+}
+
+/** Resolves media references to image URLs, sharing one task-scoped token until it nears expiry. */
+export function createTaskMediaUrls(
+  serverUrl: string,
+  issue: (taskId: string) => Promise<TaskMediaToken>,
+  now: () => number = Date.now
+): (taskId: string, media: Pick<TaskEventMedia, 'id'>, options?: { failedUrl?: string }) => Promise<string> {
+  const tokens = new Map<string, Promise<TaskMediaToken>>()
+  return async (taskId, media, options) => {
+    let pending = tokens.get(taskId)
+    const current = await pending?.catch(() => undefined)
+    const stale = !current || current.expiresAt - now() < 60_000 ||
+      options?.failedUrl === taskMediaUrl(serverUrl, current.token, taskId, media.id)
+    if (stale) {
+      if (tokens.get(taskId) === pending) {
+        pending = issue(taskId)
+        tokens.set(taskId, pending)
+      } else pending = tokens.get(taskId)
+    }
+    return taskMediaUrl(serverUrl, (await pending!).token, taskId, media.id)
+  }
+}
+
 export function createAnvilApi(url: string, host: ClientHost) {
   const appReadiness = createEventLatch<AppReadiness>()
   const client = createHttpClient(url,
@@ -105,6 +134,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
     void host.openLoginUrl(value).catch((error) => console.error('Could not open sign-in:', error))
   })
   window.addEventListener('unload', () => client.close())
+
+  const mediaUrl = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
 
   const importProjectFromDisk = async (
     workspaceId: string,
@@ -348,6 +379,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       issues: (taskId: string): Promise<TaskIssueSnapshot | null> => invoke('tasks:issues', taskId),
       events: (taskId: string): Promise<TaskEvent[]> => invoke('tasks:events', taskId),
       eventsPage: (input: TaskEventsRequest): Promise<TaskEventsPage> => invoke('tasks:events-page', input),
+      media: (taskId: string): Promise<TaskMediaEntry[]> => invoke('tasks:media', taskId),
+      mediaUrl,
       diff: (taskId: string): Promise<TaskDiff> => invoke('tasks:diff', taskId),
       issueDiff: (input: IpcRequests['tasks:issue-diff']): Promise<TaskDiff> => invoke('tasks:issue-diff', input),
       start: (input: IpcRequests['tasks:start']): Promise<Task> => invoke('tasks:start', input),

@@ -12,6 +12,14 @@ import { btn, cn } from '../ui'
 import { Icon } from '../icons'
 import { TaskActivity } from './TaskActivity'
 import { MessageMarkdown } from './MessageMarkdown'
+import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
+import { MediaGroupView } from './media/MediaGroupView'
+import { MediaLightbox } from './media/MediaLightbox'
+import { MediaActionsProvider, useScreenshotAsk, type MediaActions } from './media/media-actions'
+import { finishOutputJump, useComposerScreenshots } from '../state/composer-screenshots'
+
+const JUMP_MAX_PAGES = 80
+const JUMP_HIGHLIGHT = 'bg-accent/10 shadow-[inset_2px_0_0_0_var(--color-accent)]'
 
 const PLACEHOLDER = 'py-8 text-center text-dim'
 type Direction = 'initial' | 'latest' | 'older'
@@ -142,6 +150,24 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const copyTimer = useRef(0)
   const seen = useRef<Set<string> | null>(null)
+  const [lightboxKey, setLightboxKey] = useState<string | null>(null)
+  const mediaGroupCache = useRef(new Map<string, MediaGroup>())
+  const openMedia = useCallback((key: string): void => setLightboxKey(key), [])
+  const closeMedia = useCallback((): void => setLightboxKey(null), [])
+  const [jumpTarget, setJumpTarget] = useState<{ eventId: string; sequence?: number } | null>(null)
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+  const [jumpNotice, setJumpNotice] = useState<string | null>(null)
+  const jumpPages = useRef(0)
+  const jumpTimer = useRef(0)
+  const externalJump = useComposerScreenshots((state) => !embedded && state.jump?.taskId === task.id ? state.jump : null)
+  const startJump = useCallback((eventId: string, sequence?: number): void => {
+    jumpPages.current = 0
+    setLightboxKey(null)
+    setJumpNotice(null)
+    setJumpTarget({ eventId, ...(sequence === undefined ? {} : { sequence }) })
+  }, [])
+  const screenshotAsk = useScreenshotAsk(task.id, crew?.workers)
+  const mediaActions = useMemo<MediaActions>(() => ({ ...screenshotAsk, jump: (item) => startJump(item.eventId) }), [screenshotAsk, startJump])
 
   const toggleExpanded = useCallback((id: string): void => {
     setExpandedIds((current) => {
@@ -189,6 +215,27 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const visibleCount = useMemo(() =>
     displayedRows.reduce((count, row) => count + (row.kind === 'tool' && !eventHidden(row.result) ? 2 : 1), 0),
   [displayedRows, eventHidden])
+  const media = useMemo(() => {
+    const shown: TaskEvent[] = []
+    let any = false
+    for (const row of displayedRows) {
+      if (row.kind === 'event') shown.push(row.event)
+      else if (!eventHidden(row.result)) shown.push(row.result)
+      any ||= !!shown[shown.length - 1]?.media?.length
+    }
+    const groups = new Map<string, MediaGroup>()
+    if (any) {
+      for (const group of groupMediaBursts(shown)) {
+        const previous = mediaGroupCache.current.get(group.id)
+        const stable = previous && previous.kind === group.kind && previous.events.length === group.events.length &&
+          previous.events.every((event, index) => event === group.events[index])
+        groups.set(group.id, stable ? previous : group)
+      }
+    }
+    mediaGroupCache.current = groups
+    return { groups, items: [...groups.values()].flatMap((group) => group.items.filter((item) => !item.media.expired)) }
+  }, [displayedRows, eventHidden])
+  const mediaFresh = (group: MediaGroup | undefined): boolean => !!group && group.events.some((event) => fresh.has(event.id))
   const categoryCounts = useMemo(() => {
     const counts = new Map<OutputFilterCategory, number>()
     for (const event of events ?? []) {
@@ -242,6 +289,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     setFollow(true)
     setNewCount(0)
     setExpandedIds(new Set())
+    setLightboxKey(null)
     void loadTaskEvents(task.id)
   }, [loadTaskEvents, task.id, needsHistory, visible])
 
@@ -364,6 +412,14 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     else captureAnchor()
   }, [events, history, follow, visible, task.id, task.status, task.deliveryStatus, presentation, displayedRows, loadTaskEvents])
 
+  const totalSize = virtualizer.getTotalSize()
+  useLayoutEffect(() => {
+    const output = outputRef.current
+    if (!output || !visible || !follow || !history?.followingLatest) return
+    if (entering.current || pending.current || restoringAnchor.current) return
+    output.scrollTop = output.scrollHeight
+  }, [totalSize, follow, visible, history?.followingLatest])
+
   // Rows animate in only when they arrive live at the tail; history pages and
   // in-place snapshot updates reuse existing IDs and stay still.
   if (events && seen.current === null && history?.loaded) seen.current = new Set(events.map((event) => event.id))
@@ -384,6 +440,82 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     setNewCount(Math.max(0, (events?.length ?? 0) - tailBaseline.current))
   }, [events, follow, history?.followingLatest])
 
+  useEffect(() => {
+    if (!externalJump || !visible) return
+    startJump(externalJump.eventId, externalJump.sequence)
+    finishOutputJump(externalJump)
+  }, [externalJump, startJump, visible])
+
+  useEffect(() => () => window.clearTimeout(jumpTimer.current), [])
+
+  useEffect(() => {
+    if (!jumpTarget || !visible || opening || !history?.loaded || history.loading) return
+    const id = jumpTarget.eventId
+    const fail = (): void => {
+      setJumpTarget(null)
+      setJumpNotice('The source event is no longer in this output')
+      window.clearTimeout(jumpTimer.current)
+      jumpTimer.current = window.setTimeout(() => setJumpNotice(null), 4200)
+    }
+    if (history.error) return fail()
+    const index = displayedRows.findIndex((row) => rowContains(row, id))
+    const row = displayedRows[index]
+    if (row && !(row.kind === 'tool' && row.result.id === id && eventHidden(row.result))) {
+      const output = outputRef.current
+      if (!output) return
+      setJumpTarget(null)
+      window.cancelAnimationFrame(anchorFrame.current)
+      restoringAnchor.current = true
+      anchor.current = null
+      pending.current = null
+      tailBaseline.current = events?.length ?? 0
+      setFollow(false)
+      virtualizer.scrollToIndex(index + 1, { align: 'center' })
+      let attempts = 0
+      const settle = (): void => {
+        const current = outputRef.current
+        if (!current) {
+          restoringAnchor.current = false
+          return
+        }
+        const target = current.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`)
+        if (target) {
+          const bounds = target.getBoundingClientRect()
+          current.scrollTop += bounds.top - current.getBoundingClientRect().top - Math.max(12, (current.clientHeight - bounds.height) / 2)
+        } else {
+          virtualizer.scrollToIndex(index + 1, { align: 'center' })
+        }
+        if (attempts++ < 5) {
+          anchorFrame.current = window.requestAnimationFrame(settle)
+          return
+        }
+        restoringAnchor.current = false
+        captureAnchor()
+        target?.focus({ preventScroll: true })
+      }
+      anchorFrame.current = window.requestAnimationFrame(settle)
+      setHighlightId(id)
+      window.clearTimeout(jumpTimer.current)
+      jumpTimer.current = window.setTimeout(() => setHighlightId(null), 2200)
+      return
+    }
+    if (rows.some((candidate) => rowContains(candidate, id))) {
+      const clearable = silentCategories.size > 0 || normalizedQuery.length > 0 || (workerFilter !== null && !embedded)
+      if (!clearable) return fail()
+      setSilentCategories(new Set())
+      setQuery('')
+      if (!embedded) crew?.onChange(null)
+      return
+    }
+    const sequence = jumpTarget.sequence
+    const oldest = history.oldestCursor?.sequence
+    const newest = history.newestCursor?.sequence
+    if (jumpPages.current++ >= JUMP_MAX_PAGES) return fail()
+    if (sequence !== undefined && newest !== undefined && sequence > newest && history.hasNewer) load('latest')
+    else if (history.hasOlder && (sequence === undefined || oldest === undefined || sequence < oldest)) load('older')
+    else fail()
+  }, [jumpTarget, visible, opening, history, displayedRows, rows, eventHidden])
+
   const scrollToTail = (): void => {
     const output = outputRef.current
     if (!output) return
@@ -403,6 +535,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   }, [])
 
   return (
+    <MediaActionsProvider value={mediaActions}>
     <section id={embedded ? undefined : 'task-panel-output'} aria-label="Output" className={cn('relative flex flex-1 min-h-0 min-w-0', !visible && 'hidden')}
       onKeyDown={(event) => {
         if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
@@ -415,6 +548,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       {visible && <div className="flex flex-1 min-h-0 min-w-0 flex-col">
         <nav aria-label="Output history" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-5 py-1.5 font-mono text-[11px]">
           <span role="status" className="text-dim">{history?.loading ? 'Loading output…' : history?.loaded ? `${filtering ? `${visibleCount} of ` : ''}${events?.length ?? 0} events · ${history.followingLatest ? 'Latest' : 'History'}` : ''}</span>
+          {jumpNotice && <span role="status" className="text-warn">{jumpNotice}</span>}
         </nav>
         <div role="toolbar" aria-label="Output filters" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-1.5">
           {OUTPUT_FILTER_CATEGORIES.map((category) => {
@@ -507,10 +641,14 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                       useExpanded={isExpanded(row.use)} resultExpanded={isExpanded(row.result)}
                       useHidden={false} resultHidden={eventHidden(row.result)}
                       useCopied={copiedId === row.use.id} resultCopied={copiedId === row.result.id}
-                      animate={fresh.has(row.use.id)} onToggle={toggleExpanded} onCopy={copyEvent} />
+                      animate={fresh.has(row.use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
+                      highlight={highlightId !== null && rowContains(row, highlightId)}
+                      media={media.groups.get(row.result.id)} mediaAnimate={mediaFresh(media.groups.get(row.result.id))} onOpenMedia={openMedia} />
                     : row && <EventRow event={row.event} expanded={isExpanded(row.event)} cwd={task.cwd} onOpenChanges={onOpenChanges}
                       hidden={false} copied={copiedId === row.event.id}
-                      animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent} />}
+                      animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
+                      highlight={highlightId === row.event.id}
+                      media={media.groups.get(row.event.id)} mediaAnimate={mediaFresh(media.groups.get(row.event.id))} onOpenMedia={openMedia} />}
                 </div>
               })}
             </div>
@@ -529,8 +667,10 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             <Icon icon="chevron-down" size={14} aria-hidden="true" />
           </button>}
         </div>
+        {lightboxKey !== null && <MediaLightbox items={media.items} currentKey={lightboxKey} onChange={openMedia} onClose={closeMedia} />}
       </div>}
     </section>
+    </MediaActionsProvider>
   )
 }
 
@@ -908,7 +1048,7 @@ function ToolResultRow({ result, expanded, hidden, copied, onToggle, onCopy }: {
   )
 }
 
-const ToolRow = memo(function ToolRow({ use, result, cwd, onOpenChanges, useExpanded, resultExpanded, useHidden, resultHidden, useCopied, resultCopied, animate, onToggle, onCopy }: {
+const ToolRow = memo(function ToolRow({ use, result, cwd, onOpenChanges, useExpanded, resultExpanded, useHidden, resultHidden, useCopied, resultCopied, animate, highlight, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   use: TaskEvent
   result: TaskEvent
   cwd: string
@@ -920,25 +1060,30 @@ const ToolRow = memo(function ToolRow({ use, result, cwd, onOpenChanges, useExpa
   useCopied: boolean
   resultCopied: boolean
   animate: boolean
+  highlight: boolean
   onToggle: (id: string) => void
   onCopy: (id: string, text: string) => void
+  media?: MediaGroup
+  mediaAnimate: boolean
+  onOpenMedia: (key: string) => void
 }): JSX.Element {
   const mcpTool = isMcpTool(use)
   return (
-    <div data-output-category={mcpTool ? 'mcp_tool' : 'tool_use'} data-event-id={use.id} {...rowToggleProps(true, useExpanded, () => onToggle(use.id))}
-      className={cn('group relative grid cursor-pointer grid-cols-[52px_120px_minmax(0,1fr)] items-start gap-x-3 px-2 py-1 outline-none hover:bg-hover/60 focus-visible:bg-hover/60 max-[700px]:grid-cols-[104px_minmax(0,1fr)]',
-        animate && 'motion-safe:animate-row-in', useHidden && 'hidden')}>
+    <div data-output-category={mcpTool ? 'mcp_tool' : 'tool_use'} data-event-id={use.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(true, useExpanded, () => onToggle(use.id))}
+      className={cn('group relative grid cursor-pointer grid-cols-[52px_120px_minmax(0,1fr)] items-start gap-x-3 px-2 py-1 outline-none transition-[background-color,box-shadow] duration-300 hover:bg-hover/60 focus-visible:bg-hover/60 max-[700px]:grid-cols-[104px_minmax(0,1fr)]',
+        animate && 'motion-safe:animate-row-in', useHidden && 'hidden', highlight && JUMP_HIGHLIGHT)}>
       <Gutter event={use} label={mcpTool ? 'mcp_tool' : use.edits?.length ? 'edit' : 'tool_use'} glyph={mcpTool ? MCP_GLYPH : use.edits?.length ? EDIT_GLYPH : KIND_GLYPH.tool_use} tone={mcpTool ? 'text-warn' : KIND_TONE.tool_use} />
       <span className="min-w-0">
         <ToolUseContent event={use} expanded={useExpanded} cwd={cwd} onOpenChanges={onOpenChanges} onToggle={onToggle} />
         <ToolResultRow result={result} expanded={resultExpanded} hidden={resultHidden} copied={resultCopied} onToggle={onToggle} onCopy={onCopy} />
+        {media && !resultHidden && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default pl-2.5" />}
       </span>
       <CopyButton copied={useCopied} onCopy={() => onCopy(use.id, use.text)} />
     </div>
   )
 })
 
-const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, hidden, copied, animate, onToggle, onCopy }: {
+const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, hidden, copied, animate, highlight, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   event: TaskEvent
   expanded: boolean
   cwd: string
@@ -946,8 +1091,12 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, h
   hidden: boolean
   copied: boolean
   animate: boolean
+  highlight: boolean
   onToggle: (id: string) => void
   onCopy: (id: string, text: string) => void
+  media?: MediaGroup
+  mediaAnimate: boolean
+  onOpenMedia: (key: string) => void
 }): JSX.Element {
   const uncommitted = event.kind === 'did_not_commit'
   const tool = event.category === 'tool_use'
@@ -959,22 +1108,25 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, onOpenChanges, h
   const onTruncated = useCallback((value: boolean): void => setTruncated(value), [])
   const expandable = tool || toolResult || truncated
   return (
-    <div data-output-category={mcpTool ? 'mcp_tool' : event.category} data-event-id={event.id} {...rowToggleProps(expandable, expanded, () => onToggle(event.id))}
-      className={cn('group relative grid grid-cols-[52px_120px_minmax(0,1fr)] items-start gap-x-3 px-2 py-1 outline-none hover:bg-hover/60 focus-visible:bg-hover/60 max-[700px]:grid-cols-[104px_minmax(0,1fr)]',
-        expandable && 'cursor-pointer',
+    <div data-output-category={mcpTool ? 'mcp_tool' : event.category} data-event-id={event.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(expandable, expanded, () => onToggle(event.id))}
+      className={cn('group relative grid grid-cols-[52px_120px_minmax(0,1fr)] items-start gap-x-3 px-2 py-1 outline-none transition-[background-color,box-shadow] duration-300 hover:bg-hover/60 focus-visible:bg-hover/60 max-[700px]:grid-cols-[104px_minmax(0,1fr)]',
+        expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT,
         animate && 'motion-safe:animate-row-in', hidden && 'hidden')}>
       <Gutter event={event} label={mcpTool ? 'mcp_tool' : event.edits?.length ? 'edit' : CATEGORY_LABEL[event.category]}
         glyph={uncommitted ? '▲' : mcpTool ? MCP_GLYPH : event.edits?.length ? EDIT_GLYPH : KIND_GLYPH[event.category]}
         tone={uncommitted ? 'text-warn' : mcpTool ? 'text-warn' : KIND_TONE[event.category]} />
-      {tool ? <ToolUseContent event={event} expanded={expanded} cwd={cwd} onOpenChanges={onOpenChanges} onToggle={onToggle} /> :
-        <span className={cn('min-w-0', event.category === 'message' && 'block border-l-2 border-ember-800 py-0.5 pl-3')}>
-          <ClampedText text={event.text} lines={lines} expanded={expanded}
-            className={cn(prose, uncommitted ? 'text-warn' : TEXT_TONE[event.category])}
-            markdown={event.category === 'message' || event.category === 'thinking'}
-            cwd={cwd}
-            showMoreLink={event.category === 'message' || event.category === 'thinking'}
-            onToggle={() => onToggle(event.id)} onTruncated={onTruncated} />
-        </span>}
+      <span className="min-w-0">
+        {tool ? <ToolUseContent event={event} expanded={expanded} cwd={cwd} onOpenChanges={onOpenChanges} onToggle={onToggle} /> :
+          <span className={cn('block min-w-0', event.category === 'message' && 'border-l-2 border-ember-800 py-0.5 pl-3')}>
+            <ClampedText text={event.text} lines={lines} expanded={expanded}
+              className={cn(prose, uncommitted ? 'text-warn' : TEXT_TONE[event.category])}
+              markdown={event.category === 'message' || event.category === 'thinking'}
+              cwd={cwd}
+              showMoreLink={event.category === 'message' || event.category === 'thinking'}
+              onToggle={() => onToggle(event.id)} onTruncated={onTruncated} />
+          </span>}
+        {media && <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5 cursor-default" />}
+      </span>
       <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
     </div>
   )

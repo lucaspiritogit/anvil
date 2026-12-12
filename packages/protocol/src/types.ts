@@ -54,6 +54,45 @@ export const TASK_IMAGE_LIMITS = {
   pixels: 16_000_000
 } as const
 
+export const TASK_MEDIA_LIMITS = {
+  perImageBytes: 10 * 1024 * 1024,
+  count: 200,
+  totalBytes: 200 * 1024 * 1024,
+  pixels: 50_000_000
+} as const
+
+export const TASK_MEDIA_TOKEN_TTL_MS = 60 * 60 * 1000
+
+/** Reference to an image an agent produced. Bytes are fetched through the task media route. */
+export interface TaskEventMedia {
+  /** Lowercase hex sha256 of the stored bytes. */
+  id: string
+  mimeType: TaskImageAttachment['mimeType']
+  bytes: number
+  width?: number
+  height?: number
+  /** Tool that produced the image, such as `browser_screenshot`. */
+  source: string
+  /** Set on read when retention dropped the bytes; the reference stays so the UI can show a placeholder. */
+  expired?: boolean
+}
+
+/** One event's media references, listed without the event text. */
+export interface TaskMediaEntry {
+  eventId: string
+  sequence: number
+  workerId?: string
+  ts: number
+  source: string
+  media: TaskEventMedia[]
+}
+
+export interface TaskMediaToken {
+  taskId: string
+  token: string
+  expiresAt: number
+}
+
 export const TASK_ATTACHMENT_LIMITS = {
   count: 8,
   perFileBytes: 10 * 1024 * 1024,
@@ -383,6 +422,7 @@ export interface TaskEvent {
   /** tool_use: first line is the name, remaining lines describe what was executed. */
   text: string
   edits?: import('./task-event-edits').TaskEventEdit[]
+  media?: TaskEventMedia[]
 }
 
 export const DEFAULT_TASK_EVENT_PAGE_SIZE = 500
@@ -543,6 +583,7 @@ export interface TaskQueuedPrompt {
   queuedAt: number
   model?: string
   reasoningEffort?: string
+  media?: string[]
 }
 
 export interface TaskChecks {

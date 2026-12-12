@@ -17,7 +17,8 @@ import { withTaskOperation, cancelTaskOperation, taskOperationKind } from '../ta
 import { TaskIssues } from '../tasks/task-issues'
 import { titleFor } from '../tasks/task-title'
 import { validateCrewStart, type CrewEngine } from '../orchestration/engine'
-import { TASK_IMAGE_LIMITS, type Task, type TaskDiff, type TaskFileAttachment, type TaskImageAttachment, type TaskIssueSnapshot, type TaskEvent, type TaskEventsPage } from '@anvil/protocol/types'
+import { TaskMediaTokens } from '../task-media-storage'
+import { TASK_IMAGE_LIMITS, type Task, type TaskDiff, type TaskFileAttachment, type TaskImageAttachment, type TaskIssueSnapshot, type TaskEvent, type TaskEventsPage, type TaskMediaEntry, type TaskMediaToken } from '@anvil/protocol/types'
 import { requireProjectCheckoutAvailable, usesManagedWorktree, usesProjectCheckout } from '../tasks/checkout'
 
 function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskImageAttachment[] {
@@ -44,6 +45,7 @@ function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskIm
 interface TaskHandlerDependencies extends TaskContext, TaskEvents, TaskExecution {
   promptWithProjectMemory: TaskMemory['promptWithProjectMemory']
   crews?: Pick<CrewEngine, 'start' | 'cancel' | 'isCrewTask'>
+  mediaTokens?: TaskMediaTokens
 }
 
 export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: TaskContext['store']): void {
@@ -70,7 +72,7 @@ export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: Ta
 
 export function registerTaskHandlers(ipc: HandlerRegistry, {
   store, agentProcesses, gitDelivery, send, recordSystemEvent, forgetUsage,
-  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory, crews
+  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory, crews, mediaTokens = new TaskMediaTokens()
 }: TaskHandlerDependencies): void {
   registerTaskResultNoticeHandlers(ipc, store)
   const startTask = registerTaskStarts({ store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask, promptWithProjectMemory })
@@ -152,6 +154,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       store.deleteTaskCascade(taskId)
     }, store.getTask(taskId)?.workspaceId)
     forgetUsage(taskId)
+    mediaTokens.revoke(taskId)
     send('task:deleted', taskId)
     if (deletedTask) dropCrewSnapshots(deletedTask, project || undefined)
     if (running) agentProcesses.cancel(taskId)
@@ -165,6 +168,11 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     return issues.snapshot(taskId)
   })
   ipc.handle('tasks:events', (taskId: string): TaskEvent[] => store.readEvents(taskId))
+  ipc.handle('tasks:media-token', (taskId: string): TaskMediaToken => {
+    if (!store.getTask(taskId)) throw new Error('Unknown task')
+    return mediaTokens.issue(taskId)
+  })
+  ipc.handle('tasks:media', (taskId: string): TaskMediaEntry[] => store.readEventMedia(taskId))
   ipc.handle('tasks:events-page', (input): TaskEventsPage => store.readEventsPage(input))
   ipc.handle('tasks:diff', async (taskId: string): Promise<TaskDiff> => {
     const task = store.getTask(taskId)

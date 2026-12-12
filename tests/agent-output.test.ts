@@ -11,7 +11,11 @@ import type { TaskContext } from '../apps/server/src/tasks/context'
 import type { TaskEvent as OutputEvent } from '@anvil/protocol/types'
 import { CodexAppServerOutput } from '../apps/server/src/agents/codex-app-server-output'
 import { AcpOutput } from '../apps/server/src/agents/acp-output'
-import type { TaskEvent, TaskInput } from '../apps/server/src/agents/agent-executor'
+import type { AgentExecutor, TaskEvent, TaskInput } from '../apps/server/src/agents/agent-executor'
+import { ClaudeCodeOutput } from '../apps/server/src/agents/claude-code-output'
+import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
+import { TaskMediaStorage } from '../apps/server/src/task-media-storage'
+import { imageFixture } from './image-fixtures'
 
 test('reconciles tool and text snapshots and persists row identity', () => {
   const input: TaskInput = { workspace: testWorkspace(), taskId: 'output-test', issueId: 'first-issue', prompt: 'hello', cwd: '/tmp' }
@@ -138,4 +142,117 @@ test('reconciles tool and text snapshots and persists row identity', () => {
     store?.close()
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('stores tool result images as media across Claude, ACP, Codex and crew workers', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'anvil-output-media-'))
+  onTestCleanup(() => rmSync(directory, { recursive: true, force: true }))
+  const storage = new TaskMediaStorage(directory)
+  const png = imageFixture()
+  const jpeg = imageFixture('sample.jpeg')
+  const base64 = png.toString('base64')
+  const corrupt = Buffer.from(png.subarray(0, 20)).toString('base64')
+  const saves: string[] = []
+  const input: TaskInput = {
+    workspace: testWorkspace(), taskId: 'media-test', prompt: 'hello', cwd: '/tmp',
+    saveMedia: (media) => {
+      saves.push(media.source)
+      return storage.save('media-test', media)
+    }
+  }
+  const events: TaskEvent[] = []
+  const record = (event: TaskEvent): void => { events.push(event) }
+  const rows = () => [...new Map(events.flatMap((event) => event.type === 'output' ? [[event.event.id, event.event] as const] : [])).values()]
+  const result = () => rows().filter((event) => event.category === 'tool_result' || event.category === 'error').at(-1)!
+  const reference = { mimeType: 'image/png', bytes: png.byteLength, width: expect.any(Number), height: expect.any(Number) }
+
+  const claude = new ClaudeCodeOutput(input, record)
+  const use = { type: 'assistant', uuid: 'use', message: { id: 'message', content: [{ type: 'tool_use', id: 'shot', name: 'mcp__anvil_browser__browser_screenshot', input: {} }] } }
+  const imageResult = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'shot', content: [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: base64 } }
+  ] }] } }
+  claude.message(use)
+  claude.message(imageResult)
+  expect(result().text).toBe('1 image')
+  expect(result().media).toStrictEqual([{ ...reference, id: expect.stringMatching(/^[a-f0-9]{64}$/), source: 'browser_screenshot' }])
+  expect(storage.read('media-test', result().media![0].id)).toMatchObject({ mimeType: 'image/png' })
+  const claudeId = result().id
+  const emitted = events.length
+  claude.message(imageResult)
+  expect(events.length, 'Repeated snapshots neither re-save nor re-publish').toBe(emitted)
+  expect(saves).toStrictEqual(['browser_screenshot'])
+
+  claude.message({ type: 'assistant', uuid: 'mixed-use', message: { id: 'mixed-message', content: [{ type: 'tool_use', id: 'mixed', name: 'Read', input: { file_path: '/tmp/a.png' } }] } })
+  claude.message({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'mixed', content: [
+    { type: 'text', text: 'Two captures' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: base64 } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: corrupt } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg.toString('base64') } }
+  ] }] } })
+  expect(result().id).not.toBe(claudeId)
+  expect(result().category, 'A corrupt image never fails the result').toBe('tool_result')
+  expect(result().text).toBe('Two captures\nSkipped image: Invalid or truncated image header')
+  expect(result().media?.map((media) => [media.mimeType, media.source])).toStrictEqual([['image/png', 'Read'], ['image/jpeg', 'Read']])
+
+  const oversized = new ClaudeCodeOutput({ ...input, saveMedia: (media) => new TaskMediaStorage(directory, { perImageBytes: 16, count: 5, totalBytes: 1024, pixels: 1_000_000 }).save('media-test', media) }, record)
+  oversized.message(use)
+  oversized.message(imageResult)
+  expect(result().media).toBeUndefined()
+  expect(result().text).toBe('Skipped image: Task media must be nonempty and at most 16 bytes')
+  const unavailable = new ClaudeCodeOutput({ ...input, saveMedia: undefined }, record)
+  unavailable.message(use)
+  unavailable.message(imageResult)
+  expect(result().text).toBe('Skipped image: Task media storage is unavailable')
+
+  const acp = new AcpOutput(input, record)
+  onTestCleanup(() => acp.flush())
+  const acpContent = [{ type: 'content' as const, content: { type: 'image' as const, mimeType: 'image/png', data: base64 } }]
+  acp.update({ sessionUpdate: 'tool_call', toolCallId: 'shot', title: 'design_reference', kind: 'read', status: 'in_progress' })
+  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shot', status: 'in_progress', content: acpContent })
+  const acpId = result().id
+  expect(result().media).toStrictEqual([{ ...reference, id: expect.any(String), source: 'design_reference' }])
+  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shot', status: 'completed', content: [...acpContent, { type: 'content', content: { type: 'image', mimeType: 'image/png', data: corrupt } }] })
+  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shot', status: 'completed' })
+  expect(result().id, 'Snapshots keep one result row').toBe(acpId)
+  expect(result().text).toBe('1 image\nSkipped image: Invalid or truncated image header')
+  expect(result().media).toHaveLength(1)
+  expect(saves.filter((source) => source === 'design_reference')).toHaveLength(2)
+
+  const codex = new CodexAppServerOutput(input, record)
+  onTestCleanup(() => codex.flush())
+  const item = { id: 'mcp', type: 'mcpToolCall', server: 'anvil_browser', tool: 'browser_screenshot', arguments: {}, status: 'completed', result: { content: [
+    { type: 'text', text: 'Captured' }, { type: 'image', mimeType: 'image/png', data: base64 }, { type: 'image', mimeType: 'image/png', data: corrupt }
+  ], structuredContent: null } }
+  codex.item({ ...item, status: 'inProgress', result: null }, false)
+  const codexId = result().id
+  codex.item(item, true)
+  codex.item(item, true)
+  expect(result().id).toBe(codexId)
+  expect(result().text).toBe('Captured\nSkipped image: Invalid or truncated image header')
+  expect(result().media).toStrictEqual([{ ...reference, id: expect.any(String), source: 'browser_screenshot' }])
+
+  expect(JSON.stringify(events), 'Image bytes never reach event text').not.toContain(base64.slice(0, 64))
+
+  const executor: AgentExecutor = {
+    async execute(turn, onEvent) {
+      const worker = new ClaudeCodeOutput(turn, onEvent)
+      worker.message(use)
+      worker.message(imageResult)
+      return { taskId: turn.taskId, status: 'succeeded', output: '', changedFiles: [] }
+    }
+  }
+  const manager = new AgentProcessManager(undefined, undefined, () => executor, undefined, undefined, (taskId, media) => storage.save(taskId, media))
+  onTestCleanup(() => manager.close())
+  const workerEvents: OutputEvent[] = []
+  manager.on('event', (event: OutputEvent) => { workerEvents.push(event) })
+  const exited = new Promise((resolve) => manager.once('worker-exit', resolve))
+  manager.start({
+    workspace: testWorkspace(), taskId: 'crew-media', workerId: 'builder', prompt: 'build', cwd: process.cwd(), issueTracker: false,
+    agent: { id: 'claude', label: 'Claude', description: '', command: 'claude', args: [], executionProtocol: 'claude-code' }
+  })
+  await exited
+  const workerResult = workerEvents.filter((event) => event.category === 'tool_result').at(-1)!
+  expect(workerResult).toMatchObject({ taskId: 'crew-media', workerId: 'builder', text: '1 image' })
+  expect(workerResult.media).toHaveLength(1)
+  expect(storage.read('crew-media', workerResult.media![0].id), 'Worker media is stored under the owning task').toMatchObject({ mimeType: 'image/png' })
 })

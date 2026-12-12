@@ -1,12 +1,32 @@
-import { useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import type { CrewWorker } from '@anvil/protocol/crews'
 import type { Task, TaskComment, TaskQueuedPrompt, TaskSteerMode } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
 import { useAgentModels, useModelLabel } from '../state/agent-models'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
+import { clearComposerScreenshots, removeComposerScreenshot, setComposerScreenshotTarget, useComposerScreenshotDraft, useComposerScreenshots, type ComposerScreenshot } from '../state/composer-screenshots'
+import { useTaskMediaUrl } from './media/use-task-media-url'
 
 const NOTES_ONLY_MESSAGE = 'Address the notes on the diff.'
+const SCREENSHOTS_ONLY_MESSAGE = 'Take a look at the attached screenshots.'
+
+function ScreenshotChip({ item, disabled }: { item: ComposerScreenshot; disabled: boolean }): JSX.Element {
+  const { url, onError } = useTaskMediaUrl(item.taskId, item.media.id)
+  return (
+    <li className="flex max-w-full min-w-0 items-center gap-1.5 border border-line-strong bg-overlay py-0.5 pr-1 pl-1 text-xs" title={`Screenshot from ${item.media.source}`}>
+      <span className="block size-5 shrink-0 overflow-hidden border border-line bg-raised">
+        {url && <img src={url} alt="" draggable={false} onError={onError} className="size-full object-cover" />}
+      </span>
+      <span className="min-w-0 truncate font-mono text-[11px] text-soft">{item.media.source}</span>
+      <button type="button" aria-label={`Remove screenshot from ${item.media.source}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+        disabled={disabled} onClick={() => removeComposerScreenshot(item.taskId, item.media.id)}>
+        <span aria-hidden="true">×</span>
+      </button>
+    </li>
+  )
+}
 
 function noteLocation(note: TaskComment): string {
   const name = note.file.slice(note.file.lastIndexOf('/') + 1)
@@ -70,6 +90,7 @@ function QueuedPrompts({ task, running, onError }: {
             onClick={() => { setOpenId(item.id === openId ? null : item.id); setDraft(null) }}>
             {item.message}
           </button>
+          {item.media?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
           {running && <button type="button" aria-label={`Steer now: ${item.message}`} title="Steer now: add it to the running turn"
             className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
             <span aria-hidden="true">↳</span>
@@ -121,8 +142,9 @@ function QueuedPrompts({ task, running, onError }: {
   )
 }
 
-export function TaskSteeringComposer({ task, contextControl, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false }: {
+export function TaskSteeringComposer({ task, contextControl, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers }: {
   task: Task
+  workers?: CrewWorker[]
   contextControl?: TaskContextControlProps
   notes?: TaskComment[]
   onRemoveNote?: (id: string) => void
@@ -150,10 +172,24 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(false)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const screenshots = useComposerScreenshotDraft(task.id)
+  const target = workers?.find((worker) => worker.id === screenshots.target)
+  const focusRequest = useComposerScreenshots((state) => state.focus?.taskId === task.id ? state.focus : null)
+  const handledFocus = useRef(focusRequest?.nonce ?? 0)
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!focusRequest || focusRequest.nonce === handledFocus.current) return
+    handledFocus.current = focusRequest.nonce
+    textarea.current?.focus()
+    setNotice(focusRequest.notice)
+    const timer = window.setTimeout(() => setNotice(null), 2400)
+    return () => window.clearTimeout(timer)
+  }, [focusRequest])
   const running = task.status === 'running'
   const canSteer = running && Boolean(supported)
   const unavailable = !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
-  const hasContent = Boolean(message.trim() || notes.length || hasExtraContent)
+  const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length)
   const stopMode = running && !hasContent
   const send = async (queue = false): Promise<void> => {
     if (pending.current || unavailable || !hasContent) return
@@ -163,11 +199,15 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     const mode: TaskSteerMode | undefined = running ? (queue || !canSteer ? 'queue' : 'steer') : undefined
     try {
       const changed = chosenModel !== undefined || chosenEffort !== undefined
-      await steerTask(task.id, decorate ? decorate(message.trim()) : message.trim() || NOTES_ONLY_MESSAGE, mode, {
+      const fallback = screenshots.items.length && !notes.length ? SCREENSHOTS_ONLY_MESSAGE : NOTES_ONLY_MESSAGE
+      await steerTask(task.id, decorate ? decorate(message.trim()) || fallback : message.trim() || fallback, mode, {
         ...(changed && model && model !== task.model ? { model } : {}),
-        ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {})
+        ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {}),
+        ...(screenshots.items.length ? { media: screenshots.items.map((item) => item.media.id) } : {}),
+        ...(target ? { targets: [target.id] } : {})
       })
       setMessage('')
+      clearComposerScreenshots(task.id)
       onSent?.()
     } catch (failure) {
       setError(errorText(failure))
@@ -215,9 +255,25 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             </button>}
           </li>)}
         </ul>}
+        {(screenshots.items.length > 0 || target || notice) && <div className="flex flex-wrap items-center gap-1.5 border-b border-dashed border-line px-3 py-2">
+          {target && <p role="group" aria-label="Message target" className="flex max-w-full min-w-0 items-center gap-1.5 border border-accent/60 bg-overlay py-0.5 pr-1 pl-2 text-xs">
+            <span className="shrink-0 font-mono text-[11px] text-ember-400">to</span>
+            <span className="min-w-0 truncate text-soft">{target.label}</span>
+            <button type="button" aria-label={`Send to the whole crew instead of ${target.label}`} title="Send to the whole crew instead"
+              className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              disabled={sending} onClick={() => setComposerScreenshotTarget(task.id, null)}>
+              <span aria-hidden="true">×</span>
+            </button>
+          </p>}
+          {screenshots.items.length > 0 && <ul aria-label="Screenshots for the agent" className="contents">
+            {screenshots.items.map((item) => <ScreenshotChip key={item.media.id} item={item} disabled={sending} />)}
+          </ul>}
+          <span role="status" className="font-mono text-[11px] text-ok">{notice}</span>
+        </div>}
         <div className="flex min-w-0 flex-wrap items-end gap-x-3 py-1 pr-2 pl-3">
         <span aria-hidden="true" className="flex h-8 items-center self-start font-mono text-sm text-ember-400 select-none">›</span>
         <textarea
+          ref={textarea}
           aria-label="Message to agent"
           className="block max-h-40 min-h-8 min-w-0 flex-[1_1_280px] resize-none overflow-y-auto bg-transparent py-1.5 text-sm leading-5 text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
           rows={1}

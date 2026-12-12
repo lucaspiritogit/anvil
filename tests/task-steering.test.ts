@@ -2,6 +2,8 @@ import { rendererEvent, rendererIpc } from './renderer-fixture'
 import { expect, test } from 'vitest'
 import { onTestCleanup } from './test-cleanup'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { imageFixture } from './image-fixtures'
 import type { AgentProcessManager as RealAgentProcessManager } from '../apps/server/src/agents/process-manager'
 import type { GitDeliveryManager as RealGitDeliveryManager } from '../apps/server/src/git'
 import { BUILTIN_AGENTS, getAgent } from '../apps/server/src/agents/registry'
@@ -82,6 +84,22 @@ test('serializes steering and comments through resume, completion and recovery',
     expect(agentProcesses.starts.length, 'Live steering must not start or cancel an execution').toBe(1)
     expect(store.getTask(task.id)?.prompt).toBe('Original task')
     expect(store.readEvents(task.id).some((event) => event.text === 'You (steered):\nCheck the empty state')).toBeTruthy()
+
+    const shot = store.taskMedia.save(task.id, { eventId: 'shot-event', source: 'browser_screenshot', bytes: imageFixture() })
+    expect(() => call('tasks:steer', { taskId: task.id, message: 'Look', media: ['nope'] })).toThrow(/Invalid IPC request/)
+    await expect(call('tasks:steer', { taskId: task.id, message: 'Look', media: ['a'.repeat(64)] })).rejects.toThrow(/does not belong to the task/)
+    await call('tasks:steer', { taskId: task.id, message: 'The header is misaligned', media: [shot.id] })
+    const withShot = agentProcesses.steering.at(-1)!.message
+    expect(withShot).toMatch(/^The header is misaligned\n\nAttached screenshot from earlier in this task/)
+    const shotPath = /^- (.+\.png) \(browser_screenshot, \d+x\d+\)$/m.exec(withShot)?.[1]
+    expect(shotPath && existsSync(shotPath), 'The agent receives a readable copy of the screenshot').toBe(true)
+    await call('tasks:steer', { taskId: task.id, message: 'Queued with a screenshot', mode: 'queue', media: [shot.id] })
+    expect(store.getTask(task.id)?.promptQueue).toMatchObject([{ message: 'Queued with a screenshot', media: [shot.id] }])
+    const queuedShot = store.getTask(task.id)!.promptQueue![0]
+    await call('tasks:queue:steer', { taskId: task.id, id: queuedShot.id })
+    expect(agentProcesses.steering.at(-1)!.message).toBe(withShot.replace('The header is misaligned', 'Queued with a screenshot'))
+    expect(store.getTask(task.id)?.promptQueue).toBeUndefined()
+    agentProcesses.steering.splice(1)
 
     const originalSteer = agentProcesses.steer.bind(agentProcesses)
     agentProcesses.steer = async () => { throw new Error('Agent rejected steering') }

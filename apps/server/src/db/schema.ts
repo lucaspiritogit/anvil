@@ -265,7 +265,8 @@ export const taskEvents = sqliteTable(
     kind: text('kind').$type<TaskEventKind>().notNull().default('output'),
     category: text('category').$type<TaskEventCategory>().notNull().default('message'),
     text: text('text').notNull(),
-    edits: text('edits', { mode: 'json' }).$type<import('@anvil/protocol/task-event-edits').TaskEventEdit[]>()
+    edits: text('edits', { mode: 'json' }).$type<import('@anvil/protocol/task-event-edits').TaskEventEdit[]>(),
+    media: text('media', { mode: 'json' }).$type<import('@anvil/protocol/types').TaskEventMedia[]>()
   },
   (table) => [
     index('task_events_task_sequence_idx').on(table.taskId, table.sequence),

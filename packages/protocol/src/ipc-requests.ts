@@ -98,6 +98,8 @@ export interface IpcRequests {
   'tasks:issues': string
   'tasks:events': string
   'tasks:events-page': TaskEventsRequest
+  'tasks:media-token': string
+  'tasks:media': string
   'tasks:diff': string
   'tasks:issue-diff': { taskId: string; issueId: string }
   'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
@@ -109,7 +111,7 @@ export interface IpcRequests {
   'crews:resolve': import('./crews').CrewResolveInput
   'crews:fix': import('./crews').CrewFixInput
   'crews:skills': undefined
-  'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
+  'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; targets?: string[] }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }
   'tasks:queue:steer': { taskId: string; id: string }

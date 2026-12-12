@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { TaskEventCategory, TaskUsage } from '@anvil/protocol/types'
 import type { TaskEvent, TaskInput } from './agent-executor'
 import { codexId, codexObject, codexString, type CodexObject } from './codex-app-server-protocol'
-import { ToolOutput, toolInputDescription } from './tool-output'
+import { ToolOutput, decodeToolImage, toolInputDescription } from './tool-output'
 import { StreamingTextOutput } from './streaming-text-output'
 
 const ANSI = /\u001b\[[0-9;?]*[ -\/]*[@-~]/g
@@ -172,12 +172,13 @@ export class CodexAppServerOutput {
       if (complete) {
         const failed = item.status === 'failed' || item.status === 'declined' || item.success === false ||
           (typeof item.exitCode === 'number' && item.exitCode !== 0) || item.error != null
+        const images: Uint8Array[] = []
         const result = [
           typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : undefined,
-          item.result != null ? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result)) : undefined,
+          item.result != null ? (typeof item.result === 'string' ? item.result : codexResultText(item.result, images)) : undefined,
           item.error != null ? (typeof item.error === 'string' ? item.error : JSON.stringify(item.error)) : undefined
         ].filter((text): text is string => text !== undefined)
-        this.tools.finish(id, result.length ? result.join('\n') : undefined, `${name}: ${item.status ?? 'completed'}`, failed)
+        this.tools.finish(id, result.length ? result.join('\n') : undefined, `${name}: ${item.status ?? 'completed'}`, failed, images.length ? images : undefined)
         if (type === 'fileChange' && item.status === 'completed') {
           if (!Array.isArray(item.changes)) throw new Error('Invalid Codex file changes')
           for (const value of item.changes) {
@@ -191,6 +192,23 @@ export class CodexAppServerOutput {
     }
     if (complete) this.completed.add(id)
   }
+}
+
+function codexResultText(result: unknown, images: Uint8Array[]): string | undefined {
+  const fields = codexObject(result)
+  const content = Array.isArray(fields.content) ? fields.content : []
+  const isImage = (part: unknown): boolean => codexObject(part).type === 'image' && typeof codexObject(part).data === 'string'
+  if (!content.some(isImage)) return JSON.stringify(result)
+  const text = content.flatMap((part) => {
+    if (isImage(part)) {
+      images.push(decodeToolImage(codexObject(part).data))
+      return []
+    }
+    const text = codexObject(part).text
+    return [typeof text === 'string' ? text : JSON.stringify(part)]
+  })
+  if (fields.structuredContent != null) text.push(JSON.stringify(fields.structuredContent))
+  return text.length ? text.join('\n') : undefined
 }
 
 function codexFileEdits(changes: unknown): TaskEventEdit[] | undefined {

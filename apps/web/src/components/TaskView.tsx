@@ -17,6 +17,7 @@ import { useCrew } from '../hooks/use-crew'
 import { taskName } from '../task-name'
 import { useTaskIssues } from '../hooks/use-task-issues'
 import { TaskOutput } from './TaskOutput'
+import { useComposerScreenshots } from '../state/composer-screenshots'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
 import { ShipButton } from './ShipButton'
 import { useShipTarget } from '../state/ship-target'
@@ -473,6 +474,12 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     : 0
   const [outputWorker, setOutputWorker] = useState<string | null>(null)
   const openChanges = useCallback(() => setActivePanel('changes'), [])
+  const outputJump = useComposerScreenshots((state) => state.jump?.taskId === task.id ? state.jump : null)
+  useEffect(() => {
+    if (!outputJump) return
+    setOutputWorker(null)
+    setActivePanel('output')
+  }, [outputJump])
   const conflictId = task.deliveryStatus === 'merge_conflict' ? task.mergeConflict?.id : undefined
 
   useEffect(() => {
@@ -691,6 +698,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       {!isTaskSettled(task) && <TaskSteeringComposer
         key={`composer-${task.id}`}
         task={task}
+        workers={crewTask ? crew.snapshot?.workers : undefined}
         notes={pending}
         onRemoveNote={(id) => void removeComment(task.id, id)}
         onSent={() => void loadComments(task.id)}

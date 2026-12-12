@@ -5,6 +5,7 @@ import { moveWorkspaceDirectory, relocateTaskPaths } from './workspace-directori
 import { resolveWorkspaceDirectory } from '@anvil/app-data'
 import { normalizeWorkspaceName, readRootConfig, writeRootConfig, type RootConfig } from './root-config'
 import { TaskAttachmentStorage } from './task-attachment-storage'
+import { TaskMediaStorage } from './task-media-storage'
 import { TaskImageStorage } from './task-image-storage'
 import type { PullRequestMerged } from '@anvil/protocol/github-pull-request-state'
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
@@ -14,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { formatTaskReport } from './tasks/task-report'
 import { DEFAULT_WORKSPACE_ID, DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
-import type { AnalyticsBreakdown, AnalyticsDailyPoint, AnalyticsFavorite, AnalyticsRange, TaskEventsRequest, TaskEventsPage, TaskEventCursor, TaskStatus, WorkspaceAnalytics } from '@anvil/protocol/types'
+import type { AnalyticsBreakdown, AnalyticsDailyPoint, AnalyticsFavorite, AnalyticsRange, TaskEventsRequest, TaskEventsPage, TaskMediaEntry, TaskEventCursor, TaskStatus, WorkspaceAnalytics } from '@anvil/protocol/types'
 import * as schema from './db/schema'
 import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { advanceTaskWorkingTime, isTaskWorking, type TaskWorkingTime } from '@anvil/protocol/task-timing'
@@ -283,7 +284,8 @@ function toTaskEvent(row: TaskEventRow): TaskEvent {
     kind: row.kind,
     category: row.category,
     text: row.text,
-    ...(row.edits ? { edits: row.edits } : {})
+    ...(row.edits ? { edits: row.edits } : {}),
+    ...(row.media?.length ? { media: row.media } : {})
   }
 }
 
@@ -386,6 +388,7 @@ export class Store {
 
   readonly taskImages: TaskImageStorage
   readonly taskAttachments: TaskAttachmentStorage
+  readonly taskMedia: TaskMediaStorage
 
   constructor(configFile: string, options: StoreOptions) {
     this.temporaryDirectory = configFile === ':memory:'
@@ -399,6 +402,11 @@ export class Store {
       const task = this.getTask(taskId)
       const workspaceId = task?.workspaceId ?? this.getActiveWorkspace().id
       return join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')
+    })
+    this.taskMedia = new TaskMediaStorage((taskId) => {
+      const task = this.getTask(taskId)
+      const workspaceId = task?.workspaceId ?? this.getActiveWorkspace().id
+      return join(this.getWorkspaceDirectory(workspaceId), 'task-media')
     })
     this.configFile = this.temporaryDirectory ? join(this.dataDirectory, 'config.json') : configFile
     if (existsSync(this.configFile)) {
@@ -698,6 +706,7 @@ export class Store {
       if (task.projectId === id) {
         this.taskImages.remove(task.id)
         this.taskAttachments.remove(task.id)
+        this.taskMedia.remove(task.id)
       }
     }
     db.delete(projects).where(eq(projects.id, id)).run()
@@ -996,6 +1005,7 @@ export class Store {
     const notices = db.select().from(taskResultNotices).where(eq(taskResultNotices.taskId, taskId)).all().map(toTaskResultNotice)
     this.taskImages.remove(taskId)
     this.taskAttachments.remove(taskId)
+    this.taskMedia.remove(taskId)
     db.delete(tasks).where(eq(tasks.id, taskId)).run()
     for (const notice of notices) this.taskResultNoticeChanged({
       workspaceId: notice.workspaceId, projectId: notice.projectId, noticeId: notice.id
@@ -1149,12 +1159,42 @@ export class Store {
   appendEvent(event: TaskEvent): TaskEvent & { sequence: number } {
     const db = this.taskConnection(event.taskId).db
     // Tool snapshots replace their prior row without changing insertion order.
-    const { sequence: _sequence, ...input } = event
-    const row = db.insert(taskEvents).values(input).onConflictDoUpdate({
+    const { sequence: _sequence, media: references, ...input } = event
+    const media = references?.length ? references.map(({ expired: _expired, ...reference }) => reference) : undefined
+    const row = db.insert(taskEvents).values({ ...input, media }).onConflictDoUpdate({
       target: taskEvents.id,
-      set: { text: event.text, category: event.category, stream: event.stream, edits: event.edits ?? null }
+      set: { text: event.text, category: event.category, stream: event.stream, edits: event.edits ?? null, media: media ?? null }
     }).returning().get()
-    return { ...toTaskEvent(row), sequence: row.sequence }
+    return this.sequencedEvents(event.taskId, [row])[0]
+  }
+
+  private sequencedEvents(taskId: string, rows: TaskEventRow[]): (TaskEvent & { sequence: number })[] {
+    let expired: Set<string> | undefined
+    return rows.map((row) => {
+      const event = { ...toTaskEvent(row), sequence: row.sequence }
+      if (!event.media) return event
+      expired ??= this.taskMedia.expired(taskId)
+      const gone = expired
+      return gone.size ? { ...event, media: event.media.map((media) => gone.has(media.id) ? { ...media, expired: true } : media) } : event
+    })
+  }
+
+  readEventMedia(taskId: string): TaskMediaEntry[] {
+    if (!this.getTask(taskId)) return []
+    const rows = this.taskConnection(taskId).db
+      .select({ id: taskEvents.id, sequence: taskEvents.sequence, workerId: taskEvents.workerId, ts: taskEvents.ts, media: taskEvents.media })
+      .from(taskEvents).where(and(eq(taskEvents.taskId, taskId), isNotNull(taskEvents.media)))
+      .orderBy(asc(taskEvents.sequence)).all()
+    let expired: Set<string> | undefined
+    return rows.flatMap((row) => {
+      if (!row.media?.length) return []
+      expired ??= this.taskMedia.expired(taskId)
+      const gone = expired
+      return [{
+        eventId: row.id, sequence: row.sequence, ...(row.workerId ? { workerId: row.workerId } : {}), ts: row.ts, source: row.media[0].source,
+        media: gone.size ? row.media.map((media) => gone.has(media.id) ? { ...media, expired: true } : media) : row.media
+      }]
+    })
   }
 
   private hasUserStopEvent(taskId: string): boolean {
@@ -1194,7 +1234,7 @@ export class Store {
       const exists = (condition: ReturnType<typeof lt>): boolean => !!connection.db.select({ sequence: taskEvents.sequence })
         .from(taskEvents).where(and(scope, condition)).limit(1).get()
       return {
-        events: rows.map((row) => ({ ...toTaskEvent(row), sequence: row.sequence })), oldestCursor, newestCursor,
+        events: this.sequencedEvents(taskId, rows), oldestCursor, newestCursor,
         hasOlder: oldest !== undefined && exists(lt(taskEvents.sequence, oldest)),
         hasNewer: newest !== undefined && exists(gt(taskEvents.sequence, newest))
       }
@@ -1218,7 +1258,7 @@ export class Store {
     const hasMore = rows.length > limit
     const page = hasMore ? rows.slice(0, limit) : rows
     return {
-      events: page.map((row) => ({ ...toTaskEvent(row), sequence: row.sequence })),
+      events: this.sequencedEvents(taskId, page),
       nextCursor: hasMore ? page.at(-1)!.sequence : null
     }
   }
@@ -1318,6 +1358,7 @@ export class Store {
       const activeOwners = new Set(this.getTasks(workspaceId).filter((task) => task.status !== 'cancelled' && task.deliveryStatus !== 'failed').map((task) => task.id))
       new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(activeOwners)
       new TaskAttachmentStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')).prune(activeOwners)
+      new TaskMediaStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-media')).prune(new Set(this.getTasks(workspaceId).map((task) => task.id)))
       const interrupted = 'Interrupted by app restart. Send a follow-up to continue.'
       connection.db.update(schema.crewWorkers).set({ status: 'blocked', error: interrupted })
         .where(inArray(schema.crewWorkers.status, ['queued', 'running'])).run()

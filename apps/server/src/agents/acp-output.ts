@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionUpdate, ToolCall, ToolCallUpdate, Usage } from '@agentclientprotocol/sdk'
 import type { TaskEventCategory, TaskUsage } from '@anvil/protocol/types'
 import type { TaskEvent, TaskInput } from './agent-client-protocol'
-import { ToolOutput, toolInputDescription } from './tool-output'
+import { ToolOutput, decodeToolImage, toolInputDescription } from './tool-output'
 import { StreamingTextOutput } from './streaming-text-output'
 
 const ANSI = /\u001b\[[0-9;?]*[ -\/]*[@-~]/g
@@ -109,12 +109,16 @@ export class AcpOutput {
     const textContent = (current.content ?? []).flatMap((content) =>
       content.type === 'content' && content.content.type === 'text' ? [content.content.text] : []
     )
+    const images = (current.content ?? []).flatMap((content) =>
+      content.type === 'content' && content.content.type === 'image' ? [decodeToolImage(content.content.data)] : []
+    )
     const terminal = current.status === 'completed' || current.status === 'failed'
-    if (textContent.length || current.rawOutput != null || terminal) {
+    if (textContent.length || images.length || current.rawOutput != null || terminal) {
       const text = textContent.length ? textContent.join('\n')
+        : images.length ? ''
         : current.rawOutput != null ? (typeof current.rawOutput === 'string' ? current.rawOutput : JSON.stringify(current.rawOutput))
         : `${name}: ${current.status}`
-      this.toolOutput.result(update.toolCallId, text, current.status === 'failed')
+      this.toolOutput.result(update.toolCallId, text, current.status === 'failed', images)
     }
     for (const content of current.content ?? []) {
       if (content.type === 'diff' && current.status === 'completed') this.changedFiles.add(content.path)

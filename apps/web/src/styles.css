@@ -66,6 +66,7 @@
   --animate-breathe: breathe 2.4s ease-in-out infinite;
   /* Live output rows fade up as they land at the tail. */
   --animate-row-in: row-in 180ms ease-out;
+  --animate-media-in: media-in 220ms ease-out;
   /* Panels that appear after async data loads (usage limits). */
   --animate-fade-in: fade-in 320ms ease-out;
 
@@ -90,6 +91,17 @@
     }
     to {
       opacity: 1;
+    }
+  }
+
+  @keyframes media-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
     }
   }
 

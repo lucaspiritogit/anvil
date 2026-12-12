@@ -4,7 +4,7 @@ import { structuredPatchEdit, textEdit, type TaskEventEdit } from '@anvil/protoc
 import type { TaskEventCategory, TaskUsage } from '@anvil/protocol/types'
 import type { TaskEvent, TaskInput } from './agent-executor'
 import { StreamingTextOutput } from './streaming-text-output'
-import { ToolOutput, toolInputDescription } from './tool-output'
+import { ToolOutput, decodeToolImage, toolInputDescription } from './tool-output'
 
 type ClaudeObject = Record<string, unknown>
 
@@ -233,13 +233,21 @@ export class ClaudeCodeOutput {
     for (const value of user.content) {
       const block = claudeObject(value)
       if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue
+      const images: Uint8Array[] = []
       const content = typeof block.content === 'string' ? block.content : Array.isArray(block.content)
-        ? block.content.map((part) => {
+        ? block.content.flatMap((part) => {
           const fields = claudeObject(part)
-          return typeof fields.text === 'string' ? fields.text : JSON.stringify(part)
+          if (fields.type === 'image') {
+            const source = claudeObject(fields.source)
+            if (source.type === 'base64') {
+              images.push(decodeToolImage(source.data))
+              return []
+            }
+          }
+          return [typeof fields.text === 'string' ? fields.text : JSON.stringify(part)]
         }).join('\n') : undefined
       const failed = block.is_error === true
-      this.tools.finish(block.tool_use_id, content, failed ? 'Tool failed' : 'Tool completed', failed)
+      this.tools.finish(block.tool_use_id, content, failed ? 'Tool failed' : 'Tool completed', failed, images.length ? images : undefined)
       const tool = this.toolInputs.get(block.tool_use_id)
       if (failed || !tool || !['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool.name)) continue
       const path = tool.input.file_path ?? tool.input.notebook_path

@@ -1,5 +1,5 @@
 import type { WorkspaceExecutionContext } from './workspace-execution'
-import type { TaskEvent as OutputTaskEvent, TaskStatus, TaskUsage, TaskImageAttachment } from '@anvil/protocol/types'
+import type { TaskEvent as OutputTaskEvent, TaskEventMedia, TaskStatus, TaskUsage, TaskImageAttachment } from '@anvil/protocol/types'
 
 export interface AgentMcpServer {
   name: string
@@ -34,6 +34,7 @@ export interface TaskInput {
   onStarted?: () => void
   /** Internal operational turn; never dispatched as a user prompt. */
   compactOnly?: boolean
+  saveMedia?: (media: { eventId: string; source: string; bytes: Uint8Array }) => TaskEventMedia
   signal?: AbortSignal
 }
 

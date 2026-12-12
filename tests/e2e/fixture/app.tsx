@@ -1309,6 +1309,10 @@ window.anvil = {
       update({ ...task, promptQueue: (task.promptQueue ?? []).filter((item) => item.id !== id) })
     },
     events: async (taskId: string) => taskHistory(taskId),
+    media: async (taskId: string) => taskHistory(taskId).flatMap((event) => event.media?.length ? [{
+      eventId: event.id, sequence: event.sequence ?? 0, workerId: event.workerId, ts: event.ts, source: event.media[0].source, media: event.media
+    }] : []),
+    mediaUrl: async (taskId, media) => `/task-media/fixture/${taskId}/${media.id}`,
     eventsPage: async (input) => {
       window.outputTest.requests.push(input)
       if (window.outputTest.hold) await new Promise<void>((resolve, reject) => {
