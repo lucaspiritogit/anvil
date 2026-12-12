@@ -57,6 +57,12 @@ const api = createAnvilApi(url, {
   browserViewport: (input) => ipcRenderer.invoke('desktop:browser-viewport', input),
   browserNavigate: (input) => ipcRenderer.invoke('desktop:browser-navigate', input),
   serverTarget: () => ipcRenderer.invoke('desktop:server-target'),
+  ports: {
+    remote: !localServer,
+    forward: (input) => ipcRenderer.invoke('desktop:port-forward', input),
+    stop: (input) => ipcRenderer.invoke('desktop:port-stop', input),
+    openExternal: (input) => ipcRenderer.invoke('desktop:port-open', input)
+  },
   setServerTarget: (target) => ipcRenderer.invoke('desktop:set-server-target', target),
   onBrowserChanged(handler) {
     const listener = (_event: IpcRendererEvent, state: BrowserObservationState): void => handler(state)

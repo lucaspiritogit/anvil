@@ -1,6 +1,7 @@
 import type { UpdatableAgentId } from './agent-updates'
 import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskFileAttachment, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskSteerMode } from './types'
 import type { BrowserHostResponse } from './browser-host'
+import type { PortExposeRequest } from './ports'
 
 /** Shared domain request contracts for the runtime and HTTP clients. */
 export interface IpcRequests {
@@ -10,6 +11,9 @@ export interface IpcRequests {
   'app:update-install': undefined
   'browser-host:register': { addresses: string[] }
   'browser-host:response': BrowserHostResponse
+  'ports:list': undefined
+  'ports:expose': PortExposeRequest
+  'ports:stop': { port: number }
   'wallpapers:directory': string | undefined
   'wallpapers:list': string | undefined
   'wallpapers:import': { path: string; workspaceId?: string }

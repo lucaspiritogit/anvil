@@ -3,8 +3,34 @@ import { networkInterfaces } from 'node:os'
 import type { CaffeineActivity, CaffeineState } from '@anvil/protocol/caffeine'
 import { isBrowserHostRequest, type BrowserHostRequest, type BrowserHostResponse } from '@anvil/protocol/browser-host'
 import type { BrowserHost } from './server-process'
+import type { PortExposeRequest, PortForward, PortForwardGrant } from '@anvil/protocol/ports'
 
 type CaffeineListener = (state: CaffeineState) => void
+type PortsListener = (ports: PortForward[]) => void
+
+function parsePortForwards(value: unknown): PortForward[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.filter((entry): entry is PortForward => Boolean(entry) && typeof entry === 'object' &&
+    typeof (entry as PortForward).port === 'number')
+}
+
+export async function exposeServerPort(url: string, input: PortExposeRequest): Promise<PortForwardGrant> {
+  const response = await fetch(`${url}/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'ports:expose', input }),
+    signal: AbortSignal.timeout(30_000)
+  })
+  const body = await response.json().catch(() => null) as unknown
+  if (!response.ok) {
+    const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string' ? body.error : `Anvil server returned ${response.status}`
+    throw new Error(message)
+  }
+  if (!body || typeof body !== 'object' || typeof (body as PortForwardGrant).token !== 'string' || typeof (body as PortForwardGrant).port !== 'number') {
+    throw new Error('Invalid port forward from Anvil server')
+  }
+  return body as PortForwardGrant
+}
 
 function parseCaffeineState(value: unknown): CaffeineState {
   if (!value || typeof value !== 'object' || !('keepAwake' in value) || typeof value.keepAwake !== 'boolean') {
@@ -13,11 +39,11 @@ function parseCaffeineState(value: unknown): CaffeineState {
   return { keepAwake: value.keepAwake }
 }
 
-export function createServerCaffeineActivity(url: string, browserHost?: BrowserHost): CaffeineActivity {
+export function createServerCaffeineActivity(url: string, browserHost?: BrowserHost, portsListener?: PortsListener): CaffeineActivity {
   return {
     subscribe(listener) {
       const lifetime = new AbortController()
-      void maintainCaffeineSubscription(url, listener, lifetime.signal, browserHost)
+      void maintainCaffeineSubscription(url, listener, lifetime.signal, browserHost, portsListener)
       return () => lifetime.abort()
     }
   }
@@ -27,11 +53,12 @@ async function maintainCaffeineSubscription(
   url: string,
   listener: CaffeineListener,
   signal: AbortSignal,
-  browserHost?: BrowserHost
+  browserHost?: BrowserHost,
+  portsListener?: PortsListener
 ): Promise<void> {
   while (!signal.aborted) {
     try {
-      await receiveCaffeineActivity(url, listener, signal, browserHost)
+      await receiveCaffeineActivity(url, listener, signal, browserHost, portsListener)
     } catch {
       // Retry after a server disconnect or a failed snapshot.
     } finally {
@@ -50,7 +77,8 @@ async function receiveCaffeineActivity(
   url: string,
   listener: CaffeineListener,
   lifetimeSignal: AbortSignal,
-  browserHost?: BrowserHost
+  browserHost?: BrowserHost,
+  portsListener?: PortsListener
 ): Promise<void> {
   const connection = new AbortController()
   const signal = AbortSignal.any([lifetimeSignal, connection.signal])
@@ -67,7 +95,7 @@ async function receiveCaffeineActivity(
     const events = readCaffeineEvents(response.body, signal, (state) => {
       receivedEvent = true
       listener(state)
-    }, (request) => { void handleBrowserRequest(url, browserHost, request, signal) }).finally(() => connection.abort())
+    }, (request) => { void handleBrowserRequest(url, browserHost, request, signal) }, portsListener).finally(() => connection.abort())
 
     const snapshot = fetchCaffeineSnapshot(url, signal).then((state) => {
       // Events received since subscribing take precedence over the initial snapshot.
@@ -128,7 +156,8 @@ async function readCaffeineEvents(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   listener: CaffeineListener,
-  browserListener: (request: BrowserHostRequest) => void
+  browserListener: (request: BrowserHostRequest) => void,
+  portsListener?: PortsListener
 ): Promise<void> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -151,6 +180,10 @@ async function readCaffeineEvents(
         const event = JSON.parse(line.slice(5)) as { channel: string; payload: unknown }
         if (event.channel === 'app:caffeine' && !signal.aborted) listener(parseCaffeineState(event.payload))
         if (event.channel === 'browser-host:request' && isBrowserHostRequest(event.payload) && !signal.aborted) browserListener(event.payload)
+        if (event.channel === 'ports:changed' && portsListener && !signal.aborted) {
+          const ports = parsePortForwards(event.payload)
+          if (ports) portsListener(ports)
+        }
       }
     }
   } finally {

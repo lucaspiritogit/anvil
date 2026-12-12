@@ -745,6 +745,11 @@ export class DesignToolServer {
   private starting?: Promise<string>
   private closed = false
 
+  port(): number | undefined {
+    const address = this.server?.listening ? this.server.address() : undefined
+    return address && typeof address === 'object' ? address.port : undefined
+  }
+
   constructor(private readonly store: Store, private readonly designs: Designs, private readonly render?: FrameRenderer, private readonly capture?: PageCapturer) {}
 
   private start(): Promise<string> {

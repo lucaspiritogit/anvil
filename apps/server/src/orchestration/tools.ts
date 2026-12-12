@@ -206,6 +206,11 @@ export class CrewToolServer {
   private starting?: Promise<string>
   private closed = false
 
+  port(): number | undefined {
+    const address = this.server?.listening ? this.server.address() : undefined
+    return address && typeof address === 'object' ? address.port : undefined
+  }
+
   constructor(private readonly handle: CrewToolHandler) {}
 
   private start(): Promise<string> {

@@ -19,6 +19,7 @@ import { useTaskIssues } from '../hooks/use-task-issues'
 import { TaskOutput } from './TaskOutput'
 import { useComposerScreenshots } from '../state/composer-screenshots'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
+import { TaskPorts } from './TaskPorts'
 import { ShipButton } from './ShipButton'
 import { useShipTarget } from '../state/ship-target'
 import { ShipChecks } from './ShipChecks'
@@ -677,8 +678,15 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           <Icon icon={split ? 'arrow-right-to-line' : 'arrow-left-to-line'} size={13} aria-hidden="true" />
           {split ? 'Hide changes' : 'Changes beside output'}
         </button>}
-        {browser.available && <BrowserToggle className={cn('self-center', !(wide && showsDiff) && 'ml-auto')} shown={browser.shown} open={browser.state.open}
-          onToggle={() => browser.setShown((value) => !value)} />}
+        <div className={cn('flex items-center gap-1.5 self-center', !(wide && showsDiff) && 'ml-auto')}>
+          <TaskPorts taskId={task.id}
+            onOpenBrowser={window.anvil.browser.navigate ? (url) => {
+              browser.setShown(true)
+              void window.anvil.browser.navigate?.({ taskId: task.id, action: 'open', url }).catch((error: unknown) => console.warn('Could not open the task browser:', error))
+            } : undefined} />
+          {browser.available && <BrowserToggle shown={browser.shown} open={browser.state.open}
+            onToggle={() => browser.setShown((value) => !value)} />}
+        </div>
       </div>
 
       <div className="relative flex flex-1 min-h-0 min-w-0">

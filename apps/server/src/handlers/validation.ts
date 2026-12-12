@@ -193,6 +193,15 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'app:update-state': none,
   'app:update-check': optional(object({ force: optional(boolean) })),
   'app:update-install': none,
+  'ports:list': none,
+  'ports:expose': object({
+    port: number(1, 65535),
+    taskId: optional(id),
+    label: optional(text(80, true, /^[^\x00-\x1f\x7f]+$/)),
+    createdBy: optional(oneOf('user', 'browser')),
+    publish: optional(boolean)
+  }),
+  'ports:stop': object({ port: number(1, 65535) }),
   'browser-host:register': object({ addresses: array(text(64, true, /^[0-9a-f:.]+$/i), 32) }),
   'browser-host:response': (value, field) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field, 'must be a browser host response')

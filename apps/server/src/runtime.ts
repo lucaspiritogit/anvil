@@ -54,6 +54,9 @@ import { CrewToolServer } from './orchestration/tools'
 import { registerCrewEngine, type CrewEngine } from './orchestration/engine'
 import { registerCrewHandlers } from './handlers/crews'
 import { DesignToolServer, type DesignToolConnection } from './design-tools/server'
+import { PortForwardManager } from './port-forwards'
+import { PortToolServer, type PortToolConnection } from './port-tools/server'
+import { registerPortHandlers } from './handlers/ports'
 import type { DesignCaptureRequest, DesignPdfRequest, DesignPdfResult, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
 import { RemoteBrowserHostTransport } from './remote-browser-host'
@@ -80,6 +83,7 @@ export interface RuntimeOptions {
   headlessAccess?: HeadlessAccessMode
   browserTools?: BrowserCapabilityProvider
   serverInstaller?: ServerInstaller
+  reservedPorts?(): number[]
 }
 
 /** Owns the domain services independently of Electron and HTTP. */
@@ -128,13 +132,37 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     if (!crewEngine) throw new Error('Crews are not ready')
     return crewEngine.callTool(owner, name, args)
   })
+  const portForwards: PortForwardManager = new PortForwardManager({
+    broadcast,
+    tailscale: options.tailscale,
+    reservedPorts: (): number[] => [
+      ...(options.reservedPorts?.() ?? []),
+      ...[issueTools, crewTools, designTools, portTools].map((server) => server.port()).filter((port): port is number => port !== undefined)
+    ]
+  })
+  const portTools: PortToolServer = new PortToolServer((taskId, port, label) => portForwards.expose(port, { taskId, createdBy: 'agent', ...(label ? { label } : {}) }))
+  const openPortTools = async (taskId: string): Promise<PortToolConnection | undefined> => {
+    try {
+      return await portTools.open(taskId)
+    } catch (error) {
+      console.warn('Could not open port tools for the agent turn:', error)
+      return undefined
+    }
+  }
+  const portServer = (connection: PortToolConnection | undefined) => connection
+    ? [{ name: 'anvil_ports', url: connection.url, headers: connection.headers, required: false }]
+    : []
   const openWorkerTools = async (taskId: string, workerId: string) => {
     const worker = crewEngine?.crews.worker(taskId, workerId)
     if (!worker) throw new Error('Crew worker not found')
     const crewConnection = await crewTools.open({ taskId, workerId, role: worker.role })
+    const portConnection = await openPortTools(taskId)
     return {
-      mcpServers: [{ name: 'anvil_crew', url: crewConnection.url, headers: crewConnection.headers, required: true }],
-      close: () => { crewConnection.close() }
+      mcpServers: [{ name: 'anvil_crew', url: crewConnection.url, headers: crewConnection.headers, required: true }, ...portServer(portConnection)],
+      close: () => {
+        crewConnection.close()
+        portConnection?.close()
+      }
     }
   }
   const openTaskTools = async (taskId: string, selection: { issueTracker: boolean; workerId?: string } = { issueTracker: true }) => {
@@ -165,19 +193,32 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         console.warn('Could not open browser tools for the agent turn:', error)
       }
     }
+    const portConnection = await openPortTools(taskId)
     return {
       mcpServers: [
         ...(issueConnection ? [{ name: 'anvil_issue_tracker', url: issueConnection.url, headers: issueConnection.headers, required: true }] : []),
         ...(designConnection ? [{ name: 'anvil_design', url: designConnection.url, headers: designConnection.headers, required: Boolean(designTask?.designId) }] : []),
-        ...(browserConnection ? [{ name: 'anvil_browser', url: browserConnection.url, headers: browserConnection.headers, required: false }] : [])
+        ...(browserConnection ? [{ name: 'anvil_browser', url: browserConnection.url, headers: browserConnection.headers, required: false }] : []),
+        ...portServer(portConnection)
       ],
       close: async () => {
         issueConnection?.close()
+        portConnection?.close()
         await designConnection?.close()
         await browserConnection?.close()
       }
     }
   }
+  registerPortHandlers(ipc, portForwards, store)
+  const releaseTaskPorts = (channel: string, payload: unknown): void => {
+    const taskId = channel === 'task:deleted' && typeof payload === 'string'
+      ? payload
+      : channel === 'task:updated' && payload && typeof payload === 'object' && (payload as Task).settledAt !== undefined ? (payload as Task).id : undefined
+    if (!taskId) return
+    if (channel === 'task:deleted') portTools.forgetTask(taskId)
+    void portForwards.stopTask(taskId).catch((error: unknown) => console.warn('Could not stop task port forwards:', error))
+  }
+  events.on('event', releaseTaskPorts)
   const agentProcesses = new AgentProcessManager(undefined, undefined, undefined,
     (taskId) => resolveTaskWorkspace(store, taskId), openTaskTools,
     (taskId, media) => store.taskMedia.save(taskId, media))
@@ -427,6 +468,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       stopPollingUpdates()
       stopRememberingWorktreeOwners()
       stopTaskResultNotices()
+      events.off('event', releaseTaskPorts)
       setGitIdentityFallback(undefined)
       setWorkspaceCredentialEnvironment(undefined)
       const results = await Promise.allSettled([
@@ -440,6 +482,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => issueTools.close()),
         Promise.resolve().then(() => crewTools.close()),
         Promise.resolve().then(() => designTools.close()),
+        Promise.resolve().then(() => portTools.close()),
+        Promise.resolve().then(() => portForwards.close()),
         Promise.resolve().then(() => options.browserTools?.close()),
         Promise.resolve().then(() => remoteBrowserTools.close()),
         Promise.resolve().then(() => remoteBrowserTransport.close()),
@@ -465,6 +509,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     designPreview: designs.preview,
     taskMedia: (token: string, taskId: string, mediaId: string) =>
       resolveTaskMedia({ tokens: mediaTokens, storage: store.taskMedia, hasTask: (id) => !!store.getTask(id) }, token, taskId, mediaId),
+    portForwards,
     subscribe(channel: string, listener: (payload: unknown) => void): () => void {
       const receive = (name: string, payload: unknown): void => { if (name === channel) listener(payload) }
       events.on('event', receive)

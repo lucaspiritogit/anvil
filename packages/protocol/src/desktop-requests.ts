@@ -25,6 +25,30 @@ export interface DesktopRequests {
   'desktop:update-state': undefined
   'desktop:update-check': undefined
   'desktop:update-install': undefined
+  'desktop:port-forward': DesktopPortForward
+  'desktop:port-stop': { port: number }
+  'desktop:port-open': DesktopPortForward & { path?: string }
+}
+
+export interface DesktopPortForward {
+  port: number
+  token: string
+}
+
+function portNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535
+}
+
+function portRequest(value: unknown, keys: string[], optional: string[] = []): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const input = value as Record<string, unknown>
+  return keys.every((key) => key in input) && Object.keys(input).every((key) => keys.includes(key) || optional.includes(key)) && portNumber(input.port)
+}
+
+function portForward(value: unknown, withPath = false): boolean {
+  if (!portRequest(value, ['port', 'token'], withPath ? ['path'] : [])) return false
+  if (typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token)) return false
+  return value.path === undefined || (typeof value.path === 'string' && value.path.length <= 4_096 && value.path.startsWith('/') && !value.path.startsWith('//') && !/[\x00-\x20\\]/.test(value.path))
 }
 
 function text(value: unknown): value is string {
@@ -93,6 +117,9 @@ export function isDesktopRequest<C extends keyof DesktopRequests>(channel: C, va
     case 'desktop:browser-navigate': return browserNavigation(value)
     case 'desktop:set-server-target': return serverTarget(value)
     case 'desktop:open-anvil-url': return isAnvilRepositoryUrl(value)
+    case 'desktop:port-forward': return portForward(value)
+    case 'desktop:port-open': return portForward(value, true)
+    case 'desktop:port-stop': return portRequest(value, ['port'])
     default: return text(value)
   }
 }

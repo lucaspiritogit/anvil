@@ -1,5 +1,6 @@
 import type { MouseInputEvent, Rectangle, WebContents, WebPreferences } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { loopbackPort } from '@anvil/protocol/ports'
 import { BROWSER_VIEWPORTS, clampBrowserZoom, type BrowserNavigationAction, type BrowserObservationLayout, type BrowserObservationState, type BrowserViewport } from '@anvil/protocol/browser-observation'
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
@@ -7,6 +8,8 @@ const MAX_EXPRESSION_LENGTH = 20_000
 const MAX_RESULT_LENGTH = 100_000
 const MAX_TEXT_LENGTH = 20_000
 const MAX_SESSIONS = 8
+export type BrowserPortForwarder = (port: number, taskId: string) => Promise<number | undefined>
+
 export interface BrowserSessionView {
   webContents: WebContents
   setBounds(bounds: Rectangle): void
@@ -93,6 +96,7 @@ function textResult(value: unknown): unknown {
 export class BrowserSessionManager {
   private readonly sessions = new Map<string, BrowserSession>()
   private remoteHost?: string
+  private forwarder?: BrowserPortForwarder
 
   constructor(
     private readonly host: BrowserSessionViewHost,
@@ -101,6 +105,10 @@ export class BrowserSessionManager {
 
   setRemoteHost(host: string | undefined): void {
     this.remoteHost = host
+  }
+
+  setPortForwarder(forwarder: BrowserPortForwarder | undefined): void {
+    this.forwarder = forwarder
   }
 
   private session(taskId: string): BrowserSession {
@@ -132,8 +140,7 @@ export class BrowserSessionManager {
     if (session) this.changed(this.describe(taskId, session))
   }
 
-  resolveUrl(value: string): string {
-    if (!this.remoteHost) return value
+  async resolveUrl(value: string, taskId = ''): Promise<string> {
     let url: URL
     try {
       url = new URL(value)
@@ -141,6 +148,20 @@ export class BrowserSessionManager {
       return value
     }
     if (!LOOPBACK_HOSTS.has(url.hostname)) return value
+    const port = loopbackPort(value)
+    if (this.forwarder && port !== undefined) {
+      try {
+        const localPort = await this.forwarder(port, taskId)
+        if (localPort !== undefined) {
+          url.hostname = 'localhost'
+          url.port = String(localPort)
+          return url.toString()
+        }
+      } catch (error) {
+        console.warn(`Could not forward port ${port} from the Anvil server:`, error instanceof Error ? error.message : error)
+      }
+    }
+    if (!this.remoteHost) return value
     url.hostname = this.remoteHost.includes(':') ? `[${this.remoteHost}]` : this.remoteHost
     return url.toString()
   }
@@ -209,7 +230,7 @@ export class BrowserSessionManager {
   }
 
   private async load(taskId: string, urlValue: string, restricted: boolean): Promise<void> {
-    const resolved = this.resolveUrl(urlValue)
+    const resolved = await this.resolveUrl(urlValue, taskId)
     const url = restricted ? browserUrl(resolved, this.remoteHost) : webUrl(resolved)
     let session = this.sessions.get(taskId)
     if (!session || session.view.webContents.isDestroyed()) session = this.create(taskId)

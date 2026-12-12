@@ -1,7 +1,9 @@
-import { memo, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import { parseFileLink, type ParsedFileLink } from './file-links'
+import { localhostLink, openPortOnThisComputer } from '../state/ports'
+import { showToast } from '../state/toasts'
 
 type Block =
   | { kind: 'paragraph'; text: string }
@@ -141,6 +143,22 @@ function safeHref(url: string): string | null {
   return /^(https?:|mailto:)/i.test(url) ? url : null
 }
 
+function openLocalhost(href: string): ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined {
+  if (!window.anvil.ports.remote) return undefined
+  const link = localhostLink(href)
+  if (!link) return undefined
+  return (event) => {
+    event.preventDefault()
+    void openPortOnThisComputer(link.port, { path: link.path }).catch((error: unknown) => {
+      showToast({
+        id: `port-${link.port}`,
+        title: `Could not open port ${link.port}`,
+        body: error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(error)
+      })
+    })
+  }
+}
+
 function FileBadge({ file }: { file: ParsedFileLink }): JSX.Element {
   const [copied, setCopied] = useState(false)
   const timer = useRef(0)
@@ -193,14 +211,14 @@ function renderInline(text: string, keyPrefix = 'i', cwd?: string): ReactNode[] 
       if (file) nodes.push(<FileBadge key={key} file={file} />)
       else {
         const href = safeHref(url)
-        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300">{renderInline(label, key, cwd)}</a> : match[0])
+        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" onClick={openLocalhost(href)} className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300">{renderInline(label, key, cwd)}</a> : match[0])
       }
     } else if (autolink) {
       const file = parseFileLink(autolink, undefined, cwd)
       if (file) nodes.push(<FileBadge key={key} file={file} />)
       else {
         const href = safeHref(autolink)
-        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{autolink}</a> : match[0])
+        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" onClick={openLocalhost(href)} className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{autolink}</a> : match[0])
       }
     }
     else if (escaped) nodes.push(escaped)

@@ -6,7 +6,8 @@ import { autoUpdater } from 'electron-updater'
 import { createDesktopIpc, openExternalAnvilUrl, openExternalCodexLogin, openExternalPullRequest, protectRendererWindow } from './renderer-security'
 import { registerAppShutdown } from './app-shutdown'
 import { registerCaffeineMode } from './caffeine-mode'
-import { createServerCaffeineActivity } from './server-activity'
+import { createServerCaffeineActivity, exposeServerPort } from './server-activity'
+import { PortTunnels } from './port-tunnels'
 import { ServerConnectionManager, type ServerConnectionState } from './server-connection-manager'
 import { ServerConnectionSettings } from './server-connection-settings'
 import { connectToServer } from './server-process'
@@ -51,6 +52,17 @@ const browserSessions = new BrowserSessionManager({
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:browser-changed', state)
 })
 const browserTools = new BrowserToolServer(browserSessions)
+const portTunnels = new PortTunnels()
+browserSessions.setPortForwarder(async (port, taskId) => {
+  const server = portTunnels.server()
+  if (!server) return undefined
+  const grant = await exposeServerPort(server, { port, createdBy: 'browser', ...(taskId ? { taskId } : {}) })
+  return portTunnels.forward(port, grant.token)
+})
+
+function useServerTunnels(state: ServerConnectionState): void {
+  portTunnels.setServer(state.target.mode === 'remote' ? state.url : undefined)
+}
 const desktopUpdates = new DesktopUpdates(
   desktopUpdatesSupported({
     releaseBuild: __ANVIL_RELEASE_BUILD__,
@@ -116,6 +128,7 @@ async function replaceRenderer(state: ServerConnectionState): Promise<void> {
     throw new Error(`Could not load the Anvil client from ${nextRendererUrl}.`, { cause: error })
   }
   browserSessions.closeAll()
+  useServerTunnels(state)
   const previousWindow = mainWindow
   rendererUrl = nextRendererUrl
   mainWindow = nextWindow
@@ -142,7 +155,9 @@ const connectionManager = new ServerConnectionManager({
     })
   },
   reconnect: replaceRenderer,
-  startActivity: (url) => registerCaffeineMode(createServerCaffeineActivity(url, browserTools), powerSaveBlocker),
+  startActivity: (url) => registerCaffeineMode(createServerCaffeineActivity(url, browserTools, (ports) => {
+    if (portTunnels.server() === url) portTunnels.retain(ports.map((forward) => forward.port))
+  }), powerSaveBlocker),
   reportCleanupError: (error) => console.error('Could not clean up the previous Anvil server connection:', error)
 })
 
@@ -255,10 +270,11 @@ if (ownsInstance) app.whenReady().then(async () => {
   try {
     const state = await startConnection()
     if (!state) return
+    useServerTunnels(state)
     rendererUrl = rendererAddress(state.url)
     isClosing = registerAppShutdown(app, {
       showClosing: showClosingProcesses,
-      cleanup: [() => browserTools.close(), () => connectionManager.close()],
+      cleanup: [() => browserTools.close(), () => portTunnels.closeAll(), () => connectionManager.close()],
       finalize: () => {},
       reportError: (error) => console.error('Could not stop Anvil server:', error)
     })
@@ -284,6 +300,13 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:browser-layout', (layout) => browserSessions.layout(layout))
     desktop.handle('desktop:browser-viewport', (input) => browserSessions.viewport(input.taskId, input.viewport))
     desktop.handle('desktop:browser-navigate', (input) => browserSessions.navigate(input.taskId, input.action, input.url))
+    desktop.handle('desktop:port-forward', async (input) => ({ localPort: await portTunnels.forward(input.port, input.token) }))
+    desktop.handle('desktop:port-stop', (input) => { portTunnels.stop(input.port) })
+    desktop.handle('desktop:port-open', async (input) => {
+      const localPort = await portTunnels.forward(input.port, input.token)
+      await shell.openExternal(`http://localhost:${localPort}${input.path ?? '/'}`)
+      return { localPort }
+    })
     desktop.handle('desktop:server-target', () => connectionManager.state())
     desktop.handle('desktop:set-server-target', (target) => connectionManager.setTarget(target))
     desktop.handle('desktop:update-state', () => desktopUpdates.state())

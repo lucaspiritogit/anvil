@@ -11,6 +11,8 @@ import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-reque
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
+import type { PortExposeRequest, PortForward, PortForwardGrant } from '@anvil/protocol/ports'
+import type { DesktopPortForward } from '@anvil/protocol/desktop-requests'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
 import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignPdfExport, DesignSelection } from '@anvil/protocol/design'
 import type {
@@ -73,6 +75,14 @@ export interface ClientHost {
   serverTarget?(): Promise<DesktopServerConnectionState>
   setServerTarget?(target: ServerTarget): Promise<DesktopServerConnectionState>
   desktopUpdates?: DesktopUpdatesHost
+  ports?: DesktopPortsHost
+}
+
+export interface DesktopPortsHost {
+  remote: boolean
+  forward(input: DesktopPortForward): Promise<{ localPort: number }>
+  stop(input: { port: number }): Promise<void>
+  openExternal(input: DesktopPortForward & { path?: string }): Promise<{ localPort: number }>
 }
 
 export interface DesktopUpdatesHost {
@@ -212,6 +222,17 @@ export function createAnvilApi(url: string, host: ClientHost) {
       set: host.setServerTarget
     } } : {}),
     ...(host.desktopUpdates ? { desktopUpdates: host.desktopUpdates } : {}),
+    ports: {
+      remote: host.ports ? host.ports.remote : !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname),
+      list: (): Promise<PortForward[]> => invoke('ports:list'),
+      expose: (input: PortExposeRequest): Promise<PortForwardGrant> => invoke('ports:expose', input),
+      stop: async (port: number): Promise<void> => {
+        await invoke('ports:stop', { port })
+        await host.ports?.stop({ port }).catch(() => {})
+      },
+      onChanged: (handler: (ports: PortForward[]) => void): (() => void) => subscribe('ports:changed', handler),
+      ...(host.ports ? { desktop: { forward: host.ports.forward, openExternal: host.ports.openExternal } } : {})
+    },
     terminals: {
       create: (input: IpcRequests['terminals:create']): Promise<{ sessionId: string }> => invoke('terminals:create', input),
       attach: (sessionId: string): Promise<TerminalSnapshot> => invoke('terminals:attach', sessionId),

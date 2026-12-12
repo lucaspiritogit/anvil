@@ -35,7 +35,66 @@ export interface TailscaleConnection {
   status(): { tailscaleHttps: boolean, tailscaleUrl?: string, tailscaleSetupUrl?: string }
   configure(enabled: boolean): Promise<void>
   onStopped(listener: (message: string) => void): () => void
+  exposePort?(port: number, host?: string, stopped?: (message: string) => void): Promise<string>
+  unexposePort?(port: number): Promise<void>
   close(): Promise<void>
+}
+
+function servesPort(config: ServeConfig | null, port: number): boolean {
+  const key = String(port)
+  return Boolean(config?.TCP?.[key] || Object.values(config?.Foreground ?? {}).some((entry) => entry.TCP?.[key]))
+}
+
+interface ServeProcess {
+  child: ChildProcess
+  closed: Promise<void>
+  ready: Promise<void>
+}
+
+function startServe(binary: string, args: string[], handlers: {
+  setupUrl(url: string): void
+  closed(message: string): void
+}): ServeProcess {
+  const serving = startCommand(binary, args)
+  const closed = new Promise<void>((resolve) => serving.once('close', () => resolve()))
+  let output = ''
+  const ready = new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(`Tailscale HTTPS setup did not finish. Enable HTTPS in your Tailscale admin console, then retry. ${output.trim()}`))
+    }, 20_000)
+    const collect = (chunk: Buffer): void => {
+      output = (output + chunk.toString()).slice(-8192)
+      const startupFailure = output.match(/The Tailscale (?:CLI|GUI) failed to start:[^\r\n]*(?:\r?\n)/)?.[0]
+      if (startupFailure) {
+        clearTimeout(timeout)
+        reject(new Error(startupFailure.trim()))
+        return
+      }
+      // Tailscale waits for browser approval even with --yes. Return that
+      // step to the user instead of leaving the connection transition pending.
+      const approvalLink = output.match(/https:\/\/(?:login|admin)\.tailscale\.com\/[^\s]+(?=\s)/)?.[0]
+      if (approvalLink) {
+        handlers.setupUrl(approvalLink)
+        clearTimeout(timeout)
+        reject(new Error('Tailscale needs HTTPS approval. Open the setup link below, complete setup, then enable Tailscale HTTPS again.'))
+        return
+      }
+      if (output.includes('Press Ctrl+C to exit.')) {
+        clearTimeout(timeout)
+        resolve()
+      }
+    }
+    serving.stdout?.on('data', collect)
+    serving.stderr?.on('data', collect)
+    serving.once('error', (error) => { clearTimeout(timeout); reject(error) })
+    serving.once('close', () => {
+      clearTimeout(timeout)
+      const message = `Tailscale HTTPS stopped. ${output.trim()}`
+      reject(new Error(message))
+      handlers.closed(message)
+    })
+  })
+  return { child: serving, closed, ready }
 }
 
 async function findTailscale(): Promise<string> {
@@ -121,7 +180,20 @@ export function createTailscaleConnection(proxy: {
   let url: string | undefined
   let setupUrl: string | undefined
   let disposed = false
+  let tailscaleBinary: string | undefined
   const listeners = new Set<(message: string) => void>()
+  const ports = new Map<number, ServeProcess & { stopped?: (message: string) => void }>()
+
+  const stopPort = async (port: number, notify = false): Promise<void> => {
+    const active = ports.get(port)
+    ports.delete(port)
+    if (!active) return
+    if (notify) active.stopped?.('Tailscale HTTPS stopped.')
+    await stopCommand(active.child, active.closed)
+  }
+  const stopPorts = async (): Promise<void> => {
+    await Promise.all([...ports.keys()].map((port) => stopPort(port, true)))
+  }
 
   const stop = async (): Promise<void> => {
     const active = child
@@ -131,6 +203,7 @@ export function createTailscaleConnection(proxy: {
     url = undefined
     // Close the authenticated listener even if the Tailscale daemon is unavailable.
     await Promise.all([
+      stopPorts(),
       proxy.stop(),
       active && closed ? stopCommand(active, closed) : Promise.resolve()
     ])
@@ -149,6 +222,41 @@ export function createTailscaleConnection(proxy: {
     async close() {
       disposed = true
       await stop()
+    },
+    async exposePort(port, host = '127.0.0.1', stopped) {
+      const origin = url
+      const binary = tailscaleBinary
+      if (!origin || !binary || disposed) throw new Error('Enable Tailscale HTTPS in Settings to get a private URL.')
+      if (port === 443) throw new Error('Tailscale port 443 serves Anvil itself.')
+      const privateUrl = `${origin}:${port}`
+      if (ports.has(port)) {
+        await ports.get(port)!.ready
+        return privateUrl
+      }
+      const config = parseCommandJson(await runCommand(binary, ['serve', 'status', '--json']), 'Serve status') as ServeConfig | null
+      if (servesPort(config, port)) throw new Error(`Tailscale port ${port} is already serving another application.`)
+      if (ports.has(port) || url !== origin) throw new Error('Tailscale HTTPS changed while exposing the port.')
+      const target = host.includes(':') ? `http://[${host}]:${port}` : `http://${host}:${port}`
+      const serving: ServeProcess = startServe(binary, ['serve', `--https=${port}`, '--yes', target], {
+        setupUrl: (link) => { setupUrl = link },
+        closed: (message) => {
+          if (ports.get(port)?.child !== serving.child) return
+          ports.delete(port)
+          stopped?.(message)
+        }
+      })
+      ports.set(port, { ...serving, stopped })
+      try {
+        await serving.ready
+      } catch (error) {
+        await stopPort(port)
+        throw error
+      }
+      if (ports.get(port)?.child !== serving.child) throw new Error('Tailscale stopped serving the port during setup.')
+      return privateUrl
+    },
+    async unexposePort(port) {
+      await stopPort(port)
     },
     async configure(enabled) {
       setupUrl = undefined
@@ -174,7 +282,7 @@ export function createTailscaleConnection(proxy: {
         throw new Error('Tailscale has no HTTPS hostname. Enable MagicDNS and HTTPS certificates in your Tailscale admin console.')
       }
       const config = parseCommandJson(await run(['serve', 'status', '--json']), 'Serve status') as ServeConfig | null
-      if (config?.TCP?.['443'] || Object.values(config?.Foreground ?? {}).some((entry) => entry.TCP?.['443'])) {
+      if (servesPort(config, 443)) {
         throw new Error('Tailscale port 443 is already serving another application. Free that port before enabling Anvil HTTPS.')
       }
       const origin = `https://${hostname}`
@@ -182,53 +290,25 @@ export function createTailscaleConnection(proxy: {
       try {
         const target = await proxy.start(origin)
         if (disposed) throw new Error('Anvil server is closing.')
-        const serving = startCommand(binary, ['serve', '--https=443', '--yes', target])
-        child = serving
-        childClosed = new Promise((resolve) => serving.once('close', () => resolve()))
-        let output = ''
-        await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(() => {
-            reject(new Error(`Tailscale HTTPS setup did not finish. Enable HTTPS in your Tailscale admin console, then retry. ${output.trim()}`))
-          }, 20_000)
-          const collect = (chunk: Buffer): void => {
-            output = (output + chunk.toString()).slice(-8192)
-            const startupFailure = output.match(/The Tailscale (?:CLI|GUI) failed to start:[^\r\n]*(?:\r?\n)/)?.[0]
-            if (startupFailure) {
-              clearTimeout(timeout)
-              reject(new Error(startupFailure.trim()))
-              return
-            }
-            // Tailscale waits for browser approval even with --yes. Return that
-            // step to the user instead of leaving the connection transition pending.
-            const approvalLink = output.match(/https:\/\/(?:login|admin)\.tailscale\.com\/[^\s]+(?=\s)/)?.[0]
-            if (approvalLink) {
-              setupUrl = approvalLink
-              clearTimeout(timeout)
-              reject(new Error('Tailscale needs HTTPS approval. Open the setup link below, complete setup, then enable Tailscale HTTPS again.'))
-              return
-            }
-            if (output.includes('Press Ctrl+C to exit.')) {
-              clearTimeout(timeout)
-              resolve()
-            }
-          }
-          serving.stdout.on('data', collect)
-          serving.stderr.on('data', collect)
-          serving.once('error', (error) => { clearTimeout(timeout); reject(error) })
-          serving.once('close', () => {
-            clearTimeout(timeout)
-            const message = `Tailscale HTTPS stopped. ${output.trim()}`
-            reject(new Error(message))
+        const started = startServe(binary, ['serve', '--https=443', '--yes', target], {
+          setupUrl: (link) => { setupUrl = link },
+          closed: (message) => {
             if (child !== serving) return
             const wasReady = url !== undefined
             child = undefined
             url = undefined
+            void stopPorts()
             void proxy.stop().catch((error) => console.error('Could not close Tailscale listener:', error))
             if (wasReady) for (const listener of listeners) listener(message)
-          })
+          }
         })
+        const serving = started.child
+        child = serving
+        childClosed = started.closed
+        await started.ready
         if (disposed || child !== serving) throw new Error('Tailscale HTTPS stopped during setup.')
         url = origin
+        tailscaleBinary = binary
       } catch (error) {
         await stop()
         throw error

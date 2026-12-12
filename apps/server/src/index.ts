@@ -7,7 +7,7 @@ import { restoreShellPath } from './shell-path'
 import { version } from '../package.json'
 import { ServerAuth } from './server-auth'
 import { createTailscaleConnection } from './tailscale'
-import type { HttpRuntime } from './http'
+import type { HttpPortForwards, HttpRuntime } from './http'
 import { configureHeadlessPassword } from './headless-password'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { BrowserHostClient } from './browser-host-client'
@@ -50,6 +50,12 @@ async function main(): Promise<void> {
       return () => { listeners.delete(listener) }
     }
   }
+  const portForwards: HttpPortForwards = {
+    verify: (forwardPort, token) => runtime?.portForwards.verify(forwardPort, token),
+    has: (forwardPort) => runtime?.portForwards.has(forwardPort) ?? false,
+    track: (forwardPort, ...sockets) => runtime?.portForwards.track(forwardPort, ...sockets) ?? false
+  }
+  let tailscalePort: number | undefined
   let build: string | undefined
   try {
     build = createHash('sha256').update(version).update(readFileSync(join(__dirname, 'public', 'index.html'))).digest('hex').slice(0, 16)
@@ -62,6 +68,7 @@ async function main(): Promise<void> {
     rendererOrigin: process.env.ANVIL_RENDERER_ORIGIN ?? 'http://localhost:5173',
     rendererDirectory: join(__dirname, 'public'),
     auth: serverAuth,
+    portForwards,
     // Local desktop clients share this listener; remote clients still authenticate.
     isReady: () => runtime !== undefined
   }
@@ -75,11 +82,14 @@ async function main(): Promise<void> {
         requireAuthentication: !tailscaleOnly,
         externalOrigin: origin
       })
-      return tailscaleHttp.listen(0)
+      const target = await tailscaleHttp.listen(0)
+      tailscalePort = Number(new URL(target).port)
+      return target
     },
     async stop() {
       const active = tailscaleHttp
       tailscaleHttp = undefined
+      tailscalePort = undefined
       await active?.close()
     }
   })
@@ -128,6 +138,7 @@ async function main(): Promise<void> {
       tailscale,
       headlessAccess,
       browserTools,
+      reservedPorts: () => [Number(new URL(url).port), ...(tailscalePort ? [tailscalePort] : [])],
       serverInstaller: headlessAccess && !process.send && process.env.ANVIL_PACKAGED === '1'
         ? createArchiveInstaller({ entry: process.argv[1], arguments: serverArguments, close })
         : undefined

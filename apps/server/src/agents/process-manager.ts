@@ -10,7 +10,7 @@ import { parseAgentLine } from './output'
 import { getAgentAdapter } from './adapters'
 import { listModels } from './models'
 import type { AgentExecutor, TaskResult, TaskSteeringInput } from './agent-executor'
-import { BROWSER_TOOL_INSTRUCTION } from './task-prompts'
+import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION } from './task-prompts'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -432,9 +432,12 @@ export class AgentProcessManager extends EventEmitter {
           controller.signal.throwIfAborted()
         }
         if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(key, client)
-        const prompt = taskTools?.mcpServers.some((server) => server.name === 'anvil_browser')
-          ? `${input.prompt}\n${BROWSER_TOOL_INSTRUCTION}`
-          : input.prompt
+        const toolNames = new Set(taskTools?.mcpServers.map((server) => server.name) ?? [])
+        const prompt = [
+          input.prompt,
+          ...(toolNames.has('anvil_browser') ? [BROWSER_TOOL_INSTRUCTION] : []),
+          ...(toolNames.has('anvil_ports') ? [PORT_TOOL_INSTRUCTION] : [])
+        ].join('\n')
         const saveTaskMedia = this.saveTaskMedia
         return await client.execute({
           ...input, taskId: key, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal,

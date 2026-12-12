@@ -6,6 +6,10 @@ import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { getMimeType } from 'hono/utils/mime'
 import { readFile } from 'node:fs/promises'
+import { connect, type Socket } from 'node:net'
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { PORT_FORWARD_PATH, PORT_FORWARD_PROTOCOL } from '@anvil/protocol/ports'
 import { decodeRpcInput } from '@anvil/protocol/rpc-codec'
 import { DESIGN_BUNDLE_MAX_BYTES, type DesignBundleExport } from '@anvil/protocol/design'
 import type { HandlerContext } from './handler-registry'
@@ -22,6 +26,12 @@ export interface HttpRuntime {
 }
 
 export type TaskMediaResponse = { bytes: Uint8Array; mimeType: string } | 'unauthorized' | 'expired' | undefined
+
+export interface HttpPortForwards {
+  verify(port: number, token: string | undefined): '127.0.0.1' | '::1' | undefined
+  has(port: number): boolean
+  track(port: number, ...sockets: Socket[]): boolean
+}
 
 export interface HttpServerAuth {
   verifyPassword(candidate: string): Promise<boolean>
@@ -47,6 +57,72 @@ function expectedHost(address: string | undefined, port: number | undefined): st
   return normalized.includes(':') ? `[${normalized}]:${port}` : `${normalized}:${port}`
 }
 
+function allowedHost(host: string | undefined, socket: { localAddress?: string; localPort?: number }, externalOrigin: string | undefined): boolean {
+  const externalHost = externalOrigin ? new URL(externalOrigin).host : undefined
+  return host === expectedHost(socket.localAddress, socket.localPort) || (externalHost !== undefined && host === externalHost)
+}
+
+function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
+  if (socket.writable) socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+  socket.destroy()
+}
+
+export function handlePortForwardUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, options: {
+  portForwards?: HttpPortForwards
+  externalOrigin?: string
+}): void {
+  socket.on('error', () => socket.destroy())
+  const match = new RegExp(`^${PORT_FORWARD_PATH}([1-9]\\d{0,4})$`).exec(request.url ?? '')
+  const upgrade = request.headers.upgrade?.toLowerCase()
+  const portForwards = options.portForwards
+  if (request.method !== 'GET' || !match || upgrade !== PORT_FORWARD_PROTOCOL || !portForwards) {
+    socket.destroy()
+    return
+  }
+  const port = Number(match[1])
+  if (port > 65535) {
+    rejectUpgrade(socket, 404, 'Not Found')
+    return
+  }
+  if (!allowedHost(request.headers.host, request.socket, options.externalOrigin)) {
+    rejectUpgrade(socket, 403, 'Forbidden')
+    return
+  }
+  if (request.headers.origin !== undefined) {
+    rejectUpgrade(socket, 403, 'Forbidden')
+    return
+  }
+  const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.authorization ?? '')?.[1]
+  const target = portForwards.verify(port, token)
+  if (!target) {
+    if (portForwards.has(port)) rejectUpgrade(socket, 401, 'Unauthorized')
+    else rejectUpgrade(socket, 404, 'Not Found')
+    return
+  }
+  const upstream = connect({ port, host: target })
+  const close = (): void => {
+    upstream.destroy()
+    socket.destroy()
+  }
+  upstream.once('error', () => {
+    if (!socket.destroyed && !upstream.connecting) close()
+    else rejectUpgrade(socket, 502, 'Bad Gateway')
+  })
+  upstream.once('connect', () => {
+    if (socket.destroyed || !portForwards.track(port, upstream, socket as Socket)) {
+      close()
+      return
+    }
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: ${PORT_FORWARD_PROTOCOL}\r\nConnection: Upgrade\r\n\r\n`)
+    if (head.length) upstream.write(head)
+    socket.pipe(upstream)
+    upstream.pipe(socket)
+    socket.once('close', close)
+    upstream.once('close', close)
+  })
+  socket.once('close', () => { if (upstream.connecting) upstream.destroy() })
+}
+
 async function authorized(header: string | undefined, auth: HttpServerAuth | undefined): Promise<boolean> {
   const match = /^Basic ([A-Za-z0-9+/]+={0,2})$/.exec(header ?? '')
   if (!match || !auth) return false
@@ -69,10 +145,12 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   auth?: HttpServerAuth
   requireAuthentication?: boolean
   externalOrigin?: string
+  portForwards?: HttpPortForwards
   isReady?(): boolean
 }) {
   const app = new Hono<{ Bindings: HttpBindings }>()
   const clients = new Set<EventClient>()
+  const tunnels = new Set<Duplex>()
   const encoder = new TextEncoder()
   let boundPort: number | undefined
   let boundHost: '127.0.0.1' | '0.0.0.0' | undefined
@@ -99,10 +177,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       context.header('WWW-Authenticate', 'Basic realm="Anvil", charset="UTF-8"')
       throw new HTTPException(401, { message: 'Authentication required' })
     }
-    const socket = context.env.incoming.socket
-    const host = context.req.header('host')
-    const externalHost = options.externalOrigin ? new URL(options.externalOrigin).host : undefined
-    if (host !== expectedHost(socket.localAddress, socket.localPort) && (!externalHost || host !== externalHost)) {
+    if (!allowedHost(context.req.header('host'), context.env.incoming.socket, options.externalOrigin)) {
       throw new HTTPException(403, { message: 'Invalid Host header' })
     }
     const origin = context.req.header('origin')
@@ -367,6 +442,11 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
         resolve()
       })
       server.once('error', failed)
+      server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+        tunnels.add(socket)
+        socket.once('close', () => { tunnels.delete(socket) })
+        handlePortForwardUpgrade(request, socket, head, options)
+      })
     })
     const address = server?.address()
     if (!address || typeof address === 'string' || address.address !== host) {
@@ -378,6 +458,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   }
   const stop = async (): Promise<void> => {
     for (const client of [...clients]) client.close()
+    for (const tunnel of [...tunnels]) tunnel.destroy()
     const active = server
     if (!active) {
       boundHost = undefined

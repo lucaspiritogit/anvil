@@ -3,6 +3,7 @@ import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 
 const TOOLS = 'Use anvil_issue_tracker tools.'
 export const BROWSER_TOOL_INSTRUCTION = "Use anvil_browser when the user asks to see, preview, or interact with the UI. The browser is shared with the user and keeps its page between turns, so call browser_snapshot to see what they have open before acting."
+export const PORT_TOOL_INSTRUCTION = 'After starting a server the user should see, call expose_port and give the user the returned URLs instead of a bare localhost address.'
 
 const FINISH_ISSUE = 'Commit finished work and end your turn; Anvil completes the issue. Call anvil_block_issue if unfinished.'
 

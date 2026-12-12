@@ -166,6 +166,11 @@ export class IssueToolServer {
   private starting?: Promise<string>
   private closed = false
 
+  port(): number | undefined {
+    const address = this.server?.listening ? this.server.address() : undefined
+    return address && typeof address === 'object' ? address.port : undefined
+  }
+
   constructor(
     private readonly store: Store,
     private readonly changed: (taskId: string) => void = () => {},

@@ -1150,6 +1150,13 @@ window.anvil = {
       return workspaceSettings[workspaceId]
     }
   },
+  ports: {
+    remote: false,
+    list: async () => [],
+    expose: async ({ port }) => ({ port, createdBy: 'user', token: '0'.repeat(64) }),
+    stop: async () => {},
+    onChanged: () => () => {}
+  },
   connections: {
     status: async () => structuredClone(connectionStatus),
     configure: async ({ allowOtherDevices, tailscaleHttps, password }: ConnectionsConfigure) => {
