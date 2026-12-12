@@ -11,6 +11,7 @@ import type { TaskExecution } from '../tasks/task-execution'
 import type { BranchSyncStatus, Project, Task, TaskDiff, TaskMergeAndPushPreview, TaskMergeConflict, TaskMergeConflictSnapshot, TaskMergePreview, TaskPushPreview } from '@anvil/protocol/types'
 import type { MergeConflictResult } from '../git/types'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
+import { shipTargetBranch } from '../tasks/ship-target'
 
 export type ShipTask = (taskId: string, options?: { push?: boolean; message?: string }) => Promise<Task>
 
@@ -32,6 +33,42 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
   const shipOf = (conflict: TaskMergeConflict): { targetCommit: string; message: string } | undefined =>
     conflict.shipMessage ? { targetCommit: conflict.targetCommit, message: conflict.shipMessage } : undefined
 
+  const shipQueues = new Map<string, Promise<void>>()
+
+  const withProjectShip = async <T>(projectId: string, action: () => Promise<T>): Promise<T> => {
+    const previous = shipQueues.get(projectId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => { release = resolve })
+    const queued = previous.then(() => current)
+    shipQueues.set(projectId, queued)
+    await previous
+    try {
+      return await action()
+    } finally {
+      release()
+      if (shipQueues.get(projectId) === queued) shipQueues.delete(projectId)
+    }
+  }
+
+  const at = (project: Project, path: string): Project => ({ ...project, path })
+
+  const settleShipCheckout = async (taskId: string): Promise<void> => {
+    if (store.getTask(taskId)?.deliveryStatus === 'merge_conflict') return
+    await gitDelivery.releaseShipCheckout(taskId)
+  }
+
+  const reportFailure = async <T>(taskId: string, label: string, action: () => Promise<T>): Promise<T> => {
+    try {
+      return await action()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (store.getTask(taskId) && !/^(This task is already busy|A message is already being sent|Task not found|Task was deleted)/.test(message)) {
+        recordSystemEvent(taskId, `${label}: ${message}`, 'delivery', 'error')
+      }
+      throw error
+    }
+  }
+
   const requireReviewableTask = (taskId: string) => {
     requireFinishedTask(taskId)
     const task = store.getTask(taskId)
@@ -51,7 +88,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     if (!task.headCommit) throw new Error('This task has no finalized commit to push')
     const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
     if (!project) throw new Error('Project not found')
-    return { task, project, headCommit: task.shippedCommit ?? task.headCommit }
+    return { task, project, headCommit: task.shippedCommit ?? task.headCommit, targetBranch: isLocalTask(task) ? undefined : task.shippedBranch }
   }
 
   const requireLocalTask = (taskId: string) => {
@@ -102,7 +139,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     if (owner.workspaceId !== conflict.workspaceId || owner.projectId !== conflict.projectId || owner.id !== conflict.taskId) {
       throw new Error('The paused merge has invalid task ownership metadata. Inspect the repository before continuing.')
     }
-    await gitDelivery.validateMergeConflict(project.path, conflict)
+    await gitDelivery.validateMergeConflict(conflict.repositoryRoot, conflict)
     throw new Error(owner.id === taskId
       ? 'This task has merge conflicts with the target branch.'
       : 'Another task owns a paused merge in this project. Resolve or abort it before delivering this task.')
@@ -169,7 +206,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       reviewedAt: Date.now(),
       mergeConflict: undefined,
       deliveryError: undefined,
-      ...(ship ? { shippedCommit: finalCommit, shippedHead: sourceCommit, pushedCommit: undefined } : {})
+      ...(ship ? { shippedCommit: finalCommit, shippedHead: sourceCommit, shippedBranch: targetBranch, pushedCommit: undefined } : {})
     })
     if (!approved) throw new Error('Task was deleted')
     recordSystemEvent(task.id, ship
@@ -197,10 +234,10 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     return approved
   }
 
-  const getReviewableMergePreview = async (taskId: string): Promise<TaskMergePreview> => {
+  const getReviewableMergePreview = async (taskId: string, checkoutPath?: string): Promise<TaskMergePreview> => {
     const { project, branchName, headCommit } = requireReviewableTask(taskId)
     await requireProjectDeliveryAvailable(project, taskId)
-    const preview = await gitDelivery.getMergePreview(project.path, branchName)
+    const preview = await gitDelivery.getMergePreview(checkoutPath ?? project.path, branchName)
     if (preview.sourceCommit !== headCommit) {
       throw new Error('The task branch changed after review. Refresh or restore its finalized commit before merging.')
     }
@@ -277,9 +314,9 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('tasks:merge-conflict', (input): Promise<TaskMergeConflictSnapshot> =>
     withTaskOperation(store, input.taskId, 'merge', async (check) => {
-      const { project, conflict } = requireMergeConflictTask(input.taskId, input.conflictId)
+      const { conflict } = requireMergeConflictTask(input.taskId, input.conflictId)
       check()
-      const snapshot = await gitDelivery.getMergeConflict(project.path, conflict)
+      const snapshot = await gitDelivery.getMergeConflict(conflict.repositoryRoot, conflict)
       requireMergeConflictTask(input.taskId, input.conflictId)
       check()
       return snapshot
@@ -287,13 +324,13 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('tasks:merge-conflict-save', (input): Promise<TaskMergeConflictSnapshot> =>
     withTaskOperation(store, input.taskId, 'merge', async (check) => {
-      const { project, conflict } = requireMergeConflictTask(input.taskId, input.conflictId)
+      const { conflict } = requireMergeConflictTask(input.taskId, input.conflictId)
       const guard = () => {
         check()
         requireMergeConflictTask(input.taskId, input.conflictId)
       }
       const snapshot = await gitDelivery.saveMergeConflictFile(
-        project.path, conflict, input.path, input.contents, input.expectedContentsHash, guard
+        conflict.repositoryRoot, conflict, input.path, input.contents, input.expectedContentsHash, guard
       )
       guard()
       return snapshot
@@ -306,11 +343,15 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         check()
         requireMergeConflictTask(input.taskId, input.conflictId)
       }
-      const mergedCommit = await gitDelivery.completeMergeConflict(project.path, conflict, guard)
-      guard()
-      return finishMerge(task, project, mergedCommit, conflict.targetBranch, conflict.sourceCommit,
-        conflict.requestedAction, conflict.pushPreview,
-        `Completed the paused merge of ${conflict.sourceBranch} into ${conflict.targetBranch} at ${mergedCommit}.`, check, shipOf(conflict))
+      try {
+        const mergedCommit = await gitDelivery.completeMergeConflict(conflict.repositoryRoot, conflict, guard)
+        guard()
+        return await finishMerge(task, at(project, conflict.repositoryRoot), mergedCommit, conflict.targetBranch, conflict.sourceCommit,
+          conflict.requestedAction, conflict.pushPreview,
+          `Completed the paused merge of ${conflict.sourceBranch} into ${conflict.targetBranch} at ${mergedCommit}.`, check, shipOf(conflict))
+      } finally {
+        await settleShipCheckout(task.id)
+      }
     }))
 
   const repairMergeConflictWithAgent = (taskId: string, conflictId: string, auto = false): Promise<Task> =>
@@ -322,7 +363,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       }
       const giveUp = async (reason: string): Promise<Task> => {
         try {
-          await gitDelivery.abortMergeConflict(project.path, conflict, () => requireMergeConflictState(taskId, conflictId))
+          await gitDelivery.abortMergeConflict(conflict.repositoryRoot, conflict, () => requireMergeConflictState(taskId, conflictId))
         } catch (error) {
           recordSystemEvent(task.id, `${reason} Could not abort the merge into ${conflict.targetBranch}: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
           const latest = store.getTask(task.id)
@@ -341,21 +382,26 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         send('task:updated', reviewable)
         return reviewable
       }
-      if (auto) {
-        try {
-          return await repairConflict(task, project, conflict, guard, check, true)
-        } catch (error) {
-          const latest = store.getTask(task.id)
-          if (!latest || latest.deliveryStatus !== 'merge_conflict' || latest.mergeConflict?.id !== conflict.id) throw error
-          return giveUp(`Could not resolve the merge conflicts: ${error instanceof Error ? error.message : String(error)}`)
+      try {
+        if (auto) {
+          try {
+            return await repairConflict(task, project, conflict, guard, check, true)
+          } catch (error) {
+            const latest = store.getTask(task.id)
+            if (!latest || latest.deliveryStatus !== 'merge_conflict' || latest.mergeConflict?.id !== conflict.id) throw error
+            return await giveUp(`Could not resolve the merge conflicts: ${error instanceof Error ? error.message : String(error)}`)
+          }
         }
+        return await repairConflict(task, project, conflict, guard, check, false)
+      } finally {
+        await settleShipCheckout(task.id)
       }
-      return repairConflict(task, project, conflict, guard, check, false)
     })
 
   const repairConflict = async (
-    task: Task, project: Project, conflict: TaskMergeConflict, guard: () => void, check: (expected?: Task) => Task, auto: boolean
+    task: Task, owner: Project, conflict: TaskMergeConflict, guard: () => void, check: (expected?: Task) => Task, auto: boolean
   ): Promise<Task> => {
+    const project = at(owner, conflict.repositoryRoot)
     const snapshot = await gitDelivery.getMergeConflict(project.path, conflict)
     guard()
     const unresolvedFiles = snapshot.files.map((file) => file.path)
@@ -429,12 +475,12 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('tasks:merge-conflict-abort', (input): Promise<Task> =>
     withTaskOperation(store, input.taskId, 'merge', async (check) => {
-      const { task, project, conflict } = requireMergeConflictTask(input.taskId, input.conflictId)
+      const { task, conflict } = requireMergeConflictTask(input.taskId, input.conflictId)
       const guard = () => {
         check()
         requireMergeConflictTask(input.taskId, input.conflictId)
       }
-      await gitDelivery.abortMergeConflict(project.path, conflict, guard)
+      await gitDelivery.abortMergeConflict(conflict.repositoryRoot, conflict, guard)
       guard()
       const reviewable = store.updateTask(task.id, {
         deliveryStatus: 'reviewable',
@@ -443,34 +489,32 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         deliveryError: undefined
       })
       if (!reviewable) throw new Error('Task was deleted')
+      await settleShipCheckout(task.id)
       recordSystemEvent(task.id, `Aborted the paused merge into ${conflict.targetBranch}. The task is ready to ship again.`)
       send('task:updated', reviewable)
       return reviewable
     }))
 
   ipc.handle('tasks:push-preview', async (taskId: string): Promise<TaskPushPreview> => {
-    const { project, headCommit } = requireApprovedTask(taskId)
-    return gitDelivery.getPushPreview(project.path, undefined, headCommit)
+    return reportFailure(taskId, 'Could not push', async () => {
+      const { project, headCommit, targetBranch } = requireApprovedTask(taskId)
+      return gitDelivery.getPushPreview(project.path, targetBranch, headCommit)
+    })
   })
 
   ipc.handle('tasks:push', async (input): Promise<Task> => {
     const { taskId, preview } = input
-    return withTaskOperation(store, taskId, 'push', async (check) => {
+    return reportFailure(taskId, `Could not push ${preview.targetBranch} to origin`, () => withTaskOperation(store, taskId, 'push', async (check) => {
       const { project, headCommit } = requireApprovedTask(taskId)
-      try {
-        await gitDelivery.push(project.path, preview, headCommit, () => {
-          check()
-          requireApprovedTask(taskId)
-        })
-      } catch (error) {
-        recordSystemEvent(taskId, `Could not push ${preview.targetBranch} to origin: ${error instanceof Error ? error.message : String(error)}`, 'delivery', 'error')
-        throw error
-      }
+      await gitDelivery.push(project.path, preview, headCommit, () => {
+        check()
+        requireApprovedTask(taskId)
+      })
       const task = store.updateTask(taskId, { pushedCommit: headCommit }) ?? requireApprovedTask(taskId).task
       recordSystemEvent(taskId, `Pushed ${preview.targetBranch} at ${preview.targetCommit} to origin.`)
       send('task:updated', task)
       return task
-    })
+    }))
   })
 
   ipc.handle('tasks:draft-commit-message', async ({ taskId, message }): Promise<string> => {
@@ -486,7 +530,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       } else {
         const reviewable = requireReviewableTask(taskId)
         task = reviewable.task
-        const base = task.baseCommit ?? (await gitDelivery.getMergePreview(reviewable.project.path, reviewable.branchName)).targetCommit
+        const base = task.baseCommit ?? (await gitDelivery.getMergePreview(reviewable.project.path, reviewable.branchName, await shipTargetBranch(gitDelivery, reviewable.project))).targetCommit
         diff = await gitDelivery.getDiff(reviewable.project.path, base, reviewable.headCommit)
       }
       check()
@@ -744,41 +788,53 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
           shipMessage(task, local, () => gitDelivery.getWorkingTreeDiff(local.path, task.reviewPaths!), check, message, pull), check, true)
       }
       const { task, branchName, headCommit } = requireReviewableTask(taskId)
-      await requireProjectDeliveryAvailable(project, taskId)
-      const syncCheck = () => {
-        check()
-        requireReviewableTask(taskId)
-      }
-      const diverged = pushNow ? await pullTargetBeforeShip(task, project, syncCheck, shipsInSession(task)) : undefined
-      const subject = await shipMessage(task, project, async () => {
-        const base = task.baseCommit ?? (await gitDelivery.getMergePreview(project.path, branchName)).targetCommit
-        return gitDelivery.getDiff(project.path, base, headCommit)
-      }, check, message, diverged && { sync: diverged, keepUncommitted: false })
-      check()
-      if (diverged) await pullTargetBeforeShip(task, project, syncCheck)
-      const preview = await getReviewableMergePreview(taskId)
-      const pushPreview = pushNow ? await gitDelivery.getPushPreview(project.path, preview.targetBranch) : undefined
-      if (pushPreview && pushPreview.targetCommit !== preview.targetCommit) {
-        throw new Error('The target branch changed while preparing to ship. Try again.')
-      }
-      const guard = () => {
-        check()
-        requireReviewableTask(taskId)
-      }
-      guard()
-      const result = await gitDelivery.merge(project.path, branchName, preview, guard)
-      guard()
-      const action = pushNow ? 'merge_and_push' as const : 'merge' as const
-      if (result.status === 'conflicted') return pauseMerge(task, preview, result, action, pushPreview, subject)
-      return finishMerge(task, project, result.commit, preview.targetBranch, headCommit, action, pushPreview,
-        `Merged ${branchName} into ${preview.targetBranch}.`, check, { targetCommit: preview.targetCommit, message: subject })
+      return withProjectShip(project.id, async () => {
+        const syncCheck = () => {
+          check()
+          requireReviewableTask(taskId)
+        }
+        syncCheck()
+        await requireProjectDeliveryAvailable(project, taskId)
+        const targetBranch = await shipTargetBranch(gitDelivery, project)
+        if (targetBranch === branchName) {
+          throw new Error(`The ship target is this task's own branch, ${branchName}. Choose another target branch in the project settings.`)
+        }
+        try {
+          const checkout = await gitDelivery.prepareShipCheckout(project.path, taskId, targetBranch, syncCheck)
+          const target = at(project, checkout.cwd)
+          const diverged = pushNow ? await pullTargetBeforeShip(task, target, syncCheck, shipsInSession(task)) : undefined
+          const subject = await shipMessage(task, target, async () => {
+            const base = task.baseCommit ?? (await gitDelivery.getMergePreview(checkout.path, branchName)).targetCommit
+            return gitDelivery.getDiff(project.path, base, headCommit)
+          }, check, message, diverged && { sync: diverged, keepUncommitted: false })
+          check()
+          if (diverged) await pullTargetBeforeShip(task, target, syncCheck)
+          const preview = await getReviewableMergePreview(taskId, checkout.path)
+          if (preview.targetBranch !== targetBranch) {
+            throw new Error(`The checkout of ${targetBranch} switched to ${preview.targetBranch} while preparing to ship. Try again.`)
+          }
+          const pushPreview = pushNow ? await gitDelivery.getPushPreview(checkout.path, preview.targetBranch) : undefined
+          if (pushPreview && pushPreview.targetCommit !== preview.targetCommit) {
+            throw new Error('The target branch changed while preparing to ship. Try again.')
+          }
+          syncCheck()
+          const result = await gitDelivery.merge(checkout.path, branchName, preview, syncCheck)
+          syncCheck()
+          const action = pushNow ? 'merge_and_push' as const : 'merge' as const
+          if (result.status === 'conflicted') return pauseMerge(task, preview, result, action, pushPreview, subject)
+          return await finishMerge(task, target, result.commit, preview.targetBranch, headCommit, action, pushPreview,
+            `Merged ${branchName} into ${preview.targetBranch}.`, check, { targetCommit: preview.targetCommit, message: subject })
+        } finally {
+          await settleShipCheckout(taskId)
+        }
+      })
     })
   }
 
   ipc.handle('tasks:ship', ({ taskId, push, message }): Promise<Task> => shipTask(taskId, { push, message }))
 
   ipc.handle('tasks:undo-ship', async (taskId: string): Promise<Task> => {
-    return withTaskOperation(store, taskId, 'ship', async (check) => {
+    return reportFailure(taskId, 'Could not undo the ship', () => withTaskOperation(store, taskId, 'ship', async (check) => {
       requireFinishedTask(taskId)
       const task = store.getTask(taskId)
       if (!task) throw new Error('Task not found')
@@ -795,11 +851,12 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         throw new Error(`${dependents.length} task${dependents.length === 1 ? ' was' : 's were'} started from this ship, so it cannot be undone.`)
       }
       const local = isLocalTask(task)
-      const { branch, restoredCommit } = await gitDelivery.undoShippedCommit(project.path, task.shippedCommit, local ? task.reviewPaths ?? [] : undefined, () => check())
+      const { branch, restoredCommit } = await gitDelivery.undoShippedCommit(project.path, task.shippedCommit, local ? task.reviewPaths ?? [] : undefined, () => check(), local ? undefined : task.shippedBranch)
       const reopened = store.updateTask(task.id, {
         deliveryStatus: 'reviewable',
         shippedCommit: undefined,
         shippedHead: undefined,
+        shippedBranch: undefined,
         pushedCommit: undefined,
         reviewedAt: undefined,
         deliveryError: undefined,
@@ -809,7 +866,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       recordSystemEvent(task.id, `Undid the ship: moved ${branch} back to ${restoredCommit.slice(0, 8)}. The task is ready to ship again.`)
       send('task:updated', reopened)
       return reopened
-    })
+    }))
   })
 
   ipc.handle('comments:list', (taskId: string) => store.getComments(taskId))

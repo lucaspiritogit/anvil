@@ -3,6 +3,7 @@ import { realpath } from 'node:fs/promises'
 import type { ProjectGitStatus, ProjectBranches } from '@anvil/protocol/types'
 import type { GitContext } from './types'
 import { git } from './command'
+import { temporaryTaskBranchPrefix } from '@anvil/protocol/task-branch'
 
 export async function repositoryRoot(projectPath: string): Promise<string> {
   const result = await git(projectPath, ['rev-parse', '--show-toplevel'])
@@ -70,12 +71,35 @@ export async function branches(projectPath: string): Promise<ProjectBranches> {
     ?? worktreeBases.find((candidate) => !candidate.remote && candidate.name === currentBranch)
     ?? worktreeBases[0]
     ?? null
+  const originDefault = originDefaultRef.startsWith('refs/remotes/origin/') ? originDefaultRef.slice('refs/remotes/origin/'.length) : ''
+  const known = (name: string): boolean => local.some((branch) => branch.name === name) ||
+    remote.some((branch) => branch.ref === `refs/remotes/origin/${name}`)
+  const defaultBranch = (originDefault && known(originDefault) ? originDefault : null)
+    ?? ['main', 'master'].find((name) => local.some((branch) => branch.name === name))
+    ?? ['main', 'master'].find(known)
+    ?? (currentBranch && !currentBranch.startsWith(temporaryTaskBranchPrefix) ? currentBranch : null)
   return {
     currentBranch,
     branches: local.map(({ name, worktreePath }) => ({ name, checkedOut: Boolean(worktreePath) })),
     worktreeBases,
-    defaultWorktreeBase
+    defaultWorktreeBase,
+    defaultBranch
   }
+}
+
+export async function defaultBranch(projectPath: string): Promise<string | null> {
+  return (await branches(projectPath)).defaultBranch ?? null
+}
+
+export async function branchCheckout(projectPath: string, branchName: string): Promise<string | null> {
+  const listing = (await git(projectPath, ['worktree', 'list', '--porcelain'])).stdout
+  for (const block of listing.split(/\r?\n\r?\n/)) {
+    const fields = block.split(/\r?\n/).filter(Boolean)
+    const path = fields.find((field) => field.startsWith('worktree '))?.slice('worktree '.length)
+    if (!path || !fields.includes(`branch refs/heads/${branchName}`) || !existsSync(path)) continue
+    return realpath(path)
+  }
+  return null
 }
 
 export async function resolveWorktreeBase(projectPath: string, requested: string): Promise<{ commit: string; branch: string }> {

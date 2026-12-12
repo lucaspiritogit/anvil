@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, realpath } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
 import type { FinalizedCheckout, FinalizeOptions, GitContext, PreparedCheckout } from './types'
 import { git } from './command'
-import { withRepoLock, repositoryRoot, commonGitDirectory } from './repository'
+import { withRepoLock, repositoryRoot, commonGitDirectory, branchCheckout } from './repository'
 import { commitCheckout, createInitialCommit } from './commits'
 
 export function taskWorktree(context: GitContext, taskId: string): string {
@@ -24,6 +24,7 @@ export async function releaseWorktree(
   expectedBranch?: string
 ): Promise<void> {
   const worktree = taskWorktree(context, taskId)
+  await releaseShipCheckout(context, taskId)
   try {
     // Older callers only know the task ID. Keep their worktree cleanup working
     // until lifecycle code can supply the persisted repository and branch.
@@ -172,6 +173,68 @@ export function worktreeHead(context: GitContext, taskId: string): string | null
 export function crewCheckoutPath(context: GitContext, ownerTaskId: string, name: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error('Invalid crew checkout name')
   return join(dirname(taskWorktree(context, ownerTaskId)), `${ownerTaskId}-${name}`)
+}
+
+const SHIP_CHECKOUT = 'ship'
+
+export interface ShipCheckout {
+  path: string
+  cwd: string
+  managed: boolean
+}
+
+export async function prepareShipCheckout(
+  context: GitContext,
+  projectPath: string,
+  taskId: string,
+  targetBranch: string,
+  check: () => void = () => {}
+): Promise<ShipCheckout> {
+  const shipPath = crewCheckoutPath(context, taskId, SHIP_CHECKOUT)
+  const repoRoot = await repositoryRoot(projectPath)
+  try {
+    await git(repoRoot, ['check-ref-format', `refs/heads/${targetBranch}`])
+  } catch {
+    throw new Error(`${JSON.stringify(targetBranch)} is not a valid ship target branch. Choose another branch in the project settings.`)
+  }
+  await mkdir(dirname(shipPath), { recursive: true })
+  return withRepoLock(context, repoRoot, async () => {
+    check()
+    const local = await git(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${targetBranch}`], [0, 1])
+    if (local.exitCode !== 0) {
+      const remote = await git(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${targetBranch}^{commit}`], [0, 1])
+      if (remote.exitCode !== 0) {
+        throw new Error(`The ship target branch ${targetBranch} does not exist in this project. Choose another branch in the project settings.`)
+      }
+      await git(repoRoot, ['branch', '--track', targetBranch, `refs/remotes/origin/${targetBranch}`])
+    }
+    await git(repoRoot, ['worktree', 'prune'], [0, 1, 128])
+    let existing = await branchCheckout(repoRoot, targetBranch)
+    if (existing && basename(existing).endsWith(`-${SHIP_CHECKOUT}`) && dirname(existing) === await realpath(dirname(shipPath))) {
+      await git(repoRoot, ['worktree', 'remove', '--force', existing])
+      existing = null
+    }
+    if (existing) return { path: existing, cwd: await taskCwd(projectPath, repoRoot, existing), managed: false }
+    if (existsSync(shipPath)) await git(repoRoot, ['worktree', 'remove', '--force', shipPath], [0, 128])
+    check()
+    await git(repoRoot, ['worktree', 'add', shipPath, targetBranch])
+    const path = await realpath(shipPath)
+    return { path, cwd: await taskCwd(projectPath, repoRoot, path), managed: true }
+  })
+}
+
+export async function releaseShipCheckout(context: GitContext, taskId: string): Promise<void> {
+  const shipPath = crewCheckoutPath(context, taskId, SHIP_CHECKOUT)
+  if (!existsSync(shipPath)) return
+  try {
+    await withRepoLock(context, shipPath, async () => {
+      if (!existsSync(shipPath)) return
+      const commonDir = (await git(shipPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim()
+      await git(commonDir, ['worktree', 'remove', '--force', shipPath])
+    })
+  } catch (error) {
+    console.warn(`Could not clean up the ship checkout for ${taskId}:`, error)
+  }
 }
 
 export interface CrewCheckout {

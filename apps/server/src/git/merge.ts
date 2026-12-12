@@ -5,20 +5,28 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MERGE_CONFLICT_MAX_FILE_BYTES, type TaskMergeConflict, type TaskMergeConflictFile, type TaskMergeConflictFileStatus, type TaskMergeConflictSnapshot, type TaskMergePreview, type TaskPushPreview } from '@anvil/protocol/types'
 import type { GitContext, MergeConflictResult, MergeResult } from './types'
 import { git } from './command'
-import { withRepoLock, repositoryRoot } from './repository'
+import { withRepoLock, repositoryRoot, branchCheckout } from './repository'
 
-export async function getMergePreview(projectPath: string, branchName: string): Promise<TaskMergePreview> {
+export async function getMergePreview(projectPath: string, branchName: string, requestedTarget?: string): Promise<TaskMergePreview> {
   await git(projectPath, ['check-ref-format', `refs/heads/${branchName}`])
-  const targetBranch = (await git(projectPath, ['branch', '--show-current'])).stdout.trim()
+  const targetBranch = requestedTarget ?? (await git(projectPath, ['branch', '--show-current'])).stdout.trim()
   if (!targetBranch) {
     throw new Error('Check out a branch in the project before merging this task.')
   }
   if (targetBranch === branchName) {
-    throw new Error('The task branch is checked out in the project. Check out the destination branch first.')
+    throw new Error(requestedTarget
+      ? `The ship target is this task's own branch, ${branchName}. Choose another target branch in the project settings.`
+      : 'The task branch is checked out in the project. Check out the destination branch first.')
   }
 
   const sourceCommit = (await git(projectPath, ['rev-parse', '--verify', `refs/heads/${branchName}^{commit}`])).stdout.trim()
-  const targetCommit = (await git(projectPath, ['rev-parse', '--verify', 'HEAD'])).stdout.trim()
+  const target = requestedTarget
+    ? await git(projectPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${requestedTarget}^{commit}`], [0, 1])
+    : await git(projectPath, ['rev-parse', '--verify', 'HEAD'])
+  if (target.exitCode !== 0) {
+    throw new Error(`The ship target branch ${targetBranch} does not exist in this project. Choose another branch in the project settings.`)
+  }
+  const targetCommit = target.stdout.trim()
   const commitCount = Number((await git(projectPath, ['rev-list', '--count', `${targetCommit}..${sourceCommit}`])).stdout.trim())
   return { sourceBranch: branchName, targetBranch, sourceCommit, targetCommit, commitCount }
 }
@@ -394,10 +402,23 @@ export async function undoShippedCommit(
   projectPath: string,
   shippedCommit: string,
   paths: string[] | undefined,
-  check: () => void = () => {}
+  check: () => void = () => {},
+  shippedBranch?: string
 ): Promise<{ branch: string; restoredCommit: string }> {
-  const repoRoot = await repositoryRoot(projectPath)
-  return withRepoLock(context, repoRoot, async () => {
+  const projectRoot = await repositoryRoot(projectPath)
+  return withRepoLock(context, projectRoot, async () => {
+    const repoRoot = shippedBranch ? await branchCheckout(projectRoot, shippedBranch) : projectRoot
+    if (!repoRoot) {
+      const tip = await git(projectRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${shippedBranch}^{commit}`], [0, 1])
+      if (tip.exitCode !== 0) throw new Error(`${shippedBranch} no longer exists, so this ship cannot be undone.`)
+      if (tip.stdout.trim() !== shippedCommit) {
+        throw new Error(`${shippedBranch} has moved since this task was shipped. Undo only works while the shipped commit is the latest one on ${shippedBranch}.`)
+      }
+      const restoredCommit = (await git(projectRoot, ['rev-parse', '--verify', `${shippedCommit}^1`])).stdout.trim()
+      check()
+      await git(projectRoot, ['update-ref', '-m', 'anvil: undo ship', `refs/heads/${shippedBranch}`, restoredCommit, shippedCommit])
+      return { branch: shippedBranch!, restoredCommit }
+    }
     const branch = (await git(repoRoot, ['branch', '--show-current'])).stdout.trim()
     if (!branch) throw new Error('Check out the branch this task was shipped to before undoing.')
     const head = (await git(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim()
@@ -473,17 +494,16 @@ export async function getPushPreview(
   requiredCommit?: string
 ): Promise<TaskPushPreview> {
   const repoRoot = await repositoryRoot(projectPath)
-  const targetBranch = (await git(repoRoot, ['branch', '--show-current'])).stdout.trim()
+  const targetBranch = expectedTargetBranch ?? (await git(repoRoot, ['branch', '--show-current'])).stdout.trim()
   if (!targetBranch) throw new Error('Check out a branch in the project before pushing.')
   await git(repoRoot, ['check-ref-format', `refs/heads/${targetBranch}`])
-  if (expectedTargetBranch && targetBranch !== expectedTargetBranch) {
-    throw new Error(`The checked-out target changed from ${expectedTargetBranch} to ${targetBranch}. Refresh the push details.`)
-  }
-  const targetCommit = (await git(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim()
+  const target = await git(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${targetBranch}^{commit}`], [0, 1])
+  if (target.exitCode !== 0) throw new Error(`${targetBranch} no longer exists in this project, so it cannot be pushed.`)
+  const targetCommit = target.stdout.trim()
   if (requiredCommit) {
     const containsTask = await git(repoRoot, ['merge-base', '--is-ancestor', requiredCommit, targetCommit], [0, 1])
     if (containsTask.exitCode !== 0) {
-      throw new Error('Check out the target branch containing this task\'s merged changes before pushing.')
+      throw new Error(`${targetBranch} does not contain this task's shipped changes, so there is nothing to push.`)
     }
   }
   const remoteUrl = await originPushUrl(repoRoot)

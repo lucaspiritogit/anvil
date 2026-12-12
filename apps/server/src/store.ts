@@ -154,6 +154,7 @@ function toProject(row: ProjectRow): Project {
     ...(row.setupCommand === null ? {} : { setupCommand: row.setupCommand }),
     ...(row.autoSetup ? {} : { autoSetup: false }),
     ...(row.autoShip ? { autoShip: true } : {}),
+    ...(row.shipBranch === null ? {} : { shipBranch: row.shipBranch }),
     gitPlatform: row.gitPlatform
   }
 }
@@ -201,6 +202,7 @@ function toTask(row: TaskRow): Task {
     ...(row.pushedCommit === null ? {} : { pushedCommit: row.pushedCommit }),
     ...(row.shippedCommit === null ? {} : { shippedCommit: row.shippedCommit }),
     ...(row.shippedHead === null ? {} : { shippedHead: row.shippedHead }),
+    ...(row.shippedBranch === null ? {} : { shippedBranch: row.shippedBranch }),
     ...(row.checks === null ? {} : { checks: row.checks }),
     ...(row.promptQueue?.length ? { promptQueue: row.promptQueue } : {}),
     filesChanged: row.filesChanged,
@@ -309,6 +311,9 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     baseCommit: task.baseCommit ?? null,
     headCommit: task.headCommit ?? null,
     pushedCommit: task.pushedCommit ?? null,
+    shippedCommit: task.shippedCommit ?? null,
+    shippedHead: task.shippedHead ?? null,
+    shippedBranch: task.shippedBranch ?? null,
     deliveryError: task.deliveryError ?? null,
     mergeConflict: task.mergeConflict ?? null,
     contextUsed: task.contextUsed ?? null,
@@ -731,13 +736,13 @@ export class Store {
 
   updateProject(
     id: string,
-    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup'>> & { checkCommand?: string | null; setupCommand?: string | null },
+    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup'>> & { checkCommand?: string | null; setupCommand?: string | null; shipBranch?: string | null },
     workspaceId = this.getActiveWorkspace().id
   ): Project | undefined {
     const db = this.workspaceConnection(workspaceId).db
     if (patch.monthlyTokenLimit === undefined && patch.monthlyCostLimitUsd === undefined && patch.finishOnPush === undefined &&
       patch.shipPushes === undefined && patch.checkCommand === undefined && patch.autoShip === undefined &&
-      patch.setupCommand === undefined && patch.autoSetup === undefined) {
+      patch.setupCommand === undefined && patch.autoSetup === undefined && patch.shipBranch === undefined) {
       return this.getProjects(workspaceId).find((project) => project.id === id)
     }
     db.update(projects).set({
@@ -748,7 +753,8 @@ export class Store {
       checkCommand: patch.checkCommand === undefined ? undefined : patch.checkCommand?.trim() || null,
       setupCommand: patch.setupCommand === undefined ? undefined : patch.setupCommand?.trim() || null,
       autoSetup: patch.autoSetup,
-      autoShip: patch.autoShip
+      autoShip: patch.autoShip,
+      shipBranch: patch.shipBranch === undefined ? undefined : patch.shipBranch?.trim() || null
     }).where(eq(projects.id, id)).run()
     const row = db.select().from(projects).where(eq(projects.id, id)).get()
     return row ? toProject(row) : undefined

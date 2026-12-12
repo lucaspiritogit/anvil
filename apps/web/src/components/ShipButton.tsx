@@ -6,6 +6,7 @@ import { btn, cn } from '../ui'
 import { Icon } from '../icons'
 import { ShipMessageModal } from './ShipMessageModal'
 import { checksAreCurrent } from './ShipChecks'
+import { useShipTarget } from '../state/ship-target'
 
 type MenuAction = 'ship-with-message' | 'open-pr'
 
@@ -80,30 +81,10 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
   const [open, setOpen] = useState(false)
   const [localBusy, setBusy] = useState<'ship' | 'push' | 'undo' | null>(null)
   const busy = localBusy ?? (shippingInStore ? 'ship' : null)
-  const [error, setError] = useState('')
   const [messageModal, setMessageModal] = useState(false)
-  const [targetBranch, setTargetBranch] = useState<string | null>(null)
+  const targetBranch = useShipTarget(task)
   const [hold, setHold] = useState(0)
   const [celebrate, setCelebrate] = useState(false)
-  const ready = task.deliveryStatus === 'reviewable'
-
-  useEffect(() => {
-    if (!ready || !task.projectId) return
-    const projectId = task.projectId
-    let current = true
-    const refresh = (): void => {
-      window.anvil.projects.branches(projectId).then(
-        (branches) => { if (current) setTargetBranch(branches.currentBranch) },
-        () => { if (current) setTargetBranch(null) }
-      )
-    }
-    refresh()
-    window.addEventListener('focus', refresh)
-    return () => {
-      current = false
-      window.removeEventListener('focus', refresh)
-    }
-  }, [ready, task.projectId])
 
   useEffect(() => {
     if (!open) return
@@ -125,15 +106,9 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
 
   const ship = async (): Promise<void> => {
     setBusy('ship')
-    setError('')
-    try {
-      const shipped = await shipTask(task.id, { push: true })
-      if (shipped.deliveryStatus === 'approved') setCelebrate(true)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setBusy(null)
-    }
+    const shipped = await shipTask(task.id, { push: true }).catch(() => null)
+    if (shipped?.deliveryStatus === 'approved') setCelebrate(true)
+    setBusy(null)
   }
 
   const cancelHold = (): void => {
@@ -168,28 +143,17 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
 
   const pushShipped = async (): Promise<void> => {
     setBusy('push')
-    setError('')
-    try {
-      const preview = await window.anvil.tasks.pushPreview(task.id)
-      await window.anvil.tasks.push({ taskId: task.id, preview })
-      setCelebrate(true)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setBusy(null)
-    }
+    const pushed = await window.anvil.tasks.pushPreview(task.id)
+      .then((preview) => window.anvil.tasks.push({ taskId: task.id, preview }))
+      .catch(() => null)
+    if (pushed) setCelebrate(true)
+    setBusy(null)
   }
 
   const undo = async (): Promise<void> => {
     setBusy('undo')
-    setError('')
-    try {
-      await undoShip(task.id)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setBusy(null)
-    }
+    await undoShip(task.id).catch(() => null)
+    setBusy(null)
   }
 
   const select = (action: MenuAction): void => {
@@ -199,13 +163,10 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
     else onOpenPullRequest?.()
   }
 
-  const errorNote = error && <span role="alert" className="max-w-80 truncate text-danger" title={error}>{error}</span>
-
   if (task.deliveryStatus === 'approved') {
     const shippedCommit = task.shippedCommit ?? task.headCommit
     const pushed = Boolean(shippedCommit && task.pushedCommit === shippedCommit)
     return <div className="flex min-w-0 items-center gap-2">
-      {errorNote}
       {pushed
         ? celebrate
           ? <ShippedAscii onDone={() => setCelebrate(false)} />
@@ -236,7 +197,6 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
   const shipping = busy === 'ship'
 
   return <div className="flex min-w-0 items-center gap-2">
-    {errorNote}
     <div
       ref={rootRef}
       className="relative inline-flex shrink-0"
@@ -259,7 +219,7 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
           'Hold to commit these changes with an agent-written message and push them',
           checksFailed ? 'Checks failed for these changes. Shipping now ships them anyway' : '',
           checksRunning ? 'Checks are still running' : '',
-          offBase ? `This task started from ${task.baseBranch}, but the project has ${targetBranch} checked out.` : ''
+          offBase ? `This task started from ${task.baseBranch} and ships to ${targetBranch}` : ''
         ].filter(Boolean).join('. ')}
         onPointerDown={(event) => {
           if (event.button !== 0) return

@@ -8,6 +8,7 @@ import type { GitHubCredentials } from '../github-credentials'
 import { GitHubPullRequests } from '../github-pull-requests'
 import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import { withTaskOperation } from '../tasks/operations'
+import { shipTargetBranch } from '../tasks/ship-target'
 import type { TaskExecution } from '../tasks/task-execution'
 
 interface GitHubHandlerDependencies extends TaskContext {
@@ -55,7 +56,7 @@ export function registerGitHubHandlers(ipc: HandlerRegistry, {
   })
   ipc.handle('github:pr-preview', async (taskId: string): Promise<PullRequestPreview> => {
     const { task, project, branchName } = requireTask(taskId)
-    return pullRequests(task.workspaceId).preview(project.path, branchName)
+    return pullRequests(task.workspaceId).preview(project.path, branchName, await shipTargetBranch(gitDelivery, project))
   })
   ipc.handle('github:open-pr', async (input): Promise<PullRequestInfo> => {
     const { taskId, preview, title, description } = input

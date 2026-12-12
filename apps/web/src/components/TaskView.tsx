@@ -18,6 +18,7 @@ import { useTaskIssues } from '../hooks/use-task-issues'
 import { TaskOutput } from './TaskOutput'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
 import { ShipButton } from './ShipButton'
+import { useShipTarget } from '../state/ship-target'
 import { ShipChecks } from './ShipChecks'
 import { RiskFlags } from './RiskFlags'
 import type { DiffLineAnnotation } from '@pierre/diffs/react'
@@ -451,6 +452,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
   const approved = task.deliveryStatus === 'approved'
   const openPullRequest = task.deliveryStatus === 'reviewable' ? task.pullRequest : undefined
   const shipping = useStore((s) => Boolean(s.shippingTaskIds[task.id]))
+  const shipTarget = useShipTarget(task)
 
   const [now, setNow] = useState(Date.now())
   const done = task.status === 'succeeded' && (task.deliveryStatus === 'no_changes' || !worktree)
@@ -555,7 +557,7 @@ export function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element 
             <span aria-label="Task status" className="flex min-w-0 flex-wrap items-center gap-2">
               {shipping ? <>
               <span className={dot('running')} />
-              <span className="font-medium text-run">{worktree && task.baseBranch ? `Shipping to ${task.baseBranch}` : 'Shipping'}</span>
+              <span className="font-medium text-run">{shipTarget ? `Shipping to ${shipTarget}` : 'Shipping'}</span>
               </> : presentation ? <span className={ISSUE_STATUS[presentation.status].tone}>{presentation.label}: {presentation.issue.title}</span> : task.deliveryStatus === 'merge_conflict' ? <>
               <span className={dot('running')} />
               <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>

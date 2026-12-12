@@ -819,7 +819,7 @@ window.anvil = {
       { name: 'main', ref: 'refs/heads/main', remote: false },
       { name: 'feature/composer', ref: 'refs/heads/feature/composer', remote: false },
       { name: 'origin/main', ref: 'refs/remotes/origin/main', remote: true }
-    ], defaultWorktreeBase: { name: 'origin/main', ref: 'refs/remotes/origin/main', remote: true } }),
+    ], defaultWorktreeBase: { name: 'origin/main', ref: 'refs/remotes/origin/main', remote: true }, defaultBranch: 'main' }),
     checkout: async ({ projectId, branchName }) => {
       projectBranches[projectId] = branchName
       return window.anvil.projects.branches(projectId)

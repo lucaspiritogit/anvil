@@ -299,7 +299,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'projects:import-cancel': id,
   'projects:clone': object({ url: text(2048), workspaceId: optional(workspaceId) }),
   'projects:create': object({ name: text(64), workspaceId: optional(workspaceId) }),
-  'projects:update': object({ id, workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), setupCommand: optional(nullable(text(2_000))), autoSetup: optional(boolean), autoShip: optional(boolean) }),
+  'projects:update': object({ id, workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), setupCommand: optional(nullable(text(2_000))), autoSetup: optional(boolean), autoShip: optional(boolean), shipBranch: optional(nullable(text(255))) }),
   'projects:remove': id,
   'projects:reveal': id,
   'terminals:create': object({ projectId: optional(id), taskId: optional(id), cols: number(2, 500), rows: number(1, 300) }),

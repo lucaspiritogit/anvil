@@ -9,11 +9,12 @@ import { withRepoLock, repositoryRoot } from './repository'
 export async function getPullRequestPreview(
   context: GitContext,
   projectPath: string,
-  branchName: string
+  branchName: string,
+  targetBranch?: string
 ): Promise<PullRequestGitPreview> {
   const remoteUrl = await pullRequestRemote(projectPath)
   const repository = githubRepository(remoteUrl)
-  const local = await getMergePreview(projectPath, branchName)
+  const local = await getMergePreview(projectPath, branchName, targetBranch)
   const temporaryRef = `refs/anvil/pr-preview/${randomUUID()}`
   try {
     // Fetch into a private ref, not the user's checkout, index, or FETCH_HEAD.
@@ -43,7 +44,7 @@ export async function pushPullRequestBranch(
 ): Promise<void> {
   const repoRoot = await repositoryRoot(projectPath)
   await withRepoLock(context, repoRoot, async () => {
-    const current = await getPullRequestPreview(context, repoRoot, expected.sourceBranch)
+    const current = await getPullRequestPreview(context, repoRoot, expected.sourceBranch, expected.targetBranch)
     if (current.repository !== expected.repository || current.sourceCommit !== expected.sourceCommit ||
       current.targetBranch !== expected.targetBranch || current.targetCommit !== expected.targetCommit ||
       current.remoteTargetCommit !== expected.remoteTargetCommit || current.commitCount !== expected.commitCount) {

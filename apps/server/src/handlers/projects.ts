@@ -236,7 +236,8 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
       checkCommand: input.checkCommand,
       setupCommand: input.setupCommand,
       autoSetup: input.autoSetup,
-      autoShip: input.autoShip
+      autoShip: input.autoShip,
+      shipBranch: input.shipBranch
     }, workspaceId)
     projectsChanged?.(workspaceId)
     return project

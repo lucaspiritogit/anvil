@@ -76,7 +76,7 @@ export interface IpcRequests {
   'projects:import-cancel': string
   'projects:clone': { url: string; workspaceId?: string }
   'projects:create': { name: string; workspaceId?: string }
-  'projects:update': { id: string; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; setupCommand?: string | null; autoSetup?: boolean; autoShip?: boolean }
+  'projects:update': { id: string; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; setupCommand?: string | null; autoSetup?: boolean; autoShip?: boolean; shipBranch?: string | null }
   'projects:remove': string
   'projects:reveal': string
   'terminals:create': { projectId?: string; taskId?: string; cols: number; rows: number }

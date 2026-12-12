@@ -113,6 +113,8 @@ export interface Project {
   /** False turns off dependency setup in new worktrees; missing means on. */
   autoSetup?: boolean
   autoShip?: boolean
+  /** Branch that Ship merges worktree tasks into; missing means the repository's default branch. */
+  shipBranch?: string
   gitPlatform: 'github'
 }
 
@@ -258,6 +260,7 @@ export interface ProjectBranches {
   branches: { name: string; checkedOut: boolean }[]
   worktreeBases?: { name: string; ref: string; remote: boolean }[]
   defaultWorktreeBase?: { name: string; ref: string; remote: boolean } | null
+  defaultBranch?: string | null
 }
 
 export interface ProjectGitStatus {
@@ -512,6 +515,7 @@ export interface Task {
   pushedCommit?: string
   shippedCommit?: string
   shippedHead?: string
+  shippedBranch?: string
   checks?: TaskChecks
   promptQueue?: TaskQueuedPrompt[]
   /** Current PR for this task's reviewable head revision. Derived from persisted link metadata. */

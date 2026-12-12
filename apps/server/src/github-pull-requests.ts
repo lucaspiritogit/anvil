@@ -10,9 +10,9 @@ export class GitHubPullRequests {
     private readonly client = new GitHubClient()
   ) {}
 
-  async preview(projectPath: string, branchName: string): Promise<PullRequestPreview> {
+  async preview(projectPath: string, branchName: string, targetBranch?: string): Promise<PullRequestPreview> {
     const account = await this.client.account(await this.credentials.getToken())
-    const preview = await this.gitDelivery.getPullRequestPreview(projectPath, branchName)
+    const preview = await this.gitDelivery.getPullRequestPreview(projectPath, branchName, targetBranch)
     return { ...preview, account }
   }
 

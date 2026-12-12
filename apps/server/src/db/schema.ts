@@ -91,6 +91,7 @@ export const projects = sqliteTable(
     setupCommand: text('setup_command'),
     autoSetup: integer('auto_setup', { mode: 'boolean' }).notNull().default(true),
     autoShip: integer('auto_ship', { mode: 'boolean' }).notNull().default(false),
+    shipBranch: text('ship_branch'),
     gitPlatform: text('git_platform').$type<'github'>().notNull().default('github')
   },
   (table) => [
@@ -148,6 +149,7 @@ export const tasks = sqliteTable(
     pushedCommit: text('pushed_commit'),
     shippedCommit: text('shipped_commit'),
     shippedHead: text('shipped_head'),
+    shippedBranch: text('shipped_branch'),
     checks: text('checks', { mode: 'json' }).$type<import('@anvil/protocol/types').TaskChecks>(),
     promptQueue: text('prompt_queue', { mode: 'json' }).$type<import('@anvil/protocol/types').TaskQueuedPrompt[]>(),
     filesChanged: integer('files_changed').notNull().default(0),

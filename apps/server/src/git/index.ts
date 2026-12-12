@@ -18,8 +18,8 @@ import type {
   TaskPushPreview,
   BranchSyncStatus
 } from '@anvil/protocol/types'
-import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, withRepoLock } from './repository'
-import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, type CrewCheckout, type TaskMergeResult } from './worktrees'
+import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, withRepoLock, defaultBranch } from './repository'
+import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, prepareShipCheckout, releaseShipCheckout, type CrewCheckout, type ShipCheckout, type TaskMergeResult } from './worktrees'
 import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
@@ -153,8 +153,8 @@ export class GitDeliveryManager {
     return withRepoLock(this.context, repoRoot, action)
   }
 
-  getPullRequestPreview(projectPath: string, branchName: string): Promise<PullRequestGitPreview> {
-    return getPullRequestPreview(this.context, projectPath, branchName)
+  getPullRequestPreview(projectPath: string, branchName: string, targetBranch?: string): Promise<PullRequestGitPreview> {
+    return getPullRequestPreview(this.context, projectPath, branchName, targetBranch)
   }
 
   pushPullRequestBranch(
@@ -165,8 +165,20 @@ export class GitDeliveryManager {
     return pushPullRequestBranch(this.context, projectPath, expected, check)
   }
 
-  getMergePreview(projectPath: string, branchName: string): Promise<TaskMergePreview> {
-    return getMergePreview(projectPath, branchName)
+  getMergePreview(projectPath: string, branchName: string, targetBranch?: string): Promise<TaskMergePreview> {
+    return getMergePreview(projectPath, branchName, targetBranch)
+  }
+
+  defaultBranch(projectPath: string): Promise<string | null> {
+    return defaultBranch(projectPath)
+  }
+
+  prepareShipCheckout(projectPath: string, taskId: string, targetBranch: string, check: () => void = () => {}): Promise<ShipCheckout> {
+    return prepareShipCheckout(this.context, projectPath, taskId, targetBranch, check)
+  }
+
+  releaseShipCheckout(taskId: string): Promise<void> {
+    return releaseShipCheckout(this.context, taskId)
   }
 
   merge(
@@ -229,9 +241,10 @@ export class GitDeliveryManager {
     projectPath: string,
     shippedCommit: string,
     paths: string[] | undefined,
-    check: () => void = () => {}
+    check: () => void = () => {},
+    shippedBranch?: string
   ): Promise<{ branch: string; restoredCommit: string }> {
-    return undoShippedCommit(this.context, projectPath, shippedCommit, paths, check)
+    return undoShippedCommit(this.context, projectPath, shippedCommit, paths, check, shippedBranch)
   }
 
   getPushPreview(projectPath: string, expectedTargetBranch?: string, requiredCommit?: string): Promise<TaskPushPreview> {

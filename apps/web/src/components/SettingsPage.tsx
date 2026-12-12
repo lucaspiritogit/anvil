@@ -12,6 +12,8 @@ import { OptionCards, SettingRow, SettingsPanel, ToggleRow } from './settings-co
 import { acceleratorFromEvent, IS_MAC } from '../keys'
 import { autosave, retryAutosave, useSettingsAutosave } from '../state/settings-autosave'
 import { useStore } from '../state/store'
+import { useProjectBranchList } from '../state/ship-target'
+import { temporaryTaskBranchPrefix } from '@anvil/protocol/task-branch'
 import { useComposerPreferences } from '../state/composer-preferences'
 import { useUpdatePreferences } from '../state/update-preferences'
 import { buildInfo } from '../build-info'
@@ -520,6 +522,29 @@ function ShortcutField({
   )
 }
 
+function ShipBranchRow({ projectId, value, onChange }: {
+  projectId: string
+  value: string
+  onChange: (value: string) => void
+}): JSX.Element {
+  const branches = useProjectBranchList(projectId)
+  const names = (branches?.branches ?? []).map((branch) => branch.name).filter((name) => !name.startsWith(temporaryTaskBranchPrefix))
+  const defaultBranch = branches?.defaultBranch
+  return <SettingRow
+    title="Ship target branch"
+    description="Ship merges every worktree task into this branch and pushes it, whatever branch the project folder has checked out. Open pull request targets it too."
+  >
+    <label className="block min-w-[200px]">
+      <span className="sr-only">Ship target branch</span>
+      <Select aria-label="Ship target branch" value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{defaultBranch ? `Default branch (${defaultBranch})` : 'Default branch'}</option>
+        {value && !names.includes(value) && <option value={value}>{value}{branches ? ' (missing)' : ''}</option>}
+        {names.map((name) => <option key={name} value={name}>{name}</option>)}
+      </Select>
+    </label>
+  </SettingRow>
+}
+
 function CheckCommandRow({ value, projectName, onSave }: {
   value: string
   projectName: string
@@ -726,6 +751,14 @@ export function SettingsPage(): JSX.Element {
             )}
             <div hidden={section !== 'source-control'}>
               {activeProject && <SettingsPanel title="Shipping">
+                <ShipBranchRow
+                  key={`ship-branch:${workspaceId}:${activeProject.id}`}
+                  projectId={activeProject.id}
+                  value={(edits[`project:${workspaceId}:${activeProject.id}`]?.draft.shipBranch as string | null | undefined) ?? activeProject.shipBranch ?? ''}
+                  onChange={(value) => {
+                    if (workspaceId) autosave(`project:${workspaceId}:${activeProject.id}`, { shipBranch: value || null }, { shipBranch: value })
+                  }}
+                />
                 <ToggleRow
                   title="Ship automatically when checks pass"
                   description="Ships a task as soon as its checks pass. Tasks that touch secrets, migrations, CI config or delete a lot of code still wait for you."
