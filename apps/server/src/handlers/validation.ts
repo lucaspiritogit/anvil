@@ -348,6 +348,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'crews:answer': object({ taskId: id, itemId: id, reply: text(100_000) }),
   'crews:choose': object({ taskId: id, pattern: oneOf(...CREW_PATTERNS) }),
   'crews:pick': object({ taskId: id, workerId: id }),
+  'crews:resolve': object({ taskId: id, keys: array(text(200), 500), state: oneOf('open', 'dismissed') }),
+  'crews:fix': object({ taskId: id, keys: array(text(200), 500) }),
   'crews:skills': none,
   'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier) }),
   'tasks:queue:remove': object({ taskId: id, id }),

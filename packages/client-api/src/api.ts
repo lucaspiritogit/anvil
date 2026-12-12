@@ -338,6 +338,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       answer: (input: IpcRequests['crews:answer']): Promise<void> => invoke('crews:answer', input),
       choose: (input: IpcRequests['crews:choose']): Promise<void> => invoke('crews:choose', input),
       pick: (input: IpcRequests['crews:pick']): Promise<void> => invoke('crews:pick', input),
+      resolve: (input: IpcRequests['crews:resolve']): Promise<void> => invoke('crews:resolve', input),
+      fix: (input: IpcRequests['crews:fix']): Promise<void> => invoke('crews:fix', input),
       skills: (): Promise<{ name: string; text: string }[]> => invoke('crews:skills'),
       onUpdated: (handler: (snapshot: CrewSnapshot) => void): (() => void) => subscribe<CrewSnapshot>('crew:updated', handler)
     },

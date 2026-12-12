@@ -106,6 +106,8 @@ export interface IpcRequests {
   'crews:answer': import('./crews').CrewAnswerInput
   'crews:choose': { taskId: string; pattern: import('./crews').CrewPattern }
   'crews:pick': { taskId: string; workerId: string }
+  'crews:resolve': import('./crews').CrewResolveInput
+  'crews:fix': import('./crews').CrewFixInput
   'crews:skills': undefined
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string }
   'tasks:queue:remove': { taskId: string; id: string }

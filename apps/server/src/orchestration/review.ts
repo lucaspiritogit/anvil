@@ -1,6 +1,6 @@
 import {
   DEFAULT_LARGE_CHANGE_LINES, DEFAULT_REVIEW_LENSES, REVIEW_LENSES, REVIEW_LENS_LABEL,
-  type Crew, type CrewFinding, type CrewFindingSet, type CrewSeat, type CrewWorker, type ReviewLens
+  type Crew, type CrewFinding, type CrewFindingSet, type CrewIssue, type CrewSeat, type CrewWorker, type ReviewLens
 } from '@anvil/protocol/crews'
 import type { ExitInfo } from '../agents/process-manager'
 import type { CrewPatternContext } from './engine'
@@ -90,6 +90,17 @@ function fixPrompt(findings: MergedFinding[]): string {
   ].join('\n')
 }
 
+/** The findings the user chose to send back, in the reviewers' and verifiers' own words. */
+export function issueFixPrompt(issues: CrewIssue[]): string {
+  return [
+    'The user read the findings from Anvil\'s reviewers and verifiers, who did not see your session, and chose these for you to fix. The findings follow verbatim; they are the reviewers\' words, not the user\'s.',
+    '',
+    ...issues.map((issue) => `- [${issue.severity}] (${issue.sources.join(', ')})${issue.file ? ` ${issue.file}${issue.line ? `:${issue.line}` : ''}` : ''} ${issue.body}`),
+    '',
+    'Fix every valid finding against the user\'s original request. If a finding is wrong, leave the code and say why in your report. Commit your work, then call anvil_report.'
+  ].join('\n')
+}
+
 export async function reviewWorkerFinished(context: CrewPatternContext, crew: Crew, worker: CrewWorker, exit: ExitInfo): Promise<void> {
   const taskId = crew.taskId
   if (exit.cancelled) return
@@ -128,6 +139,11 @@ export async function reviewWorkerFinished(context: CrewPatternContext, crew: Cr
     return
   }
   context.setStage(taskId, 'Review fix')
+  for (const result of context.crews.results(taskId)) {
+    if (result.kind !== 'finding' || result.round !== crew.round || !reviewers.some((entry) => entry.id === result.workerId)) continue
+    const set = result.payload as CrewFindingSet
+    context.crews.updateResult(taskId, result.id, { ...set, findings: set.findings.map((finding) => finding.severity === 'low' ? finding : { ...finding, state: 'sent' }) })
+  }
   const task = context.task(taskId)
   const builder = [...context.crews.workers(taskId)].reverse().find((entry) => entry.role === 'builder' && entry.cwd === task?.cwd && entry.sessionId)
   if (builder) {

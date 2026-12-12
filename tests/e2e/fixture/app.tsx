@@ -395,6 +395,7 @@ declare global {
     }
     workspaceTest: { select: (id: string) => Promise<void>; create: (name: string) => Promise<void> }
     fileMentionTest: { paths: Record<string, string[]>; delay: Record<string, number>; error: string | null; calls: string[] }
+    crewTest: { snapshot: import('@anvil/protocol/crews').CrewSnapshot | null; calls: [string, unknown][] }
     composerTest: {
       starts: IpcRequests['tasks:start'][]
       failNextStart: boolean
@@ -632,6 +633,7 @@ window.fileMentionTest = {
     'project-1': ['workbench/OnlyHere.ts']
   }, delay: {}, error: null, calls: []
 }
+window.crewTest = { snapshot: null, calls: [] }
 window.composerTest = {
   starts: [],
   failNextStart: false,
@@ -758,11 +760,16 @@ window.anvil = {
     }
   } : {}),
   crews: {
-    get: async () => { throw new Error('No crew in the fixture') },
+    get: async () => {
+      if (!window.crewTest.snapshot) throw new Error('No crew in the fixture')
+      return structuredClone(window.crewTest.snapshot)
+    },
     message: async () => { throw new Error('No crew in the fixture') },
-    answer: async () => {},
-    choose: async () => {},
-    pick: async () => {},
+    answer: async (input) => { window.crewTest.calls.push(['answer', input]) },
+    choose: async (input) => { window.crewTest.calls.push(['choose', input]) },
+    pick: async (input) => { window.crewTest.calls.push(['pick', input]) },
+    resolve: async (input) => { window.crewTest.calls.push(['resolve', input]) },
+    fix: async (input) => { window.crewTest.calls.push(['fix', input]) },
     skills: async () => [{ name: 'triage', text: '# Role: triage' }, { name: 'builder', text: '# Role: builder' }],
     onUpdated: () => () => {}
   },

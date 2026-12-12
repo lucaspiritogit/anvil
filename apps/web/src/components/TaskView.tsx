@@ -12,6 +12,7 @@ import { CopyableText } from './CopyableText'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskIssues } from './TaskIssues'
 import { CrewPanel } from './CrewPanel'
+import { crewIssues } from '@anvil/protocol/crews'
 import { useCrew } from '../hooks/use-crew'
 import { taskName } from '../task-name'
 import { useTaskIssues } from '../hooks/use-task-issues'
@@ -466,6 +467,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const crewTask = Boolean(task.crewPattern)
   const [activePanel, setActivePanel] = useState<TaskPanel>(crewTask && initialPanel === 'issues' ? 'crew' : initialPanel)
   const crew = useCrew(task.id, crewTask)
+  const crewNeeds = crew.snapshot
+    ? crew.snapshot.items.filter((item) => item.kind === 'question').length +
+      crewIssues(crew.snapshot.results).filter((issue) => issue.state === 'open' && issue.severity !== 'low').length
+    : 0
   const [outputWorker, setOutputWorker] = useState<string | null>(null)
   const openChanges = useCallback(() => setActivePanel('changes'), [])
   const conflictId = task.deliveryStatus === 'merge_conflict' ? task.mergeConflict?.id : undefined
@@ -643,8 +648,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
               {panel === 'issues' && 'Issues'}
               {panel === 'crew' && <>
                 Crew{' '}
-                {(crew.snapshot?.items.filter((item) => item.kind === 'question').length ?? 0) > 0 &&
-                  <span className="font-mono text-[11px] font-normal tabular-nums text-review">{crew.snapshot!.items.filter((item) => item.kind === 'question').length}?</span>}
+                {crewNeeds > 0 && <span className="font-mono text-[11px] font-normal tabular-nums text-warn">{crewNeeds}</span>}
               </>}
               {panel === 'changes' && <>
                 Changes{' '}
@@ -673,6 +677,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       <div className="relative flex flex-1 min-h-0 min-w-0">
         {worktree && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
         {crewTask && <CrewPanel snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
+          onOpenChanges={showsDiff && !split ? openChanges : undefined}
           onFilterOutput={(workerId) => {
             setOutputWorker(workerId)
             setActivePanel('output')

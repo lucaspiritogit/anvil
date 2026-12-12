@@ -186,11 +186,15 @@ export function crewTotals(workers: Pick<CrewWorker, 'inputTokens' | 'outputToke
 export const CREW_FINDING_SEVERITIES = ['high', 'medium', 'low'] as const
 export type CrewFindingSeverity = typeof CREW_FINDING_SEVERITIES[number]
 
+export type CrewFindingState = 'sent' | 'dismissed'
+
 export interface CrewFinding {
   severity: CrewFindingSeverity
   body: string
   file?: string
   line?: number
+  /** Set once the finding went to the builder or the user dismissed it. */
+  state?: CrewFindingState
 }
 
 /** A verifier's structured verdict, stored as a crew result of kind "verdict". */
@@ -380,3 +384,81 @@ export function parseCrewPrefix(prompt: string): { pattern: CrewPattern; prompt:
 
 /** Every role the default workflow may fill, in display order. */
 export const CREW_DEFAULT_ROLES: CrewRole[] = ['orchestrator', 'verifier', 'candidate', 'lane', 'seat', 'juror', 'reviewer']
+
+/** One problem for the user to act on, merged from every reviewer and verifier that reported it. */
+export interface CrewIssue {
+  key: string
+  severity: CrewFindingSeverity
+  body: string
+  file?: string
+  line?: number
+  /** Who reported it: lens names, or "Verifier". */
+  sources: string[]
+  workerIds: string[]
+  refs: { resultId: string; index: number }[]
+  state: 'open' | CrewFindingState
+}
+
+export interface CrewResolveInput {
+  taskId: string
+  keys: string[]
+  state: 'open' | 'dismissed'
+}
+
+export interface CrewFixInput {
+  taskId: string
+  keys: string[]
+}
+
+const SEVERITY_RANK: Record<CrewFindingSeverity, number> = { high: 0, medium: 1, low: 2 }
+
+function comparable(body: string): string {
+  return body.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 60)
+}
+
+/** The findings of the latest review and the latest failed verification, merged where they describe the same place. */
+export function crewIssues(results: CrewResult[]): CrewIssue[] {
+  const latest = (kind: CrewResultKind): CrewResult[] => {
+    const all = results.filter((result) => result.kind === kind && result.workerId)
+    const round = Math.max(-1, ...all.map((result) => result.round))
+    const byWorker = new Map<string, CrewResult>()
+    for (const result of all) if (result.round === round) byWorker.set(result.workerId!, result)
+    return [...byWorker.values()]
+  }
+  const issues: (CrewIssue & { states: (CrewFindingState | undefined)[] })[] = []
+  const add = (result: CrewResult, source: string, findings: CrewFinding[]): void => {
+    findings.forEach((finding, index) => {
+      const ref = { resultId: result.id, index }
+      const match = issues.find((issue) => issue.file === finding.file && issue.line === finding.line &&
+        ((finding.file !== undefined && finding.line !== undefined) || comparable(issue.body) === comparable(finding.body)))
+      if (match) {
+        match.refs.push(ref)
+        match.states.push(finding.state)
+        if (!match.sources.includes(source)) match.sources.push(source)
+        if (!match.workerIds.includes(result.workerId!)) match.workerIds.push(result.workerId!)
+        if (SEVERITY_RANK[finding.severity] < SEVERITY_RANK[match.severity]) match.severity = finding.severity
+        if (!match.body.includes(finding.body)) match.body = `${match.body}\n${finding.body}`
+        return
+      }
+      issues.push({
+        key: `${result.id}:${index}`, severity: finding.severity, body: finding.body,
+        ...(finding.file === undefined ? {} : { file: finding.file }), ...(finding.line === undefined ? {} : { line: finding.line }),
+        sources: [source], workerIds: [result.workerId!], refs: [ref], state: 'open', states: [finding.state]
+      })
+    })
+  }
+  for (const result of latest('finding')) {
+    const set = result.payload as CrewFindingSet
+    add(result, REVIEW_LENS_LABEL[set.lens as ReviewLens] ?? set.lens, set.findings ?? [])
+  }
+  for (const result of latest('verdict')) {
+    const verdict = result.payload as CrewVerdict
+    if (verdict.verdict === 'fail') add(result, 'Verifier', verdict.findings ?? [])
+  }
+  return issues
+    .map(({ states, ...issue }) => ({
+      ...issue,
+      state: states.every((state) => state === 'dismissed') ? 'dismissed' as const : states.every((state) => state !== undefined) ? 'sent' as const : 'open' as const
+    }))
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+}

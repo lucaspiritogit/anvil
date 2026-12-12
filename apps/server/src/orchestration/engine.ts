@@ -1,6 +1,6 @@
 import {
-  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewTotals,
-  type Crew, type CrewAnswerInput, type CrewMessage, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
+  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewIssues, crewTotals,
+  type Crew, type CrewAnswerInput, type CrewFinding, type CrewFindingState, type CrewFixInput, type CrewIssue, type CrewMessage, type CrewResolveInput, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
   type CrewSnapshot, type CrewStartInput, type CrewVerdict, type CrewWorker, type CrewWorkflow
 } from '@anvil/protocol/crews'
 import { randomUUID } from 'node:crypto'
@@ -25,7 +25,7 @@ import { crewFollowupPrompt, crewWorkerPrompt } from './verbatim'
 import { CREW_PATTERN_RUNNERS } from './patterns'
 import { handleCrewTool } from './tool-calls'
 import { startTriage, triageWorkerFinished } from './triage'
-import { completeWithReview, reviewWorkerFinished } from './review'
+import { completeWithReview, issueFixPrompt, reviewWorkerFinished } from './review'
 
 export { parseVerdict } from './results'
 
@@ -114,6 +114,10 @@ export interface CrewEngine {
   choose(input: { taskId: string; pattern: CrewPattern }): Promise<void>
   /** Keeps another best-of-N candidate instead of the one Anvil scored highest. */
   pick(input: { taskId: string; workerId: string }): Promise<void>
+  /** Dismisses findings the user disagrees with, or restores them. */
+  resolve(input: CrewResolveInput): Promise<void>
+  /** Sends the findings the user chose back to the builder. */
+  fix(input: CrewFixInput): Promise<void>
   cancel(taskId: string): boolean
   callTool(owner: CrewToolOwner, name: string, args: Record<string, unknown>): unknown
   isCrewTask(taskId: string): boolean
@@ -764,6 +768,47 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     publishTask(taskId)
   }
 
+  const markIssues = (taskId: string, issues: CrewIssue[], state: CrewFindingState | undefined): void => {
+    const results = new Map(crews.results(taskId).map((entry) => [entry.id, entry]))
+    for (const ref of issues.flatMap((issue) => issue.refs)) {
+      const entry = results.get(ref.resultId)
+      const payload = entry?.payload as { findings?: CrewFinding[] } | undefined
+      if (!entry || !payload?.findings?.[ref.index]) continue
+      const { state: _previous, ...finding } = payload.findings[ref.index]
+      const findings = payload.findings.map((current, index) => index === ref.index ? { ...finding, ...(state ? { state } : {}) } : current)
+      entry.payload = { ...payload, findings }
+      crews.updateResult(taskId, entry.id, entry.payload)
+    }
+  }
+
+  const resolve: CrewEngine['resolve'] = async ({ taskId, keys, state }) => {
+    crews.require(taskId)
+    const chosen = crewIssues(crews.results(taskId)).filter((issue) => keys.includes(issue.key) && issue.state !== 'sent')
+    markIssues(taskId, chosen, state === 'dismissed' ? 'dismissed' : undefined)
+    broadcast(taskId)
+  }
+
+  const fix: CrewEngine['fix'] = async ({ taskId, keys }) => {
+    const task = store.getTask(taskId)
+    if (!task) throw new Error('Task not found')
+    if (isTaskSettled(task)) throw new Error('This task is archived')
+    const crew = crews.require(taskId)
+    if (crew.status === 'running' || agentProcesses.isTaskActive(taskId)) throw new Error('Wait for the crew to stop before sending issues to the builder')
+    if (finishing.has(taskId) || task.deliveryStatus === 'finalizing') throw new Error('The crew is finishing. Wait and try again.')
+    const chosen = crewIssues(crews.results(taskId)).filter((issue) => keys.includes(issue.key) && issue.state === 'open')
+    if (!chosen.length) throw new Error('Choose at least one open issue')
+    markIssues(taskId, chosen, 'sent')
+    reopen(task, crew)
+    setStage(taskId, 'Review fix')
+    const count = `${chosen.length} issue${chosen.length === 1 ? '' : 's'}`
+    recordSystemEvent(taskId, `You sent ${count} to the builder.`)
+    note(taskId, 'in_progress', `You sent ${count} to the builder`, chosen.map((issue) => `- [${issue.severity}] ${issue.body}`).join('\n'))
+    const prompt = issueFixPrompt(chosen)
+    const builder = [...crews.workers(taskId)].reverse().find((worker) => worker.role === 'builder' && worker.cwd === task.cwd && worker.sessionId)
+    if (builder) resumeWorker(taskId, builder.id, prompt)
+    else await spawnWorker(taskId, { role: 'builder', label: `Issue fixer · round ${crew.round}`, seat: crew.workflow.roles.builder?.[0] ?? fallbackSeat(crew), anvilContext: [prompt] })
+  }
+
   const cancel: CrewEngine['cancel'] = (taskId) => {
     const crew = crews.get(taskId)
     if (!crew || crew.status === 'complete' || crew.status === 'cancelled') return false
@@ -788,6 +833,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     answer,
     choose,
     pick,
+    resolve,
+    fix,
     cancel,
     callTool,
     isCrewTask: (taskId) => Boolean(store.getTask(taskId)?.crewPattern)

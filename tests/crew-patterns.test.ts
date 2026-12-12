@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import type { Task } from '@anvil/protocol/types'
-import type { CrewRole, CrewSnapshot, CrewStartInput, CrewWorker } from '@anvil/protocol/crews'
+import { crewIssues, type CrewRole, type CrewSnapshot, type CrewStartInput, type CrewWorker } from '@anvil/protocol/crews'
 import { Store } from '../apps/server/src/store'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
@@ -176,6 +176,27 @@ test('reviewers: each lens reviews the final commit, findings become diff notes,
   expect(done.crew.status).toBe('complete')
   expect(await f.workers(task.id, 'reviewer')).toHaveLength(2)
   expect(f.gitDelivery.inspections.size).toBe(0)
+
+  let issues = crewIssues(done.results)
+  expect(issues.map((issue) => [issue.severity, issue.state, issue.sources])).toStrictEqual([['high', 'sent', ['Security', 'Edge cases']], ['low', 'open', ['Edge cases']]])
+  const minor = issues[1]
+  await f.registry.invoke('crews:resolve', { taskId: task.id, keys: [minor.key], state: 'dismissed' })
+  expect(crewIssues((await f.snapshot(task.id)).results)[1].state).toBe('dismissed')
+  await expect(f.registry.invoke('crews:fix', { taskId: task.id, keys: [minor.key] })).rejects.toThrow(/at least one open issue/)
+  await f.registry.invoke('crews:resolve', { taskId: task.id, keys: [minor.key], state: 'open' })
+  await f.registry.invoke('crews:fix', { taskId: task.id, keys: [minor.key] })
+  await f.tick()
+  const sent = f.agentProcesses.starts.at(-1)
+  expect(sent).toMatchObject({ workerId: builder.id, resumeSessionId: 'builder-session' })
+  expect(sent.prompt).toContain('- [low] (Edge cases) Consider trimming the email')
+  expect(sent.prompt).not.toContain('Password is logged')
+  expect((await f.snapshot(task.id)).crew).toMatchObject({ stage: 'Review fix', status: 'running' })
+  await expect(f.registry.invoke('crews:fix', { taskId: task.id, keys: [minor.key] })).rejects.toThrow(/Wait for the crew/)
+  await f.finish(builder)
+  const fixed = await f.snapshot(task.id)
+  expect(fixed.crew.status).toBe('complete')
+  issues = crewIssues(fixed.results)
+  expect(issues.map((issue) => issue.state)).toStrictEqual(['sent', 'sent'])
 })
 
 test('reviewers: a large change adds default reviewers even when none were chosen', async () => {
