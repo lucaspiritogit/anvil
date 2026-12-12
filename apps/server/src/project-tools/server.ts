@@ -1,0 +1,209 @@
+import { randomBytes } from 'node:crypto'
+import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
+import { Hono } from 'hono'
+import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+
+export interface ProjectToolConnection {
+  url: string
+  headers: Record<string, string>
+  close(): void
+}
+
+export type ProjectSource = { kind: 'new'; name: string } | { kind: 'clone'; url: string } | { kind: 'folder'; path: string }
+
+export type ProjectToolCall =
+  | { name: 'anvil_list_projects' }
+  | { name: 'anvil_create_project'; source: ProjectSource; prompt?: string }
+  | { name: 'anvil_start_task'; projectId: string; prompt: string }
+
+export type ProjectToolHandler = (taskId: string, call: ProjectToolCall) => Promise<unknown>
+
+interface Owner {
+  taskId: string
+  active: boolean
+  turn: number
+}
+
+const promptProperty = { type: 'string', minLength: 1, maxLength: 100_000 }
+
+export const PROJECT_TOOLS: Tool[] = [{
+  name: 'anvil_list_projects',
+  description: 'List the projects in this Anvil workspace with their ids and folders.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+}, {
+  name: 'anvil_create_project',
+  description: 'Add a project to Anvil so it shows in the user\'s sidebar and can run tasks. Give exactly one of name (a new empty Git repository in the workspace\'s projects folder), clone_url (clone a Git repository into that folder) or path (an absolute folder on this machine, created and initialized as a Git repository if it does not exist). Give prompt to also start a task in the new project with your agent; that task works on its own and you do not wait for it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$', maxLength: 100, description: 'Folder and project name for a new empty project.' },
+      clone_url: { type: 'string', maxLength: 2048, description: 'Git URL to clone.' },
+      path: { type: 'string', maxLength: 4096, description: 'Absolute folder to add as a project.' },
+      prompt: { ...promptProperty, description: 'Instructions for a task to start in the new project.' }
+    },
+    additionalProperties: false
+  }
+}, {
+  name: 'anvil_start_task',
+  description: 'Start a task in an existing Anvil project with your agent. The task works on its own in its own checkout and you do not wait for it; give it everything it needs in the prompt.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      project_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Project id from anvil_list_projects or anvil_create_project.' },
+      prompt: { ...promptProperty, description: 'Instructions for the task.' }
+    },
+    required: ['project_id', 'prompt'],
+    additionalProperties: false
+  }
+}]
+
+function record(input: unknown, allowed: string[]): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected an object')
+  const args = input as Record<string, unknown>
+  for (const key of Object.keys(args)) if (!allowed.includes(key)) throw new Error(`Unsupported argument: ${key}`)
+  return args
+}
+
+function text(value: unknown, field: string, max: number): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`${field} must be a non-empty string of at most ${max} characters`)
+  return value.trim()
+}
+
+export function projectToolCall(name: string, input: unknown): ProjectToolCall {
+  if (name === 'anvil_list_projects') {
+    record(input, [])
+    return { name }
+  }
+  if (name === 'anvil_start_task') {
+    const args = record(input, ['project_id', 'prompt'])
+    return { name, projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000) }
+  }
+  if (name === 'anvil_create_project') {
+    const args = record(input, ['name', 'clone_url', 'path', 'prompt'])
+    const given = (['name', 'clone_url', 'path'] as const).filter((key) => args[key] !== undefined)
+    if (given.length !== 1) throw new Error('Give exactly one of name, clone_url or path')
+    const source: ProjectSource = given[0] === 'name' ? { kind: 'new', name: text(args.name, 'name', 100) }
+      : given[0] === 'clone_url' ? { kind: 'clone', url: text(args.clone_url, 'clone_url', 2048) }
+        : { kind: 'folder', path: text(args.path, 'path', 4096) }
+    return { name, source, ...(args.prompt === undefined ? {} : { prompt: text(args.prompt, 'prompt', 100_000) }) }
+  }
+  throw new Error('Unknown project tool')
+}
+
+export class ProjectToolServer {
+  private readonly owners = new Map<string, Owner>()
+  private server?: ServerType
+  private starting?: Promise<string>
+  private closed = false
+
+  constructor(private readonly handle: ProjectToolHandler) {}
+
+  port(): number | undefined {
+    const address = this.server?.listening ? this.server.address() : undefined
+    return address && typeof address === 'object' ? address.port : undefined
+  }
+
+  private start(): Promise<string> {
+    if (this.closed) return Promise.reject(new Error('Project tools are closed'))
+    this.starting ??= this.listen().catch((error) => {
+      this.starting = undefined
+      throw error
+    })
+    return this.starting
+  }
+
+  private async listen(): Promise<string> {
+    const [{ Server }, { WebStandardStreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await Promise.all([
+      import('@modelcontextprotocol/sdk/server/index.js'),
+      import('@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'),
+      import('@modelcontextprotocol/sdk/types.js')
+    ])
+    if (this.closed) throw new Error('Project tools are closed')
+    const app = new Hono<{ Bindings: HttpBindings }>()
+    app.use('*', async (context, next) => {
+      const owner = this.owners.get(context.req.header('authorization') ?? '')
+      if (!owner?.active || context.req.header('origin') || context.env.incoming.url !== '/mcp') return context.body(null, 403)
+      if (context.req.method !== 'POST') {
+        context.header('Allow', 'POST')
+        return context.body(null, 405)
+      }
+      await next()
+    })
+    app.post('/mcp', async (context) => {
+      const authorization = context.req.header('authorization') ?? ''
+      const owner = this.owners.get(authorization)
+      if (!owner?.active) return context.body(null, 403)
+      const turn = owner.turn
+      const protocol = new Server({ name: 'anvil_projects', version: '1.0.0' }, { capabilities: { tools: {} } })
+      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: PROJECT_TOOLS }))
+      protocol.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        try {
+          if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) throw new Error('Agent turn has ended')
+          const result = await this.handle(owner.taskId, projectToolCall(params.name, params.arguments ?? {}))
+          return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+        } catch (error) {
+          return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }
+        }
+      })
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+      context.env.outgoing.once('close', () => { void protocol.close() })
+      await protocol.connect(transport)
+      return transport.handleRequest(context.req.raw)
+    })
+    app.onError((_, context) => context.body(null, 500))
+    const server = createAdaptorServer({ fetch: app.fetch, overrideGlobalObjects: false })
+    this.server = server
+    return new Promise<string>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', reject)
+        const address = server.address()
+        if (!address || typeof address === 'string') {
+          reject(new Error('Project tools did not bind'))
+          return
+        }
+        resolve(`http://127.0.0.1:${address.port}/mcp`)
+      })
+    })
+  }
+
+  async open(taskId: string): Promise<ProjectToolConnection> {
+    const url = await this.start()
+    if (this.closed) throw new Error('Project tools are closed')
+    let entry = [...this.owners.entries()].find(([, owner]) => owner.taskId === taskId && !owner.active)
+    if (!entry) {
+      entry = [`Bearer ${randomBytes(32).toString('hex')}`, { taskId, active: false, turn: 0 }]
+      this.owners.set(...entry)
+    }
+    const [authorization, owner] = entry
+    owner.active = true
+    owner.turn++
+    let released = false
+    return {
+      url,
+      headers: { Authorization: authorization },
+      close: () => {
+        if (released) return
+        released = true
+        owner.active = false
+      }
+    }
+  }
+
+  forgetTask(taskId: string): void {
+    for (const [authorization, owner] of this.owners) if (owner.taskId === taskId) this.owners.delete(authorization)
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    this.owners.clear()
+    await this.starting?.catch(() => {})
+    const server = this.server
+    if (server?.listening) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        if ('closeAllConnections' in server) server.closeAllConnections()
+      })
+    }
+  }
+}

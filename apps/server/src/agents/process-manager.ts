@@ -10,7 +10,7 @@ import { parseAgentLine } from './output'
 import { getAgentAdapter } from './adapters'
 import { listModels } from './models'
 import type { AgentExecutor, TaskResult, TaskSteeringInput } from './agent-executor'
-import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION } from './task-prompts'
+import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION } from './task-prompts'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -436,7 +436,8 @@ export class AgentProcessManager extends EventEmitter {
         const prompt = [
           input.prompt,
           ...(toolNames.has('anvil_browser') ? [BROWSER_TOOL_INSTRUCTION] : []),
-          ...(toolNames.has('anvil_ports') ? [PORT_TOOL_INSTRUCTION] : [])
+          ...(toolNames.has('anvil_ports') ? [PORT_TOOL_INSTRUCTION] : []),
+          ...(toolNames.has('anvil_projects') ? [PROJECT_TOOL_INSTRUCTION] : [])
         ].join('\n')
         const saveTaskMedia = this.saveTaskMedia
         return await client.execute({

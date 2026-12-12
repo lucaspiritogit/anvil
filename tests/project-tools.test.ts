@@ -1,0 +1,94 @@
+import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Project, Task } from '@anvil/protocol/types'
+import { ProjectToolServer, projectToolCall } from '../apps/server/src/project-tools/server'
+import { createProjectToolHandler, TASKS_PER_TASK } from '../apps/server/src/project-tools/actions'
+
+const caller = { id: 'caller', workspaceId: 'w1', agentId: 'codex', model: 'gpt', reasoningEffort: 'high', title: 'Plan the app' } as Task
+
+function fixture() {
+  const projects: Project[] = []
+  const events: Array<[string, string]> = []
+  let tasks = 0
+  const invoke = vi.fn(async (channel: string, input: Record<string, unknown>) => {
+    if (channel === 'tasks:start') return { id: `task-${++tasks}`, title: String(input.prompt).slice(0, 20) } as Task
+    const name = channel === 'projects:create' ? String(input.name) : channel === 'projects:clone' ? 'cloned' : 'folder'
+    const project = { id: `p-${projects.length + 1}`, name, path: String(input.path ?? `/ws/projects/${name}`) } as Project
+    projects.push(project)
+    return project
+  })
+  const initRepository = vi.fn(async () => {})
+  const handle = createProjectToolHandler({
+    store: { getTask: (id) => id === caller.id ? caller : undefined, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never },
+    invoke: invoke as never,
+    initRepository,
+    recordSystemEvent: (taskId, text) => { events.push([taskId, text]) }
+  })
+  return { projects, events, invoke, initRepository, handle }
+}
+
+test('parses project tool arguments', () => {
+  expect(projectToolCall('anvil_create_project', { name: 'shop', prompt: ' Build it ' })).toEqual({
+    name: 'anvil_create_project', source: { kind: 'new', name: 'shop' }, prompt: 'Build it'
+  })
+  expect(() => projectToolCall('anvil_create_project', { name: 'a', path: '/b' })).toThrow('exactly one')
+  expect(() => projectToolCall('anvil_create_project', {})).toThrow('exactly one')
+  expect(() => projectToolCall('anvil_start_task', { project_id: 'p', prompt: 'x', extra: 1 })).toThrow('Unsupported argument')
+  expect(() => projectToolCall('anvil_unknown', {})).toThrow('Unknown project tool')
+})
+
+test('creates a project and starts a task in it with the calling task\'s agent', async () => {
+  const f = fixture()
+  const result = await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'new', name: 'shop' }, prompt: 'Build a shop' })
+  expect(result).toEqual({ project: { id: 'p-1', name: 'shop', path: '/ws/projects/shop' }, task: { id: 'task-1', title: 'Build a shop' } })
+  expect(f.invoke).toHaveBeenCalledWith('projects:create', { name: 'shop', workspaceId: 'w1' })
+  expect(f.invoke).toHaveBeenCalledWith('tasks:start', {
+    workspaceId: 'w1', projectId: 'p-1', agentId: 'codex', prompt: 'Build a shop', model: 'gpt', reasoningEffort: 'high'
+  })
+  expect(f.events).toContainEqual(['task-1', 'Started by task "Plan the app"'])
+})
+
+test('creates and initializes a missing folder, and reuses a folder already added', async () => {
+  const f = fixture()
+  const root = await mkdtemp(join(tmpdir(), 'anvil-project-tools-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'nested', 'game')
+  await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'folder', path } })
+  expect((await stat(path)).isDirectory()).toBe(true)
+  expect(f.initRepository).toHaveBeenCalledWith(path)
+  expect(f.invoke).toHaveBeenCalledWith('projects:add', { path, workspaceId: 'w1' })
+  const again = await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'folder', path } })
+  expect(again).toEqual({ project: { id: 'p-1', name: 'folder', path } })
+  expect(f.invoke).toHaveBeenCalledTimes(1)
+  await expect(f.handle('caller', { name: 'anvil_create_project', source: { kind: 'folder', path: 'relative' } })).rejects.toThrow('absolute')
+})
+
+test('starts tasks in existing projects up to a limit per task', async () => {
+  const f = fixture()
+  await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'new', name: 'api' } })
+  await expect(f.handle('caller', { name: 'anvil_start_task', projectId: 'nope', prompt: 'x' })).rejects.toThrow('Project not found')
+  for (let index = 0; index < TASKS_PER_TASK; index++) await f.handle('caller', { name: 'anvil_start_task', projectId: 'p-1', prompt: 'Fix it' })
+  await expect(f.handle('caller', { name: 'anvil_start_task', projectId: 'p-1', prompt: 'Fix it' })).rejects.toThrow('ask the user')
+  const created = await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'new', name: 'web' }, prompt: 'Build' })
+  expect(created).toMatchObject({ project: { name: 'web' }, taskError: expect.stringContaining('ask the user') })
+})
+
+test('serves the project tools over MCP to the agent turn that owns them', async () => {
+  const handle = vi.fn(async () => ({ projects: [] }))
+  const server = new ProjectToolServer(handle)
+  onTestFinished(() => server.close())
+  const connection = await server.open('caller')
+  const client = new Client({ name: 'project-test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }))
+  onTestFinished(() => client.close())
+  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task'])
+  const result = await client.callTool({ name: 'anvil_list_projects', arguments: {} })
+  expect(result.content).toEqual([{ type: 'text', text: '{"projects":[]}' }])
+  expect(handle).toHaveBeenCalledWith('caller', { name: 'anvil_list_projects' })
+  connection.close()
+  await expect(client.callTool({ name: 'anvil_list_projects', arguments: {} })).rejects.toThrow()
+})

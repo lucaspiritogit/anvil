@@ -1,0 +1,92 @@
+import { mkdir, stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import type { Project, Task } from '@anvil/protocol/types'
+import type { Store } from '../store'
+import type { ProjectSource, ProjectToolHandler } from './server'
+
+export const TASKS_PER_TASK = 10
+
+export interface ProjectToolDependencies {
+  store: Pick<Store, 'getTask' | 'getProjects' | 'getActiveWorkspace'>
+  invoke(channel: string, input: unknown): unknown
+  initRepository(path: string): Promise<unknown>
+  recordSystemEvent(taskId: string, text: string): void
+}
+
+const summary = (project: Project) => ({ id: project.id, name: project.name, path: project.path })
+
+async function missing(path: string): Promise<boolean> {
+  try {
+    if (!(await stat(path)).isDirectory()) throw new Error(`${path} is a file, not a folder`)
+    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    throw error
+  }
+}
+
+export function createProjectToolHandler(deps: ProjectToolDependencies): ProjectToolHandler {
+  const started = new Map<string, number>()
+
+  const caller = (taskId: string): Task => {
+    const task = deps.store.getTask(taskId)
+    if (!task) throw new Error('Task not found')
+    return task
+  }
+
+  const addProject = async (task: Task, source: ProjectSource): Promise<Project> => {
+    const workspaceId = task.workspaceId
+    if (source.kind === 'new') return await deps.invoke('projects:create', { name: source.name, workspaceId }) as Project
+    if (source.kind === 'clone') return await deps.invoke('projects:clone', { url: source.url, workspaceId }) as Project
+    if (!isAbsolute(source.path)) throw new Error('path must be an absolute folder')
+    const existing = deps.store.getProjects(workspaceId).find((project) => project.path === source.path)
+    if (existing) return existing
+    if (await missing(source.path)) {
+      await mkdir(source.path, { recursive: true })
+      await deps.initRepository(source.path)
+    }
+    return await deps.invoke('projects:add', { path: source.path, workspaceId }) as Project
+  }
+
+  const startTask = async (task: Task, project: Project, prompt: string): Promise<Task> => {
+    const count = started.get(task.id) ?? 0
+    if (count >= TASKS_PER_TASK) throw new Error(`This task already started ${TASKS_PER_TASK} tasks; ask the user to start more`)
+    if (deps.store.getActiveWorkspace().id !== task.workspaceId) {
+      throw new Error('The user switched Anvil to another workspace; ask them to switch back to start the task')
+    }
+    started.set(task.id, count + 1)
+    try {
+      const created = await deps.invoke('tasks:start', {
+        workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, prompt,
+        ...(task.model ? { model: task.model } : {}),
+        ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {})
+      }) as Task
+      deps.recordSystemEvent(task.id, `Started task "${created.title}" in ${project.name}`)
+      deps.recordSystemEvent(created.id, `Started by task "${task.title}"`)
+      return created
+    } catch (error) {
+      started.set(task.id, count)
+      throw error
+    }
+  }
+
+  return async (taskId, call) => {
+    const task = caller(taskId)
+    if (call.name === 'anvil_list_projects') return { projects: deps.store.getProjects(task.workspaceId).map(summary) }
+    if (call.name === 'anvil_start_task') {
+      const project = deps.store.getProjects(task.workspaceId).find((entry) => entry.id === call.projectId)
+      if (!project) throw new Error('Project not found; call anvil_list_projects for the ids')
+      const created = await startTask(task, project, call.prompt)
+      return { task: { id: created.id, title: created.title, project: project.name } }
+    }
+    const project = await addProject(task, call.source)
+    deps.recordSystemEvent(task.id, `Added project ${project.name} at ${project.path}`)
+    if (!call.prompt) return { project: summary(project) }
+    try {
+      const created = await startTask(task, project, call.prompt)
+      return { project: summary(project), task: { id: created.id, title: created.title } }
+    } catch (error) {
+      return { project: summary(project), taskError: error instanceof Error ? error.message : String(error) }
+    }
+  }
+}
