@@ -9,6 +9,7 @@ import type { TaskExecution } from '../tasks/task-execution'
 import type { Task, TaskQueuedPrompt } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import type { CrewEngine } from '../orchestration/engine'
+import { promptWithScreenshots, type TaskMediaFile } from '../task-media-storage'
 
 interface SteeringHandlerDependencies extends TaskContext {
   recordSystemEvent: RecordSystemEvent
@@ -22,7 +23,7 @@ interface SteeringHandlerDependencies extends TaskContext {
 
 export const STEER_FALLBACK_NOTICE = "Couldn't add your message to the current turn, so it's queued for after it."
 
-type TurnSettings = Pick<TaskQueuedPrompt, 'model' | 'reasoningEffort'>
+type TurnSettings = Pick<TaskQueuedPrompt, 'model' | 'reasoningEffort' | 'media'>
 
 const STOPPING_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
 
@@ -53,36 +54,44 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const task = store.updateTask(taskId, { promptQueue })
     if (task) send('task:updated', task)
   }
-  const enqueue = (taskId: string, message: string, { model, reasoningEffort }: TurnSettings, notice?: string): void => {
+  const screenshots = (taskId: string, media: readonly string[] | undefined): TaskMediaFile[] =>
+    [...new Set(media ?? [])].map((id) => {
+      const file = store.taskMedia.attach(taskId, id)
+      if (!file) throw new Error('This screenshot does not belong to the task')
+      if (file === 'expired') throw new Error('This screenshot has expired and can no longer be attached. Remove it and try again.')
+      return file
+    })
+  const enqueue = (taskId: string, message: string, { model, reasoningEffort, media }: TurnSettings, notice?: string): void => {
     saveQueue(taskId, [...queueOf(taskId), {
       id: randomUUID(), message, queuedAt: Date.now(),
-      ...(model !== undefined ? { model } : {}), ...(reasoningEffort !== undefined ? { reasoningEffort } : {})
+      ...(model !== undefined ? { model } : {}), ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      ...(media?.length ? { media: [...media] } : {})
     }])
     if (notice) recordSystemEvent(taskId, notice)
   }
-  const withNotes = (taskId: string, typed: string): { message: string; markNotesSent: () => void } => {
+  const withNotes = (taskId: string, typed: string, media?: readonly string[]): { message: string; markNotesSent: () => void } => {
     const notes = store.getComments(taskId).filter((comment) => comment.sentAt === null)
     return {
-      message: withDiffNotes(typed, notes),
+      message: promptWithScreenshots(withDiffNotes(typed, notes), screenshots(taskId, media)),
       markNotesSent: () => {
         if (notes.length) store.markCommentsSent(taskId, Date.now(), notes.map((comment) => comment.id))
       }
     }
   }
 
-  const steerLive = async (task: Task, typed: string): Promise<void> => {
+  const steerLive = async (task: Task, typed: string, media?: readonly string[]): Promise<void> => {
     if (!getAgent(task.agentId)?.supportsSteering) throw new Error('This agent cannot accept input while running.')
     if (!task.sessionId) throw new Error('This task does not have an agent session yet')
     if (!agentProcesses.isRunning(task.id)) throw new Error('The agent is between turns.')
-    const { message, markNotesSent } = withNotes(task.id, typed)
+    const { message, markNotesSent } = withNotes(task.id, typed, media)
     // Never redirect a racing send into a different issue's session.
     await agentProcesses.steer({ taskId: task.id, sessionId: task.sessionId, message })
     markNotesSent()
     recordSystemEvent(task.id, `You (steered):\n${message}`)
   }
 
-  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort }: TurnSettings, label = 'You'): Promise<void> => {
-    const { message, markNotesSent } = withNotes(taskId, typed)
+  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort, media }: TurnSettings, label = 'You'): Promise<void> => {
+    const { message, markNotesSent } = withNotes(taskId, typed, media)
     await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
       recordSystemEvent,
       check,
@@ -127,20 +136,21 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const { taskId, mode = 'steer' } = input
     if (crews?.isCrewTask(taskId)) {
       requireOpenTask(taskId)
-      const { message, markNotesSent } = withNotes(taskId, input.message)
-      await crews.message({ taskId, text: message })
+      const { message, markNotesSent } = withNotes(taskId, input.message, input.media)
+      await crews.message({ taskId, text: message, ...(input.targets?.length ? { targets: input.targets } : {}) })
       markNotesSent()
       return
     }
     const typed = input.message.trim()
     const task = requireOpenTask(taskId)
+    screenshots(taskId, input.media)
     if (task.status === 'running' || taskOperationKind(store, taskId) === 'steer') {
       if (mode === 'queue') {
         enqueue(taskId, typed, input, `Queued for after this turn:\n${typed}`)
         return
       }
       try {
-        await withTaskOperation(store, taskId, 'steer', async (check) => steerLive(check(), typed))
+        await withTaskOperation(store, taskId, 'steer', async (check) => steerLive(check(), typed, input.media))
       } catch {
         if (!store.getTask(taskId)) throw new Error('Task was deleted')
         enqueue(taskId, typed, input, STEER_FALLBACK_NOTICE)
@@ -176,7 +186,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     saveQueue(taskId, queue.filter((entry) => entry.id !== id))
     try {
       await withTaskOperation(store, taskId, 'steer', (check) => task.status === 'running'
-        ? steerLive(check(), item.message)
+        ? steerLive(check(), item.message, item.media)
         : resume(taskId, item.message, check, item, 'You (from queue)'))
     } catch (error) {
       if (store.getTask(taskId)) {

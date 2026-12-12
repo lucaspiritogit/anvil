@@ -18,7 +18,10 @@ export interface HttpRuntime {
   designFile(token: string, designId: string, path: string): Promise<string | undefined>
   designAuthorized(token: string, designId: string): boolean
   designPreview?(token: string, designId: string, frameId?: string): Promise<string | undefined>
+  taskMedia?(token: string, taskId: string, mediaId: string): TaskMediaResponse | Promise<TaskMediaResponse>
 }
+
+export type TaskMediaResponse = { bytes: Uint8Array; mimeType: string } | 'unauthorized' | 'expired' | undefined
 
 export interface HttpServerAuth {
   verifyPassword(candidate: string): Promise<boolean>
@@ -90,7 +93,8 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     })
     context.header('Cache-Control', 'no-store')
     const designFile = context.req.path.startsWith('/design-files/')
-    if (!designFile && (options.requireAuthentication || !isLoopbackAddress(getConnInfo(context).remote.address)) &&
+    const tokenInPath = designFile || context.req.path.startsWith('/task-media/')
+    if (!tokenInPath && (options.requireAuthentication || !isLoopbackAddress(getConnInfo(context).remote.address)) &&
       !await authorized(context.req.header('authorization'), options.auth)) {
       context.header('WWW-Authenticate', 'Basic realm="Anvil", charset="UTF-8"')
       throw new HTTPException(401, { message: 'Authentication required' })
@@ -225,6 +229,22 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     context.header('Access-Control-Allow-Origin', '*')
     context.header('X-Content-Type-Options', 'nosniff')
     return context.body(new Uint8Array(body))
+  })
+  app.get('/task-media/:token/:taskId/:mediaId', async (context) => {
+    const { token, taskId, mediaId } = context.req.param()
+    if (!/^[A-Za-z0-9_-]+$/.test(token) || !/^[A-Za-z0-9_-]+$/.test(taskId) || !/^[a-f0-9]{64}$/.test(mediaId)) {
+      throw new HTTPException(404, { message: 'Not found' })
+    }
+    const media = await runtime.taskMedia?.(token, taskId, mediaId)
+    if (media === 'unauthorized') throw new HTTPException(401, { message: 'Invalid or expired media token' })
+    if (media === 'expired') throw new HTTPException(410, { message: 'Media expired' })
+    if (!media || !['image/png', 'image/jpeg', 'image/webp'].includes(media.mimeType)) throw new HTTPException(404, { message: 'Not found' })
+    context.header('Content-Type', media.mimeType)
+    context.header('Cache-Control', 'private, max-age=3600, immutable')
+    context.header('X-Content-Type-Options', 'nosniff')
+    context.header('Content-Security-Policy', "default-src 'none'; sandbox")
+    context.header('Cross-Origin-Resource-Policy', 'cross-origin')
+    return context.body(new Uint8Array(media.bytes))
   })
   app.post(
     '/rpc',

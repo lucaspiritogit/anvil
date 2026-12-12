@@ -1,4 +1,4 @@
-import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMENT_LIMITS } from '@anvil/protocol/types'
+import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMENT_LIMITS, TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
 import { MIN_FONT_SIZE, MAX_FONT_SIZE, OVERVIEW_COLOR_PATTERN, WALLPAPER_ID_PATTERN } from '@anvil/protocol/appearance'
 import { parseTaskAttachments } from '@anvil/protocol/task-attachments'
 import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
@@ -332,6 +332,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     }
     return request
   },
+  'tasks:media-token': id,
+  'tasks:media': id,
   'tasks:diff': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
@@ -351,7 +353,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'crews:resolve': object({ taskId: id, keys: array(text(200), 500), state: oneOf('open', 'dismissed') }),
   'crews:fix': object({ taskId: id, keys: array(text(200), 500) }),
   'crews:skills': none,
-  'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier) }),
+  'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),

@@ -10,6 +10,7 @@ import { btn, cn, field } from '../ui'
 import { formatCost, formatTokens } from '../format'
 import { useStore } from '../state/store'
 import { StatusGlyph } from './StatusGlyph'
+import { CrewScreenshots } from './CrewScreenshots'
 import { CAP, CARD, CrewTimeline, CrewWorkerModal, SMALL, TAG, WORKER_WORD, latest, shortLabel } from './CrewTimeline'
 
 const SEVERITY: Record<CrewIssue['severity'], { label: string; tone: string }> = {
@@ -571,6 +572,8 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
                     : 'No verifier or reviewer reported a problem.'}
               </p>}
             </section>
+
+            <CrewScreenshots taskId={taskId} workers={workers} agentFilter={agentFilter} onOpenWorker={setOpenWorker} />
 
             {activity.length > 0 && <details className="text-[13px]">
               <summary className="cursor-pointer select-none text-dim hover:text-fg">Activity · {plural(activity.length, 'update')}</summary>

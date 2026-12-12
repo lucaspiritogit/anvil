@@ -254,7 +254,7 @@ interface AnvilState {
 
   loadAgentModels: (agentId: string) => Promise<void>
   startTask: (input: { projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
-  steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string }) => Promise<void>
+  steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string; media?: string[]; targets?: string[] }) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
   steerQueuedPrompt: (taskId: string, id: string) => Promise<void>

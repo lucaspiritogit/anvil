@@ -17,6 +17,7 @@ import type {
   TaskImageAttachment,
   TaskEvent,
   TaskEventCategory,
+  TaskEventMedia,
   TaskUsage,
   StreamName
 } from '@anvil/protocol/types'
@@ -209,7 +210,8 @@ export class AgentProcessManager extends EventEmitter {
     private readonly codexClient?: AgentExecutor,
     private readonly createExecutor = (agentId: string, workspace: WorkspaceExecutionContext, catalogue?: () => Promise<ProviderModelList>): AgentExecutor => getAgentAdapter(agentId).createExecutor(workspace, catalogue),
     private readonly taskWorkspace?: (taskId: string) => WorkspaceExecutionContext,
-    private readonly openTaskTools?: (taskId: string, selection: TaskToolSelection) => Promise<TaskToolConnection>
+    private readonly openTaskTools?: (taskId: string, selection: TaskToolSelection) => Promise<TaskToolConnection>,
+    private readonly saveTaskMedia?: (taskId: string, media: Parameters<NonNullable<TaskInput['saveMedia']>>[0]) => TaskEventMedia
   ) {
     super()
   }
@@ -433,7 +435,11 @@ export class AgentProcessManager extends EventEmitter {
         const prompt = taskTools?.mcpServers.some((server) => server.name === 'anvil_browser')
           ? `${input.prompt}\n${BROWSER_TOOL_INSTRUCTION}`
           : input.prompt
-        return await client.execute({ ...input, taskId: key, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal },
+        const saveTaskMedia = this.saveTaskMedia
+        return await client.execute({
+          ...input, taskId: key, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal,
+          ...(saveTaskMedia ? { saveMedia: (media) => saveTaskMedia(opts.taskId, media) } : {})
+        },
           (event) => this.emitExecutorEvent(event, issueId, owner))
       } finally {
         await taskTools?.close()

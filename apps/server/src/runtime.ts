@@ -27,6 +27,7 @@ import { GitHubClient } from './github-client'
 import { registerProjectHandlers } from './handlers/projects'
 import { registerReviewHandlers } from './handlers/review'
 import { registerTaskHandlers } from './handlers/tasks'
+import { resolveTaskMedia, TaskMediaTokens } from './task-media-storage'
 import { registerSteeringHandlers } from './handlers/steering'
 import { registerWorkspaceHandlers } from './handlers/workspaces'
 import { registerConnectionsHandlers, registerSettingsHandlers } from './handlers/settings'
@@ -178,7 +179,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     }
   }
   const agentProcesses = new AgentProcessManager(undefined, undefined, undefined,
-    (taskId) => resolveTaskWorkspace(store, taskId), openTaskTools)
+    (taskId) => resolveTaskWorkspace(store, taskId), openTaskTools,
+    (taskId, media) => store.taskMedia.save(taskId, media))
   const worktreeOwners = new Map<string, string>()
   const rememberWorktreeOwners = (): void => {
     for (const task of store.getTasks()) worktreeOwners.set(task.id, task.workspaceId)
@@ -324,11 +326,13 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     deferTaskCleanup: execution.deferTaskCleanup, skipTaskCleanup: execution.skipTaskCleanup, projectMemory, projectsChanged: (workspaceId) => {
     if (workspaceId === store.getActiveWorkspace().id) broadcast('projects:changed', store.getProjects(workspaceId))
   } })
+  const mediaTokens = new TaskMediaTokens()
   registerTaskHandlers(ipc, {
     ...context,
     ...taskEvents,
     ...execution,
     crews,
+    mediaTokens,
     promptWithProjectMemory: taskMemory.promptWithProjectMemory
   })
   const reviewContext = {
@@ -459,6 +463,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     designFile: designs.file,
     designAuthorized: designs.authorized,
     designPreview: designs.preview,
+    taskMedia: (token: string, taskId: string, mediaId: string) =>
+      resolveTaskMedia({ tokens: mediaTokens, storage: store.taskMedia, hasTask: (id) => !!store.getTask(id) }, token, taskId, mediaId),
     subscribe(channel: string, listener: (payload: unknown) => void): () => void {
       const receive = (name: string, payload: unknown): void => { if (name === channel) listener(payload) }
       events.on('event', receive)

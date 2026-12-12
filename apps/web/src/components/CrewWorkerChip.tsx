@@ -18,3 +18,16 @@ export function useCrewModelName(worker: Pick<CrewWorker, 'agentId' | 'model'>):
   if (!worker.model) return worker.agentId
   return describeModel(worker.model, worker.agentId, catalogue?.displayByModel?.[worker.model]).name || worker.model
 }
+
+export function CrewWorkerChip({ worker, label, onOpen }: { worker: Pick<CrewWorker, 'agentId' | 'model'>; label: string; onOpen?: () => void }): JSX.Element {
+  const model = useCrewModelName(worker)
+  const content = <>
+    <CrewWorkerLogo worker={worker} size={14} />
+    <span className="min-w-0 truncate text-[13px] font-semibold">{label}</span>
+  </>
+  const className = 'flex min-w-0 max-w-full items-center gap-2 border border-line-strong bg-hover px-2 py-1 text-left text-fg'
+  return onOpen
+    ? <button type="button" title={`${label} · ${model}`} aria-label={`Open ${label}`} onClick={onOpen}
+      className={`${className} hover:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent`}>{content}</button>
+    : <span title={`${label} · ${model}`} className={className}>{content}</span>
+}
