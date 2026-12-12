@@ -780,20 +780,21 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     return withTaskOperation(store, taskId, 'ship', async (check) => {
       const current = store.getTask(taskId)
       if (!current) throw new Error('Task not found')
-      const project = store.getProjects(current.workspaceId).find((item) => item.id === current.projectId)
-      if (!project) throw new Error('Project not found')
+      const owner = store.getProjects(current.workspaceId).find((item) => item.id === current.projectId)
+      if (!owner) throw new Error('Project not found')
       const pushNow = push ?? true
       if (isLocalTask(current)) {
         return commitLocalTask(taskId, pushNow, (task, local, pull) =>
           shipMessage(task, local, () => gitDelivery.getWorkingTreeDiff(local.path, task.reviewPaths!), check, message, pull), check, true)
       }
-      const { task, branchName, headCommit } = requireReviewableTask(taskId)
-      return withProjectShip(project.id, async () => {
+      requireReviewableTask(taskId)
+      return withProjectShip(owner.id, async () => {
         const syncCheck = () => {
           check()
           requireReviewableTask(taskId)
         }
-        syncCheck()
+        check()
+        const { task, project, branchName, headCommit } = requireReviewableTask(taskId)
         await requireProjectDeliveryAvailable(project, taskId)
         const targetBranch = await shipTargetBranch(gitDelivery, project)
         if (targetBranch === branchName) {

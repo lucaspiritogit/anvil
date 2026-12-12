@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { BranchSyncStatus, Task } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
+import { useShipTarget } from '../state/ship-target'
 import { btn, cn, field, modal } from '../ui'
 import { AiGenerateButton } from './AiGenerateButton'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
@@ -59,6 +60,7 @@ export function ShipMessageModal({ task, push, onClose }: { task: Task; push: bo
   const dialogRef = useRef<HTMLDialogElement>(null)
   const previousFocus = useRef(document.activeElement)
   const inFlight = useRef(false)
+  const target = useShipTarget(task)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<'drafting' | 'committing' | 'pulling' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -131,7 +133,7 @@ export function ShipMessageModal({ task, push, onClose }: { task: Task; push: bo
       <p id="ship-message-description" className={cn(modal.copy, 'break-words')}>
         {local
           ? <>Commit {fileCount} file{fileCount === 1 ? '' : 's'} this task modified to the current branch{push ? ', then push it to the remote' : ''}. Other staged or working-tree changes are left untouched.</>
-          : <>Squash {fileCount} changed file{fileCount === 1 ? '' : 's'} from {task.branchName ?? 'the task branch'} into one commit on the checked-out branch{push ? ', then push it to the remote' : ''}.</>}
+          : <>Squash {fileCount} changed file{fileCount === 1 ? '' : 's'} from {task.branchName ?? 'the task branch'} into one commit on {target ?? 'the ship target branch'}{push ? ', then push it to the remote' : ''}.</>}
       </p>
       {sync && <SyncBanner sync={sync} push={push} pulling={busy === 'pulling'} onPull={() => void pull()} />}
       <div className={field.wrap}>

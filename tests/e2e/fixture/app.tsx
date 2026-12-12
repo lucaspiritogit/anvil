@@ -238,6 +238,13 @@ const events = (taskId: string): TaskEvent[] => {
 }
 
 const eventHistories = new Map<string, TaskEvent[]>()
+const deliveryFailure = (taskId: string, label: string, message: string): Error => {
+  window.dispatchEvent(new CustomEvent('fixture:output', { detail: {
+    id: `delivery-failure-${Date.now()}`, taskId, ts: Date.now(), stream: 'system', kind: 'delivery', category: 'error', text: `${label}: ${message}`
+  } satisfies TaskEvent }))
+  return new Error(message)
+}
+
 const taskHistory = (taskId: string): TaskEvent[] => {
   if (!eventHistories.has(taskId)) eventHistories.set(taskId, events(taskId).map((event, index) => ({ ...event, sequence: index + 1 })))
   return eventHistories.get(taskId)!
@@ -1381,7 +1388,7 @@ window.anvil = {
     undoShip: async (taskId: string) => {
       window.dispatchEvent(new CustomEvent('fixture:undo-ship', { detail: { taskId } }))
       await new Promise((resolve) => setTimeout(resolve, 100))
-      if (query.has('undoShipFailure')) throw new Error('main has moved since this task was shipped. Undo only works while the shipped commit is the latest one on the checked-out branch.')
+      if (query.has('undoShipFailure')) throw deliveryFailure(taskId, 'Could not undo the ship', 'main has moved since this task was shipped. Undo only works while the shipped commit is the latest one on main.')
       return update({
         ...tasks.find((task) => task.id === taskId)!,
         deliveryStatus: 'reviewable', shippedCommit: undefined, shippedHead: undefined, pushedCommit: undefined, reviewedAt: undefined
@@ -1390,9 +1397,9 @@ window.anvil = {
     ship: async (input) => {
       window.dispatchEvent(new CustomEvent('fixture:ship', { detail: input }))
       await new Promise((resolve) => setTimeout(resolve, 200))
-      if (query.has('shipFailure')) throw new Error('Commit or stash local changes in the project before merging this task.')
-      if (query.has('mergeFailure')) throw new Error('Merge failed. The task was not merged.')
-      if (query.has('mergePreviewFailure')) throw new Error('Check out a branch before merging')
+      if (query.has('shipFailure')) throw deliveryFailure(input.taskId, 'Could not ship', 'Commit or stash local changes in the project before merging this task.')
+      if (query.has('mergeFailure')) throw deliveryFailure(input.taskId, 'Could not ship', 'Merge failed. The task was not merged.')
+      if (query.has('mergePreviewFailure')) throw deliveryFailure(input.taskId, 'Could not ship', 'The ship target branch main does not exist in this project. Choose another branch in the project settings.')
       if (query.has('mergeConflict')) return beginConflict(input.taskId, input.push ? 'merge_and_push' : 'merge')
       return update({
         ...tasks.find((task) => task.id === input.taskId)!,

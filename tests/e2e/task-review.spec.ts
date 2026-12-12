@@ -102,12 +102,13 @@ test('the Ship menu offers an editable message', async ({ page }) => {
     .toEqual([{ taskId: 'review', push: true, message: 'feat: tighten sidebar spacing' }])
 })
 
-test('ship errors stay next to the button without shipping the task', async ({ page }) => {
+test('ship errors go to the task output without shipping the task', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=review&mergeFailure=1')
-  await page.getByRole('tab', { name: /^Changes/ }).click()
   const ship = page.getByRole('button', { name: /^Ship( to |$)/ })
-  await ship.click({ delay: 1000 })
-  await expect(page.getByRole('alert').filter({ hasText: 'Merge failed. The task was not merged.' })).toBeVisible()
+  await expect(page.getByRole('log', { name: 'Task output' })).toContainText('The sidebar spacing is updated')
+  await ship.click({ delay: 1500 })
+  await expect(page.getByRole('log', { name: 'Task output' })).toContainText('Could not ship: Merge failed. The task was not merged.')
+  await expect(page.getByRole('alert').filter({ hasText: 'Merge failed' })).toHaveCount(0)
   await expect(ship).toBeEnabled()
   await expect(page.getByLabel('Task status', { exact: true })).toContainText('Ready to ship')
 })
@@ -134,9 +135,10 @@ test('ship conflicts stay in progress while the agent resolves them', async ({ p
 
 test('a checkout that cannot be shipped reports why', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=review&mergePreviewFailure=1')
-  await page.getByRole('tab', { name: /^Changes/ }).click()
-  await page.getByRole('button', { name: /^Ship( to |$)/ }).click({ delay: 1000 })
-  await expect(page.getByRole('alert').filter({ hasText: 'Check out a branch before merging' })).toBeVisible()
+  await expect(page.getByRole('log', { name: 'Task output' })).toContainText('The sidebar spacing is updated')
+  await page.getByRole('button', { name: /^Ship to main$/ }).click({ delay: 1500 })
+  await expect(page.getByRole('log', { name: 'Task output' })).toContainText('Could not ship: The ship target branch main does not exist in this project.')
+  await expect(page.getByRole('alert').filter({ hasText: 'does not exist' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toBeEnabled()
 })
 
