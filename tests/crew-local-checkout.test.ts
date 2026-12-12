@@ -95,7 +95,7 @@ test('applies a crew worker\'s commit to the local checkout as uncommitted chang
   expect(await readFile(join(repo, 'app', 'other.ts'), 'utf8')).toBe('one\ntwo b\nthree\n')
 
   await writeFile(join(repo, 'app', 'other.ts'), 'rewritten by the user\n')
-  await expect(manager.applyToCheckout(repo, candidates[1], candidates[0])).rejects.toThrow('The local checkout changed while the crew worked')
+  await expect(manager.applyToCheckout(repo, candidates[1], candidates[0])).rejects.toThrow('The local checkout has edits that overlap')
   expect(await readFile(join(repo, 'app', 'b.ts'), 'utf8')).toBe('b\n')
 })
 

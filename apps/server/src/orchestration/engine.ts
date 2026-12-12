@@ -213,6 +213,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const workerBases = new Map<string, string>()
   const mergeCheckouts = new Map<string, MergeCheckout>()
   const landed = new Map<string, { commit: string; head: string }>()
+  const commitBases = new Map<string, string>()
   const reminded = new Set<string>()
   const pendingRoutes = new Map<string, PendingRoute[]>()
   const idleStates = new Map<string, {
@@ -401,7 +402,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         const base = isLocalTask(task) ? await gitDelivery.snapshotCheckout(project.path, taskId) : task.baseCommit
         if (!base) throw new Error('The crew has no starting commit')
         workerBases.set(key, base)
-        if (isLocalTask(task)) landed.set(taskId, { commit: base, head: base })
+        if (isLocalTask(task)) landed.delete(taskId)
         const checkout = await gitDelivery.addWorkerWorktree(project.path, taskId, checkoutName(worker.id), base, stillRunning(taskId))
         worker = crews.updateWorker(taskId, worker.id, { cwd: checkout.cwd })
         recordSystemEvent(taskId, `${worker.label} checkout: ${checkout.cwd}\nBranch: ${checkout.branchName}`)
@@ -522,15 +523,17 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const worker = crews.worker(taskId, workerId)
     const base = workerBases.get(`${taskId}:${workerId}`) ?? task.baseCommit
     if (!worker || !base) throw new Error('Crew worker not found')
-    return gitDelivery.commitWorkerWorktree(project.path, taskId, checkoutName(workerId), base, `${task.title} (${worker.label})`, {
+    const delivery = await gitDelivery.commitWorkerWorktree(project.path, taskId, checkoutName(workerId), base, `${task.title} (${worker.label})`, {
       onFinisherCommand: (command) => recordSystemEvent(taskId, `${worker.label}: ${command}`, 'did_not_commit')
     })
+    commitBases.set(`${taskId}:${delivery.headCommit}`, base)
+    return delivery
   }
 
   const resetCrewBranch: CrewPatternContext['resetCrewBranch'] = async (taskId, commit) => {
     const { task, project } = requireProject(taskId)
     if (isLocalTask(task)) {
-      const from = landed.get(taskId)?.commit ?? task.headCommit ?? task.baseCommit
+      const from = landed.get(taskId)?.commit ?? commitBases.get(`${taskId}:${commit}`) ?? task.headCommit ?? task.baseCommit
       if (!from) throw new Error('The crew has no starting commit')
       await gitDelivery.applyToCheckout(project.path, from, commit)
       await commitLocal(taskId, task, project.path, commit)
@@ -817,7 +820,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         const baseCommit = await gitDelivery.snapshotCheckout(project.path, taskId)
         const updated = store.updateTask(taskId, { cwd: project.path, deliveryStatus: 'unavailable', baseCommit })
         if (updated) send('task:updated', updated)
-        recordSystemEvent(taskId, `Crew checkout: ${project.path} (local checkout)\nStarting snapshot: ${baseCommit}`)
+        recordSystemEvent(taskId, `Crew checkout: ${project.path} (local checkout)\nStarting snapshot: ${baseCommit}\nSnapshots record uncommitted and untracked files that Git does not ignore, and crew branches named anvil-tmp/${taskId}-* build on them. Do not push those branches.`)
         requireRunning()
         const crew = setStage(taskId, 'Starting')
         if (crew.workflow.auto) await startTriage(patternContext, crew)

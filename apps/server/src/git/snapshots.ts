@@ -54,7 +54,7 @@ export async function applyToCheckout(context: GitContext, projectPath: string, 
     try {
       await git(repoRoot, ['apply', '--whitespace=nowarn', patch])
     } catch (error) {
-      throw new Error(`The local checkout changed while the crew worked, so the crew's result could not be applied to it. ${error instanceof Error ? error.message : String(error)}`)
+      throw new Error(`The local checkout has edits that overlap the crew's result, so it could not be applied. ${error instanceof Error ? error.message : String(error)}`)
     }
   }))
 }
