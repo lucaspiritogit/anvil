@@ -48,6 +48,11 @@ import upload from './icons/upload.svg?raw'
 import tableOfContents from './icons/table-of-contents.svg?raw'
 import waypoints from './icons/waypoints.svg?raw'
 import x from './icons/x.svg?raw'
+import wrench from './icons/wrench.svg?raw'
+import plug from './icons/plug.svg?raw'
+import info from './icons/info.svg?raw'
+import triangleAlert from './icons/triangle-alert.svg?raw'
+import user from './icons/user.svg?raw'
 
 // Only bundled artwork enters this map. Inline SVG keeps currentColor and sizing
 // consistent with the surrounding controls without an icon runtime dependency.
@@ -110,7 +115,12 @@ const artwork = {
   'table-of-contents': body(tableOfContents),
   'shield-check': body(shieldCheck),
   waypoints: body(waypoints),
-  x: body(x)
+  x: body(x),
+  wrench: body(wrench),
+  plug: body(plug),
+  info: body(info),
+  'triangle-alert': body(triangleAlert),
+  user: body(user)
 }
 
 export type IconName = keyof typeof artwork

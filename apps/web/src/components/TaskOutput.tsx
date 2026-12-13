@@ -636,7 +636,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                 return next
               })}>
               <span aria-hidden className={cn('flex w-3 shrink-0 items-center justify-center', category === 'mcp_tool' ? 'text-warn' : KIND_TONE[category])}>
-                {category === 'mcp_tool' ? MCP_GLYPH : KIND_GLYPH[category]}
+                <Icon icon={category === 'mcp_tool' ? MCP_ICON : KIND_ICON[category]} size={12} />
               </span>
               {label}
               <span aria-hidden className={silent ? 'text-faint/60' : 'text-dim'}>{categoryCounts.get(category) ?? 0}</span>
@@ -816,7 +816,7 @@ function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
   return (
     <section role="region" aria-label="Task prompt" tabIndex={0} className="bg-raised px-4 py-3 font-sans shadow-[inset_2px_0_0_0_var(--color-accent)] focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent">
       <div className="mb-1 flex items-center gap-3 font-mono text-[11px] text-dim">
-        <span>You</span>
+        <span className="flex items-center gap-1.5"><Icon icon="user" size={12} aria-hidden="true" />You</span>
         {(clamped || expanded) && <button className="text-ember-400 hover:text-ember-300 hover:underline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
           {expanded ? 'Show less' : 'Show more'}
         </button>}
@@ -847,16 +847,16 @@ const KIND_TONE: Record<TaskEventCategory, string> = {
   error: 'text-danger'
 }
 
-const KIND_GLYPH: Record<TaskEventCategory, string> = {
-  message: '◇',
-  thinking: '∴',
-  tool_use: '$',
-  tool_result: '✓',
-  system: '•',
-  error: '✕'
+const KIND_ICON: Record<TaskEventCategory, IconName> = {
+  message: 'bot',
+  thinking: 'brain',
+  tool_use: 'wrench',
+  tool_result: 'check',
+  system: 'info',
+  error: 'x'
 }
 
-const MCP_GLYPH = '◈'
+const MCP_ICON: IconName = 'plug'
 const READ_TOOL = /^read\b/i
 
 const CLAMP_LINES: Record<TaskEventCategory, number> = {
@@ -1125,19 +1125,19 @@ function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
 
 type StepKind = 'think' | 'search' | 'read' | 'edit' | 'shell' | 'msg' | 'tool' | 'mcp' | 'system' | 'error' | 'note' | 'result'
 
-const STEP_STYLE: Record<StepKind, { label: string; color: string; glyph?: string; icon?: IconName }> = {
-  think: { label: 'Think', color: 'var(--color-review)', glyph: '∴' },
+const STEP_STYLE: Record<StepKind, { label: string; color: string; icon: IconName }> = {
+  think: { label: 'Think', color: 'var(--color-review)', icon: 'brain' },
   search: { label: 'Search', color: 'var(--color-cyan)', icon: 'search' },
   read: { label: 'Read', color: 'var(--color-run)', icon: 'file' },
   edit: { label: 'Edit', color: 'var(--color-ember-400)', icon: 'pencil' },
   shell: { label: 'Shell', color: 'var(--color-warn)', icon: 'terminal' },
-  msg: { label: 'Message', color: 'var(--color-accent)', glyph: '◇' },
-  tool: { label: 'Tool', color: 'var(--color-soft)', glyph: '$' },
-  mcp: { label: 'MCP', color: 'var(--color-soft)', glyph: MCP_GLYPH },
-  system: { label: 'System', color: 'var(--color-ok)', glyph: '•' },
+  msg: { label: 'Message', color: 'var(--color-accent)', icon: 'bot' },
+  tool: { label: 'Tool', color: 'var(--color-soft)', icon: 'wrench' },
+  mcp: { label: 'MCP', color: 'var(--color-soft)', icon: MCP_ICON },
+  system: { label: 'System', color: 'var(--color-ok)', icon: 'info' },
   error: { label: 'Error', color: 'var(--color-danger)', icon: 'x' },
-  note: { label: 'Note', color: 'var(--color-warn)', glyph: '▲' },
-  result: { label: 'Result', color: 'var(--color-cyan)', glyph: '✓' }
+  note: { label: 'Note', color: 'var(--color-warn)', icon: 'triangle-alert' },
+  result: { label: 'Result', color: 'var(--color-cyan)', icon: 'check' }
 }
 
 const SEARCH_TOOL = /^(?:grep|glob|search|find|ls|list|web ?search|web ?fetch|fetch|codebase_search|rg|ripgrep)\b/i
@@ -1186,7 +1186,7 @@ function StepTile({ kind, failed = false, running = false }: { kind: StepKind; f
   const style = STEP_STYLE[failed ? 'error' : kind]
   return (
     <span aria-hidden="true" className={cn('step-tile relative z-[1] grid size-6 place-items-center font-mono text-[13px] font-semibold leading-none', running && 'motion-safe:animate-blink')}>
-      {style.icon ? <Icon icon={style.icon} size={13} /> : style.glyph}
+      <Icon icon={style.icon} size={13} />
     </span>
   )
 }
