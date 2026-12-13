@@ -82,6 +82,7 @@ test('the crew tab leads with blocking issues the user can dismiss or send to th
   await expect(issues.getByRole('listitem')).toHaveCount(2)
   await issues.getByRole('button', { name: 'All 3' }).click()
 
+  await panel.getByText('Activity log').click()
   const crewLog = panel.getByRole('region', { name: 'Log' })
   await expect(crewLog.getByText(/^add rate limiting to the export endpoint/)).toBeVisible()
   await expect(crewLog.getByText('where do the counters live?')).toBeVisible()
@@ -147,6 +148,7 @@ test('the crew tab groups a worker\'s questions and sends option and custom answ
   await expect(ask.getByText('3 questions · 1 answered')).toBeVisible()
   await expect(ask.getByText('No, admins are exempt.')).toBeVisible()
   await expect(ask.getByText('custom', { exact: true })).toBeVisible()
+  await page.getByText('Activity log').click()
   const log = page.getByRole('region', { name: 'Log' })
   await expect(log.getByText('No, admins are exempt.')).toBeVisible()
   await expect(log.getByText('custom', { exact: true })).toBeVisible()

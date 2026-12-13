@@ -387,13 +387,13 @@ function PatternCards({ value, suggested, onChange }: { value: CrewPattern; sugg
     <div role="group" aria-label="Crew pattern" className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3">
       {AVAILABLE_CREW_PATTERNS.map((pattern) => (
         <button key={pattern} type="button" aria-pressed={value === pattern} onClick={() => onChange(pattern)}
-          className={cn('flex min-h-[132px] flex-col gap-2 border p-4 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+          className={cn('flex flex-col gap-1 border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
             value === pattern ? 'border-accent bg-ember-950' : cn(CARD, 'hover:bg-hover'))}>
           <span className="flex items-baseline justify-between gap-2">
             <span className="text-base font-semibold">{CREW_PATTERN_LABEL[pattern]}</span>
             {suggested === pattern && <span className={cn(TAG, 'bg-ember-800 text-ember-300')}>Suggested</span>}
           </span>
-          <span className="text-[13px] text-soft">{PATTERN_HELP[pattern].what}</span>
+          {value === pattern && <span className="text-[13px] text-soft">{PATTERN_HELP[pattern].what}</span>}
           <span className="mt-auto font-mono text-xs text-dim">{PATTERN_HELP[pattern].crew}</span>
         </button>
       ))}
@@ -466,28 +466,22 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
 
   let status: { label: string; tone: string }
   let headline: string
-  let subline: string
   if (confirming) {
     status = { label: 'Needs you', tone: 'bg-warn text-canvas' }
     headline = `Start with ${CREW_PATTERN_LABEL[pattern].toLowerCase()}?`
-    subline = pattern === triage?.pattern ? 'This is what triage suggests. Pick another pattern to override it.' : `You are overriding triage, which suggested ${triage ? CREW_PATTERN_LABEL[triage.pattern].toLowerCase() : 'another pattern'}.`
   } else if (running) {
     status = questions.length ? { label: 'Needs you', tone: 'bg-warn text-canvas' } : { label: 'Running', tone: 'bg-run text-canvas' }
     headline = RUNNING_HEADLINE[crew.stage] ?? crew.stage
-    subline = questions.length ? `${plural(questions.length, 'question')} waiting for your answer below.` : working ? `${working} of ${plural(workers.length, 'agent')} working. Nothing needs you right now.` : 'Nothing needs you right now.'
   } else if (crew.status === 'complete' || crew.status === 'waiting') {
     const needs = blocking.length > 0 || questions.length > 0
     status = needs ? { label: 'Needs you', tone: 'bg-warn text-canvas' } : { label: 'Ready', tone: 'bg-ok text-canvas' }
     headline = blocking.length ? `${plural(blocking.length, 'issue')} block${blocking.length === 1 ? 's' : ''} this change`
       : questions.length ? `${plural(questions.length, 'question')} need${questions.length === 1 ? 's' : ''} your answer`
         : 'Nothing blocks this change'
-    subline = blocking.length ? 'Pick what the builder should fix, dismiss what you disagree with, then send.'
-      : questions.length ? 'Answer below, or send a follow-up from the composer.'
-        : open.length ? `${plural(open.length, 'minor issue')} left. Send them to the builder or review the diff and ship.` : 'Review the diff in Changes, then ship.'
   } else {
     status = { label: 'Stopped', tone: 'bg-danger text-canvas' }
     headline = crew.status === 'cancelled' ? 'You stopped this crew' : 'The crew stopped before finishing'
-    subline = crew.status === 'cancelled' ? 'Send a follow-up to continue, or try another pattern.' : lastError ?? 'Send a follow-up to continue, or try another pattern.'
+
   }
 
   const shown = issues.filter((issue) =>
@@ -496,32 +490,29 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
   const resolve = (keys: string[], state: 'open' | 'dismissed'): Promise<void> => window.anvil.crews.resolve({ taskId, keys, state })
   const canSend = stopped && !confirming
 
-  const needsYou = status.label === 'Needs you'
-  const heroCount = confirming ? '?' : String(blocking.length || questions.length || open.length || (running ? working : 0))
-  const countTone = needsYou ? 'bg-accent' : running ? 'bg-run' : status.label === 'Ready' ? 'bg-ok' : 'bg-danger'
+  const steps = buildSteps(snapshot, issues)
   const meta = [
-    crew.workflow.auto ? 'Auto' : CREW_PATTERN_LABEL[crew.pattern],
+    CREW_PATTERN_LABEL[crew.pattern],
     crew.round > 0 && `R${crew.round}`,
-    workers.length > 0 && plural(workers.length, 'agent'),
+    working > 0 && `${working} active`,
     workers.length > 0 && formatTokens(totals.totalTokens),
     totals.costUsd !== null && formatCost(totals.costUsd)
   ].filter(Boolean).join(' · ')
 
   return (
     <section id="task-panel-crew" aria-label="Crew" className="@container/crew flex min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="flex w-full min-w-0 flex-col gap-7 px-5 pb-4 [&>*]:shrink-0">
-        <header className="relative -mx-5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-stretch overflow-hidden border-b border-line max-[760px]:grid-cols-[auto_minmax(0,1fr)]">
-          <div aria-hidden="true" className={cn('pointer-events-none absolute inset-0 [mask-image:linear-gradient(100deg,transparent_35%,#000_95%)]', DOT_EMBER)} />
-          <div aria-hidden="true" className={cn('relative grid w-24 place-items-center font-mono text-[52px] font-bold leading-none text-canvas', countTone)}>{heroCount}</div>
-          <div className="relative flex min-w-0 flex-col justify-center gap-1.5 px-5 py-[18px]">
-            <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] uppercase leading-4 tracking-[0.08em] text-dim">
-              <span className={cn('inline-grid h-5 place-items-center px-[5px] font-bold tracking-[0.06em]', status.tone)}>{status.label}</span>
-              <span>{meta}</span>
+      <div className="flex w-full min-w-0 flex-col gap-5 px-5 pb-4 [&>*]:shrink-0">
+        <header className="relative -mx-5 flex flex-wrap items-center gap-3 border-b border-line bg-raised px-5 py-4">
+          <div aria-hidden="true" className={cn('pointer-events-none absolute inset-0 opacity-50 [mask-image:linear-gradient(100deg,transparent_40%,#000)]', DOT_EMBER)} />
+          <div className="relative min-w-0 flex-[1_1_320px]">
+            <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] uppercase tracking-wider text-dim">
+              <span className={cn('px-1.5 py-0.5 font-semibold', status.tone)}>{status.label}</span>
+              {meta}
             </div>
-            <h2 className="font-mono text-xl font-semibold leading-[1.2] tracking-[-0.01em]">{headline}</h2>
-            <p className="break-words text-[13px] text-dim">{subline}</p>
+            <h2 className="mt-2 text-lg font-semibold tracking-tight">{headline}</h2>
+            {(crew.status === 'failed' || crew.status === 'blocked') && lastError && <p className="mt-1 break-words text-sm text-danger">{lastError}</p>}
           </div>
-          <div className="relative flex flex-wrap items-center gap-1.5 px-5 max-[760px]:col-span-2 max-[760px]:pb-4">
+          <div className="relative flex flex-wrap items-center gap-1.5">
             {confirming && <button type="button" className={BLK_PRIMARY} disabled={primary.busy}
               onClick={() => primary.run(() => window.anvil.crews.choose({ taskId, pattern }))}>{primary.busy ? 'Starting…' : `Start ${CREW_PATTERN_LABEL[pattern].toLowerCase()}`}</button>}
             {canSend && open.length > 0 && <>
@@ -537,6 +528,15 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
               onClick={() => secondary.run(() => cancelTask(taskId))}>{confirming ? 'Cancel' : 'Stop crew'}</button>}
           </div>
           {(primary.error || secondary.error) && <p role="alert" className="relative col-span-full px-5 pb-3 text-sm text-danger">{primary.error ?? secondary.error}</p>}
+          {!['Routing', 'Errand'].includes(crew.stage) && <ol aria-label="Workflow" className="relative flex w-full gap-1">
+            {steps.map((step) => <li key={step.id} title={step.title + ' · ' + step.detail}
+              aria-current={step.state === 'running' || step.state === 'needs' ? 'step' : undefined}
+              className={cn('min-w-0 flex-1 truncate border-t-2 pt-1.5 font-mono text-[11px] uppercase tracking-wider',
+                step.state === 'done' ? 'border-ok text-soft' : step.state === 'upcoming' ? 'border-line-strong text-dim'
+                  : step.state === 'stopped' ? 'border-danger text-danger' : 'border-accent text-accent')}>
+              {step.label}<span className="sr-only"> {step.state}</span>
+            </li>)}
+          </ol>}
         </header>
 
         {!confirming && askGroups(items, workers).map((group) => <AskCard key={group.key} group={group} drafts={drafts}
@@ -563,7 +563,9 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
           <Candidates snapshot={snapshot} />
           <CouncilTally snapshot={snapshot} />
 
-          <section aria-label="Issues">
+          {issues.length === 0 ? <section aria-label="Issues" className="flex items-center gap-2 font-mono text-xs text-dim">
+            <span className="size-1.5 bg-line-strong" />No issues reported
+          </section> : <section aria-label="Issues">
             <SectionHead title="Issues" count={issues.length}>
               {issues.length > 0 && <div className="flex flex-wrap items-center gap-1.5">
                 <div className="flex border border-line-strong">
@@ -586,21 +588,21 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
                 onResolve={(state) => resolve([issue.key], state)} onOpenChanges={onOpenChanges} />)}
             </ul>}
             {shown.length === 0 && <p className="border border-dashed border-line-strong px-4 py-5 text-sm text-dim">
-              {issues.length ? 'No issues match this filter.'
-                : running ? 'Problems the verifiers and reviewers find appear here, ready to send back to the builder.'
-                  : 'No verifier or reviewer reported a problem.'}
+              No issues match this filter.
             </p>}
-          </section>
+          </section>}
         </>}
 
-        <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker}
-          upcoming={crew.stage === 'Routing' || crew.stage === 'Errand' ? [] : buildSteps(snapshot, issues).filter((step) => step.state === 'upcoming' && step.id !== 'done')} />
+        <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker} />
 
         {!confirming && <CrewScreenshots taskId={taskId} workers={workers} agentFilter={agentFilter} onOpenWorker={setOpenWorker} />}
 
-        <Log snapshot={snapshot} onOpen={setOpenWorker} />
+        <details className="border-t border-line">
+          <summary className={cn(CAP, 'cursor-pointer py-3 hover:text-fg')}>Activity log</summary>
+          <Log snapshot={snapshot} onOpen={setOpenWorker} />
+        </details>
 
-        {!confirming && stopped && <PatternSwitch taskId={taskId} current={crew.pattern} />}
+        {!confirming && stopped && <details className="-mt-5 border-t border-line"><summary className={cn(CAP, 'cursor-pointer py-3 hover:text-fg')}>Switch pattern</summary><PatternSwitch taskId={taskId} current={crew.pattern} /></details>}
 
         {openWorker && <CrewWorkerModal task={task} presentation={presentation} snapshot={snapshot} workerId={openWorker}
           issueCount={issues.filter((issue) => issue.workerIds.includes(openWorker)).length}

@@ -239,7 +239,9 @@ function TimelineRow({ worker, snapshot, scale, width, now, ticks, issueCount, o
         })}
         {marks.map((mark) => (
           <span key={mark.at} title={mark.open ? 'Asked you · waiting for your answer' : 'Asked you · answered'}
-            className={cn('absolute inset-y-1.5 w-1 -translate-x-1/2 bg-accent', !mark.open && 'opacity-55')} style={{ left: `${at(mark.at)}%` }} />
+            className={cn('absolute inset-y-1.5 w-1 -translate-x-1/2 bg-accent', !mark.open && 'opacity-55')} style={{ left: `${at(mark.at)}%` }}>
+            <span className="absolute right-1 top-0 whitespace-nowrap bg-canvas px-1 font-mono text-[11px] text-accent">you · {clock(scale.map(mark.at))}</span>
+          </span>
         ))}
         {worker.status === 'queued' && <Bar dashed color="" left={width} width={0} title="Queued" label="Queued" />}
       </Track>
@@ -248,9 +250,8 @@ function TimelineRow({ worker, snapshot, scale, width, now, ticks, issueCount, o
 }
 
 /** Every agent as a row and time left to right: who ran when, what ran in parallel, and what waited on the human. */
-export function CrewTimeline({ snapshot, upcoming, onOpen }: {
+export function CrewTimeline({ snapshot, onOpen }: {
   snapshot: CrewSnapshot
-  upcoming: { label: string; detail: string }[]
   onOpen: (workerId: string) => void
 }): JSX.Element {
   const { crew, workers } = snapshot
@@ -258,7 +259,7 @@ export function CrewTimeline({ snapshot, upcoming, onOpen }: {
   const now = useNow(running)
   const spans = workers.flatMap((worker) => workerTurns(worker, now))
   const scale = buildScale(spans)
-  const reserve = upcoming.length > 0 || workers.some((worker) => worker.status === 'queued')
+  const reserve = workers.some((worker) => worker.status === 'queued')
   const width = reserve ? 88 : 100
   const step = TICK_STEPS.find((candidate) => scale.total / candidate <= 6) ?? TICK_STEPS.at(-1)!
   const ticks = scale.compressed ? [] : Array.from({ length: Math.floor(scale.total / step) + 1 }, (_, index) => index * step).filter((tick) => tick <= scale.total * 0.94 || !running)
@@ -285,16 +286,7 @@ export function CrewTimeline({ snapshot, upcoming, onOpen }: {
           <ul className="flex flex-col gap-1">
             {workers.map((worker) => <TimelineRow key={worker.id} worker={worker} snapshot={snapshot} scale={scale} width={width} now={now} ticks={lines}
               issueCount={issues.filter((issue) => issue.workerIds.includes(worker.id)).length} onOpen={() => onOpen(worker.id)} />)}
-            {upcoming.map((step) => (
-              <li key={step.label} className={ROW}>
-                <span className="flex h-[34px] min-w-0 flex-col justify-center gap-px pl-[18px] pr-3 font-mono text-xs leading-tight">
-                  <span className="truncate font-semibold text-soft">{step.label}</span>
-                  <span className="truncate text-[11px] text-dim">{step.detail}</span>
-                </span>
-                <Track ticks={[]} dashed><Bar dashed color="" left={width} width={0} title={step.detail} label="Queued" /></Track>
-              </li>
-            ))}
-            {workers.length === 0 && upcoming.length === 0 && <li className="py-2 font-mono text-xs text-dim">No agents started yet.</li>}
+            {workers.length === 0 && <li className="py-2 font-mono text-xs text-dim">No agents started yet.</li>}
           </ul>
           {scale.breaks.map((gap) => (
             <div key={gap.at} aria-hidden="true" className="pointer-events-none absolute bottom-0 top-5 border-l border-dashed border-line-strong"
