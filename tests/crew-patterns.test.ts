@@ -247,18 +247,12 @@ test('reviewers: each lens reviews the final commit, findings become diff notes,
   expect(issues.map((issue) => issue.state)).toStrictEqual(['sent', 'sent'])
 })
 
-test('reviewers: a large change adds default reviewers even when none were chosen', async () => {
+test('reviewers: a large change adds no reviewers when none were chosen', async () => {
   const f = fixture()
   f.gitDelivery.finalizeBranch = async () => ({ headCommit: 'big', hasChanges: true, filesChanged: 9, additions: 380, deletions: 40 })
   const task = await f.start('Rewrite the parser', { pattern: 'single', workflow: { roles: { builder: [codex] }, maxRounds: 1 } })
   await f.finish((await f.workers(task.id, 'builder'))[0])
-  const reviewers = await f.workers(task.id, 'reviewer')
-  expect(reviewers.map((worker) => worker.lens)).toStrictEqual(['security', 'edge-cases'])
-  expect((await f.snapshot(task.id)).items.some((item) => item.title.startsWith('Large change (420 lines)'))).toBe(true)
-  f.tool(reviewers[0], 'anvil_submit_findings', { summary: 'Fine', findings: [] })
-  f.tool(reviewers[1], 'anvil_submit_findings', { summary: 'One nit', findings: [{ severity: 'low', file: 'src/parse.ts', line: 9, body: 'Name this better' }] })
-  for (const reviewer of reviewers) await f.finish(reviewer)
-  expect(f.store.getComments(task.id)).toMatchObject([{ file: 'src/parse.ts', lineNumber: 9, body: '[low] Edge cases: Name this better', sentAt: null }])
+  expect(await f.workers(task.id, 'reviewer')).toHaveLength(0)
   expect((await f.snapshot(task.id)).crew.status).toBe('complete')
 })
 

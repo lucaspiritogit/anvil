@@ -1,5 +1,5 @@
 import {
-  DEFAULT_LARGE_CHANGE_LINES, DEFAULT_REVIEW_LENSES, REVIEW_LENSES, REVIEW_LENS_LABEL,
+  DEFAULT_REVIEW_LENSES, REVIEW_LENSES, REVIEW_LENS_LABEL,
   type Crew, type CrewFinding, type CrewFindingSet, type CrewIssue, type CrewSeat, type CrewWorker, type ReviewLens
 } from '@anvil/protocol/crews'
 import type { ExitInfo } from '../agents/process-manager'
@@ -10,6 +10,7 @@ import { builderSeat, earlierWorkContext, needsFreshSession } from './patterns/b
 
 /** Rounds whose work has already been through review, so a fix round does not trigger another review. */
 const reviewed = new Set<string>()
+const reviewedHead = new Map<string, string>()
 
 export interface MergedFinding extends CrewFinding {
   lenses: string[]
@@ -55,12 +56,8 @@ export async function completeWithReview(context: CrewPatternContext, taskId: st
   const crew = context.crews.require(taskId)
   const key = `${taskId}:${crew.round}`
   const task = context.task(taskId)
-  const changed = (task?.additions ?? 0) + (task?.deletions ?? 0)
-  const threshold = crew.workflow.largeChangeLines ?? DEFAULT_LARGE_CHANGE_LINES
   const chosen = Boolean(crew.workflow.roles.reviewer?.length)
-  const triaged = context.crews.results(taskId).some((result) => result.kind === 'triage')
-  const large = !triaged && threshold > 0 && changed >= threshold
-  if (reviewed.has(key) || (!chosen && !large) || !(task?.filesChanged)) {
+  if (reviewed.has(key) || !chosen || !(task?.filesChanged)) {
     await context.finish(taskId, 'succeeded')
     return
   }
@@ -68,9 +65,16 @@ export async function completeWithReview(context: CrewPatternContext, taskId: st
   const head = await context.commitWork(taskId)
   const base = context.taskBaseCommit(taskId)
   const next = context.setStage(taskId, 'Review')
-  if (!chosen) context.note(taskId, 'in_progress', `Large change (${changed} lines): reviewers added`)
   const seats = reviewSeats(next, context.fallbackSeat(next))
-  const change = await context.changeContext(taskId, base, head)
+  const earlier = reviewedHead.get(taskId)
+  const delta = earlier && earlier !== head ? earlier : undefined
+  reviewedHead.set(taskId, head)
+  const change = await context.changeContext(taskId, delta ?? base, head)
+  const scope = delta
+    ? [
+        `Re-review: reviewers already checked this task's change up to commit ${delta}. Review only what changed since then (\`git diff ${delta} ${head}\`), including how it interacts with the code around it.${base ? ` Read the whole change (\`git diff ${base} ${head}\`) only for context.` : ''}`
+      ]
+    : base ? [`Starting commit: ${base} (inspect the change with \`git diff ${base} ${head}\`)`] : []
   await Promise.all(seats.map((seat) => context.spawnWorker(taskId, {
     role: 'reviewer',
     label: `${lensLabel(seat.lens!)} reviewer · round ${next.round}`,
@@ -78,7 +82,7 @@ export async function completeWithReview(context: CrewPatternContext, taskId: st
     inspectCommit: head,
     anvilContext: [
       `Change under review: ${head}`,
-      ...(base ? [`Starting commit: ${base} (inspect the change with \`git diff ${base} ${head}\`)`] : []),
+      ...scope,
       `Your lens: ${lensLabel(seat.lens!)}`,
       ...change
     ]
@@ -165,6 +169,7 @@ export async function reviewWorkerFinished(context: CrewPatternContext, crew: Cr
 
 export function forgetReviews(taskId: string): void {
   for (const key of reviewed) if (key.startsWith(`${taskId}:`)) reviewed.delete(key)
+  reviewedHead.delete(taskId)
 }
 
 export const REVIEW_LENS_OPTIONS: { value: ReviewLens; label: string }[] = REVIEW_LENSES.map((lens) => ({ value: lens, label: REVIEW_LENS_LABEL[lens] }))

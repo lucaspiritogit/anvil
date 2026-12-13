@@ -14,7 +14,6 @@ export const REVIEW_LENS_LABEL: Record<ReviewLens, string> = {
   security: 'Security', 'edge-cases': 'Edge cases', simplicity: 'Simplicity', ux: 'UX', tests: 'Tests', performance: 'Performance'
 }
 export const DEFAULT_REVIEW_LENSES: ReviewLens[] = ['security', 'edge-cases']
-export const DEFAULT_LARGE_CHANGE_LINES = 400
 
 export const CREW_ROLES = ['orchestrator', 'builder', 'verifier', 'reviewer', 'lane', 'candidate', 'seat', 'juror'] as const
 export type CrewRole = typeof CREW_ROLES[number]
@@ -52,8 +51,6 @@ export interface CrewWorkflow {
   auto?: boolean
   /** Wait for the user to accept triage's choice before any worker starts. */
   confirmTriage?: boolean
-  /** Changed lines at which reviewers join even when none were chosen; 0 turns the trigger off. */
-  largeChangeLines?: number
   /** Send blocking reviewer findings back to the builder once. */
   reviewFix?: boolean
   /** Extra scoring command for best of N, run after the project's check command. */
@@ -314,7 +311,6 @@ export function normalizeCrewWorkflow(value: unknown): CrewWorkflow {
     maxParallelSessions: integer(input.maxParallelSessions, 1, 16, DEFAULT_CREW_MAX_PARALLEL_SESSIONS),
     ...(typeof input.confirmTriage === 'boolean' ? { confirmTriage: input.confirmTriage } : {}),
     ...(typeof input.reviewFix === 'boolean' ? { reviewFix: input.reviewFix } : {}),
-    ...(typeof input.largeChangeLines === 'number' && Number.isInteger(input.largeChangeLines) && input.largeChangeLines >= 0 ? { largeChangeLines: input.largeChangeLines } : {}),
     ...(typeof input.evalCommand === 'string' && input.evalCommand.trim() ? { evalCommand: input.evalCommand.trim().slice(0, 2000) } : {}),
     ...(typeof input.budgetUsd === 'number' && input.budgetUsd > 0 && input.budgetUsd <= 100_000 ? { budgetUsd: input.budgetUsd } : {})
   }

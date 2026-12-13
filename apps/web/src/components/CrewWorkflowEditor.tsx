@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import {
-  CREW_DEFAULT_ROLES, CREW_PATTERNS, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_ROUNDS, DEFAULT_LARGE_CHANGE_LINES, REVIEW_LENSES, REVIEW_LENS_LABEL,
+  CREW_DEFAULT_ROLES, CREW_PATTERNS, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_ROUNDS, REVIEW_LENSES, REVIEW_LENS_LABEL,
   type CrewPatternChoice, type CrewRole, type CrewSeat, type CrewWorkflow, type ReviewLens
 } from '@anvil/protocol/crews'
 import type { AgentDefinition } from '@anvil/protocol/types'
@@ -208,11 +208,6 @@ export function CrewLimits({ workflow, onChange, pattern, all = false }: {
             const { budgetUsd: _omit, ...rest } = workflow
             onChange(Number.isFinite(value) && value > 0 ? { ...rest, budgetUsd: value } : rest)
           }} />
-      </label>
-      <label className="grid gap-1 text-xs text-dim" title="Changes this large get security and edge-case reviewers even when none were chosen. 0 turns it off.">
-        Review changes over (lines)
-        <input type="number" min={0} max={100000} step={50} className={`${field.sized} w-[110px]`} value={workflow.largeChangeLines ?? DEFAULT_LARGE_CHANGE_LINES}
-          onChange={(event) => onChange({ ...workflow, largeChangeLines: clamp(event.currentTarget.valueAsNumber, 0, 100000, DEFAULT_LARGE_CHANGE_LINES) })} />
       </label>
     </div>
     {scored && (

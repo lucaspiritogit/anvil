@@ -107,16 +107,18 @@ function workerTurns(worker: CrewWorker, now: number): Turn[] {
   })
 }
 
-function waits(snapshot: CrewSnapshot, workerId: string, now: number): (Span & { open: boolean })[] {
-  return snapshot.items.flatMap((item): (Span & { open: boolean })[] => {
+interface Ask { at: number; open: boolean }
+
+function asks(snapshot: CrewSnapshot, workerId: string): Ask[] {
+  return snapshot.items.flatMap((item): Ask[] => {
     if (item.workerId !== workerId) return []
-    if (item.kind === 'question') return [{ start: item.createdAt, end: now, open: true }]
-    return item.kind === 'answer' && item.reply !== undefined && item.resolvedAt ? [{ start: item.createdAt, end: item.resolvedAt, open: false }] : []
+    if (item.kind === 'question') return [{ at: item.createdAt, open: true }]
+    return item.kind === 'answer' && item.reply !== undefined && item.resolvedAt ? [{ at: item.createdAt, open: false }] : []
   })
 }
 
 /** Maps time to a position, shortening long stretches where no agent ran so a later follow-up does not flatten the rest. */
-function buildScale(spans: Span[], tailTo?: number): Scale {
+function buildScale(spans: Span[]): Scale {
   const merged: Span[] = []
   for (const span of spans.filter((entry) => entry.end > entry.start).sort((a, b) => a.start - b.start)) {
     const previous = merged.at(-1)
@@ -138,7 +140,6 @@ function buildScale(spans: Span[], tailTo?: number): Scale {
     if (gap > cap) breaks.push({ at: cursor + cap / 2, idle: gap })
     cursor += Math.min(gap, cap)
   })
-  if (tailTo !== undefined) cursor += Math.max(0, Math.min(tailTo - segments.at(-1)!.end, cap))
   const map = (time: number): number => {
     let position = 0
     for (const segment of segments) {
@@ -169,13 +170,12 @@ function useNow(ticking: boolean): number {
   return now
 }
 
-function Bar({ color, left, width, label, title, faded, dashed }: {
+function Bar({ color, left, width, label, title, dashed }: {
   color: string
   left: number
   width: number
   label?: string
   title: string
-  faded?: boolean
   dashed?: boolean
 }): JSX.Element {
   if (dashed) {
@@ -184,7 +184,7 @@ function Bar({ color, left, width, label, title, faded, dashed }: {
   return (
     <span title={title} className="absolute inset-y-2 flex min-w-1.5 items-center overflow-hidden whitespace-nowrap"
       style={{
-        left: `${left}%`, width: `${width}%`, opacity: faded ? 0.55 : 1,
+        left: `${left}%`, width: `${width}%`,
         background: `linear-gradient(90deg, ${color} calc(100% - 36px), transparent 0), conic-gradient(${color} 25%, transparent 0) right top/4px 4px`
       }}>
       <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-6 w-3" style={{ background: `conic-gradient(transparent 25%, ${color} 0 75%, transparent 0) 0 0/4px 4px` }} />
@@ -216,8 +216,8 @@ function TimelineRow({ worker, snapshot, scale, width, now, ticks, issueCount, o
   const model = useCrewModelName(worker)
   const at = (time: number): number => scale.map(time) / scale.total * width
   const turns = workerTurns(worker, now)
-  const pauses = waits(snapshot, worker.id, now)
-  const waiting = pauses.some((pause) => pause.open)
+  const marks = asks(snapshot, worker.id)
+  const waiting = marks.some((mark) => mark.open)
   return (
     <li className={ROW}>
       <button type="button" onClick={onOpen} aria-haspopup="dialog" title={`Open ${worker.label}'s output`}
@@ -237,12 +237,10 @@ function TimelineRow({ worker, snapshot, scale, width, now, ticks, issueCount, o
           const span = Math.max(0, at(turn.end) - at(turn.start))
           return <Bar key={turn.start} color={BAR_COLOR[turn.tone]} left={at(turn.start)} width={span} title={turn.label} label={span >= 4 ? turn.short : undefined} />
         })}
-        {pauses.map((pause) => {
-          const span = Math.max(0, at(pause.end) - at(pause.start))
-          const duration = pause.end - pause.start
-          return <Bar key={pause.start} color="var(--color-accent)" left={at(pause.start)} width={span} faded={!pause.open}
-            title={`${pause.open ? 'Waiting on you' : 'Waited on you'} · ${formatDurationMs(Math.max(0, duration))}`} label={span >= 4 ? `you · ${clock(duration)}` : undefined} />
-        })}
+        {marks.map((mark) => (
+          <span key={mark.at} title={mark.open ? 'Asked you · waiting for your answer' : 'Asked you · answered'}
+            className={cn('absolute inset-y-1.5 w-1 -translate-x-1/2 bg-accent', !mark.open && 'opacity-55')} style={{ left: `${at(mark.at)}%` }} />
+        ))}
         {worker.status === 'queued' && <Bar dashed color="" left={width} width={0} title="Queued" label="Queued" />}
       </Track>
     </li>
@@ -257,10 +255,9 @@ export function CrewTimeline({ snapshot, upcoming, onOpen }: {
 }): JSX.Element {
   const { crew, workers } = snapshot
   const running = crew.status === 'running'
-  const now = useNow(running || snapshot.items.some((item) => item.kind === 'question' && item.workerId))
+  const now = useNow(running)
   const spans = workers.flatMap((worker) => workerTurns(worker, now))
-  const waiting = snapshot.items.some((item) => item.kind === 'question' && item.workerId)
-  const scale = buildScale(spans, waiting ? now : undefined)
+  const scale = buildScale(spans)
   const reserve = upcoming.length > 0 || workers.some((worker) => worker.status === 'queued')
   const width = reserve ? 88 : 100
   const step = TICK_STEPS.find((candidate) => scale.total / candidate <= 6) ?? TICK_STEPS.at(-1)!

@@ -479,8 +479,8 @@ As built:
   performance. Each lens's skill is the shared reviewer text plus the lens
   text. Any pattern can add reviewers. They run in parallel in read-only
   checkouts at the final commit, after the pattern completes.
-- When no reviewers were chosen, a change of at least **Review changes over
-  (lines)** (default 400) gets security + edge-case reviewers.
+- Reviewers run only when the workflow, triage or the orchestrator chose
+  them; there is no change-size trigger.
 - Findings are deduplicated by file, line and text, keeping the worst
   severity. Findings with a file and line become draft diff notes, the same
   as the user's own notes. High and medium findings go back to the builder

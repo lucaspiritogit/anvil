@@ -102,7 +102,6 @@ const crewStart = object<CrewStartInput>({
     maxParallelSessions: optional(number(1, 16)),
     auto: optional(boolean),
     confirmTriage: optional(boolean),
-    largeChangeLines: optional(number(0, 1_000_000)),
     reviewFix: optional(boolean),
     evalCommand: optional(text(2_000, true))
   })

@@ -468,6 +468,16 @@ test('builder + verifier: failing findings go verbatim to the builder session, t
   const second = await f.latest(task.id, 'verifier')
   expect(second.id).not.toBe(first.id)
   expect(second.label).toBe('Verifier · round 2')
+  const firstPrompt = f.agentProcesses.starts.find((start) => start.workerId === first.id).prompt
+  const recheck = f.agentProcesses.starts.at(-1)
+  expect(recheck.workerId).toBe(second.id)
+  expect(firstPrompt).not.toContain('This is a re-verification')
+  const checked = /Builder commit under review: (\S+)/.exec(firstPrompt)![1]
+  const head = f.store.getTask(task.id)!.headCommit
+  expect(head).not.toBe(checked)
+  expect(recheck.prompt).toContain(`already checked the whole change at commit ${checked}`)
+  expect(recheck.prompt).toContain('- [high] src/settings.ts:12 setTheme never  writes to storage')
+  expect(recheck.prompt).toContain(`git diff ${checked} ${head}`)
   f.verdict(task.id, second.id, { verdict: 'pass', summary: 'Saved now' })
   f.agentProcesses.finishWorker(task.id, second.id)
   await f.tick()
