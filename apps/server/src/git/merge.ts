@@ -566,3 +566,15 @@ export async function push(
     }
   })
 }
+
+export async function landedBranchRefs(projectPath: string, commit: string, targetBranch: string): Promise<{ local: boolean; origin: boolean }> {
+  requireBranchName(targetBranch)
+  const exists = await git(projectPath, ['cat-file', '-e', `${commit}^{commit}`], [0, 1, 128])
+  if (exists.exitCode !== 0) return { local: false, origin: false }
+  const contains = async (ref: string): Promise<boolean> => {
+    const tip = await git(projectPath, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], [0, 1])
+    if (tip.exitCode !== 0) return false
+    return (await git(projectPath, ['merge-base', '--is-ancestor', commit, tip.stdout.trim()], [0, 1])).exitCode === 0
+  }
+  return { local: await contains(`refs/heads/${targetBranch}`), origin: await contains(`refs/remotes/origin/${targetBranch}`) }
+}

@@ -22,7 +22,7 @@ import { status, init, branches, switchProjectBranch, createProjectBranch, resol
 import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, changeDiff, prepareShipCheckout, releaseShipCheckout, type CrewCheckout, type ShipCheckout, type TaskMergeResult } from './worktrees'
 import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
-import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
+import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, landedBranchRefs, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
 import { getSyncStatus, pull, type BranchSyncTarget } from './sync'
 import { snapshotCheckout, applyToCheckout, changedPaths, dropCheckoutSnapshots } from './snapshots'
 import { getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeState } from './diff'
@@ -192,6 +192,10 @@ export class GitDeliveryManager {
 
   defaultBranch(projectPath: string): Promise<string | null> {
     return defaultBranch(projectPath)
+  }
+
+  landedBranchRefs(projectPath: string, commit: string, targetBranch: string): Promise<{ local: boolean; origin: boolean }> {
+    return landedBranchRefs(projectPath, commit, targetBranch)
   }
 
   prepareShipCheckout(projectPath: string, taskId: string, targetBranch: string, check: () => void = () => {}): Promise<ShipCheckout> {

@@ -23,6 +23,7 @@ import { githubCliAgentEnvironment, githubCliToken, githubRemoteGit } from './gi
 import { setGitIdentityFallback } from './git/command'
 import { WorkspaceGitIdentity } from './git-identity'
 import { GitHubPRPolling } from './github-pr-polling'
+import { detectLandedTasks, LandedTaskDetection, type LandedTask } from './tasks/landed-detection'
 import { GitHubClient } from './github-client'
 import { registerProjectHandlers } from './handlers/projects'
 import { registerReviewHandlers } from './handlers/review'
@@ -277,10 +278,17 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   let autoShip: (task: Task) => void = () => {}
   const taskChecks = createTaskChecks(context, taskEvents.recordSystemEvent, undefined, (task) => autoShip(task))
   const completeTask = createTaskCompletion(context, taskEvents.recordSystemEvent, taskMemory)
+  const reportLanded = ({ task, targetBranch, origin }: LandedTask): void => {
+    taskEvents.recordSystemEvent(task.id, `${origin ? `origin/${targetBranch}` : targetBranch} already contains ${task.headCommit!.slice(0, 8)}. Task marked as shipped.`)
+    send('task:updated', task)
+  }
   const finishTask: TaskCompletion = async (info, options) => {
     await completeTask(info, options)
     const task = store.getTask(info.taskId)
-    if (task?.status === 'succeeded' && task.deliveryStatus === 'reviewable') taskChecks.runIfConfigured(task.id)
+    if (task?.status !== 'succeeded' || task.deliveryStatus !== 'reviewable') return
+    const landed = await detectLandedTasks(store, gitDelivery, task.workspaceId, [task.id]).catch(() => [])
+    for (const item of landed) reportLanded(item)
+    if (!landed.length) taskChecks.runIfConfigured(task.id)
   }
   ipc.handle('tasks:run-checks', (taskId: string) => taskChecks.run(taskId))
   const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, finishTask)
@@ -474,7 +482,16 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       await Promise.all([...polls.values()].map((polling) => polling.close()))
     }
   }
-  const stopPollingUpdates = store.subscribeActivity(() => githubPolling.refreshIfStale())
+  const landedDetection = new LandedTaskDetection(
+    () => store.getOpenedWorkspaces().map((workspace) => workspace.id),
+    (workspaceId) => detectLandedTasks(store, gitDelivery, workspaceId),
+    reportLanded
+  )
+  landedDetection.start()
+  const stopPollingUpdates = store.subscribeActivity(() => {
+    githubPolling.refreshIfStale()
+    landedDetection.refreshIfStale()
+  })
   githubPolling.refreshIfStale()
   registerGitHubHandlers(ipc, {
     ...reviewContext, credentials, client: githubClient,
@@ -516,6 +533,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => remoteBrowserTools.close()),
         Promise.resolve().then(() => remoteBrowserTransport.close()),
         Promise.resolve().then(() => githubPolling.close()),
+        Promise.resolve().then(() => landedDetection.close()),
         Promise.resolve().then(() => projectMemory.close())
       ])
       store.close()
