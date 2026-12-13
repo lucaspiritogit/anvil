@@ -179,7 +179,7 @@ test('large tool results mount a bounded preview and expand in two steps', async
   await expect(step).toContainText('3000 lines')
   await expect(result).toBeHidden()
   expect((await result.textContent())!.length).toBeLessThan(2000)
-  await step.getByText('Bash', { exact: true }).click()
+  await step.getByText('Shell', { exact: true }).click()
   await expect(step).toHaveAttribute('aria-expanded', 'true')
   await expect(result).toContainText('File0.tsx')
   await expect(result).not.toContainText('File100.tsx')

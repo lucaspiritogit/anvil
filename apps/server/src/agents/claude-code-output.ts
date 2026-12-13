@@ -4,7 +4,7 @@ import { structuredPatchEdit, textEdit, type TaskEventEdit } from '@anvil/protoc
 import type { TaskEventCategory, TaskUsage } from '@anvil/protocol/types'
 import type { TaskEvent, TaskInput } from './agent-executor'
 import { StreamingTextOutput } from './streaming-text-output'
-import { ToolOutput, decodeToolImage, toolInputDescription } from './tool-output'
+import { ToolOutput, decodeToolImage, toolInputDescription, toolInputTitle } from './tool-output'
 
 type ClaudeObject = Record<string, unknown>
 
@@ -211,7 +211,7 @@ export class ClaudeCodeOutput {
         this.flush()
         const input = claudeObject(block.input)
         this.toolInputs.set(block.id, { name: block.name, input })
-        this.tools.use(block.id, block.name, toolInputDescription(block.input), claudeToolEdits(block.name, input))
+        this.tools.use(block.id, block.name, toolInputDescription(block.input), claudeToolEdits(block.name, input), toolInputTitle(input))
       }
     })
   }

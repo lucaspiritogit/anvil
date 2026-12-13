@@ -17,6 +17,12 @@ export function toolInputDescription(input: unknown): string {
   return JSON.stringify(input)
 }
 
+export function toolInputTitle(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const description = (input as Record<string, unknown>).description
+  return typeof description === 'string' && description.trim() && description.length <= 200 && !description.includes('\n') ? description.trim() : undefined
+}
+
 export function decodeToolImage(data: unknown): Uint8Array {
   if (typeof data !== 'string' || data.length > Math.ceil(TASK_MEDIA_LIMITS.perImageBytes / 3) * 4 + 4) return new Uint8Array(0)
   return new Uint8Array(Buffer.from(data, 'base64'))
@@ -46,16 +52,16 @@ export class ToolOutput {
     this.issueId = input.issueId
   }
 
-  use(callId: string, name: string, description = '', edits?: TaskEventEdit[]): void {
+  use(callId: string, name: string, description = '', edits?: TaskEventEdit[], title?: string): void {
     const previous = this.calls.get(callId)?.use
-    this.publish(callId, 'use', `${name.replace(/\s+/g, ' ').trim()}${description ? `\n${description}` : ''}`, false, edits ?? previous?.edits)
+    this.publish(callId, 'use', `${name.replace(/\s+/g, ' ').trim()}${description ? `\n${description}` : ''}`, false, edits ?? previous?.edits, undefined, title?.replace(/\s+/g, ' ').trim() || previous?.title)
     // Reserve the result beside its call even when several tools run concurrently.
     if (!this.calls.get(callId)?.result) this.result(callId, '')
   }
 
   edits(callId: string, edits: TaskEventEdit[]): void {
     const previous = this.calls.get(callId)?.use
-    if (previous) this.publish(callId, 'use', previous.text, false, edits)
+    if (previous) this.publish(callId, 'use', previous.text, false, edits, undefined, previous.title)
   }
 
   result(callId: string, text: string, failed = false, images?: Uint8Array[]): void {
@@ -105,7 +111,7 @@ export class ToolOutput {
     return this.calls.get(callId)!.result!.id
   }
 
-  private publish(callId: string, slot: 'use' | 'result', text: string, failed: boolean, edits?: TaskEventEdit[], media?: TaskEventMedia[]): void {
+  private publish(callId: string, slot: 'use' | 'result', text: string, failed: boolean, edits?: TaskEventEdit[], media?: TaskEventMedia[], title?: string): void {
     const call = this.calls.get(callId) ?? {}
     const previous = call[slot]
     const nextMedia = media?.length ? media : undefined
@@ -113,12 +119,12 @@ export class ToolOutput {
     const cleaned = text.replace(ANSI, '').replace(/\r(?=\n|$)/g, '')
     const usableEdits = edits?.filter((edit) => edit.additions || edit.deletions)
     const nextEdits = usableEdits?.length ? usableEdits : undefined
-    if (previous?.text === cleaned && previous.category === category && JSON.stringify(previous.edits) === JSON.stringify(nextEdits) &&
+    if (previous?.text === cleaned && previous.category === category && previous.title === title && JSON.stringify(previous.edits) === JSON.stringify(nextEdits) &&
       JSON.stringify(previous.media) === JSON.stringify(nextMedia)) return
     const event: OutputEvent = {
       id: previous?.id ?? `tool-${slot}:${randomUUID()}`, taskId: this.input.taskId, issueId: this.issueId,
       ts: previous?.ts ?? Date.now(), stream: failed ? 'stderr' : 'stdout',
-      kind: 'output', category, text: cleaned, ...(nextEdits ? { edits: nextEdits } : {}), ...(nextMedia ? { media: nextMedia } : {})
+      kind: 'output', category, text: cleaned, ...(title ? { title } : {}), ...(nextEdits ? { edits: nextEdits } : {}), ...(nextMedia ? { media: nextMedia } : {})
     }
     call[slot] = event
     this.calls.set(callId, call)

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionUpdate, ToolCall, ToolCallUpdate, Usage } from '@agentclientprotocol/sdk'
 import type { TaskEventCategory, TaskUsage } from '@anvil/protocol/types'
 import type { TaskEvent, TaskInput } from './agent-client-protocol'
-import { ToolOutput, decodeToolImage, toolInputDescription } from './tool-output'
+import { ToolOutput, decodeToolImage, toolInputDescription, toolInputTitle } from './tool-output'
 import { StreamingTextOutput } from './streaming-text-output'
 
 const ANSI = /\u001b\[[0-9;?]*[ -\/]*[@-~]/g
@@ -105,7 +105,7 @@ export class AcpOutput {
       (current.locations ?? []).map((location) => location.path).join('\n') ||
       (current.title !== name ? current.title ?? '' : '')
     const edits = (current.content ?? []).flatMap((content) => content.type === 'diff' ? [textEdit(content.path, content.oldText ?? '', content.newText)] : [])
-    this.toolOutput.use(update.toolCallId, name, description, edits.length ? edits : undefined)
+    this.toolOutput.use(update.toolCallId, name, description, edits.length ? edits : undefined, toolInputTitle(current.rawInput))
     const textContent = (current.content ?? []).flatMap((content) =>
       content.type === 'content' && content.content.type === 'text' ? [content.content.text] : []
     )

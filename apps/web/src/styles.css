@@ -167,6 +167,39 @@
 }
 
 @layer components {
+  .step-rail::before {
+    content: '';
+    position: absolute;
+    left: 11.5px;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--color-line);
+  }
+
+  .step-rail[data-rail-start]::before {
+    top: 19px;
+  }
+
+  .step-rail[data-rail-end]::before {
+    bottom: auto;
+    height: 19px;
+  }
+
+  .step-rail[data-rail-start][data-rail-end]::before {
+    display: none;
+  }
+
+  .step-tile {
+    background: color-mix(in srgb, var(--step-color) 18%, var(--color-canvas));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--step-color) 45%, transparent);
+    color: var(--step-color);
+  }
+
+  .step-chip {
+    box-shadow: inset 2px 0 0 var(--step-color);
+  }
+
   .composer-option-tooltip {
     opacity: 0;
     transform: translateY(4px);

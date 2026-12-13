@@ -1,4 +1,4 @@
-import type { HTMLAttributes, JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import type { CSSProperties, HTMLAttributes, JSX, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Task, TaskEvent, TaskEventCategory } from '@anvil/protocol/types'
 import { TASK_EVENT_CATEGORIES } from '@anvil/protocol/types'
@@ -9,7 +9,7 @@ import type { CrewWorker } from '@anvil/protocol/crews'
 import { CrewWorkerLogo } from './CrewWorkerChip'
 import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
-import { Icon } from '../icons'
+import { Icon, type IconName } from '../icons'
 import { TaskActivity } from './TaskActivity'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
@@ -61,9 +61,14 @@ function sameProps(previous: TaskOutputProps, next: TaskOutputProps): boolean {
   return keys.length === Object.keys(previous).length && keys.every((key) => previous[key] === next[key])
 }
 
+type Permission = 'allowed' | 'cancelled'
+
 type Row =
-  | { kind: 'event'; event: TaskEvent }
-  | { kind: 'tool'; use: TaskEvent; result: TaskEvent }
+  | { kind: 'event'; event: TaskEvent; permission?: Permission; permissionId?: string }
+  | { kind: 'tool'; use: TaskEvent; result: TaskEvent; permission?: Permission; permissionId?: string }
+
+const PERMISSION_EVENT = /^(Allowed|Cancelled) tool permission: (.*)$/
+const PERMISSION_LOOKBACK = 6
 
 const MCP_TOOL_NAME = /^[^\S\n]*(?:anvil_issue_tracker|anvil_browser|anvil_crew)(?:[/_]|[^\S\n]*(?:\n|$))/
 type OutputFilterCategory = TaskEventCategory | 'mcp_tool'
@@ -84,6 +89,13 @@ function buildRows(events: TaskEvent[] | undefined): Row[] {
   for (let index = 0; index < events.length; index++) {
     const event = events[index]
     const next = events[index + 1]
+    const permission = event.category === 'system' ? PERMISSION_EVENT.exec(event.text) : null
+    const owner = permission ? permissionOwner(rows, event, permission[2]) : undefined
+    if (owner && permission) {
+      owner.permission = permission[1] === 'Allowed' ? 'allowed' : 'cancelled'
+      owner.permissionId = event.id
+      continue
+    }
     if (event.category === 'tool_use' && next && (next.category === 'tool_result' || next.id.startsWith('tool-result:'))) {
       rows.push({ kind: 'tool', use: event, result: next })
       index++
@@ -94,12 +106,24 @@ function buildRows(events: TaskEvent[] | undefined): Row[] {
   return rows
 }
 
+function permissionOwner(rows: Row[], event: TaskEvent, title: string): Row | undefined {
+  let nearest: Row | undefined
+  for (let index = rows.length - 1; index >= Math.max(0, rows.length - PERMISSION_LOOKBACK); index--) {
+    const row = rows[index]
+    const use = row.kind === 'tool' ? row.use : row.event.category === 'tool_use' ? row.event : null
+    if (!use || row.permission || use.workerId !== event.workerId) continue
+    if (use.text.includes(title) || use.title === title) return row
+    nearest ??= row
+  }
+  return nearest
+}
+
 function rowId(row: Row): string {
   return row.kind === 'tool' ? row.use.id : row.event.id
 }
 
 function rowContains(row: Row, id: string): boolean {
-  return row.kind === 'tool' ? row.use.id === id || row.result.id === id : row.event.id === id
+  return row.permissionId === id || (row.kind === 'tool' ? row.use.id === id || row.result.id === id : row.event.id === id)
 }
 
 const OUTPUT_DETAILS_KEY = 'anvil:output-details'
@@ -261,6 +285,34 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     return labels
   }, [events])
   const live = task.status === 'running'
+  const turn = useMemo(() => {
+    const steps: TurnStep[] = []
+    const files = new Set<string>()
+    let last = 0
+    for (const row of rows) {
+      const head = row.kind === 'tool' ? row.use : row.event
+      if (workerFilter !== null && head.workerId !== workerFilter) continue
+      last = Math.max(last, head.ts)
+      for (const edit of head.edits ?? []) files.add(edit.path)
+      const kind = rowStepKind(row)
+      if (kind === 'system') continue
+      const result = row.kind === 'tool' ? row.result : undefined
+      steps.push({ kind, failed: result?.category === 'error', pending: !!result && result.category !== 'error' && !result.text && !result.media?.length })
+    }
+    return { steps, files: files.size, last }
+  }, [rows, workerFilter])
+  const turnWorker = workerFilter !== null ? crew?.workers.find((worker) => worker.id === workerFilter) : undefined
+  const headRef = useRef<HTMLDivElement>(null)
+  const [headHeight, setHeadHeight] = useState(0)
+  useLayoutEffect(() => {
+    const head = headRef.current
+    if (!head) return
+    const measure = (): void => setHeadHeight(head.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(head)
+    return () => observer.disconnect()
+  }, [visible])
   const getItemKey = useCallback((index: number) => {
     if (index === 0) return 'output-header'
     if (index === displayedRows.length + 1) return 'output-footer'
@@ -279,7 +331,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     getScrollElement: () => outputRef.current,
     getItemKey,
     rangeExtractor,
-    estimateSize: (index) => index === 0 ? 150 : index === displayedRows.length + 1 ? 80 : isStepRow(displayedRows[index - 1]) ? 26 : 48,
+    scrollMargin: headHeight,
+    estimateSize: (index) => index === 0 ? 150 : index === displayedRows.length + 1 ? 80 : isStepRow(displayedRows[index - 1]) ? 38 : 50,
     overscan: 8
   })
 
@@ -618,7 +671,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         </div>}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={outputRef} role="log" aria-label="Task output" aria-busy={!!history?.loading} tabIndex={0}
-            className="flex-1 min-h-0 min-w-0 px-5 pt-6 pb-4 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            className="relative flex-1 min-h-0 min-w-0 px-5 pb-4 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onScroll={(event) => {
               if (!visible || restoringAnchor.current) return
               const output = event.currentTarget
@@ -633,19 +686,23 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                 captureAnchor()
               }
             }}>
+            <div ref={headRef} className="sticky top-0 z-[2] -mx-5 flex flex-col gap-2.5 bg-canvas px-5 pt-5 pb-2 shadow-[0_1px_0_var(--color-line),0_10px_14px_-8px_var(--color-void)]">
+              <PromptBlock text={task.prompt} ts={task.startedAt} />
+              <TurnHead worker={turnWorker ?? { agentId: task.agentId, model: task.model }} label={turnWorker?.label ?? task.agentLabel}
+                steps={turn.steps} live={live && !!history?.followingLatest} partial={!!history?.hasOlder} files={turn.files}
+                duration={Math.max(0, (task.endedAt ?? turn.last) - task.startedAt)} />
+            </div>
             <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const row = item.index > 0 && item.index <= displayedRows.length ? displayedRows[item.index - 1] : null
-                const step = !!row && isStepRow(row)
-                const next = displayedRows[item.index]
-                const joined = step && !!next && isStepRow(next)
+                const railStart = item.index === 1
+                const railEnd = item.index === displayedRows.length
                 const use = row?.kind === 'tool' ? row.use : row?.event.category === 'tool_use' ? row.event : null
                 const result = row?.kind === 'tool' ? row.result : undefined
                 const mediaGroup = row ? media.groups.get(result?.id ?? rowId(row)) : undefined
                 return <div key={item.key} ref={virtualizer.measureElement} data-index={item.index}
-                  className={cn('absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pb-4' : row && !joined && 'pb-2.5')} style={{ transform: `translateY(${item.start}px)` }}>
+                  className={cn('absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pt-1.5' : item.index === displayedRows.length + 1 && 'pt-2')} style={{ transform: `translateY(${item.start - headHeight}px)` }}>
                   {item.index === 0 ? <>
-                    <PromptBlock text={task.prompt} ts={task.startedAt} />
                     {!history?.loaded && !history?.error && <div role="status" aria-label="Loading output" className="space-y-2.5 py-6">
                       {[72, 88, 54, 80, 63].map((width) => (
                         <div key={width} className="h-3 bg-line/60 motion-safe:animate-breathe" style={{ width: `${width}%` }} />
@@ -660,16 +717,16 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                   </> : item.index === displayedRows.length + 1 ? <>
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
                     <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} className="mb-2" />
-                  </> : row && <div className={cn(step && 'border-l border-line pl-3.5', joined && 'pb-0.5')}>
+                  </> : row && <div>
                     {use
-                      ? <ToolRow use={use} result={result} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
+                      ? <ToolRow use={use} result={result} permission={row.permission} railStart={railStart} railEnd={railEnd} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
                         open={result && !use.edits?.length ? isExpanded(result) : isExpanded(use)} resultOpen={!!result && isExpanded(result)}
                         resultHidden={!!result && eventHidden(result)}
                         useCopied={copiedId === use.id} resultCopied={!!result && copiedId === result.id}
                         animate={fresh.has(use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
                         highlight={highlightId !== null && rowContains(row, highlightId)}
                         media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />
-                      : row.kind === 'event' && <EventRow event={row.event} expanded={isExpanded(row.event)} cwd={task.cwd}
+                      : row.kind === 'event' && <EventRow event={row.event} railStart={railStart} railEnd={railEnd} expanded={isExpanded(row.event)} cwd={task.cwd}
                         copied={copiedId === row.event.id} thinking={thinkingLabels.get(row.event.id) === 'Thinking…' && !(live && history?.followingLatest) ? 'Thought' : thinkingLabels.get(row.event.id)}
                         animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
                         highlight={highlightId === row.event.id}
@@ -697,6 +754,43 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       </div>}
     </section>
     </MediaActionsProvider>
+  )
+}
+
+type TurnStep = { kind: StepKind; failed: boolean; pending: boolean }
+const STRIP_MAX = 48
+
+function TurnHead({ worker, label, steps, live, partial, files, duration }: {
+  worker: Pick<CrewWorker, 'agentId' | 'model'>
+  label: string
+  steps: TurnStep[]
+  live: boolean
+  partial: boolean
+  files: number
+  duration: number
+}): JSX.Element {
+  const shown = steps.slice(-STRIP_MAX)
+  const hidden = steps.length - shown.length
+  const summary = [
+    (steps.length > 0 || partial) && `${steps.length}${partial ? '+' : ''} step${steps.length === 1 && !partial ? '' : 's'}`,
+    duration >= 1000 && formatDuration(duration),
+    files > 0 && `${files} file${files === 1 ? '' : 's'} changed`
+  ].filter(Boolean).join(' · ')
+  return (
+    <div className="flex h-6 min-w-0 items-center gap-3 font-mono text-[11px] text-dim">
+      <span className="flex shrink-0 items-center gap-1.5 font-semibold uppercase tracking-[.12em] text-soft">
+        <CrewWorkerLogo worker={worker} size={13} />
+        {label}
+      </span>
+      {steps.length > 0 && <span role="img" aria-label={`${summary}: ${steps.map((step) => step.failed ? `${STEP_STYLE[step.kind].label} failed` : STEP_STYLE[step.kind].label).join(', ')}`}
+        className="flex min-w-0 items-center gap-0.5 overflow-hidden">
+        {hidden > 0 && <span aria-hidden="true" className="mr-1 shrink-0">+{hidden}</span>}
+        {shown.map((step, index) => <i key={index} aria-hidden="true"
+          className={cn('size-2.5 shrink-0 [background:var(--step-color)]', live && step.pending && index === shown.length - 1 && 'motion-safe:animate-blink')}
+          style={stepColor(step.kind, step.failed)} />)}
+      </span>}
+      <span className="ml-auto shrink-0 truncate">{summary}</span>
+    </div>
   )
 }
 
@@ -728,7 +822,7 @@ function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
         </button>}
         <time className="ml-auto tabular-nums" dateTime={new Date(ts).toISOString()}>{promptTimeFormat.format(ts)}</time>
       </div>
-      <div ref={ref} className={cn('text-sm leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && 'line-clamp-6')}>
+      <div ref={ref} className={cn('text-sm leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && 'line-clamp-3')}>
         {text}
       </div>
     </section>
@@ -784,8 +878,9 @@ const LINE_CLAMP: Record<number, string> = {
 }
 
 const OUTPUT_PREVIEW_LINES = 4
-const STEP_INDENT = 'ml-[calc(8ch+10px)]'
-const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3 text-left font-mono text-[11px] text-dim before:text-[13px] before:content-['›'] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
+const STEP_INDENT = 'ml-[calc(7ch+10px)]'
+const STEP_BLOCK = 'mt-2 mb-0.5 bg-raised font-mono text-xs leading-5 step-chip'
+const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3.5 text-left font-mono text-[11px] text-dim before:text-[13px] before:content-['›'] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
 const ROW_FOCUS = 'outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
 function isStepRow(row: Row): boolean {
@@ -836,14 +931,6 @@ function CopyButton({ copied, onCopy, placement = 'row' }: { copied: boolean; on
         copied ? 'opacity-100 text-ok' : placement === 'result' ? 'opacity-0 group-hover/result:opacity-100' : 'opacity-0 group-hover:opacity-100')}>
       <Icon icon={copied ? 'check' : 'copy'} size={11} aria-hidden="true" />
     </button>
-  )
-}
-
-function StepTime({ ts }: { ts: number }): JSX.Element {
-  return (
-    <time dateTime={new Date(ts).toISOString()} className="w-16 shrink-0 select-none whitespace-nowrap text-right tabular-nums opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 max-[700px]:hidden">
-      {timeFormat.format(ts)}
-    </time>
   )
 }
 
@@ -943,22 +1030,6 @@ function relativePath(path: string, cwd: string): string {
   return path.startsWith(root) ? path.slice(root.length) : path
 }
 
-function PathLabel({ path, suffix }: { path: string; suffix?: string }): JSX.Element {
-  const slash = path.lastIndexOf('/')
-  return <span className="min-w-0 truncate text-soft">{slash >= 0 && <span className="text-dim">{path.slice(0, slash + 1)}</span>}{path.slice(slash + 1)}{suffix && <span className="text-dim">{suffix}</span>}</span>
-}
-
-function PathListLabel({ paths }: { paths: string[] }): JSX.Element {
-  if (paths.length === 1) return <PathLabel path={paths[0]} />
-  const slash = paths[0].lastIndexOf('/')
-  const dir = slash >= 0 ? paths[0].slice(0, slash + 1) : ''
-  const shared = dir && paths.every((path) => path.startsWith(dir) && !path.slice(dir.length).includes('/'))
-  return <span className="min-w-0 truncate text-soft">
-    {shared && <span className="text-dim">{dir}</span>}
-    {(shared ? paths.map((path) => path.slice(dir.length)) : paths).join(', ')}
-  </span>
-}
-
 function DetailToggle({ label, shortcut, pressed, onToggle }: { label: string; shortcut: string; pressed: boolean; onToggle: () => void }): JSX.Element {
   return (
     <button type="button" aria-pressed={pressed} title={`${pressed ? 'Hide' : 'Show'} ${label} by default (${shortcut})`} onClick={onToggle}
@@ -975,7 +1046,7 @@ const EDIT_PREVIEW_LINES = 12
 function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: string; onOpenChanges?: () => void }): JSX.Element {
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set())
   return (
-    <div data-no-toggle className={cn(STEP_INDENT, 'mt-0.5 mb-2 cursor-default bg-raised font-mono text-xs leading-5')}>
+    <div data-no-toggle className={cn(STEP_INDENT, STEP_BLOCK, 'cursor-default')}>
       {edits.map((edit, editIndex) => {
         const lines = taskEventEditLines(edit)
         const showAll = complete.has(edit.path)
@@ -984,16 +1055,16 @@ function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: 
         const omitted = edit.omitted ?? 0
         const footer = hiddenChanges > 0 || omitted > 0
         return <div key={edit.path} aria-label={`Changes in ${relativePath(edit.path, cwd)}`} role="group" className={cn('pt-1.5', !footer && 'pb-1.5', editIndex > 0 && 'border-t border-line')}>
-          {edits.length > 1 && <div className="flex h-6 min-w-0 items-center gap-2.5 px-3">
-            <PathLabel path={relativePath(edit.path, cwd)} />
-            <span className="ml-auto flex shrink-0 gap-2">
+          <div className="flex h-5 min-w-0 items-center gap-2.5 px-3.5 pb-1 text-dim">
+            <span className="min-w-0 truncate">{relativePath(edit.path, cwd)}</span>
+            {edits.length > 1 && <span className="ml-auto flex shrink-0 gap-2">
               {edit.additions > 0 && <span className="text-ok">+{edit.additions}</span>}
               {edit.deletions > 0 && <span className="text-danger-text">−{edit.deletions}</span>}
-            </span>
-          </div>}
+            </span>}
+          </div>
           {shown.map((line, index) => line.kind === 'hunk'
-            ? index > 0 && <div key={index} aria-hidden="true" className="px-3 text-dim">⋯</div>
-            : <div key={index} className={cn('grid grid-cols-[22px_minmax(0,1fr)] whitespace-pre',
+            ? index > 0 && <div key={index} aria-hidden="true" className="px-3.5 text-dim">⋯</div>
+            : <div key={index} className={cn('grid grid-cols-[24px_minmax(0,1fr)] whitespace-pre',
               line.kind === 'add' ? 'bg-ok/9 text-fg' : line.kind === 'delete' ? 'bg-danger/9 text-soft' : 'text-dim')}>
               <span aria-hidden="true" className={cn('select-none text-center', line.kind === 'add' ? 'text-ok' : line.kind === 'delete' ? 'text-danger-text' : '')}>
                 {line.kind === 'add' ? '+' : line.kind === 'delete' ? '−' : ' '}
@@ -1004,7 +1075,7 @@ function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: 
           {hiddenChanges > 0 && <button type="button" onClick={() => setComplete((current) => new Set(current).add(edit.path))} className={cn(STEP_TOGGLE, 'mt-1.5')}>
             Show {hiddenChanges} more line{hiddenChanges === 1 ? '' : 's'}
           </button>}
-          {hiddenChanges === 0 && omitted > 0 && <div className="mt-1.5 flex h-[26px] items-center gap-3 border-t border-line px-3 text-[11px] text-dim">
+          {hiddenChanges === 0 && omitted > 0 && <div className="mt-1.5 flex h-[26px] items-center gap-3 border-t border-line px-3.5 text-[11px] text-dim">
             <span>… {omitted} more lines</span>
             {onOpenChanges && <button type="button" className="text-ember-400 hover:text-ember-300 hover:underline" onClick={onOpenChanges}>open in Diff ↗</button>}
           </div>}
@@ -1037,10 +1108,11 @@ function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
   const toggle = extra > 0 || more
   return (
     <div data-event-id={result.id} data-output-category={result.category} data-no-toggle role="group" aria-label={failed ? 'Error output' : 'Tool output'}
-      className={cn('group/result relative mt-0.5 mb-2 cursor-default bg-raised pt-1.5 font-mono text-xs leading-5', STEP_INDENT,
+      style={failed ? stepColor('error') : undefined}
+      className={cn('group/result relative cursor-default pt-1.5', STEP_BLOCK, STEP_INDENT,
         !toggle && 'pb-1.5', (hidden || !open || (!result.text && !input)) && 'hidden')}>
-      {input && <div className={cn('whitespace-pre-wrap break-words px-3 text-dim [overflow-wrap:anywhere]', result.text && 'mb-1.5 border-b border-line pb-1.5')}>{input}</div>}
-      {result.text && <div className="px-3 pr-8">
+      {input && <div className={cn('whitespace-pre-wrap break-words px-3.5 text-dim [overflow-wrap:anywhere]', result.text && 'mb-1.5 border-b border-line pb-1.5')}>{input}</div>}
+      {result.text && <div className="px-3.5 pr-8">
         <ClampedText text={result.text} lines={OUTPUT_PREVIEW_LINES} expanded={more} className={failed ? 'text-danger-text' : 'text-soft'} />
       </div>}
       {toggle && <button type="button" aria-expanded={more} className={cn(STEP_TOGGLE, 'mt-1.5')} onClick={() => setMore((value) => !value)}>
@@ -1051,9 +1123,118 @@ function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
   )
 }
 
-const ToolRow = memo(function ToolRow({ use, result, cwd, live, onOpenChanges, open, resultOpen, resultHidden, useCopied, resultCopied, animate, highlight, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
+type StepKind = 'think' | 'search' | 'read' | 'edit' | 'shell' | 'msg' | 'tool' | 'mcp' | 'system' | 'error' | 'note' | 'result'
+
+const STEP_STYLE: Record<StepKind, { label: string; color: string; glyph?: string; icon?: IconName }> = {
+  think: { label: 'Think', color: 'var(--color-review)', glyph: '∴' },
+  search: { label: 'Search', color: 'var(--color-cyan)', icon: 'search' },
+  read: { label: 'Read', color: 'var(--color-run)', icon: 'file' },
+  edit: { label: 'Edit', color: 'var(--color-ember-400)', icon: 'pencil' },
+  shell: { label: 'Shell', color: 'var(--color-warn)', icon: 'terminal' },
+  msg: { label: 'Message', color: 'var(--color-accent)', glyph: '◇' },
+  tool: { label: 'Tool', color: 'var(--color-soft)', glyph: '$' },
+  mcp: { label: 'MCP', color: 'var(--color-soft)', glyph: MCP_GLYPH },
+  system: { label: 'System', color: 'var(--color-ok)', glyph: '•' },
+  error: { label: 'Error', color: 'var(--color-danger)', icon: 'x' },
+  note: { label: 'Note', color: 'var(--color-warn)', glyph: '▲' },
+  result: { label: 'Result', color: 'var(--color-cyan)', glyph: '✓' }
+}
+
+const SEARCH_TOOL = /^(?:grep|glob|search|find|ls|list|web ?search|web ?fetch|fetch|codebase_search|rg|ripgrep)\b/i
+const SHELL_TOOL = /^(?:bash|shell|terminal|exec|execute|run|command|powershell|sh)\b/i
+const EDIT_TOOL = /^(?:edit|multi_?edit|write|notebook_?edit|apply_?patch|str_replace|create)/i
+const RAIL_ROW = 'step-rail relative grid grid-cols-[24px_minmax(0,1fr)] gap-x-3.5 py-[7px]'
+const STEP_LABEL = 'w-[7ch] shrink-0 font-mono text-[11px] font-semibold uppercase leading-6 tracking-[.08em]'
+const STEP_META = 'ml-auto flex shrink-0 items-center gap-3 font-mono text-[11px] text-dim'
+
+function toolKind(verb: string, mcp: boolean, edits: boolean): StepKind {
+  if (mcp) return 'mcp'
+  if (edits) return 'edit'
+  const name = verb.replace(/^mcp__.+?__/, '')
+  if (READ_TOOL.test(name) || /^view\b/i.test(name)) return 'read'
+  if (EDIT_TOOL.test(name)) return 'edit'
+  if (SHELL_TOOL.test(name)) return 'shell'
+  if (SEARCH_TOOL.test(name)) return 'search'
+  return 'tool'
+}
+
+function toolUseKind(use: TaskEvent): StepKind {
+  return toolKind(firstLine(use.text), isMcpTool(use), !!use.edits?.length)
+}
+
+function rowStepKind(row: Row): StepKind {
+  if (row.kind === 'tool') return toolUseKind(row.use)
+  const event = row.event
+  if (event.category === 'tool_use') return toolUseKind(event)
+  if (isToolResult(event)) return event.category === 'error' ? 'error' : 'result'
+  if (event.kind === 'did_not_commit') return 'note'
+  if (event.category === 'message') return 'msg'
+  if (event.category === 'thinking') return 'think'
+  if (event.category === 'error') return 'error'
+  return 'system'
+}
+
+function stepColor(kind: StepKind, failed = false): CSSProperties {
+  return { '--step-color': failed ? 'var(--color-danger)' : STEP_STYLE[kind].color } as CSSProperties
+}
+
+function railProps(kind: StepKind, failed: boolean, start: boolean, end: boolean): HTMLAttributes<HTMLElement> & Record<`data-${string}`, string | undefined> {
+  return { style: stepColor(kind, failed), 'data-rail-start': start ? '' : undefined, 'data-rail-end': end ? '' : undefined }
+}
+
+function StepTile({ kind, failed = false, running = false }: { kind: StepKind; failed?: boolean; running?: boolean }): JSX.Element {
+  const style = STEP_STYLE[failed ? 'error' : kind]
+  return (
+    <span aria-hidden="true" className={cn('step-tile relative z-[1] grid size-6 place-items-center font-mono text-[13px] font-semibold leading-none', running && 'motion-safe:animate-blink')}>
+      {style.icon ? <Icon icon={style.icon} size={13} /> : style.glyph}
+    </span>
+  )
+}
+
+function StepTimeLabel({ ts }: { ts: number }): JSX.Element {
+  return <time dateTime={new Date(ts).toISOString()} className="w-14 shrink-0 select-none text-right tabular-nums max-[700px]:hidden">{timeFormat.format(ts)}</time>
+}
+
+function PermissionBadge({ permission }: { permission: Permission }): JSX.Element {
+  const allowed = permission === 'allowed'
+  return (
+    <span className={cn('inline-flex h-[18px] items-center gap-1 px-1.5', allowed ? 'bg-ok/13 text-ok' : 'bg-danger/13 text-danger-text')}>
+      <Icon icon={allowed ? 'shield-check' : 'ban'} size={11} aria-hidden="true" />
+      {allowed ? 'allowed' : 'denied'}
+    </span>
+  )
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1) || path
+}
+
+function firstLine(text: string): string {
+  return text.split('\n', 1)[0].trim()
+}
+
+function StepPath({ path }: { path: string }): JSX.Element {
+  const slash = path.lastIndexOf('/')
+  return <>{slash >= 0 && path.slice(0, slash + 1)}<span className="[color:var(--step-color)]">{path.slice(slash + 1)}</span></>
+}
+
+function toolStep(kind: StepKind, verb: string, target: string, use: TaskEvent, paths: string[]): { title: string; mono: boolean; command?: string; paths?: string[] } {
+  const intent = use.title
+  if (kind === 'edit' || kind === 'read') {
+    const action = kind === 'edit' ? 'Edit' : 'Read'
+    const title = intent ?? (paths.length > 1 ? `${action} ${paths.length} files` : paths[0] ? `${action} ${basename(paths[0])}` : verb)
+    return { title, mono: !intent && !paths.length, paths }
+  }
+  if (kind === 'search') return intent ? { title: intent, mono: false, command: [verb, firstLine(target)].filter(Boolean).join(' ') } : { title: target ? `Search for ${firstLine(target)}` : verb, mono: false }
+  if (kind === 'shell') return intent ? { title: intent, mono: false, command: firstLine(target) || undefined } : { title: firstLine(target) || verb, mono: true }
+  if (intent) return { title: intent, mono: false, command: [verb, firstLine(target)].filter(Boolean).join(' ') }
+  return { title: verb, mono: true, command: firstLine(target) || undefined }
+}
+
+const ToolRow = memo(function ToolRow({ use, result, permission, cwd, live, onOpenChanges, open, resultOpen, resultHidden, useCopied, resultCopied, animate, highlight, railStart, railEnd, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   use: TaskEvent
   result?: TaskEvent
+  permission?: Permission
   cwd: string
   live: boolean
   onOpenChanges?: () => void
@@ -1064,6 +1245,8 @@ const ToolRow = memo(function ToolRow({ use, result, cwd, live, onOpenChanges, o
   resultCopied: boolean
   animate: boolean
   highlight: boolean
+  railStart: boolean
+  railEnd: boolean
   onToggle: (id: string) => void
   onCopy: (id: string, text: string) => void
   media?: MediaGroup
@@ -1073,40 +1256,54 @@ const ToolRow = memo(function ToolRow({ use, result, cwd, live, onOpenChanges, o
   const mcpTool = isMcpTool(use)
   const edits = use.edits?.length ? use.edits : undefined
   const { verb, target, description } = toolParts(use, cwd)
-  const read = !edits && !mcpTool && READ_TOOL.test(verb)
-  const readPaths = read ? description.split('\n').map((line) => relativePath(line.trim(), cwd)).filter(Boolean) : []
+  const kind = toolKind(verb, mcpTool, !!edits)
+  const paths = edits ? edits.map((edit) => relativePath(edit.path, cwd))
+    : kind === 'read' ? description.split('\n').map((line) => relativePath(line.trim(), cwd)).filter(Boolean)
+    : kind === 'edit' && target ? [target] : []
   const failed = result?.category === 'error'
   const pending = !failed && !result?.text && !result?.media?.length
   const running = pending && live
   const lineCount = useMemo(() => countLines(result?.text ?? ''), [result?.text])
-  const input = !edits && !read && (description.includes('\n') || description.length > 120) ? description : undefined
+  const input = kind !== 'edit' && kind !== 'read' && (description.includes('\n') || description.length > 120) ? description : undefined
   const toggleId = edits || !result ? use.id : result.id
   const expandable = !!(edits || result || input)
   const label = mcpTool ? 'mcp_tool' : edits ? 'edit' : 'tool_use'
+  const step = toolStep(kind, verb, target, use, paths)
+  const diffOpen = !!edits && open
   return (
     <div data-output-category={mcpTool ? 'mcp_tool' : 'tool_use'} data-event-id={use.id} data-jump-highlight={highlight ? '' : undefined}
+      {...railProps(kind, failed, railStart, railEnd)}
       {...rowToggleProps(expandable, open, () => onToggle(toggleId))}
-      className={cn('group relative', ROW_FOCUS, expandable && 'cursor-pointer', animate && 'motion-safe:animate-row-in', highlight && JUMP_HIGHLIGHT)}>
-      <div className="relative flex min-w-0 items-baseline gap-2.5 font-mono text-xs leading-6 text-dim">
-        {(failed || running) && <span aria-hidden="true" className={cn('absolute inset-y-0 -left-[15px] w-0.5', failed ? 'bg-danger' : 'bg-run motion-safe:animate-breathe')} />}
-        <span className="sr-only">{label}</span>
-        <span title={verb} className={cn('min-w-[8ch] max-w-[24ch] shrink-0 truncate', failed ? 'text-danger-text' : running ? 'text-run-text' : 'text-soft')}>{verb}</span>
-        {edits ? <PathLabel path={target} suffix={edits.length > 1 ? ` +${edits.length - 1} ${edits.length === 2 ? 'file' : 'files'}` : undefined} />
-          : readPaths.length ? <PathListLabel paths={readPaths} />
-          : target && <span className="min-w-0 truncate text-soft">{target}</span>}
-        <span className={cn('ml-auto flex shrink-0 gap-2', failed ? 'text-danger-text' : running && 'text-run-text')}>
-          {edits && <EditCounts edits={edits} />}
-          {failed ? 'failed' : running ? 'running' : !edits && lineCount > 1 && `${lineCount} lines`}
-        </span>
-        <StepTime ts={use.ts} />
-        <CopyButton copied={useCopied} placement="inline" onCopy={() => onCopy(use.id, use.text)} />
+      className={cn('group', RAIL_ROW, ROW_FOCUS, expandable && 'cursor-pointer', animate && 'motion-safe:animate-row-in', highlight && JUMP_HIGHLIGHT)}>
+      <StepTile kind={kind} failed={failed} running={running} />
+      <div className="min-w-0">
+        <div className="flex min-h-6 min-w-0 items-center gap-2.5">
+          <span className="sr-only">{label}</span>
+          <span title={verb} className={cn(STEP_LABEL, failed ? 'text-danger-text' : '[color:var(--step-color)]')}>{STEP_STYLE[kind].label}</span>
+          <span title={step.title} className={cn('min-w-0 truncate', step.mono ? 'font-mono text-xs text-soft' : 'text-[13.5px] text-fg')}>{step.title}</span>
+          <span className={STEP_META}>
+            {permission && <PermissionBadge permission={permission} />}
+            <span className={cn('flex shrink-0 gap-1.5', failed ? 'text-danger-text' : running && 'text-warn')}>
+              {edits && <EditCounts edits={edits} />}
+              {failed ? 'failed' : running ? 'running' : !edits && lineCount > 1 && `${lineCount} ${kind === 'search' ? 'results' : 'lines'}`}
+            </span>
+            <StepTimeLabel ts={use.ts} />
+            <CopyButton copied={useCopied} placement="inline" onCopy={() => onCopy(use.id, use.text)} />
+          </span>
+        </div>
+        {!diffOpen && (step.command || paths.length === 1) && <div className={cn(STEP_INDENT, 'mt-0.5 min-w-0 truncate font-mono text-xs leading-[18px] text-dim')}>
+          {step.command ?? <StepPath path={paths[0]} />}
+        </div>}
+        {!diffOpen && paths.length > 1 && <div className={cn(STEP_INDENT, 'mt-1.5 flex flex-wrap gap-1.5')}>
+          {paths.map((path) => <span key={path} title={path} className="step-chip inline-flex h-6 max-w-full items-center truncate bg-raised px-2 font-mono text-xs text-soft">{basename(path)}</span>)}
+        </div>}
+        {diffOpen && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
+        {result && <ToolOutput result={result} input={edits ? undefined : input} open={edits ? failed && resultOpen : resultOpen} hidden={resultHidden} copied={resultCopied} onCopy={onCopy} />}
+        {!result && input && open && <div data-no-toggle className={cn(STEP_INDENT, STEP_BLOCK, 'cursor-default whitespace-pre-wrap break-words px-3.5 py-1.5 text-dim [overflow-wrap:anywhere]')}>{input}</div>}
+        {media && !resultHidden && <div data-no-toggle className={cn(STEP_INDENT, 'cursor-default')}>
+          <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-2 mb-0.5" />
+        </div>}
       </div>
-      {edits && open && <EditDiff edits={edits} cwd={cwd} onOpenChanges={onOpenChanges} />}
-      {result && <ToolOutput result={result} input={edits ? undefined : input} open={edits ? failed && resultOpen : resultOpen} hidden={resultHidden} copied={resultCopied} onCopy={onCopy} />}
-      {!result && input && open && <div data-no-toggle className={cn(STEP_INDENT, 'mt-0.5 mb-2 cursor-default whitespace-pre-wrap break-words bg-raised px-3 py-1.5 font-mono text-xs leading-5 text-dim [overflow-wrap:anywhere]')}>{input}</div>}
-      {media && !resultHidden && <div data-no-toggle className={cn(STEP_INDENT, 'cursor-default')}>
-        <MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-1.5" />
-      </div>}
     </div>
   )
 })
@@ -1120,7 +1317,7 @@ function EditCounts({ edits }: { edits: TaskEventEdit[] }): JSX.Element {
   </>
 }
 
-const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate, highlight, thinking, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
+const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate, highlight, thinking, railStart, railEnd, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   event: TaskEvent
   expanded: boolean
   cwd: string
@@ -1128,6 +1325,8 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
   animate: boolean
   highlight: boolean
   thinking?: string
+  railStart: boolean
+  railEnd: boolean
   onToggle: (id: string) => void
   onCopy: (id: string, text: string) => void
   media?: MediaGroup
@@ -1137,6 +1336,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
   const uncommitted = event.kind === 'did_not_commit'
   const toolResult = isToolResult(event)
   const category = event.category
+  const kind = rowStepKind({ kind: 'event', event })
   const lines = toolResult ? CLAMP_LINES.tool_result : CLAMP_LINES[category]
   const [truncated, setTruncated] = useState(false)
   const onTruncated = useCallback((value: boolean): void => setTruncated(value), [])
@@ -1144,31 +1344,43 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
   const toggle = (): void => onToggle(event.id)
   const markdown = category === 'message' || category === 'thinking'
   return (
-    <div data-output-category={category} data-event-id={event.id} data-jump-highlight={highlight ? '' : undefined} {...rowToggleProps(expandable, expanded, toggle)}
-      className={cn('group relative', ROW_FOCUS, expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT, animate && 'motion-safe:animate-row-in')}>
-      <span className="sr-only">{uncommitted ? 'warning' : CATEGORY_LABEL[category]}</span>
-      {category === 'thinking' ? <div className="font-sans text-[13px] leading-[21px] text-dim">
-        <span className={cn("inline-flex items-center gap-1.5 font-mono text-xs before:inline-block before:transition-transform before:duration-150 before:content-['›'] group-hover:text-soft",
-          expanded && 'before:rotate-90')}>{thinking}</span>
-        {expanded
-          ? <div className="mt-1.5 ml-3.5 pr-7"><ClampedText text={event.text} lines={lines} expanded markdown cwd={cwd} onTruncated={onTruncated} /></div>
-          : <div hidden>{headLines(event.text, lines, lines * PREVIEW_CHARS_PER_LINE)}</div>}
+    <div data-output-category={category} data-event-id={event.id} data-jump-highlight={highlight ? '' : undefined}
+      {...railProps(kind, false, railStart, railEnd)} {...rowToggleProps(expandable, expanded, toggle)}
+      className={cn('group', RAIL_ROW, ROW_FOCUS, expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT, animate && 'motion-safe:animate-row-in')}>
+      <StepTile kind={kind} />
+      <div className="relative min-w-0">
+        <span className="sr-only">{uncommitted ? 'warning' : CATEGORY_LABEL[category]}</span>
+        {category === 'thinking' ? <>
+          <div className="flex min-h-6 min-w-0 items-center gap-2.5">
+            <span className={cn(STEP_LABEL, '[color:var(--step-color)]')}>{STEP_STYLE.think.label}</span>
+            <span className="min-w-0 truncate text-[13.5px] text-soft group-hover:text-fg">{thinking}</span>
+            <Icon icon="chevron-right" size={12} aria-hidden="true" className={cn('shrink-0 text-dim transition-transform duration-150', expanded && 'rotate-90')} />
+            <span className={STEP_META}>
+              <StepTimeLabel ts={event.ts} />
+              <CopyButton copied={copied} placement="inline" onCopy={() => onCopy(event.id, event.text)} />
+            </span>
+          </div>
+          {expanded
+            ? <div className={cn(STEP_INDENT, 'mt-1 pr-7 font-sans text-[13px] leading-[21px] text-dim')}><ClampedText text={event.text} lines={lines} expanded markdown cwd={cwd} onTruncated={onTruncated} /></div>
+            : <div hidden>{headLines(event.text, lines, lines * PREVIEW_CHARS_PER_LINE)}</div>}
+        </>
+          : category === 'message' && !uncommitted ? <div className="pt-px pr-7">
+            <ClampedText text={event.text} lines={lines} expanded={expanded}
+              className="font-sans text-sm leading-[22px] text-fg [&_code]:bg-raised [&_code]:text-ember-300"
+              markdown cwd={cwd} showMoreLink onToggle={toggle} onTruncated={onTruncated} />
+            <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
+          </div>
+          : <div className="flex min-w-0 items-start gap-2.5 pr-7">
+            <span className={cn(STEP_LABEL, category === 'error' ? 'text-danger-text' : '[color:var(--step-color)]')}>{STEP_STYLE[kind].label}</span>
+            <div className={cn('min-w-0 flex-1 pt-0.5', toolResult && 'bg-raised px-3 py-0.5 step-chip')}>
+              <ClampedText text={event.text} lines={lines} expanded={expanded}
+                className={cn('font-mono text-xs leading-5', uncommitted ? 'text-warn' : category === 'error' ? 'text-danger-text' : toolResult ? 'text-soft' : 'text-dim')}
+                markdown={markdown} cwd={cwd} showMoreLink={markdown} onToggle={toggle} onTruncated={onTruncated} />
+            </div>
+            <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
+          </div>}
+        {media && <div data-no-toggle className="cursor-default"><MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5" /></div>}
       </div>
-        : toolResult ? <div className={cn('bg-raised px-3 py-0.5 pr-8 font-mono text-xs leading-5', category === 'error' ? 'text-danger-text' : 'text-soft')}>
-          <ClampedText text={event.text} lines={lines} expanded={expanded} onToggle={toggle} onTruncated={onTruncated} />
-        </div>
-        : <div className={cn('pr-7', category === 'error' && 'pl-3 shadow-[inset_2px_0_0_0_var(--color-danger)]')}>
-          <ClampedText text={uncommitted ? `▲ ${event.text}` : event.text} lines={lines} expanded={expanded}
-            className={cn(
-              category === 'message' ? 'font-sans text-sm leading-[22px] text-fg [&_code]:bg-raised' : 'font-mono text-xs leading-5',
-              uncommitted ? 'text-warn' : category === 'error' ? 'text-danger-text' : category === 'system' && 'text-dim')}
-            markdown={markdown}
-            cwd={cwd}
-            showMoreLink={markdown}
-            onToggle={toggle} onTruncated={onTruncated} />
-        </div>}
-      {media && <div data-no-toggle className="cursor-default"><MediaGroupView group={media} animate={mediaAnimate} onOpen={onOpenMedia} className="mt-1.5 mb-0.5" /></div>}
-      <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
     </div>
   )
 })

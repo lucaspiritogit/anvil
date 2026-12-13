@@ -335,3 +335,13 @@ test('normalizes output snapshots, tool errors and invalid cumulative usage with
   expect(events.some((event) => event.type === 'output' && event.event.category === 'error' && event.event.text === 'Permission denied')).toBe(true)
   expect(events.filter((event) => event.type === 'usage')).toEqual([])
 })
+
+test('a tool call keeps the intent the agent described as its title', () => {
+  const workspace = testWorkspace()
+  const events: TaskEvent[] = []
+  const output = new ClaudeCodeOutput({ workspace, taskId: 'output', cwd: workspace.home, prompt: '' }, (event) => { events.push(event) })
+  output.message({ type: 'assistant', message: { id: 'run', content: [{ type: 'tool_use', id: 'bash', name: 'Bash', input: { command: 'npm test', description: 'Run the unit tests' } }] } })
+  output.message({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } })
+  const uses = events.flatMap((event) => event.type === 'output' && event.event.category === 'tool_use' ? [event.event] : [])
+  expect(uses.at(-1)).toMatchObject({ text: 'Bash\nnpm test', title: 'Run the unit tests' })
+})

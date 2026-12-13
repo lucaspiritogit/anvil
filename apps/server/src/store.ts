@@ -284,6 +284,7 @@ function toTaskEvent(row: TaskEventRow): TaskEvent {
     kind: row.kind,
     category: row.category,
     text: row.text,
+    ...(row.title ? { title: row.title } : {}),
     ...(row.edits ? { edits: row.edits } : {}),
     ...(row.media?.length ? { media: row.media } : {})
   }
@@ -1176,7 +1177,7 @@ export class Store {
     const media = references?.length ? references.map(({ expired: _expired, ...reference }) => reference) : undefined
     const row = db.insert(taskEvents).values({ ...input, media }).onConflictDoUpdate({
       target: taskEvents.id,
-      set: { text: event.text, category: event.category, stream: event.stream, edits: event.edits ?? null, media: media ?? null }
+      set: { text: event.text, title: event.title ?? null, category: event.category, stream: event.stream, edits: event.edits ?? null, media: media ?? null }
     }).returning().get()
     return this.sequencedEvents(event.taskId, [row])[0]
   }

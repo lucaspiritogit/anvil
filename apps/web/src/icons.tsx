@@ -42,6 +42,7 @@ import settings from './icons/settings.svg?raw'
 import chartNoAxesCombined from './icons/chart-no-axes-combined.svg?raw'
 import sparkles from './icons/sparkles.svg?raw'
 import terminal from './icons/terminal.svg?raw'
+import shieldCheck from './icons/shield-check.svg?raw'
 import trash from './icons/trash.svg?raw'
 import upload from './icons/upload.svg?raw'
 import tableOfContents from './icons/table-of-contents.svg?raw'
@@ -107,6 +108,7 @@ const artwork = {
   trash: body(trash),
   upload: body(upload),
   'table-of-contents': body(tableOfContents),
+  'shield-check': body(shieldCheck),
   waypoints: body(waypoints),
   x: body(x)
 }
