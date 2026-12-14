@@ -16,7 +16,8 @@ import { createTaskCompletion } from '../apps/server/src/tasks/completion'
 import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
 import { registerCrewEngine } from '../apps/server/src/orchestration/engine'
-import { CrewToolServer } from '../apps/server/src/orchestration/tools'
+import { CrewToolServer, crewToolArguments, crewToolsFor } from '../apps/server/src/orchestration/tools'
+import { ORCHESTRATOR_CONTEXT_REFRESHED, ORCHESTRATOR_REFRESH_TURNS } from '../apps/server/src/orchestration/orchestrator-context'
 import type { TaskContext } from '../apps/server/src/tasks/context'
 import { AgentProcessManager, GitDeliveryManager } from './issue-tracker-doubles'
 import { onTestCleanup } from './test-cleanup'
@@ -624,4 +625,104 @@ test('resuming a crew after a restart also requeues workers the restart blocked 
   expect(turns.find((turn) => turn.workerId === first.id)).toMatchObject({ resumeSessionId: 'first-session' })
   expect(turns.find((turn) => turn.workerId === second.id)?.resumeSessionId).toBeUndefined()
   expect((await f.team(task.id)).workers.map((worker) => worker.status)).toEqual(['running', 'running'])
+})
+
+
+/** A finished single-builder crew whose orchestrator has a saved session. */
+async function finishedCrew(f: ReturnType<typeof fixture>) {
+  const task = await f.start('Build the page')
+  const [builder] = (await f.team(task.id)).workers
+  f.agentProcesses.finishWorker(task.id, builder.id, { sessionId: 'builder-session' })
+  await f.tick()
+  const { router } = await f.team(task.id)
+  return { task, builder, router, notes: (notes: string) => f.crews.callTool({ taskId: task.id, workerId: router.id, role: 'orchestrator' }, 'anvil_write_notes', { notes }) }
+}
+
+test('only the routing orchestrator keeps notes, which it overwrites whole within a cap', async () => {
+  const f = fixture()
+  const { task, builder, notes } = await finishedCrew(f)
+  expect(crewToolsFor('orchestrator').map((tool) => tool.name)).not.toContain('anvil_write_notes')
+  expect(crewToolsFor('orchestrator', 'route').map((tool) => tool.name)).toContain('anvil_write_notes')
+  expect(() => crewToolArguments('orchestrator', 'anvil_write_notes', { notes: 'x' })).toThrow('cannot call anvil_write_notes')
+  expect(crewToolArguments('orchestrator', 'anvil_write_notes', { notes: 'x' }, 'route')).toStrictEqual({ notes: 'x' })
+  expect(() => f.crews.callTool({ taskId: task.id, workerId: builder.id, role: 'builder' }, 'anvil_write_notes', { notes: 'x' })).toThrow('Only the orchestrator that receives user messages')
+
+  expect((await f.snapshot(task.id)).crew.notes).toBeUndefined()
+  expect(notes('- The user wants a blue header.')).toMatchObject({ ok: true })
+  notes('- Open: the footer.')
+  const crew = (await f.snapshot(task.id)).crew
+  expect(crew.notes).toBe('- Open: the footer.')
+  expect(crew.notesUpdatedAt).toEqual(expect.any(Number))
+  expect(() => notes('x'.repeat(4001))).toThrow('Shorten them')
+  expect((await f.snapshot(task.id)).crew.notes).toBe('- Open: the footer.')
+})
+
+test('resumes the orchestrator while its context is small', async () => {
+  const f = fixture()
+  const { task, router } = await finishedCrew(f)
+  f.agentProcesses.emit('worker-context', { taskId: task.id, workerId: router.id, contextUsed: 90_000, contextSize: 200_000 })
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Rename the button' })
+  await f.tick()
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: router.id, resumeSessionId: 'router-session' })
+  expect(f.store.readEvents(task.id).some((event) => event.text === ORCHESTRATOR_CONTEXT_REFRESHED)).toBe(false)
+})
+
+test('starts a fresh orchestrator session from its notes once its context is large', async () => {
+  const f = fixture()
+  const { task, router, notes } = await finishedCrew(f)
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Which file holds the button?' })
+  await f.tick()
+  notes('- The user prefers short answers.')
+  await f.route(task.id, { action: 'answer', reply: 'src/Button.tsx', reason: 'A question.' })
+  f.agentProcesses.emit('worker-context', { taskId: task.id, workerId: router.id, contextUsed: 150_000, contextSize: 200_000 })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  const log = f.store.readEvents(task.id).length
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Now  rename\r\nthe button' })
+  await f.tick()
+  const turn = f.agentProcesses.starts.at(-1)
+  expect(turn.workerId).toBe(router.id)
+  expect(turn.resumeSessionId).toBeUndefined()
+  expect(turn.prompt).toContain('\nBuild the page\n')
+  expect(turn.prompt).toContain("## Your notes (your own words from earlier turns, NOT the user's")
+  expect(turn.prompt).toContain('- The user prefers short answers.')
+  expect(turn.prompt).toContain('\nWhich file holds the button?\n')
+  expect(turn.prompt).toContain("Your reply (your words, NOT the user's):\nsrc/Button.tsx")
+  expect(turn.prompt).toContain('\nNow  rename\r\nthe button\n')
+  expect(turn.prompt).toContain('# Role: orchestrator (routing)')
+  const refreshed = (await f.team(task.id)).router
+  expect(refreshed.sessionId).toBeUndefined()
+  expect(refreshed.contextUsed ?? null).toBeNull()
+  const events = f.store.readEvents(task.id).slice(log)
+  expect(events.filter((event) => event.text === ORCHESTRATOR_CONTEXT_REFRESHED)).toHaveLength(1)
+
+  await f.route(task.id, { action: 'deliver', recipients: ['agent-2'], pipeline: true, reason: 'The builder owns the page.' })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session-2' })
+  await f.tick()
+  expect((await f.snapshot(task.id)).messages.at(-1)?.route).toMatchObject({ action: 'deliver', reason: 'The builder owns the page.' })
+  expect((await f.team(task.id)).router.sessionId).toBe('router-session-2')
+})
+
+test('refreshes an orchestrator that reports no context after a fixed number of turns, from stored state', async () => {
+  const f = fixture()
+  const { task, router } = await finishedCrew(f)
+  const stored = new CrewStore(f.store)
+  stored.setRouterTurns(task.id, ORCHESTRATOR_REFRESH_TURNS - 1)
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'First' })
+  await f.tick()
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: router.id, resumeSessionId: 'router-session' })
+  expect(stored.routerTurns(task.id)).toBe(ORCHESTRATOR_REFRESH_TURNS)
+  await f.route(task.id, { action: 'answer', reply: 'Noted.', reason: 'Nothing to change.' })
+  f.agentProcesses.finishWorker(task.id, router.id)
+  await f.tick()
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Second' })
+  await f.tick()
+  const turn = f.agentProcesses.starts.at(-1)
+  expect(turn.workerId).toBe(router.id)
+  expect(turn.resumeSessionId).toBeUndefined()
+  expect(turn.prompt).toContain('\nSecond\n')
+  expect(stored.routerTurns(task.id)).toBe(1)
+  expect(f.store.readEvents(task.id).filter((event) => event.text === ORCHESTRATOR_CONTEXT_REFRESHED)).toHaveLength(1)
 })

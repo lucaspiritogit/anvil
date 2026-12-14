@@ -395,6 +395,9 @@ export const crews = sqliteTable('crews', {
   round: integer('round').notNull().default(0),
   status: text('status').$type<CrewStatus>().notNull(),
   userRequest: text('user_request').notNull(),
+  notes: text('notes'),
+  notesUpdatedAt: integer('notes_updated_at'),
+  routerTurns: integer('router_turns').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull()
 }, (table) => [

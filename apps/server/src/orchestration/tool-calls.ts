@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CrewFindingSet, CrewLanePlan, CrewProposal, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
+import { MAX_CREW_NOTES_LENGTH, type CrewFindingSet, CrewLanePlan, CrewProposal, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
 import type { Task } from '@anvil/protocol/types'
 import type { CrewPatternContext } from './engine'
 import { parseFindingSet, parseLanePlan, parseProposal, parseTriage, parseVerdict } from './results'
@@ -43,6 +43,15 @@ export function handleCrewTool(
       else crews.addItem(taskId, { workerId: worker.id, kind, title, body: summary })
       broadcast()
       return { ok: true }
+    }
+    case 'anvil_write_notes': {
+      if (worker.assignment.duty !== 'route') throw new Error('Only the orchestrator that receives user messages keeps notes')
+      if (typeof args.notes !== 'string') throw new Error('notes must be a string')
+      const notes = args.notes.trim()
+      if (notes.length > MAX_CREW_NOTES_LENGTH) throw new Error(`Your notes are ${notes.length} characters; the limit is ${MAX_CREW_NOTES_LENGTH}. Shorten them and call anvil_write_notes again with the whole document.`)
+      crews.setNotes(taskId, notes || undefined)
+      broadcast()
+      return { ok: true, characters: notes.length }
     }
     case 'anvil_submit_verdict': {
       once(context, taskId, 'verdict', worker, crew.round, 'a verdict')

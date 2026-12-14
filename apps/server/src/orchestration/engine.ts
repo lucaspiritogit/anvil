@@ -28,6 +28,7 @@ import { crewSkill, type CrewTaskSkill } from './skills'
 import type { CrewToolOwner } from './tools'
 import { COMMIT_THEN_REPORT, LEAVE_UNCOMMITTED_THEN_REPORT, crewFollowupPrompt, crewOpeningPrompt, crewRoutePrompt, crewWorkerPrompt } from './verbatim'
 import { CREW_PATTERN_RUNNERS } from './patterns'
+import { ORCHESTRATOR_CONTEXT_REFRESHED, orchestratorBriefing, orchestratorSession } from './orchestrator-context'
 import { handleCrewTool } from './tool-calls'
 import { formatAnswers, questionReply } from './questions'
 import { applyTriage, recordTriage, routerTriageLines, startTriage, triageWorkerFinished } from './triage'
@@ -1108,6 +1109,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       ],
       skill: routeSkill(crew)
     })
+    crews.setRouterTurns(taskId, 1)
     runTurn(taskId, ensureRouter(task, crew), context ? `${prompt}\n\n## Context the user attached\n${context}` : prompt, false)
   }
 
@@ -1175,12 +1177,23 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const router = ensureRouter(task, crew)
     if (agentProcesses.isRunning(taskId, router.id)) return
     pending.started = true
-    const prompt = crewRoutePrompt({
-      message: messages[position],
-      state: crewState(task, crew, idleStates.has(taskId)),
-      ...(router.sessionId ? {} : { opening: { userRequest: crew.userRequest, earlier: messages.slice(0, position), skill: routeSkill(crew) } })
+    const state = crewState(task, crew, idleStates.has(taskId))
+    const turns = crews.routerTurns(taskId)
+    const session = orchestratorSession(router, turns)
+    if (session === 'resume') {
+      crews.setRouterTurns(taskId, turns + 1)
+      runTurn(taskId, router, crewRoutePrompt({ message: messages[position], state }), true)
+      return
+    }
+    const fresh = session === 'refresh' ? crews.updateWorker(taskId, router.id, { sessionId: undefined, contextUsed: null, contextSize: null }) : router
+    if (session === 'refresh') recordSystemEvent(taskId, ORCHESTRATOR_CONTEXT_REFRESHED)
+    crews.setRouterTurns(taskId, 1)
+    const labels = Object.fromEntries(crews.workers(taskId).map((worker, index) => [worker.id, `${worker.label} (agent-${index + 1})`]))
+    const prompt = orchestratorBriefing({
+      skill: routeSkill(crew), userRequest: crew.userRequest, attached: userContext(task, crew), notes: crew.notes,
+      earlier: messages.slice(0, position), message: messages[position], state, labels
     })
-    runTurn(taskId, router, prompt, Boolean(router.sessionId))
+    runTurn(taskId, fresh, prompt, false)
   }
 
   /** Anvil's fixed route, used before the crew has a checkout and whenever the orchestrator does not decide. */

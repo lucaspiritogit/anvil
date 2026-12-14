@@ -19,6 +19,8 @@ function toCrew(row: CrewRow): Crew {
     round: row.round,
     status: row.status,
     userRequest: row.userRequest,
+    ...(row.notes === null ? {} : { notes: row.notes }),
+    ...(row.notesUpdatedAt === null ? {} : { notesUpdatedAt: row.notesUpdatedAt }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
@@ -107,6 +109,24 @@ export class CrewStore {
       .where(eq(crews.taskId, taskId)).returning().get()
     if (!row) throw new Error('Crew not found')
     return toCrew(row)
+  }
+
+  /** Replaces the routing orchestrator's notes whole; empty notes clear them. */
+  setNotes(taskId: string, notes: string | undefined): Crew {
+    const now = Date.now()
+    const row = this.db(taskId).update(crews).set({ notes: notes ?? null, notesUpdatedAt: notes === undefined ? null : now, updatedAt: now })
+      .where(eq(crews.taskId, taskId)).returning().get()
+    if (!row) throw new Error('Crew not found')
+    return toCrew(row)
+  }
+
+  /** How many routing turns the orchestrator's current session has run. */
+  routerTurns(taskId: string): number {
+    return this.db(taskId).select({ routerTurns: crews.routerTurns }).from(crews).where(eq(crews.taskId, taskId)).get()?.routerTurns ?? 0
+  }
+
+  setRouterTurns(taskId: string, routerTurns: number): void {
+    this.db(taskId).update(crews).set({ routerTurns }).where(eq(crews.taskId, taskId)).run()
   }
 
   addWorker(worker: Omit<CrewWorker, 'id' | 'createdAt' | 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'totalTokens' | 'costUsd'>): CrewWorker {

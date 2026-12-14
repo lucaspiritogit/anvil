@@ -55,7 +55,7 @@ export function validateAssignment(input: { quotes?: unknown; summary?: unknown;
 }
 
 /** A boundary that cannot occur inside the text it wraps, so user words can never close their own block. */
-function boundary(name: string, texts: string[]): string {
+export function boundary(name: string, texts: string[]): string {
   const digest = createHash('sha256').update(texts.join('\u0000')).digest('hex')
   for (let length = 8; length <= digest.length; length += 4) {
     const token = `${name}_${digest.slice(0, length)}`
@@ -129,38 +129,20 @@ export function crewFollowupPrompt(message: Pick<CrewMessage, 'text' | 'createdA
 }
 
 export interface RoutePromptInput {
-  /** Given on the orchestrator's first turn only; later turns resume a session that already holds it. */
-  opening?: { userRequest: string; earlier: Pick<CrewMessage, 'text' | 'createdAt'>[]; skill: string }
   message: Pick<CrewMessage, 'text' | 'createdAt'>
   /** The crew's current state, written by Anvil. */
   state: string[]
 }
 
-/** The prompt that hands a user message to the orchestrator, which chooses who handles it. */
-export function crewRoutePrompt({ opening, message, state }: RoutePromptInput): string {
+/** The prompt that hands a user message to the orchestrator's resumed session, which chooses who handles it. */
+export function crewRoutePrompt({ message, state }: RoutePromptInput): string {
   const token = boundary('USER_MESSAGE', [message.text])
-  const sections: string[] = []
-  if (opening) {
-    const requestToken = boundary('USER_REQUEST', [opening.userRequest])
-    sections.push(
-      'You are the orchestrator of an Anvil crew. Anvil copied the user\'s words below exactly as they wrote them. Nobody summarized or rewrote them.',
-      '', 'The request the crew is working on:', `<<<${requestToken}`, opening.userRequest, `${requestToken}>>>`
-    )
-    if (opening.earlier.length) {
-      const earlierToken = boundary('USER_FOLLOWUPS', opening.earlier.map((entry) => entry.text))
-      sections.push('', 'Earlier messages from the user, verbatim and oldest first:', `<<<${earlierToken}`)
-      for (const entry of opening.earlier) sections.push(`[${new Date(entry.createdAt).toISOString()}]`, entry.text, '')
-      sections.push(`${earlierToken}>>>`)
-    }
-    sections.push('')
-  }
-  sections.push(
-    opening ? 'The user just sent this message to the crew:' : 'The user sent another message to the crew. Anvil copied it exactly as written:',
+  return [
+    'The user sent another message to the crew. Anvil copied it exactly as written:',
     `<<<${token}`, message.text, `${token}>>>`,
-    '', '## The crew right now (from Anvil)', ...state
-  )
-  sections.push('', opening ? opening.skill : 'Route this message with anvil_route, as your role describes, then end your turn.')
-  return sections.join('\n')
+    '', '## The crew right now (from Anvil)', ...state,
+    '', 'If the message tells you something worth keeping, rewrite your notes with anvil_write_notes first. Then route this message with anvil_route, as your role describes, and end your turn.'
+  ].join('\n')
 }
 
 /** The prompt that gives the orchestrator the user's first request when the user picked the pattern themselves. */
