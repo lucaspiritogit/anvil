@@ -726,3 +726,35 @@ test('refreshes an orchestrator that reports no context after a fixed number of 
   expect(stored.routerTurns(task.id)).toBe(1)
   expect(f.store.readEvents(task.id).filter((event) => event.text === ORCHESTRATOR_CONTEXT_REFRESHED)).toHaveLength(1)
 })
+
+
+test('a fresh orchestrator session sees the reply it gave the first request once, alongside later replies', async () => {
+  const f = fixture()
+  const task = await f.start('Which file holds the button?', SINGLE, false)
+  const { router } = await f.team(task.id)
+  await f.route(task.id, { action: 'answer', reply: 'It is in src/Button.tsx.', reason: 'Only a question.' })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  const refresh = async (message: string) => {
+    f.agentProcesses.emit('worker-context', { taskId: task.id, workerId: router.id, contextUsed: 150_000, contextSize: 200_000 })
+    await f.registry.invoke('tasks:steer', { taskId: task.id, message })
+    await f.tick()
+    return f.agentProcesses.starts.at(-1)
+  }
+  const count = (text: string, part: string) => text.split(part).length - 1
+
+  const first = await refresh('And the icon?')
+  expect(first).toMatchObject({ workerId: router.id })
+  expect(first.resumeSessionId).toBeUndefined()
+  expect(first.prompt).toContain("Your reply to this request (your words, NOT the user's):\nIt is in src/Button.tsx.")
+  expect(count(first.prompt, 'It is in src/Button.tsx.')).toBe(1)
+  await f.route(task.id, { action: 'answer', reply: 'The icon is in src/Icon.tsx.', reason: 'Another question.' })
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session-2' })
+  await f.tick()
+
+  const second = await refresh('Thanks')
+  expect(second.resumeSessionId).toBeUndefined()
+  expect(count(second.prompt, 'It is in src/Button.tsx.')).toBe(1)
+  expect(count(second.prompt, 'The icon is in src/Icon.tsx.')).toBe(1)
+  expect(second.prompt.indexOf('It is in src/Button.tsx.')).toBeLessThan(second.prompt.indexOf('The icon is in src/Icon.tsx.'))
+})

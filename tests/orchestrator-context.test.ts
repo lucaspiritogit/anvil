@@ -86,3 +86,14 @@ test('resumes below the context threshold and refreshes above it or after the tu
   expect(orchestratorSession({ sessionId: 's', contextUsed: null, contextSize: null }, ORCHESTRATOR_REFRESH_TURNS - 1)).toBe('resume')
   expect(orchestratorSession({ sessionId: 's', contextUsed: null, contextSize: null }, ORCHESTRATOR_REFRESH_TURNS)).toBe('refresh')
 })
+
+
+test('shows the orchestrator its reply to the request, right after the request and labelled as its own', () => {
+  const prompt = briefing({ requestReply: 'It is in src/Button.tsx.', earlier: [message('z'.repeat(5_000), 1)], budget: 1_500 })
+  const label = "Your reply to this request (your words, NOT the user's):\nIt is in src/Button.tsx."
+  expect(prompt).toContain(label)
+  expect(prompt.indexOf(request)).toBeLessThan(prompt.indexOf(label))
+  expect(prompt.indexOf(label)).toBeLessThan(prompt.indexOf('The user wants the toggle in the header.'))
+  expect(prompt).toContain('1 earlier message is left out')
+  expect(briefing()).not.toContain('Your reply to this request')
+})

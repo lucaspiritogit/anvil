@@ -1160,6 +1160,11 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     return { ok: true, next: 'End your turn now.' }
   }
 
+  /** The orchestrator's answer to the first request, which is kept as a checklist item rather than on a message route. */
+  const requestReply = (taskId: string, router: CrewWorker, first: CrewMessage | undefined): string | undefined =>
+    crews.items(taskId).find((item) => item.kind === 'answer' && item.workerId === router.id && !item.groupId && item.reply &&
+      (!first || item.createdAt < first.createdAt))?.reply
+
   /** Hands the oldest unrouted message to the orchestrator. It runs outside the parallel limit so steering never waits behind builders. */
   const startRouting = (taskId: string): void => {
     const queue = pendingRoutes.get(taskId)
@@ -1190,7 +1195,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     crews.setRouterTurns(taskId, 1)
     const labels = Object.fromEntries(crews.workers(taskId).map((worker, index) => [worker.id, `${worker.label} (agent-${index + 1})`]))
     const prompt = orchestratorBriefing({
-      skill: routeSkill(crew), userRequest: crew.userRequest, attached: userContext(task, crew), notes: crew.notes,
+      skill: routeSkill(crew), userRequest: crew.userRequest, requestReply: requestReply(taskId, fresh, messages[0]), attached: userContext(task, crew), notes: crew.notes,
       earlier: messages.slice(0, position), message: messages[position], state, labels
     })
     runTurn(taskId, fresh, prompt, false)

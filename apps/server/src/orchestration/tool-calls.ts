@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { MAX_CREW_NOTES_LENGTH, type CrewFindingSet, CrewLanePlan, CrewProposal, CrewVerdict, CrewWorker } from '@anvil/protocol/crews'
+import { MAX_CREW_NOTES_LENGTH, type CrewFindingSet, type CrewLanePlan, type CrewProposal, type CrewVerdict, type CrewWorker } from '@anvil/protocol/crews'
 import type { Task } from '@anvil/protocol/types'
 import type { CrewPatternContext } from './engine'
 import { parseFindingSet, parseLanePlan, parseProposal, parseTriage, parseVerdict } from './results'

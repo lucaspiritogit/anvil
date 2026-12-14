@@ -26,6 +26,8 @@ export interface OrchestratorBriefingInput {
   /** The orchestrator's role text. */
   skill: string
   userRequest: string
+  /** What the orchestrator replied to the request itself, when it answered instead of starting the crew. */
+  requestReply?: string
   /** Context the user attached to the request. */
   attached?: string
   notes?: string
@@ -76,6 +78,7 @@ export function orchestratorBriefing(input: OrchestratorBriefingInput): string {
     '', input.skill.trim(),
     '', 'The request the crew is working on:', `<<<${requestToken}`, input.userRequest, `${requestToken}>>>`
   ]
+  if (input.requestReply) head.push('', 'Your reply to this request (your words, NOT the user\'s):', input.requestReply)
   if (input.attached?.trim()) head.push('', '## Context the user attached', input.attached.trim())
   head.push('', '## Your notes (your own words from earlier turns, NOT the user\'s; the user\'s words win on any conflict)')
   head.push(input.notes?.trim() ? input.notes.trim() : 'You have not written any notes yet.')
