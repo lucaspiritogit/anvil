@@ -11,6 +11,8 @@ import { useTaskMediaUrl } from './media/use-task-media-url'
 import { Icon } from '../icons'
 import { useComposerAttachments, type ComposerAttachment } from '../state/composer-attachments'
 import { useTaskComposerDraft } from '../state/task-composer-drafts'
+import { ComposerSlashPicker } from './ComposerSlashPicker'
+import { useComposerSlashCommands, type SlashSetting } from '../state/composer-slash-commands'
 
 const NOTES_ONLY_MESSAGE = 'Address the notes on the diff.'
 const SCREENSHOTS_ONLY_MESSAGE = 'Take a look at the attached screenshots.'
@@ -267,6 +269,13 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     ? canSteer ? 'Steer: add to the current turn (Enter)' : 'Queue: send after the current turn (Enter)'
     : 'Send message'
   const nextTurnHint = running ? 'Applies from the next turn' : undefined
+  const [modelOpenRequest, setModelOpenRequest] = useState(0)
+  const slashSettings: SlashSetting[] = [
+    ...(agent ? [{ id: 'model', name: '/model', keywords: 'provider agent', description: `Choose the model${nextTurnHint ? ` · ${nextTurnHint.toLowerCase()}` : ''}`, opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
+    ...(agent && reasoningOptions.length ? [{ id: 'effort', name: '/effort', keywords: 'reasoning thinking', description: 'Choose the reasoning effort', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
+    ...(unavailable ? [] : [{ id: 'attach', name: '/attach', keywords: 'file upload image', description: 'Attach a file', apply: () => fileInput.current?.click() }])
+  ]
+  const slash = useComposerSlashCommands({ agentId: task.agentId, workspaceId: task.workspaceId, taskId: task.id }, slashSettings, message, setMessage, textarea)
 
   return (
     <form
@@ -316,6 +325,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           </ul>}
           <span role="status" className="font-mono text-[11px] text-ok">{notice}</span>
         </div>}
+        {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} className="border-x-0 border-t-0 border-dashed" />}
         <div className="flex min-w-0 flex-wrap items-end gap-x-3 py-1 pr-2 pl-3">
         <span aria-hidden="true" className="flex h-8 items-center self-start font-mono text-sm text-ember-400 select-none">›</span>
         <textarea
@@ -326,9 +336,18 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           value={message}
           disabled={sending || unavailable}
           placeholder={placeholder}
-          onChange={(event) => setMessage(event.target.value)}
+          onChange={(event) => { setMessage(event.target.value); slash.syncSelection() }}
+          onSelect={slash.syncSelection}
+          onBlur={slash.dismiss}
+          onCompositionStart={() => slash.setComposing(true)}
+          onCompositionEnd={() => { slash.setComposing(false); slash.syncSelection() }}
+          aria-autocomplete="list"
+          aria-controls={slash.open ? slash.id : undefined}
+          aria-expanded={slash.open}
+          aria-activedescendant={slash.activeDescendant}
           onPaste={(event) => attachments.paste(event.clipboardData.items)}
           onKeyDown={(event) => {
+            if (slash.onKeyDown(event)) return
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               void send(event.altKey)
@@ -345,6 +364,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               onChange={(_, next) => setChosenModel(next)}
               ghost
               hint={nextTurnHint}
+              openRequest={modelOpenRequest}
               effort={{ value: reasoningEffort, options: reasoningOptions, onChange: (_, __, effort) => setChosenEffort(effort) }}
             />
           </span> : <span className="min-w-0 truncate">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}

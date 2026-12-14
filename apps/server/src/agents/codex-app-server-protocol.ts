@@ -6,6 +6,7 @@
  */
 
 import type { CodexRateLimit, CodexRateLimits } from '@anvil/protocol/types'
+import type { CodexSkill } from './agent-commands'
 
 export type CodexRequestId = number | string
 export type CodexObject = Record<string, unknown>
@@ -105,6 +106,10 @@ export interface CodexAppServerRequests {
   'turn/interrupt': {
     params: { threadId: string; turnId: string }
     result: CodexObject
+  }
+  'skills/list': {
+    params: { cwds?: string[]; forceReload?: boolean }
+    result: { data: Array<{ cwd: string; skills: CodexSkill[] }> }
   }
 }
 

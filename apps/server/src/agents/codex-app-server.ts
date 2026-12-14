@@ -8,6 +8,7 @@ import { LazyAgentServer } from './lazy-agent-server'
 import { codexSandboxPolicy } from './codex-sandbox'
 import type { ProviderModelList, ModelReasoningCapabilities } from '@anvil/protocol/types'
 import { canonicalReasoningOptions } from '@anvil/protocol/reasoning-levels'
+import { expandCodexPrompt, type CodexSkill } from './agent-commands'
 
 interface CodexExecution extends ConnectionHandlers {
   taskId: string
@@ -132,6 +133,13 @@ export class CodexAppServerClient implements AgentExecutor {
     return { models: [...reasoning.keys()], displayByModel, reasoningByModel: Object.fromEntries(reasoning) }
   }
 
+  async listSkills(cwd: string): Promise<CodexSkill[]> {
+    const connection = await this.connection()
+    const response = await connection.request('skills/list', { cwds: [cwd] })
+    if (!Array.isArray(response?.data)) throw new Error('Codex skills/list returned no skills')
+    return response.data.flatMap((entry) => Array.isArray(entry.skills) ? entry.skills : [])
+  }
+
   compact(input: TaskInput, onEvent: (event: TaskEvent) => void): Promise<TaskResult> {
     if ([...this.executions].some((entry) => entry.thread() === input.resumeSessionId)) throw new Error('This session already has an active turn')
     if (!input.resumeSessionId) throw new Error('Compaction requires a saved session')
@@ -246,7 +254,7 @@ export class CodexAppServerClient implements AgentExecutor {
         if (steering.sessionId !== threadId) throw new Error('The task session changed. Try sending again.')
         const response = await request(connection.request('turn/steer', {
           threadId, expectedTurnId: turnId,
-          input: [{ type: 'text', text: steering.message, text_elements: [] }]
+          input: [{ type: 'text', text: await expandCodexPrompt(steering.message, this.options.workspace.codexHome), text_elements: [] }]
         }))
         if (response.turnId !== turnId) throw new Error('Codex acknowledged steering for a different turn')
       },
@@ -329,6 +337,7 @@ export class CodexAppServerClient implements AgentExecutor {
       // thread.sessionId, which can be shared by multiple forked threads.
       threadId = response.thread.id
       onEvent({ type: 'session', taskId: input.taskId, sessionId: threadId })
+      if (!input.compactOnly) prompt = await expandCodexPrompt(prompt, this.options.workspace.codexHome)
       input.signal?.throwIfAborted()
       input.beforeDispatch?.()
       startingTurn = true

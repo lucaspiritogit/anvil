@@ -67,6 +67,7 @@ export interface IpcRequests {
   'agents:list': undefined
   'agents:models': { agentId: string; workspaceId?: string }
   'agents:versions': undefined
+  'agents:commands': { agentId: string; workspaceId?: string; projectId?: string; taskId?: string }
   'agents:update-state': undefined
   'agents:update-check': { force?: boolean } | undefined
   'agents:update-install': { agentId: UpdatableAgentId }

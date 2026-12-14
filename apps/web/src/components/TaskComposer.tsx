@@ -7,6 +7,8 @@ import { taskName } from '../task-name'
 import { useAgentModels } from '../state/agent-models'
 import { useComposerPreferences } from '../state/composer-preferences'
 import { ComposerFilePicker } from './ComposerFilePicker'
+import { ComposerSlashPicker } from './ComposerSlashPicker'
+import { useComposerSlashCommands, type SlashSetting } from '../state/composer-slash-commands'
 import { useComposerFileMentions } from '../state/composer-file-mentions'
 import { useTaskComposerDraft } from '../state/task-composer-drafts'
 import { useComposerAttachments } from '../state/composer-attachments'
@@ -15,7 +17,7 @@ import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import { ComposerMachinePicker } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
-import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, normalizeCrewWorkflow, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
+import { CREW_PATTERN_LABEL, CREW_PROMPT_PREFIXES, DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, normalizeCrewWorkflow, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
 import { ComposerCrewPicker } from './ComposerCrewPicker'
 
 const successDuration = 1800
@@ -66,10 +68,10 @@ export function TaskComposer(): JSX.Element {
   const projectId = useStore((state) => state.activeProjectId)
   const workspaceId = useStore((state) => state.activeWorkspaceId)
   const draftKey = JSON.stringify([workspaceId, projectId])
-  return <TaskComposerDraft key={draftKey} projectId={projectId} draftKey={draftKey} />
+  return <TaskComposerDraft key={draftKey} projectId={projectId} workspaceId={workspaceId} draftKey={draftKey} />
 }
 
-function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; draftKey: string }): JSX.Element {
+function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: string | null; workspaceId: string | null; draftKey: string }): JSX.Element {
   const agents = useStore((state) => state.agents)
   const startTask = useStore((state) => state.startTask)
   const taskComposerFocusRequest = useStore((state) => state.taskComposerFocusRequest)
@@ -168,6 +170,24 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
   const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
   const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
+  const modelPickerShown = Boolean(crewUnavailable) || (crewPattern === 'single' && !preset && !crewWorkflow.roles.builder?.length)
+  const [modelOpenRequest, setModelOpenRequest] = useState(0)
+  const slashSettings: SlashSetting[] = [
+    ...(crewUnavailable ? [] : Object.entries(CREW_PROMPT_PREFIXES).map(([name, crewChoice]): SlashSetting => ({
+      id: `crew:${crewChoice}`, name, keywords: 'workflow crew',
+      description: `Workflow: ${CREW_PATTERN_LABEL[crewChoice]}${selection === crewChoice ? ' · current' : ''}`,
+      apply: () => selectWorkflow(crewChoice)
+    }))),
+    ...(projectId ? [
+      { id: 'checkout:worktree', name: '/worktree', keywords: 'isolated branch checkout', description: `Run in an isolated worktree${checkoutMode === 'worktree' ? ' · current' : ''}`, apply: () => setCheckoutMode('worktree') },
+      { id: 'checkout:local', name: '/local', keywords: 'current checkout', description: `Run in the current checkout${checkoutMode === 'local' ? ' · current' : ''}`, apply: () => setCheckoutMode('local') }
+    ] : []),
+    ...(modelPickerShown && agents.length ? [{ id: 'model', name: '/model', keywords: 'provider agent', description: 'Choose the model', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
+    ...(modelPickerShown && reasoningOptions.length ? [{ id: 'effort', name: '/effort', keywords: 'reasoning thinking', description: 'Choose the reasoning effort', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
+    { id: 'attach', name: '/attach', keywords: 'file upload image', description: 'Attach a file', apply: () => fileInputRef.current?.click() }
+  ]
+  const slash = useComposerSlashCommands({ agentId, projectId, workspaceId }, slashSettings, prompt, setPrompt, promptRef)
+  const picker = slash.open ? slash : mentions.open ? mentions : null
   const requiresModel = !agent || (!primary.model?.trim() && !configured && primary.agentId === agentId) || (primary.agentId === agentId && loadingEfforts)
   const modelPicker = (
     <ComposerModelPicker
@@ -177,6 +197,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
       value={model}
       onChange={preferences.setSelection}
       ghost
+      openRequest={modelOpenRequest}
       effort={{
         value: reasoningEffort,
         options: reasoningOptions,
@@ -299,27 +320,28 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
             className="block w-full resize-none bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed outline-none placeholder:text-faint max-[700px]:min-h-[clamp(10rem,28dvh,12rem)] max-[700px]:px-4"
             placeholder="Describe what you want done, or ask a question"
             value={prompt}
-            onChange={(event) => { setPrompt(event.target.value); mentions.syncSelection() }}
-            onSelect={mentions.syncSelection}
-            onBlur={mentions.dismiss}
-            onCompositionStart={() => mentions.setComposing(true)}
-            onCompositionEnd={() => { mentions.setComposing(false); mentions.syncSelection() }}
+            onChange={(event) => { setPrompt(event.target.value); mentions.syncSelection(); slash.syncSelection() }}
+            onSelect={() => { mentions.syncSelection(); slash.syncSelection() }}
+            onBlur={() => { mentions.dismiss(); slash.dismiss() }}
+            onCompositionStart={() => { mentions.setComposing(true); slash.setComposing(true) }}
+            onCompositionEnd={() => { mentions.setComposing(false); slash.setComposing(false); mentions.syncSelection(); slash.syncSelection() }}
             aria-autocomplete="list"
-            aria-controls={mentions.open ? mentions.id : undefined}
-            aria-expanded={mentions.open}
-            aria-activedescendant={mentions.open && !mentions.loading && mentions.paths[mentions.selected] ? `${mentions.id}-${mentions.selected}` : undefined}
+            aria-controls={picker?.id}
+            aria-expanded={Boolean(picker)}
+            aria-activedescendant={slash.open ? slash.activeDescendant : mentions.open && !mentions.loading && mentions.paths[mentions.selected] ? `${mentions.id}-${mentions.selected}` : undefined}
             onPaste={(event) => {
               // Leave the default text insertion intact, including mixed text/image paste.
               attachments.paste(event.clipboardData.items)
             }}
             onKeyDown={(event) => {
-              if (event.defaultPrevented || mentions.onKeyDown(event)) return
+              if (event.defaultPrevented || mentions.onKeyDown(event) || slash.onKeyDown(event)) return
               if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
                 event.preventDefault()
                 if (!event.repeat) void submit()
               }
             }}
           />
+          {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} />}
           {mentions.open && <ComposerFilePicker id={mentions.id} paths={mentions.paths} selected={mentions.selected} loading={mentions.loading} result={mentions.result} onChoose={mentions.choose} onRetry={mentions.retry} />}
           {attachments.attachments.length > 0 && (
             <ul aria-label="File attachments" className="flex flex-wrap gap-3 px-5 pb-3 max-[700px]:px-4">

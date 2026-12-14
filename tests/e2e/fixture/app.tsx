@@ -399,6 +399,7 @@ declare global {
     }
     workspaceTest: { select: (id: string) => Promise<void>; create: (name: string) => Promise<void> }
     fileMentionTest: { paths: Record<string, string[]>; delay: Record<string, number>; error: string | null; calls: string[] }
+    slashCommandTest: { commands: Record<string, import('@anvil/protocol/agent-commands').AgentCommand[]>; error: string | null; delay: number; calls: IpcRequests['agents:commands'][] }
     crewTest: { snapshot: import('@anvil/protocol/crews').CrewSnapshot | null; calls: [string, unknown][]; failAnswer?: string }
     composerTest: {
       starts: IpcRequests['tasks:start'][]
@@ -640,6 +641,7 @@ window.fileMentionTest = {
   }, delay: {}, error: null, calls: []
 }
 window.crewTest = { snapshot: null, calls: [] }
+window.slashCommandTest = { commands: {}, error: null, delay: 0, calls: [] }
 window.composerTest = {
   starts: [],
   failNextStart: false,
@@ -886,6 +888,13 @@ window.anvil = {
   agents: {
     onModelsChanged: () => () => {},
     versions: async () => ({ opencode: '1.14.2', codex: '0.157.1', claude: '2.1.319' }),
+    commands: async (input: IpcRequests['agents:commands']) => {
+      const fixture = window.slashCommandTest
+      fixture.calls.push(input)
+      if (fixture.delay) await new Promise((resolve) => setTimeout(resolve, fixture.delay))
+      if (fixture.error) throw new Error(fixture.error)
+      return { agentId: input.agentId, commands: fixture.commands[input.agentId] ?? [] }
+    },
     updates: {
       state: async () => [],
       check: async () => [],

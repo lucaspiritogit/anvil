@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { AgentProcessManager } from './agents/process-manager'
 import { GitDeliveryManager } from './git'
 import { registerAgentHandlers } from './handlers/agents'
+import { registerAgentCommandHandlers } from './handlers/agent-commands'
 import { createAgentUpdates } from './agents/agent-updates'
 import { registerAnalyticsHandlers } from './handlers/analytics'
 import { registerDesignHandlers } from './handlers/designs'
@@ -377,6 +378,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     }
   })
   registerAgentHandlers(ipc, store, agentUpdates)
+  const agentCommands = registerAgentCommandHandlers(ipc, store)
   registerAnalyticsHandlers(ipc, store)
   const designs = createDesigns(store, broadcast)
   const renderer = options.browserTools ?? remoteBrowserTools
@@ -401,10 +403,12 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   registerAccountHandlers(ipc, accounts)
   const stopAuthWatcher = watchWorkspaceAuthChanges(store, (workspaceId) => {
     invalidateWorkspaceModels(workspaceId)
+    agentCommands.invalidate(workspaceId)
     broadcast('agents:models:changed', workspaceId)
   })
   const closeProjectImports = registerProjectHandlers(ipc, { store, gitDelivery, agentProcesses, send: context.send, stopTask: execution.stopTask,
     deferTaskCleanup: execution.deferTaskCleanup, skipTaskCleanup: execution.skipTaskCleanup, projectMemory, projectsChanged: (workspaceId) => {
+    agentCommands.invalidate(workspaceId)
     if (workspaceId === store.getActiveWorkspace().id) broadcast('projects:changed', store.getProjects(workspaceId))
   } })
   const mediaTokens = new TaskMediaTokens()

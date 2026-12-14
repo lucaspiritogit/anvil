@@ -28,17 +28,43 @@ function listeningUrl(output: string): string | undefined {
  * Start the OpenCode HTTP server with Anvil's resolved executable and isolated
  * workspace environment. The published SDK launcher cannot accept either.
  */
-export async function discoverOpenCodeModels(
+export function discoverOpenCodeModels(
   agent: AgentDefinition,
   workspace: WorkspaceExecutionContext,
   signal?: AbortSignal
 ): Promise<AgentModelCatalogue> {
+  return withOpenCodeServer(agent, workspace, 'OpenCode model discovery timed out.', signal, async (client, discoverySignal) => {
+    const response = await client.provider.list({ query: { directory: workspace.home }, signal: discoverySignal })
+    if (!response.data) throw new Error('OpenCode SDK returned no provider catalogue')
+    return openCodeModelCatalogue(response.data)
+  })
+}
+
+export function discoverOpenCodeCommands(
+  agent: AgentDefinition,
+  workspace: WorkspaceExecutionContext,
+  directory: string,
+  signal?: AbortSignal
+): Promise<Array<{ name: string; description?: string }>> {
+  return withOpenCodeServer(agent, workspace, 'OpenCode command discovery timed out.', signal, async (client, discoverySignal) => {
+    const response = await client.command.list({ query: { directory }, signal: discoverySignal })
+    return (response.data ?? []).map(({ name, description }) => ({ name, ...(description ? { description } : {}) }))
+  })
+}
+
+async function withOpenCodeServer<T>(
+  agent: AgentDefinition,
+  workspace: WorkspaceExecutionContext,
+  timeoutMessage: string,
+  signal: AbortSignal | undefined,
+  run: (client: ReturnType<typeof createOpencodeClient>, signal: AbortSignal) => Promise<T>
+): Promise<T> {
   const resolved = resolveCommand(agent.command)
   if (!resolved) throw new Error(`"${agent.command}" is not installed or not on PATH`)
 
   signal?.throwIfAborted()
   const timeoutController = new AbortController()
-  const timeout = setTimeout(() => timeoutController.abort(new Error('OpenCode model discovery timed out.')), DISCOVERY_TIMEOUT_MS)
+  const timeout = setTimeout(() => timeoutController.abort(new Error(timeoutMessage)), DISCOVERY_TIMEOUT_MS)
   const discoverySignal = signal ? AbortSignal.any([signal, timeoutController.signal]) : timeoutController.signal
   discoverySignal.throwIfAborted()
 
@@ -99,12 +125,7 @@ export async function discoverOpenCodeModels(
       directory: workspace.home,
       throwOnError: true
     })
-    const response = await Promise.race([
-      client.provider.list({ query: { directory: workspace.home }, signal: discoverySignal }),
-      aborted
-    ])
-    if (!response.data) throw new Error('OpenCode SDK returned no provider catalogue')
-    return openCodeModelCatalogue(response.data)
+    return await Promise.race([run(client, discoverySignal), aborted])
   } finally {
     discoverySignal.removeEventListener('abort', abort)
     clearTimeout(timeout)

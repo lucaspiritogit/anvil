@@ -5,6 +5,7 @@ import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
 import { createEventLatch } from '@anvil/protocol/event-latch'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
+import type { AgentCommandList } from '@anvil/protocol/agent-commands'
 import { DesignPdfUnavailableError, isDesignPdfUnavailable } from '@anvil/protocol/browser-host'
 import type { BrowserNavigationRequest, BrowserObservationLayout, BrowserObservationState, BrowserViewportRequest } from '@anvil/protocol/browser-observation'
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
@@ -350,6 +351,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       models: (agentId: string, workspaceId?: string): Promise<ProviderModelList> =>
         invoke('agents:models', { agentId, workspaceId }),
       versions: (): Promise<Record<string, string | null>> => invoke('agents:versions'),
+      commands: (input: IpcRequests['agents:commands']): Promise<AgentCommandList> => invoke('agents:commands', input),
       onModelsChanged: (handler: (workspaceId: string) => void): (() => void) => subscribe('agents:models:changed', handler),
       updates: {
         state: (): Promise<AgentUpdateState[]> => invoke('agents:update-state'),

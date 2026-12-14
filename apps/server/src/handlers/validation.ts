@@ -287,6 +287,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'agents:list': none,
   'agents:models': object({ agentId: id, workspaceId: optional(id) }),
   'agents:versions': none,
+  'agents:commands': object({ agentId: id, workspaceId: optional(id), projectId: optional(id), taskId: optional(id) }),
   'agents:update-state': none,
   'agents:update-check': optional(object({ force: optional(boolean) })),
   'agents:update-install': object({ agentId: oneOf('codex', 'claude') }),

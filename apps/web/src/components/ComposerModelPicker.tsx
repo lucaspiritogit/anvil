@@ -1,5 +1,5 @@
 import type { JSX, RefObject } from 'react'
-import { forwardRef, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { cn, field } from '../ui'
@@ -24,7 +24,7 @@ export interface ModelEffortChoice {
   note?: string
 }
 
-export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint, effort, fallbackLabel }: {
+export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint, effort, fallbackLabel, openRequest }: {
   agents: AgentDefinition[]
   agentId: string
   selectedModels: Record<string, string>
@@ -34,9 +34,16 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
   fallbackLabel?: string
   hint?: string
   effort?: ModelEffortChoice
+  openRequest?: number
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const handledRequest = useRef(openRequest)
+  useEffect(() => {
+    if (openRequest === handledRequest.current) return
+    handledRequest.current = openRequest
+    if (agents.length) setOpen(true)
+  }, [openRequest, agents.length])
   const catalogue = useAgentModels(agentId)
   const selected = describeModel(value.trim(), agentId, catalogue?.displayByModel?.[value.trim()])
   const agent = agents.find((candidate) => candidate.id === agentId)

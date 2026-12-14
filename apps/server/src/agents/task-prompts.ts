@@ -1,5 +1,6 @@
 import type { BranchSyncStatus, Issue, Task, TaskComment, TaskExecutionState, TaskMergeConflict } from '@anvil/protocol/types'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
+import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 
 const TOOLS = 'Use anvil_issue_tracker tools.'
 export const BROWSER_TOOL_INSTRUCTION = "Use anvil_browser when the user asks to see, preview, or interact with the UI. The browser is shared with the user and keeps its page between turns, so call browser_snapshot to see what they have open before acting."
@@ -9,6 +10,7 @@ export const PORT_TOOL_INSTRUCTION = 'After starting a server the user should se
 const FINISH_ISSUE = 'Commit finished work and end your turn; Anvil completes the issue. Call anvil_block_issue if unfinished.'
 
 export function planningPrompt(task: string, _state: Pick<TaskExecutionState, 'projectPath' | 'parentIssueId'>): string {
+  if (startsWithAgentInvocation(task)) return task
   return [
     'Decide how to handle this task.',
     'If it is a question, a small change or a single focused fix, do it directly now: answer, or make the change, validate it and commit it. Do not create issues.',
@@ -30,6 +32,7 @@ export function implementationPrompt(task: string, issue: Issue, _projectPath: s
 }
 
 export function localTaskPrompt(task: string): string {
+  if (startsWithAgentInvocation(task)) return task
   return [
     'Answer or complete the request directly in the current working directory in one turn.',
     'Do not create an issue plan or another worktree. Do not commit or push unless the request explicitly asks for it.',
@@ -38,6 +41,7 @@ export function localTaskPrompt(task: string): string {
 }
 
 export function designTaskPrompt(request: string): string {
+  if (startsWithAgentInvocation(request)) return request
   return [
     'You are designing in Anvil design mode. The current directory is the design: each frame is a standalone HTML/CSS/JS document rendered live on the canvas and preview engine.',
     'Work only through the anvil_design tools so changes stay synced in headless and desktop sessions: call design_guide once per session, read existing frames with design_frame_get (view: "outline" or slices), create and edit frames with them, fix any inline problems returned on writes, and verify with design_inspect and design_preview. Do not write frame files or canvas.json with other tools.',
@@ -47,6 +51,7 @@ export function designTaskPrompt(request: string): string {
 }
 
 export function taskFollowupPrompt(state: TaskExecutionState, message: string): string {
+  if (startsWithAgentInvocation(message)) return message
   if (!hasIssuePlan(state)) return localTaskPrompt(message)
   if (state.phase === 'complete') return message
   const instruction = state.currentIssueId ? `Resume issue ${state.currentIssueId}` : 'Resume task with anvil_get_plan'
