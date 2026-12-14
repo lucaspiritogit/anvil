@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import type { CrewRole } from '@anvil/protocol/crews'
+import { MAX_CREW_NOTES_LENGTH, type CrewAssignment, type CrewRole } from '@anvil/protocol/crews'
 
 export interface CrewToolConnection {
   url: string
@@ -14,6 +14,7 @@ export interface CrewToolOwner {
   taskId: string
   workerId: string
   role: CrewRole
+  duty?: CrewAssignment['duty']
 }
 
 export const CREW_TOOLS: Tool[] = [
@@ -109,6 +110,18 @@ export const CREW_TOOLS: Tool[] = [
     }
   },
   {
+    name: 'anvil_write_notes',
+    description: `Replace your whole notes document with \`notes\`. Anvil keeps it for you and briefs any new session of yours from it, so it is your only memory of earlier turns. Each call overwrites the previous notes; nothing is appended. At most ${MAX_CREW_NOTES_LENGTH} characters.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        notes: { type: 'string', description: 'The complete notes, in your own words: decisions the user made, standing preferences, what is open, and what the user is waiting on.' }
+      },
+      required: ['notes'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'anvil_define_lanes',
     description: 'Split the task into lanes that can be built at the same time. Paths must not overlap between lanes. quotes must be exact substrings of the user\'s request.',
     inputSchema: {
@@ -192,7 +205,7 @@ export const CREW_TOOLS: Tool[] = [
 
 /** Which crew tools each role may call. */
 export const CREW_ROLE_TOOLS: Record<CrewRole, string[]> = {
-  orchestrator: ['anvil_choose_pattern', 'anvil_define_lanes', 'anvil_submit_proposal', 'anvil_route', 'anvil_ask_user'],
+  orchestrator: ['anvil_choose_pattern', 'anvil_define_lanes', 'anvil_submit_proposal', 'anvil_route', 'anvil_write_notes', 'anvil_ask_user'],
   builder: ['anvil_ask_user', 'anvil_report'],
   verifier: ['anvil_submit_verdict'],
   reviewer: ['anvil_submit_findings'],
@@ -202,13 +215,16 @@ export const CREW_ROLE_TOOLS: Record<CrewRole, string[]> = {
   juror: ['anvil_cast_vote']
 }
 
-export function crewToolsFor(role: CrewRole): Tool[] {
-  const allowed = CREW_ROLE_TOOLS[role]
+/** Tools only the orchestrator that receives user messages may call. */
+export const CREW_ROUTER_TOOLS = ['anvil_write_notes']
+
+export function crewToolsFor(role: CrewRole, duty?: CrewAssignment['duty']): Tool[] {
+  const allowed = CREW_ROLE_TOOLS[role].filter((name) => duty === 'route' || !CREW_ROUTER_TOOLS.includes(name))
   return CREW_TOOLS.filter((tool) => allowed.includes(tool.name))
 }
 
-export function crewToolArguments(role: CrewRole, name: string, input: unknown): Record<string, unknown> {
-  const definition = crewToolsFor(role).find((tool) => tool.name === name)
+export function crewToolArguments(role: CrewRole, name: string, input: unknown, duty?: CrewAssignment['duty']): Record<string, unknown> {
+  const definition = crewToolsFor(role, duty).find((tool) => tool.name === name)
   if (!definition) throw new Error(`The ${role} role cannot call ${name}`)
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected an object')
   const args = input as Record<string, unknown>
@@ -272,12 +288,12 @@ export class CrewToolServer {
       if (!owner?.active) return context.body(null, 403)
       const turn = owner.turn
       const protocol = new Server({ name: 'anvil_crew', version: '1.0.0' }, { capabilities: { tools: {} } })
-      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: crewToolsFor(owner.role) }))
+      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: crewToolsFor(owner.role, owner.duty) }))
       protocol.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
         try {
           if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) throw new Error('Agent turn has ended')
-          const args = crewToolArguments(owner.role, params.name, params.arguments ?? {})
-          const result = await this.handle({ taskId: owner.taskId, workerId: owner.workerId, role: owner.role }, params.name, args)
+          const args = crewToolArguments(owner.role, params.name, params.arguments ?? {}, owner.duty)
+          const result = await this.handle({ taskId: owner.taskId, workerId: owner.workerId, role: owner.role, ...(owner.duty ? { duty: owner.duty } : {}) }, params.name, args)
           return { content: [{ type: 'text', text: JSON.stringify(result ?? { ok: true }) }] }
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }
@@ -316,6 +332,7 @@ export class CrewToolServer {
     const [authorization, active] = entry
     if (active.active) throw new Error('Crew tools are already active for this worker')
     active.role = owner.role
+    active.duty = owner.duty
     active.active = true
     active.turn++
     let released = false

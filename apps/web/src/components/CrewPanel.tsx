@@ -604,6 +604,12 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
 
         {!confirming && <CrewScreenshots taskId={taskId} workers={workers} agentFilter={agentFilter} onOpenWorker={setOpenWorker} />}
 
+        {crew.notes && <details className="border-t border-line">
+          <summary className={cn(CAP, 'cursor-pointer py-3 hover:text-fg')}>Orchestrator notes</summary>
+          <p className="pb-1.5 text-[13px] text-dim">The orchestrator's own words, kept so a fresh session can pick up where it left off.</p>
+          <p className="whitespace-pre-wrap break-words pb-3 text-[13px] text-soft">{crew.notes}</p>
+        </details>}
+
         <details className="border-t border-line">
           <summary className={cn(CAP, 'cursor-pointer py-3 hover:text-fg')}>Activity log</summary>
           <Log snapshot={snapshot} onOpen={setOpenWorker} />

@@ -179,7 +179,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const openWorkerTools = async (taskId: string, workerId: string) => {
     const worker = crewEngine?.crews.worker(taskId, workerId)
     if (!worker) throw new Error('Crew worker not found')
-    const crewConnection = await crewTools.open({ taskId, workerId, role: worker.role })
+    const crewConnection = await crewTools.open({ taskId, workerId, role: worker.role, ...(worker.assignment.duty ? { duty: worker.assignment.duty } : {}) })
     const portConnection = await openPortTools(taskId)
     const projectConnection = await openProjectTools(taskId)
     return {

@@ -33,6 +33,7 @@ export type CrewResultKind = typeof CREW_RESULT_KINDS[number]
 export const DEFAULT_CREW_MAX_ROUNDS = 1
 export const DEFAULT_CREW_MAX_PARALLEL_SESSIONS = 4
 export const MAX_CREW_SUMMARY_LENGTH = 600
+export const MAX_CREW_NOTES_LENGTH = 4000
 
 /** One agent seat in a workflow: which agent and model fill a role. */
 export interface CrewSeat {
@@ -82,6 +83,9 @@ export interface Crew {
   status: CrewStatus
   /** The user's original request, stored once and never rewritten. */
   userRequest: string
+  /** The routing orchestrator's own notes, rewritten whole each time; never the user's words. */
+  notes?: string
+  notesUpdatedAt?: number
   createdAt: number
   updatedAt: number
 }
