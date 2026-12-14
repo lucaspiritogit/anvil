@@ -763,7 +763,7 @@ test('a fresh orchestrator session sees the reply it gave the first request once
 const BRIEF = '## Where the code is\n- `src/settings.ts`: `saveTheme` writes the theme.\n\n## How to verify\n- `npm test -- settings`'
 const BRIEF_LABEL = "## Orchestrator brief (the orchestrator's words, NOT the user's; the user's words above win on any conflict"
 
-test('a crew brief reaches the builder after the user request, persists, and reaches later builders', async () => {
+test('a crew brief reaches the builder after the user request and persists, and a builder the orchestrator starts gets only its own brief', async () => {
   const f = fixture()
   const request = 'Add a toggle.\r\nKeep "Système" untranslated.'
   const task = await f.start(request, SINGLE, false)
@@ -793,8 +793,10 @@ test('a crew brief reaches the builder after the user request, persists, and rea
   await f.tick()
   await f.route(task.id, { action: 'start_builder', pipeline: true, reason: 'New work.' })
   const followup = (await f.team(task.id)).workers.at(-1)!
-  expect(followup).toMatchObject({ role: 'builder', label: 'Follow-up builder · round 2', assignment: { brief: BRIEF } })
-  expect(f.agentProcesses.starts.at(-1).prompt).toContain(BRIEF)
+  expect(followup).toMatchObject({ role: 'builder', label: 'Follow-up builder · round 2' })
+  expect(followup.assignment.brief).toBeUndefined()
+  expect(f.agentProcesses.starts.at(-1).prompt).not.toContain(BRIEF)
+  expect(f.agentProcesses.starts.at(-1).prompt).not.toContain('Orchestrator brief')
   f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).router.id)
   f.agentProcesses.finishWorker(task.id, followup.id)
   await f.tick()
@@ -806,6 +808,45 @@ test('a crew brief reaches the builder after the user request, persists, and rea
   expect(own.assignment.brief).toBe('Only `src/tooltip.ts`.')
   expect(f.agentProcesses.starts.at(-1).prompt).not.toContain(BRIEF)
   expect((await f.snapshot(task.id)).messages.at(-1)?.route).toMatchObject({ action: 'start', brief: 'Only `src/tooltip.ts`.' })
+  f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).router.id)
+  f.agentProcesses.finishWorker(task.id, own.id)
+  await f.tick()
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Open a PR to main' })
+  await f.tick()
+  await f.route(task.id, { action: 'start_builder', pipeline: false, reason: 'An errand.' })
+  const errand = (await f.team(task.id)).workers.at(-1)!
+  expect(errand.label).toMatch(/^Errand builder/)
+  expect(errand.assignment.brief).toBeUndefined()
+  expect(f.agentProcesses.starts.at(-1).prompt).not.toContain('Orchestrator brief')
+})
+
+test('a follow-up builder Anvil starts by its default route inherits the crew brief', async () => {
+  const f = fixture()
+  const seat = { agentId: 'codex', model: 'gpt-5.6-sol' }
+  const task = await f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Speed up search', crew: { pattern: 'best-of-n', workflow: { roles: { candidate: [seat, seat] }, maxRounds: 1 } } }) as Task
+  await f.tick()
+  await f.route(task.id, { action: 'start_crew', reason: 'A change request.', brief: BRIEF })
+  f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).router.id, { sessionId: 'router-session' })
+  await f.tick()
+  const candidates = (await f.team(task.id)).workers
+  expect(candidates.map((worker) => worker.assignment.brief)).toEqual([BRIEF, BRIEF])
+  for (const candidate of candidates) f.agentProcesses.finishWorker(task.id, candidate.id)
+  await f.tick()
+  expect((await f.snapshot(task.id)).crew.status).not.toBe('running')
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Also cache the results' })
+  await f.tick()
+  const { router } = await f.team(task.id)
+  f.agentProcesses.finishWorker(task.id, router.id, { sessionId: 'router-session' })
+  await f.tick()
+  f.agentProcesses.finishWorker(task.id, router.id)
+  await f.tick()
+  const followup = (await f.team(task.id)).workers.at(-1)!
+  expect(followup).toMatchObject({ role: 'builder', label: 'Follow-up builder · round 2', assignment: { brief: BRIEF } })
+  expect(f.agentProcesses.starts.at(-1)).toMatchObject({ workerId: followup.id })
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain(BRIEF)
+  expect((await f.snapshot(task.id)).messages.at(-1)?.route).toMatchObject({ action: 'default', workerIds: [followup.id] })
 })
 
 test('a deliver brief follows the verbatim message and is kept on the route', async () => {

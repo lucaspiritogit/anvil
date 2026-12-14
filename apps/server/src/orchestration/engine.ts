@@ -55,6 +55,8 @@ export interface SpawnWorkerOptions {
   summary?: string
   /** The orchestrator's brief for this worker; without one, builders and planners get the crew's brief. */
   brief?: string
+  /** Use only `brief`, never the crew's: the orchestrator briefed this worker's message itself, or chose not to. */
+  ownBriefOnly?: boolean
   scope?: string[]
   cwd?: string
   /** Run in a disposable detached checkout of this commit, sharing the crew's installed dependencies. */
@@ -413,7 +415,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const spawnWorker: CrewPatternContext['spawnWorker'] = async (taskId, options) => {
     const { task, project } = requireProject(taskId)
     const crew = crews.require(taskId)
-    const brief = workerBrief(options.role, options.brief, crew.brief)
+    const brief = workerBrief(options.role, options.brief, crew.brief, options.ownBriefOnly)
     let worker = crews.addWorker({
       taskId,
       role: options.role,
@@ -1285,7 +1287,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       setStage(taskId, 'Errand')
       if (choice.action === 'start_builder') {
         const current = crews.require(taskId)
-        const worker = await spawnWorker(taskId, { role: 'builder', label: `Errand builder · round ${current.round}`, seat: fallbackSeat(current), brief: choice.brief })
+        const worker = await spawnWorker(taskId, { role: 'builder', label: `Errand builder · round ${current.round}`, seat: fallbackSeat(current), brief: choice.brief, ownBriefOnly: true })
         sideTurns.add(`${taskId}:${worker.id}`)
         workerIds = [worker.id]
       } else {
@@ -1301,7 +1303,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (choice.action === 'start_builder') {
         idleStates.delete(taskId)
         const next = setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
-        workerIds = [(await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next), brief: choice.brief })).id]
+        workerIds = [(await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next), brief: choice.brief, ownBriefOnly: true })).id]
       } else {
         const builds = (worker: CrewWorker): boolean => worker.role === 'builder' && !ownsCheckout(task, worker)
         if (idle && recipients.some(builds)) {

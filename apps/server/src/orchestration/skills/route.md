@@ -40,7 +40,7 @@ Rules:
 
 ## Briefing the agents
 
-Before you hand off a request that changes code with `start_crew`, `start_builder` or `deliver`, do what a good lead engineer does before delegating: read the repository, then write a `brief` so the agent starts from a map instead of rediscovering the codebase. Anvil shows it to the agents after the user's verbatim words, labelled as yours; the user's words win on any conflict. With `start_crew` it reaches every agent that builds or plans the change, including builders that start later; with `start_builder` it goes to that builder; with `deliver` it goes with that one message.
+Before you hand off a request that changes code with `start_crew`, `start_builder` or `deliver`, do what a good lead engineer does before delegating: read the repository, then write a `brief` so the agent starts from a map instead of rediscovering the codebase. Anvil shows it to the agents after the user's verbatim words, labelled as yours; the user's words win on any conflict. With `start_crew` it reaches every agent that builds or plans the change, including the fix and follow-up builders Anvil starts by its own rules; with `start_builder` it goes to that builder only, and a builder you start without one gets no brief at all, not the crew's; with `deliver` it goes with that one message.
 
 Write it in markdown with these parts, leaving out any that would be empty:
 

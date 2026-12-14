@@ -23,10 +23,10 @@ export function receivesBrief(role: CrewRole): boolean {
   return BRIEFED_ROLES.has(role) && !JUDGE_ROLES.has(role)
 }
 
-/** The brief a new worker starts with: its own when the orchestrator wrote one, otherwise the crew's. */
-export function workerBrief(role: CrewRole, own: string | undefined, crew: string | undefined): string | undefined {
+/** The brief a new worker starts with: its own when the orchestrator wrote one, otherwise the crew's unless only its own may apply. */
+export function workerBrief(role: CrewRole, own: string | undefined, crew: string | undefined, ownOnly = false): string | undefined {
   if (!receivesBrief(role)) return undefined
-  return own ?? crew
+  return ownOnly ? own : own ?? crew
 }
 
 const LABEL = 'the orchestrator\'s words, NOT the user\'s; the user\'s words above win on any conflict. It is a map to check against the code, not ground truth'
