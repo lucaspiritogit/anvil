@@ -1,7 +1,7 @@
 import { testWorkspace } from './workspace-fixture'
 import { expect, test } from 'vitest'
 import { existsSync } from 'node:fs'
-import { draftCommitMessage } from '../apps/server/src/agents/commit-message-draft'
+import { commitMessageFromShipReply, draftCommitMessage } from '../apps/server/src/agents/commit-message-draft'
 import type { Task, TaskDiff } from '@anvil/protocol/types'
 
 test('drafts a commit message from the working-tree diff with validation and cleanup', async () => {
@@ -34,4 +34,20 @@ test('drafts a commit message from the working-tree diff with validation and cle
   expect(cwds.every((cwd) => !existsSync(cwd)), 'Cleanup also runs after failures').toBe(true)
 
   await expect(draftCommitMessage(agentProcesses, testWorkspace('other'), task, diff, '')).rejects.toThrow(/does not match/)
+})
+
+test('takes only the fenced commit message from a ship reply', () => {
+  const reply = [
+    'Main is clean. I\'ll squash-merge the task branch into `main` locally.',
+    'I squash-merged the fix into local `main`.',
+    '```commit',
+    'fix: remember the chosen crew workflow',
+    '',
+    'Persist the choice in localStorage.',
+    '```'
+  ].join('\n')
+  expect(commitMessageFromShipReply(reply)).toBe('fix: remember the chosen crew workflow\n\nPersist the choice in localStorage.')
+  expect(commitMessageFromShipReply('```commit\nfix: first\n```\n```commit\nfix: second\n```')).toBe('fix: second')
+  expect(commitMessageFromShipReply('Main is clean.\n\nfix: remember the chosen crew workflow')).toBeUndefined()
+  expect(commitMessageFromShipReply('```commit\n\n```')).toBeUndefined()
 })

@@ -391,6 +391,13 @@ export async function squashMergedCommit(
     }
     if (expected.mergedCommit === expected.targetCommit) return expected.mergedCommit
     const tree = (await git(repoRoot, ['rev-parse', '--verify', `${expected.mergedCommit}^{tree}`])).stdout.trim()
+    if (tree === (await git(repoRoot, ['rev-parse', '--verify', `${expected.targetCommit}^{tree}`])).stdout.trim()) {
+      check()
+      if (branch.stdout.trim()) {
+        await git(repoRoot, ['update-ref', '-m', 'anvil: ship task', `refs/heads/${expected.targetBranch}`, expected.targetCommit, expected.mergedCommit])
+      }
+      return expected.targetCommit
+    }
     const subject = message.trim()
     if (!subject) throw new Error('A commit message is required to ship.')
     check()

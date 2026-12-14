@@ -64,6 +64,18 @@ test('squashes a real merge when the target branch moved ahead of the task base'
   expect(git('status', '--porcelain')).toBe('')
 })
 
+test('does not add an empty commit when the target already has the task changes', async () => {
+  const { repo, git, delivery } = repository()
+  git('checkout', 'task', '--', 'one.txt', 'two.txt')
+  git('commit', '-m', 'feat: already squashed')
+  const head = git('rev-parse', 'main')
+  const { shipped } = await ship(delivery, repo, 'feat: ship task')
+
+  expect(shipped).toBe(head)
+  expect(git('rev-parse', 'main')).toBe(head)
+  expect(git('status', '--porcelain')).toBe('')
+})
+
 test('refuses to squash when the target branch moved after the merge', async () => {
   const { repo, git, delivery } = repository()
   const preview = await delivery.getMergePreview(repo, 'task')

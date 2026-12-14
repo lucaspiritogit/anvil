@@ -1,7 +1,7 @@
 import type { HandlerRegistry } from '../handler-registry'
 import { randomUUID } from 'node:crypto'
 import { getAgent } from '../agents/registry'
-import { draftCommitMessage, draftCommitMessageOrTitle, validCommitMessageDraft } from '../agents/commit-message-draft'
+import { commitMessageFromShipReply, draftCommitMessage, draftCommitMessageOrTitle } from '../agents/commit-message-draft'
 import { resolveTaskWorkspace } from '../agents/workspace-execution'
 import { withTaskOperation } from '../tasks/operations'
 import { resumeTaskTurn } from '../tasks/resume'
@@ -704,7 +704,8 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         })
       ])
       if (info.code !== 0) throw new Error(info.error ?? 'The agent could not write a commit message')
-      return validCommitMessageDraft(info.result?.output ?? '')
+      const message = commitMessageFromShipReply(info.result?.output ?? '')
+      if (message) return message
     } catch (error) {
       abandoned = true
       if (agentProcesses.isRunning(task.id)) agentProcesses.cancel(task.id)
@@ -713,6 +714,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     } finally {
       clearTimeout(timer)
     }
+    return draftCommitMessage(agentProcesses, resolveTaskWorkspace(store, task.id), task, diff, '', store.getTaskExecution(task.id)?.reasoningEffort)
   }
 
   const shipsInSession = (task: Task): boolean => {

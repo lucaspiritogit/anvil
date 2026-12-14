@@ -141,7 +141,7 @@ export function shipInstructions(pull?: ShipPull): string {
   }
   lines.push(
     'Then write the commit message for the diff below: a subject line of at most 72 characters, optionally followed by a blank line and a short body, describing what the code changes and why.',
-    'End with the commit message alone as your final reply.'
+    'End your final reply with the commit message inside a ```commit fenced block, with nothing after it.'
   )
   return lines.join('\n')
 }

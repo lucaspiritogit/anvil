@@ -31,6 +31,12 @@ export function validCommitMessageDraft(draft: string): string {
   return draft.trim()
 }
 
+export function commitMessageFromShipReply(reply: string): string | undefined {
+  const blocks = [...reply.matchAll(/^[ \t]*(`{3,}|~{3,})commit[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\1[ \t]*$/gm)]
+  const message = blocks.at(-1)?.[2]?.trim()
+  return message && message.length <= 65_536 ? message : undefined
+}
+
 export async function draftCommitMessage(
   agentProcesses: Pick<AgentProcessManager, 'generateText'>,
   workspace: WorkspaceExecutionContext,
