@@ -11,6 +11,8 @@ import { formatCost, formatTokens } from '../format'
 import { useStore } from '../state/store'
 import { StatusGlyph } from './StatusGlyph'
 import { CrewScreenshots } from './CrewScreenshots'
+import { CrewBrief } from './CrewBrief'
+import { MessageMarkdown } from './MessageMarkdown'
 import { AskCard, askGroups, type AskDrafts } from './CrewAsk'
 import {
   BLK_DEFAULT, BLK_GHOST, BLK_PRIMARY, CAP, CARD, CrewTimeline, CrewWorkerModal, DOT_EMBER, SMALL, SectionHead, TAG, WORKER_WORD, latest, shortLabel
@@ -188,6 +190,7 @@ function logEntries(snapshot: CrewSnapshot, onOpen: (workerId: string) => void):
                 : <>{route.action === 'default' ? 'Sent to' : 'The orchestrator sent this to'} {joinLinks(recipients, onOpen)}{route.action === 'default' && <span className="text-dim"> by Anvil's default route</span>}</>}
             </span>}
           <span className="block break-words text-dim">{route.action === 'default' ? route.reason : `Why: ${route.reason}`}</span>
+          {route.brief && <CrewBrief brief={route.brief} label="Brief sent with it · the orchestrator's words" />}
         </>
     })
   }
@@ -603,6 +606,12 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
         <CrewTimeline snapshot={snapshot} onOpen={setOpenWorker} />
 
         {!confirming && <CrewScreenshots taskId={taskId} workers={workers} agentFilter={agentFilter} onOpenWorker={setOpenWorker} />}
+
+        {crew.brief && <details className="border-t border-line">
+          <summary className={cn(CAP, 'cursor-pointer py-3 hover:text-fg')}>Orchestrator brief</summary>
+          <p className="pb-1.5 text-[13px] text-dim">The orchestrator's own words, not yours, given to the agents that build or plan the change after your request.</p>
+          <div className="space-y-2 break-words pb-3 text-[13px] text-soft"><MessageMarkdown text={crew.brief} /></div>
+        </details>}
 
         {crew.notes && <details className="border-t border-line">
           <summary className={cn(CAP, 'cursor-pointer py-3 hover:text-fg')}>Orchestrator notes</summary>

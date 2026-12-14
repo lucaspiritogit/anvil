@@ -11,6 +11,7 @@ import { formatCost, formatDurationMs, formatTokens } from '../format'
 import { StatusGlyph, type StatusGlyphName } from './StatusGlyph'
 import { CrewWorkerLogo, useCrewModelName } from './CrewWorkerChip'
 import { TaskOutput } from './TaskOutput'
+import { CrewBrief } from './CrewBrief'
 
 export const WORKER_GLYPH: Record<CrewWorkerStatus, StatusGlyphName> = {
   queued: 'queued', running: 'running', succeeded: 'done', failed: 'failed', cancelled: 'cancelled', blocked: 'warn'
@@ -337,7 +338,7 @@ export function CrewWorkerModal({ task, presentation, snapshot, workerId, issueC
   const findings = latest<CrewFindingSet>(results, 'finding', worker.id)
   const proposal = latest<CrewProposal>(results, 'proposal', worker.id)
   const vote = latest<CrewVote>(results, 'vote', worker.id)
-  const hasBrief = Boolean(assignment.quotes.length || assignment.summary || assignment.scope?.length || verdict || findings || proposal || vote)
+  const hasBrief = Boolean(assignment.quotes.length || assignment.summary || assignment.brief || assignment.scope?.length || verdict || findings || proposal || vote)
   const worked = workerTurns(worker, now).reduce((sum, turn) => sum + Math.max(0, turn.end - turn.start), 0)
   const previous = snapshot.workers[index - 1]
   const next = snapshot.workers[index + 1]
@@ -376,6 +377,7 @@ export function CrewWorkerModal({ task, presentation, snapshot, workerId, issueC
           <p className={CAP}>Orchestrator summary · not your words</p>
           <p className="mt-1 whitespace-pre-wrap">{assignment.summary}</p>
         </div>}
+        {assignment.brief && <CrewBrief brief={assignment.brief} />}
         {assignment.scope?.length ? <p className="break-all font-mono">Scope: {assignment.scope.join(', ')}</p> : null}
         {verdict && <div>
           <p className={CAP}>Verdict · {verdict.verdict}</p>
