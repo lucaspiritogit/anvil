@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectBranches, TaskCheckoutMode } from '@anvil/protocol/types'
 import { Icon } from '../icons'
@@ -14,6 +14,7 @@ interface Props {
   onCheckoutModeChange: (checkoutMode: TaskCheckoutMode) => void
   onStartBaseChange: (startBase?: string) => void
   onTransitioning: (transitioning: boolean) => void
+  leading?: ReactNode
 }
 
 type OpenPicker = 'project' | 'location' | 'branch' | null
@@ -24,7 +25,7 @@ const BRANCH_RETRY_INTERVAL_MS = 1_000
 const BRANCH_RETRY_LIMIT = 5
 
 export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disabled,
-  onCheckoutModeChange, onStartBaseChange, onTransitioning }: Props): JSX.Element {
+  onCheckoutModeChange, onStartBaseChange, onTransitioning, leading }: Props): JSX.Element {
   const projects = useStore((state) => state.projects)
   const project = projects.find((project) => project.id === projectId)
   const selectProject = useStore((state) => state.selectProject)
@@ -214,6 +215,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
   return (
     <div className="mb-3 min-w-0">
       <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-sm text-fg">
+        {leading}
         <button
           ref={projectRef}
           data-project-selector

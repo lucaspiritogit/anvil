@@ -13,6 +13,7 @@ import { useComposerAttachments } from '../state/composer-attachments'
 import { cn } from '../ui'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
+import { ComposerMachinePicker } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
 import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
 import { ComposerCrewPicker } from './ComposerCrewPicker'
@@ -232,6 +233,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
         disabled={busy}
         onStartBaseChange={setStartBase}
         onTransitioning={setSwitchingBranch}
+        leading={<ComposerMachinePicker disabled={busy} />}
       />
       <div className="corner-marks p-1.5">
       <form

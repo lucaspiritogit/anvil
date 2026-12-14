@@ -57,11 +57,15 @@ describe('Electron server connection settings', () => {
     await expect(settings.load()).resolves.toEqual({ mode: 'remote', url: 'https://anvil.example' })
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
       version: 1,
-      target: { mode: 'remote', url: 'https://anvil.example' }
+      target: { mode: 'remote', url: 'https://anvil.example' },
+      remotes: ['https://anvil.example']
     })
 
     await expect(settings.save({ mode: 'local' })).resolves.toEqual({ mode: 'local' })
     await expect(settings.load()).resolves.toEqual({ mode: 'local' })
+    await expect(settings.remotes()).resolves.toEqual(['https://anvil.example'])
+    await settings.save({ mode: 'remote', url: 'http://192.168.1.20:4780/' })
+    await expect(settings.remotes()).resolves.toEqual(['https://anvil.example', 'http://192.168.1.20:4780'])
     expect(await readdir(directory)).toEqual([SERVER_CONNECTION_SETTINGS_FILENAME])
   })
 

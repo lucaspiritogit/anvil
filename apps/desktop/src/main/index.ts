@@ -307,8 +307,9 @@ if (ownsInstance) app.whenReady().then(async () => {
       await shell.openExternal(`http://localhost:${localPort}${input.path ?? '/'}`)
       return { localPort }
     })
-    desktop.handle('desktop:server-target', () => connectionManager.state())
-    desktop.handle('desktop:set-server-target', (target) => connectionManager.setTarget(target))
+    const withRemotes = async (state: ServerConnectionState): Promise<ServerConnectionState> => ({ ...state, remotes: await connectionSettings.remotes().catch(() => []) })
+    desktop.handle('desktop:server-target', () => withRemotes(connectionManager.state()))
+    desktop.handle('desktop:set-server-target', async (target) => withRemotes(await connectionManager.setTarget(target)))
     desktop.handle('desktop:update-state', () => desktopUpdates.state())
     desktop.handle('desktop:update-check', () => desktopUpdates.check())
     desktop.handle('desktop:update-install', () => desktopUpdates.install())

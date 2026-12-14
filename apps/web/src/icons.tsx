@@ -34,6 +34,8 @@ import merge from './icons/merge.svg?raw'
 import monitor from './icons/monitor.svg?raw'
 import moonStar from './icons/moon-star.svg?raw'
 import paperclip from './icons/paperclip.svg?raw'
+import pcCase from './icons/pc-case.svg?raw'
+import server from './icons/server.svg?raw'
 import pencil from './icons/pencil.svg?raw'
 import plus from './icons/plus.svg?raw'
 import rabbit from './icons/rabbit.svg?raw'
@@ -102,6 +104,8 @@ const artwork = {
   monitor: body(monitor),
   'moon-star': body(moonStar),
   paperclip: body(paperclip),
+  'pc-case': body(pcCase),
+  server: body(server),
   pencil: body(pencil),
   plus: body(plus),
   rabbit: body(rabbit),

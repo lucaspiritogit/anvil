@@ -5,6 +5,7 @@ import { isAnvilRepositoryUrl } from './external-links'
 export interface DesktopServerConnectionState {
   target: ServerTarget
   url: string
+  remotes?: string[]
 }
 
 export interface DesktopRequests {

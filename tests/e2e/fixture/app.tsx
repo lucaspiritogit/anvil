@@ -567,6 +567,8 @@ const savedDesktopTarget = JSON.parse(localStorage.getItem('fixture:desktop-serv
 let desktopServerState: DesktopServerConnectionState = savedDesktopTarget?.mode === 'remote'
   ? { target: savedDesktopTarget, url: savedDesktopTarget.url }
   : { target: { mode: 'local' }, url: 'http://127.0.0.1:4780' }
+const desktopRemotes: string[] = JSON.parse(localStorage.getItem('fixture:desktop-remotes') ?? 'null') ?? (savedDesktopTarget?.mode === 'remote' ? [savedDesktopTarget.url] : [])
+desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
 if (query.has('settingsLoading')) {
   settings.caffeineMode = true
   // Exercise a Settings modal mounted before the initial settings read finishes.
@@ -758,6 +760,9 @@ window.anvil = {
           ? { target: { mode: 'local' }, url: 'http://127.0.0.1:4780' }
           : { target: { mode: 'remote', url: serverAddress(target.url) }, url: serverAddress(target.url) }
         localStorage.setItem('fixture:desktop-server-target', JSON.stringify(desktopServerState.target))
+        if (desktopServerState.target.mode === 'remote' && !desktopRemotes.includes(desktopServerState.target.url)) desktopRemotes.push(desktopServerState.target.url)
+        localStorage.setItem('fixture:desktop-remotes', JSON.stringify(desktopRemotes))
+        desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
         window.desktopServerTest.reconnects += 1
         return structuredClone(desktopServerState)
       }
