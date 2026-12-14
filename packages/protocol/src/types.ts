@@ -530,6 +530,7 @@ export interface Task {
   reasoningEffort?: string
   prompt: string
   title: string
+  titlePending?: boolean
   cwd: string
   status: TaskStatus
   startedAt: number

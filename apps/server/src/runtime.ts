@@ -51,6 +51,7 @@ import { createDurableResume } from './tasks/durable-resume'
 import { Store } from './store'
 import type { TailscaleConnection } from './tailscale'
 import { TaskBranches } from './tasks/task-branch'
+import { createSessionNaming } from './tasks/session-naming'
 import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
 import { CrewToolServer } from './orchestration/tools'
@@ -415,6 +416,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     mediaTokens,
     promptWithProjectMemory: taskMemory.promptWithProjectMemory
   })
+  const sessionNaming = createSessionNaming(context, taskEvents.recordSystemEvent)
   const reviewContext = {
     ...context,
     ...execution,
@@ -521,6 +523,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   let closing: Promise<void> | undefined
   const close = (): Promise<void> => {
     closing ??= (async () => {
+      sessionNaming.close()
       designs.close()
       stopCaffeineActivity()
       stopAuthWatcher()

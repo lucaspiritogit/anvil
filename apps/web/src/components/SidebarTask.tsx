@@ -8,6 +8,7 @@ import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
 import { useStore } from '../state/store'
 import { cancelTaskIntent, intendToOpenTask } from '../state/task-prefetch'
 import { taskName } from '../task-name'
+import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -226,7 +227,7 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
               {statusIcon}
               {project && <ProjectAvatar project={project} size={16} />}
               <span className={cn('min-w-0 flex-1 truncate text-xs', active ? 'font-medium text-fg' : 'text-dim')}>
-                {taskName(task)}
+                <SessionTitle task={task} />
               </span>
               <span className={cn('shrink-0 font-mono text-[11px]', active ? 'text-soft' : 'text-dim')}>
                 {relativeAge(task.settledAt ?? task.startedAt, now)}
@@ -240,7 +241,7 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
                   'min-w-0 flex-1 truncate text-sm leading-5',
                   active || finishedUnseen ? 'font-semibold text-fg' : task.status === 'running' ? 'font-medium text-fg' : 'font-medium text-soft'
                 )}>
-                  {taskName(task)}
+                  <SessionTitle task={task} />
                 </span>
                 <span className={cn(
                   'flex shrink-0 items-center gap-1.5 font-mono text-[11px] leading-4 transition-opacity',

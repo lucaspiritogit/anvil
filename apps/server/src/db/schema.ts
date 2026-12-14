@@ -122,6 +122,7 @@ export const tasks = sqliteTable(
     model: text('model'),
     prompt: text('prompt').notNull(),
     title: text('title').notNull(),
+    titlePending: integer('title_pending', { mode: 'boolean' }),
     cwd: text('cwd').notNull(),
     status: text('status').$type<TaskStatus>().notNull(),
     startedAt: integer('started_at').notNull(),

@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `title_pending` integer;
