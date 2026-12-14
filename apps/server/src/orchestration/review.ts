@@ -131,10 +131,6 @@ export async function reviewWorkerFinished(context: CrewPatternContext, crew: Cr
   const sets = reviewers.map((entry) => context.result<CrewFindingSet>(taskId, 'finding', entry.id, crew.round)).filter((set): set is CrewFindingSet => Boolean(set))
   const findings = dedupeFindings(sets)
   const blocking = findings.filter((finding) => finding.severity !== 'low')
-  const fixing = blocking.length > 0 && crew.workflow.reviewFix !== false
-  context.addDiffNotes(taskId, findings.filter((finding) => finding.file && finding.line && !(fixing && finding.severity !== 'low')).map((finding) => ({
-    file: finding.file!, line: finding.line!, body: `[${finding.severity}] ${finding.lenses.map(lensLabel).join(', ')}: ${finding.body}`
-  })))
   const counts = (['high', 'medium', 'low'] as const).map((severity) => `${findings.filter((finding) => finding.severity === severity).length} ${severity}`).join(', ')
   context.note(taskId, 'done', `Reviewed by ${sets.map((set) => lensLabel(set.lens)).join(', ') || 'no reviewer'}: ${counts}`,
     findings.length ? findings.map(findingLine).join('\n') : sets.map((set) => `${lensLabel(set.lens)}: ${set.summary}`).join('\n'))

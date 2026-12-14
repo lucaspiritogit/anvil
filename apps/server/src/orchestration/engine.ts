@@ -93,8 +93,6 @@ export interface CrewPatternContext {
   taskBaseCommit(taskId: string): string | undefined
   task(taskId: string): Task | undefined
   imageCount(taskId: string): number
-  /** Adds draft diff notes, the same as notes the user writes on the diff. */
-  addDiffNotes(taskId: string, notes: { file: string; line: number; body: string }[]): void
   fallbackSeat(crew: Crew): CrewSeat
   /** Ends the crew now, skipping any review stage. */
   finish(taskId: string, outcome: 'succeeded' | 'failed' | 'cancelled', error?: string): Promise<void>
@@ -699,18 +697,9 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const taskBaseCommit: CrewPatternContext['taskBaseCommit'] = (taskId) => store.getTask(taskId)?.baseCommit
   const task: CrewPatternContext['task'] = (taskId) => store.getTask(taskId)
   const imageCount: CrewPatternContext['imageCount'] = (taskId) => store.taskImages.read(taskId)?.length ?? 0
-  const addDiffNotes: CrewPatternContext['addDiffNotes'] = (taskId, notes) => {
-    const existing = store.getComments(taskId)
-    for (const note of notes) {
-      if (existing.some((comment) => comment.file === note.file && comment.lineNumber === note.line && comment.body === note.body)) continue
-      store.addComment({ id: randomUUID(), taskId, file: note.file, side: 'additions', lineNumber: note.line, body: note.body, createdAt: Date.now(), sentAt: null })
-    }
-    if (notes.length) send('comments:updated', { taskId })
-  }
-
   const patternContext: CrewPatternContext = {
     crews, spawnWorker, resumeWorker, commitWork, commitWorker, releaseWorker, resetCrewBranch, mergeWorker, concludeMerge, changedFiles, changeContext, workerBaseCommit, mergeCwd,
-    runCommand, verdict, result, addResult, workersOf, checkCommand, taskBaseCommit, task, imageCount, addDiffNotes, fallbackSeat, finish, complete, switchPattern,
+    runCommand, verdict, result, addResult, workersOf, checkCommand, taskBaseCommit, task, imageCount, fallbackSeat, finish, complete, switchPattern,
     setStage, note, recordEvent
   }
 

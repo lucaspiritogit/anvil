@@ -195,7 +195,7 @@ test('triage: a silent orchestrator falls back to a triage session, then to a sa
   expect(snapshot.items.some((item) => item.body?.includes('Triage did not decide'))).toBe(true)
 })
 
-test('reviewers: each lens reviews the final commit, findings become diff notes, and blocking ones go back once', async () => {
+test('reviewers: each lens reviews the final commit, findings stay out of the message box, and blocking ones go back once', async () => {
   const f = fixture()
   const reviewers = [{ ...claude, lens: 'security' }, { ...claude, lens: 'edge-cases' }]
   const task = await f.start('Add a login form', { pattern: 'single', workflow: { roles: { builder: [codex], reviewer: reviewers }, maxRounds: 1 } })

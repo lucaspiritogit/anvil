@@ -269,14 +269,17 @@ function IssueRow({ issue, selected, selectable, onSelect, onResolve, onOpenChan
   const action = useAction()
   const severity = SEVERITY[issue.severity]
   const id = `crew-issue-${issue.key}`
-  const checked = selected && issue.state === 'open'
-  const off = !checked
+  const done = issue.state !== 'open'
+  const checked = selected && !done
+  const off = !checked && !done
   return (
-    <li className={cn('grid grid-cols-[16px_auto_minmax(0,1fr)_auto] items-start gap-x-3 border-b border-line py-3', issue.state !== 'open' && 'opacity-60')}>
+    <li className="grid grid-cols-[16px_auto_minmax(0,1fr)_auto] items-start gap-x-3 border-b border-line py-3">
       <span className="relative mt-0.5 grid size-4 place-items-center">
-        <input type="checkbox" id={id} checked={checked} disabled={!selectable || issue.state !== 'open'} onChange={(event) => onSelect(event.target.checked)}
+        {done ? <svg aria-hidden="true" viewBox="0 0 24 24" className={cn('size-3.5 fill-none stroke-[3]', issue.state === 'sent' ? 'stroke-ok' : 'stroke-dim')} strokeLinecap="round" strokeLinejoin="round">
+          {issue.state === 'sent' ? <path d="m5 12 5 5 9-10" /> : <path d="M6 6l12 12M18 6 6 18" />}
+        </svg> : <><input type="checkbox" id={id} checked={checked} disabled={!selectable || issue.state !== 'open'} onChange={(event) => onSelect(event.target.checked)}
           className="peer size-4 cursor-pointer appearance-none border border-line-strong checked:border-accent checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed" />
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="pointer-events-none absolute hidden size-3 fill-none stroke-canvas stroke-[3.5] peer-checked:block" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="pointer-events-none absolute hidden size-3 fill-none stroke-canvas stroke-[3.5] peer-checked:block" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg></>}
       </span>
       <span title={severity.title} className={cn('inline-grid h-5 min-w-6 place-items-center px-[5px] font-mono text-[11px] font-bold uppercase tracking-[0.06em]', severity.tone)}>{severity.label}</span>
       <div className="min-w-0">
@@ -582,11 +585,15 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
                 </button>}
               </div>}
             </SectionHead>
-            {shown.length > 0 && <ul className="border-t border-line">
-              {shown.map((issue) => <IssueRow key={issue.key} issue={issue} selected={isSelected(issue)} selectable={canSend}
-                onSelect={(value) => setPicked((current) => ({ ...current, [issue.key]: value }))}
-                onResolve={(state) => resolve([issue.key], state)} onOpenChanges={onOpenChanges} />)}
-            </ul>}
+            {([['todo', 'To do', shown.filter((issue) => issue.state === 'open')], ['done', 'Done', shown.filter((issue) => issue.state !== 'open')]] as const)
+              .filter(([, , group]) => group.length > 0).map(([key, label, group]) => <div key={key} className="mt-3 first:mt-0">
+                <p className={cn(CAP, 'mb-1.5 flex items-baseline gap-2')}>{label}<span className="font-normal">{group.length}</span></p>
+                <ul className="border-t border-line">
+                  {group.map((issue) => <IssueRow key={issue.key} issue={issue} selected={isSelected(issue)} selectable={canSend}
+                    onSelect={(value) => setPicked((current) => ({ ...current, [issue.key]: value }))}
+                    onResolve={(state) => resolve([issue.key], state)} onOpenChanges={onOpenChanges} />)}
+                </ul>
+              </div>)}
             {shown.length === 0 && <p className="border border-dashed border-line-strong px-4 py-5 text-sm text-dim">
               No issues match this filter.
             </p>}
