@@ -146,11 +146,12 @@ test('a saved workflow restores the chosen builder and keeps edits local to one 
       roles: { builder: [{ agentId: 'opencode' }], verifier: [{ agentId: 'codex' }, { agentId: 'codex' }] }
     } }
   })
-  await expect(trigger).toContainText('Single')
-  await trigger.click()
-  await dialog.getByRole('button', { name: /^Cross check/ }).click()
+  await expect(trigger).toContainText('Cross check')
   await composer.getByRole('button', { name: 'Customize workflow' }).click()
   await expect(dialog.getByRole('group', { name: 'Verifier', exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await page.reload()
+  await expect(trigger).toContainText('Cross check')
 })
 
 test('Settings creates, duplicates and removes a default workflow', async ({ page }) => {

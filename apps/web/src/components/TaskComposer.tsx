@@ -15,7 +15,7 @@ import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import { ComposerMachinePicker } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
-import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
+import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, normalizeCrewWorkflow, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
 import { ComposerCrewPicker } from './ComposerCrewPicker'
 
 const successDuration = 1800
@@ -27,6 +27,24 @@ const CHECKOUT_MODE_KEY = 'anvil.composerCheckoutMode'
 
 function readCheckoutMode(): TaskCheckoutMode {
   try { return window.localStorage.getItem(CHECKOUT_MODE_KEY) === 'local' ? 'local' : 'worktree' } catch { return 'worktree' }
+}
+
+const CREW_CHOICE_KEY = 'anvil.composerCrewChoice'
+
+interface CrewChoice { key: string; workflow?: CrewWorkflow }
+
+function readCrewChoice(): CrewChoice | null {
+  try {
+    const raw = window.localStorage.getItem(CREW_CHOICE_KEY)
+    if (!raw) return null
+    const value = JSON.parse(raw) as { key?: unknown; workflow?: unknown }
+    if (typeof value.key !== 'string') return null
+    return { key: value.key, ...(value.workflow ? { workflow: normalizeCrewWorkflow(value.workflow) } : {}) }
+  } catch { return null }
+}
+
+function writeCrewChoice(choice: CrewChoice): void {
+  try { window.localStorage.setItem(CREW_CHOICE_KEY, JSON.stringify(choice)) } catch {}
 }
 
 const CODE_FILE_EXTENSION = /\.(ts|tsx|js|jsx|mjs|cjs|json|html|css|scss|xml|yml|yaml|toml|sh|py|rs|go|sql|rb|java|c|cpp|h|hpp)$/i
@@ -78,16 +96,19 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   const [switchingBranch, setSwitchingBranch] = useState(false)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
   const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
-  const [choice, setChoice] = useState<string | null>(null)
-  const [crewOverride, setCrewOverride] = useState<CrewWorkflow | null>(null)
-  const selection = choice ?? crewDefaults.defaultWorkflow ?? 'single'
+  const [savedChoice, setSavedChoice] = useState<CrewChoice | null>(readCrewChoice)
+  const choice = savedChoice && (isCrewPatternChoice(savedChoice.key) || crewDefaults.presets.some((entry) => crewPresetKey(entry) === savedChoice.key)) ? savedChoice : null
+  const crewOverride = choice?.workflow ?? null
+  const selection = choice?.key ?? crewDefaults.defaultWorkflow ?? 'single'
   const preset = crewDefaults.presets.find((entry) => crewPresetKey(entry) === selection)
   const crewPattern = preset?.pattern ?? (isCrewPatternChoice(selection) ? selection : 'single')
   const crewWorkflow = crewOverride ?? preset?.workflow ?? crewDefaults.workflow
-  const selectWorkflow = (key: string): void => {
-    setChoice(key)
-    setCrewOverride(null)
+  const updateChoice = (next: CrewChoice): void => {
+    setSavedChoice(next)
+    writeCrewChoice(next)
   }
+  const selectWorkflow = (key: string): void => updateChoice({ key })
+  const setCrewOverride = (workflow: CrewWorkflow | null): void => updateChoice(workflow ? { key: selection, workflow } : { key: selection })
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
     setCheckoutModeState(mode)
     try { window.localStorage.setItem(CHECKOUT_MODE_KEY, mode) } catch {}
@@ -190,8 +211,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
       draft.clearSubmitted()
       if (mounted.current) {
         attachments.reset()
-        setCrewOverride(null)
-        setChoice(null)
+        if (crewOverride) updateChoice({ key: selection })
         const project = useStore.getState().projects.find((entry) => entry.id === task?.projectId)?.name ?? 'no project'
         const stamp = task ? { id: task.id, title: taskName(task), project } : null
         setCreated(stamp)
