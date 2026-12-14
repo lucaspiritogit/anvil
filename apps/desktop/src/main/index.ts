@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, shell, powerSaveBlocker, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, shell, powerSaveBlocker, Tray, WebContentsView } from 'electron'
 import { showNotificationSettings } from './mac-notifications'
 import { join } from 'node:path'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -17,6 +17,7 @@ import { BrowserSessionManager } from './browser-sessions'
 import { BrowserToolServer } from './browser-tools'
 import { pickProjectFolder, readProjectFile, releaseProjectFolder } from './project-folder'
 import { DesktopUpdates, desktopUpdatesSupported } from './desktop-updates'
+import { BackgroundTray, trayAlertBody, trayAlertTitle } from './background-tray'
 import appIcon from '../../../../build/icon.png?asset'
 
 const dataDirectory = resolveAppDataDirectory(app.getPath('home'), app.isPackaged, process.env.ANVIL_DATA_DIR)
@@ -36,6 +37,45 @@ let pendingWindow: BrowserWindow | null = null
 let pendingRendererUrl = ''
 let creatingWindow: Promise<void> | undefined
 let isClosing = (): boolean => false
+let tray: Tray | null = null
+let trayAlert: Notification | null = null
+let trayDialogShown = false
+const backgroundTray = new BackgroundTray({ isQuitting: () => isClosing(), alert: alertMovedToTray })
+
+function alertMovedToTray(): void {
+  if (Notification.isSupported()) {
+    trayAlert?.close()
+    const notification = new Notification({ title: trayAlertTitle, body: trayAlertBody, icon: appIcon, silent: true })
+    notification.on('click', showMainWindow)
+    notification.on('close', () => { if (trayAlert === notification) trayAlert = null })
+    trayAlert = notification
+    notification.show()
+    return
+  }
+  if (trayDialogShown) return
+  trayDialogShown = true
+  void dialog.showMessageBox({ type: 'info', title: trayAlertTitle, message: trayAlertTitle, detail: trayAlertBody, buttons: ['OK'] })
+}
+
+function showMainWindow(): void {
+  if (isClosing()) return
+  if (backgroundTray.reveal(mainWindow)) return
+  void createWindow().catch((error) => console.error('Could not open Anvil:', error))
+}
+
+function createTray(): void {
+  if (tray) return
+  const size = process.platform === 'darwin' ? 18 : process.platform === 'win32' ? 16 : 22
+  tray = new Tray(nativeImage.createFromPath(appIcon).resize({ width: size, height: size }))
+  tray.setToolTip(app.name)
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Anvil', click: showMainWindow },
+    { label: 'Settings…', click: openSettings },
+    { type: 'separator' },
+    { label: 'Quit Anvil', click: () => app.quit() }
+  ]))
+  if (process.platform !== 'darwin') tray.on('click', showMainWindow)
+}
 const browserViews = new Set<WebContentsView>()
 const browserSessions = new BrowserSessionManager({
   create(webPreferences) {
@@ -104,7 +144,10 @@ function createRendererWindow(state: ServerConnectionState): BrowserWindow {
       nodeIntegration: false
     }
   })
-  window.on('close', (event) => { if (isClosing()) event.preventDefault() })
+  window.on('close', (event) => {
+    if (isClosing()) event.preventDefault()
+    else backgroundTray.handleClose(window, event)
+  })
   window.on('closed', () => {
     if (mainWindow !== window) return
     for (const view of browserViews) view.setVisible(false)
@@ -208,7 +251,7 @@ async function showClosingProcesses(): Promise<void> {
   const closingWindow = new BrowserWindow({
     width: 320, height: 140, show: false, frame: false, resizable: false,
     backgroundColor: '#0c0d10', alwaysOnTop: true,
-    ...(mainWindow && !mainWindow.isDestroyed() ? { parent: mainWindow, modal: true } : {}),
+    ...(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? { parent: mainWindow, modal: true } : {}),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
   closingWindow.on('close', (event) => { if (isClosing()) event.preventDefault() })
@@ -260,9 +303,7 @@ const ownsInstance = app.requestSingleInstanceLock()
 if (!ownsInstance) app.quit()
 
 app.on('second-instance', () => {
-  if (!mainWindow) return
-  if (mainWindow.isMinimized()) mainWindow.restore()
-  mainWindow.focus()
+  showMainWindow()
 })
 
 if (ownsInstance) app.whenReady().then(async () => {
@@ -314,6 +355,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:update-check', () => desktopUpdates.check())
     desktop.handle('desktop:update-install', () => desktopUpdates.install())
     await createWindow()
+    createTray()
     const settingsMenu = { label: 'Settings…', accelerator: 'CommandOrControl+,', click: openSettings }
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ label: app.name, submenu: [
@@ -326,7 +368,7 @@ if (ownsInstance) app.whenReady().then(async () => {
       { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }
     ]))
     app.on('activate', () => {
-      if (!isClosing() && !mainWindow) void createWindow().catch((error) => console.error('Could not open Anvil:', error))
+      showMainWindow()
     })
   } catch (error) {
     console.error('Could not start Anvil:', error)
@@ -336,5 +378,5 @@ if (ownsInstance) app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  if (process.platform !== 'darwin' && !tray) app.quit()
 })
