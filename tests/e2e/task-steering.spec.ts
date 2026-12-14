@@ -224,3 +224,26 @@ for (const viewport of [{ width: 520, height: 600 }, { width: 1100, height: 700 
     await expect(composer.getByRole('group', { name: 'Queued message' })).toContainText('GPT 5.0 Mini')
   })
 }
+
+test('steer composer attaches files and keeps the draft across navigation', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1')
+  const composer = page.getByRole('form', { name: 'Steer task' })
+  const input = composer.getByRole('textbox', { name: 'Message to agent' })
+  await input.fill('Half typed instruction')
+  await composer.locator('input[type="file"]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
+  const files = composer.getByRole('list', { name: 'File attachments' })
+  await expect(files.getByText('notes.txt')).toBeVisible()
+
+  await page.getByRole('complementary', { name: 'Task sidebar' }).getByRole('button', { name: 'New task', exact: true }).click()
+  await expect(composer).toHaveCount(0)
+  await page.getByRole('complementary', { name: 'Task sidebar' }).getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
+  await expect(input).toHaveValue('Half typed instruction')
+  await expect(files.getByText('notes.txt')).toBeVisible()
+
+  await captureSteering(page)
+  await input.press('Enter')
+  await expect(input).toHaveValue('')
+  await expect(files).toHaveCount(0)
+  const [request] = await steeringRequests(page) as { message: string; mode: string; attachments: { filename: string; mimeType: string }[] }[]
+  expect(request).toMatchObject({ message: 'Half typed instruction', mode: 'steer', attachments: [{ filename: 'notes.txt', mimeType: 'text/plain' }] })
+})

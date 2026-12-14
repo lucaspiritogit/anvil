@@ -20,6 +20,7 @@ interface StoredAttachmentManifestEntry {
 
 const MANIFEST_NAME = 'manifest.json'
 const MAX_STORED_NAME_LENGTH = 200
+const FOLLOWUP_SUFFIX = '.followups'
 
 function safeStoredName(filename: string, taken: Set<string>, index: number): string {
   const cleaned = filename.replace(/[<>:"|?*]/g, '_').trim()
@@ -45,7 +46,7 @@ function isValidStoredName(name: unknown): name is string {
     !/[\\/\x00-\x1f\x7f]/.test(name)
 }
 
-export function promptWithAttachments(prompt: string, attachments: readonly StoredTaskAttachment[] | undefined): string {
+export function promptWithAttachments(prompt: string, attachments: readonly Pick<StoredTaskAttachment, 'filename' | 'mimeType' | 'size' | 'path'>[] | undefined): string {
   if (!attachments?.length) return prompt
   const summary = attachments.map(({ filename, mimeType, size, path }) => ({ filename, mimeType, size, path }))
   const block = [
@@ -65,8 +66,14 @@ export class TaskAttachmentStorage {
   }
 
   save(taskId: string, attachments: readonly TaskFileAttachment[]): StoredTaskAttachment[] {
-    if (!attachments.length) return []
-    const target = this.path(taskId)
+    return attachments.length ? this.write(this.path(taskId), attachments) : []
+  }
+
+  saveFollowup(taskId: string, attachments: readonly TaskFileAttachment[]): StoredTaskAttachment[] {
+    return attachments.length ? this.write(join(`${this.path(taskId)}${FOLLOWUP_SUFFIX}`, randomUUID()), attachments) : []
+  }
+
+  private write(target: string, attachments: readonly TaskFileAttachment[]): StoredTaskAttachment[] {
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
     const pending = `${target}-${randomUUID()}.pending`
     mkdirSync(pending, { mode: 0o700 })
@@ -124,11 +131,13 @@ export class TaskAttachmentStorage {
     if (typeof this.root !== 'string') throw new Error('Prune one workspace attachment directory at a time')
     if (!existsSync(this.root)) return
     for (const name of readdirSync(this.root)) {
-      if (!owners.has(name)) rmSync(join(this.root, name), { recursive: true, force: true })
+      const owner = name.endsWith(FOLLOWUP_SUFFIX) ? name.slice(0, -FOLLOWUP_SUFFIX.length) : name
+      if (!owners.has(owner)) rmSync(join(this.root, name), { recursive: true, force: true })
     }
   }
 
   remove(taskId: string): void {
     rmSync(this.path(taskId), { recursive: true, force: true })
+    rmSync(`${this.path(taskId)}${FOLLOWUP_SUFFIX}`, { recursive: true, force: true })
   }
 }

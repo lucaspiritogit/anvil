@@ -8,9 +8,31 @@ import { TaskContextControl, type TaskContextControlProps } from './TaskContextC
 import { StatusGlyph } from './StatusGlyph'
 import { clearComposerScreenshots, removeComposerScreenshot, setComposerScreenshotTarget, useComposerScreenshotDraft, useComposerScreenshots, type ComposerScreenshot } from '../state/composer-screenshots'
 import { useTaskMediaUrl } from './media/use-task-media-url'
+import { Icon } from '../icons'
+import { useComposerAttachments, type ComposerAttachment } from '../state/composer-attachments'
+import { useTaskComposerDraft } from '../state/task-composer-drafts'
 
 const NOTES_ONLY_MESSAGE = 'Address the notes on the diff.'
 const SCREENSHOTS_ONLY_MESSAGE = 'Take a look at the attached screenshots.'
+const FILES_ONLY_MESSAGE = 'Take a look at the attached files.'
+
+function AttachmentChip({ item, disabled, onRemove }: { item: ComposerAttachment; disabled: boolean; onRemove: () => void }): JSX.Element {
+  return (
+    <li className={`flex max-w-full min-w-0 items-center gap-1.5 border bg-overlay py-0.5 pr-1 pl-1 text-xs ${item.status === 'error' ? 'border-danger/60' : 'border-line-strong'}`}
+      title={item.error ? `${item.filename}: ${item.error}` : item.filename}>
+      <span className="grid size-5 shrink-0 place-items-center overflow-hidden border border-line bg-raised text-dim">
+        {item.preview ? <img src={item.preview} alt="" draggable={false} className="size-full object-cover" /> : <Icon icon="file" size={12} aria-hidden="true" />}
+      </span>
+      <span className="min-w-0 max-w-48 truncate font-mono text-[11px] text-soft">{item.filename}</span>
+      {item.status === 'reading' && <span role="status" className="font-mono text-[11px] text-dim">reading…</span>}
+      {item.error && <span role="alert" className="min-w-0 truncate text-[11px] text-danger">{item.error}</span>}
+      <button type="button" aria-label={`Remove ${item.filename}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+        disabled={disabled} onClick={onRemove}>
+        <span aria-hidden="true">×</span>
+      </button>
+    </li>
+  )
+}
 
 function ScreenshotChip({ item, disabled }: { item: ComposerScreenshot; disabled: boolean }): JSX.Element {
   const { url, onError } = useTaskMediaUrl(item.taskId, item.media.id)
@@ -90,6 +112,7 @@ function QueuedPrompts({ task, running, onError }: {
             onClick={() => { setOpenId(item.id === openId ? null : item.id); setDraft(null) }}>
             {item.message}
           </button>
+          {item.files?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={item.files.map((file) => file.filename).join('\n')}>+{item.files.length} file{item.files.length === 1 ? '' : 's'}</span> : null}
           {item.media?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
           {running && <button type="button" aria-label={`Steer now: ${item.message}`} title="Steer now: add it to the running turn"
             className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
@@ -167,7 +190,13 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     ?? reasoningOptions.find((option) => option.id === capabilities?.default)?.id
     ?? reasoningOptions[0]?.id
   const cancelTask = useStore((state) => state.cancelTask)
-  const [message, setMessage] = useState('')
+  const draftKey = `steer:${task.id}`
+  const draft = useTaskComposerDraft(draftKey)
+  const message = draft.prompt
+  const setMessage = draft.setPrompt
+  const attachments = useComposerAttachments(draftKey)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -189,24 +218,26 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const running = task.status === 'running'
   const canSteer = running && Boolean(supported)
   const unavailable = !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
-  const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length)
+  const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length || attachments.ready.length)
   const stopMode = running && !hasContent
   const send = async (queue = false): Promise<void> => {
-    if (pending.current || unavailable || !hasContent) return
+    if (pending.current || unavailable || !hasContent || attachments.pending) return
     pending.current = true
     setSending(true)
     setError(null)
     const mode: TaskSteerMode | undefined = running ? (queue || !canSteer ? 'queue' : 'steer') : undefined
     try {
       const changed = chosenModel !== undefined || chosenEffort !== undefined
-      const fallback = screenshots.items.length && !notes.length ? SCREENSHOTS_ONLY_MESSAGE : NOTES_ONLY_MESSAGE
+      const fallback = notes.length ? NOTES_ONLY_MESSAGE : screenshots.items.length ? SCREENSHOTS_ONLY_MESSAGE : attachments.ready.length ? FILES_ONLY_MESSAGE : NOTES_ONLY_MESSAGE
       await steerTask(task.id, decorate ? decorate(message.trim()) || fallback : message.trim() || fallback, mode, {
         ...(changed && model && model !== task.model ? { model } : {}),
         ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {}),
         ...(screenshots.items.length ? { media: screenshots.items.map((item) => item.media.id) } : {}),
+        ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
         ...(target ? { targets: [target.id] } : {})
       })
-      setMessage('')
+      draft.clearSubmitted()
+      attachments.reset()
       clearComposerScreenshots(task.id)
       onSent?.()
     } catch (failure) {
@@ -241,9 +272,21 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     <form
       aria-label="Steer task"
       className="shrink-0 px-5 pt-2 pb-3"
+      onDragOver={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('Files') || unavailable) return
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
+      onDrop={(event) => {
+        setDragging(false)
+        if (sending || unavailable || !event.dataTransfer.files.length) return
+        event.preventDefault()
+        attachments.attach(Array.from(event.dataTransfer.files))
+      }}
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
-      <div className="border border-line-strong border-l-2 border-l-accent bg-raised transition-colors focus-within:border-accent">
+      <div className={`border border-l-2 border-l-accent bg-raised transition-colors focus-within:border-accent ${dragging ? 'border-accent' : 'border-line-strong'}`}>
         <QueuedPrompts task={task} running={running} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
@@ -254,6 +297,9 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               <span aria-hidden="true">×</span>
             </button>}
           </li>)}
+        </ul>}
+        {attachments.attachments.length > 0 && <ul aria-label="File attachments" className="flex flex-wrap items-center gap-1.5 border-b border-dashed border-line px-3 py-2">
+          {attachments.attachments.map((item) => <AttachmentChip key={item.id} item={item} disabled={sending} onRemove={() => attachments.remove(item.id)} />)}
         </ul>}
         {(screenshots.items.length > 0 || target || notice) && <div className="flex flex-wrap items-center gap-1.5 border-b border-dashed border-line px-3 py-2">
           {target && <p role="group" aria-label="Message target" className="flex max-w-full min-w-0 items-center gap-1.5 border border-accent/60 bg-overlay py-0.5 pr-1 pl-2 text-xs">
@@ -281,6 +327,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           disabled={sending || unavailable}
           placeholder={placeholder}
           onChange={(event) => setMessage(event.target.value)}
+          onPaste={(event) => attachments.paste(event.clipboardData.items)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
@@ -303,12 +350,34 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           </span> : <span className="min-w-0 truncate">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
           <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
             {contextControl && <TaskContextControl {...contextControl} />}
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(event) => {
+                attachments.attach(Array.from(event.currentTarget.files ?? []))
+                event.currentTarget.value = ''
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Attach file"
+              title="Attach file (or paste / drop files)"
+              className="grid size-6 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint"
+              disabled={sending || unavailable}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Icon icon="plus" size={14} aria-hidden="true" />
+            </button>
             {canSteer && <button
               type="button"
               aria-label="Queue message"
               title="Queue: send after the current turn (Alt+Enter)"
               className="inline-flex h-6 items-center gap-1.5 px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint"
-              disabled={sending || !hasContent}
+              disabled={sending || !hasContent || attachments.pending}
               onClick={() => void send(true)}
             >
               <span aria-hidden="true">+</span>
@@ -332,7 +401,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
                 aria-label={running ? (canSteer ? 'Steer message' : 'Queue message') : 'Send message'}
                 title={primaryTitle}
                 className="inline-flex h-6 items-center gap-1.5 px-2.5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent enabled:bg-accent enabled:text-canvas enabled:hover:brightness-110 disabled:border disabled:border-line disabled:font-normal disabled:text-dim"
-                disabled={sending || unavailable || !hasContent}
+                disabled={sending || unavailable || !hasContent || attachments.pending}
               >
                 {sending ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↵</span>}
                 <span aria-hidden="true">{primaryLabel}</span>
@@ -342,6 +411,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
         </div>
         </div>
       </div>
+      {attachments.attachmentError && <p role="alert" className="mt-1.5 text-xs text-danger">{attachments.attachmentError}</p>}
       {(error || contextControl?.error) && <p role="alert" className="mt-1.5 max-h-16 overflow-y-auto text-xs text-danger">{error || contextControl?.error}</p>}
     </form>
   )

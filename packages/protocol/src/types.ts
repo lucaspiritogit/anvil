@@ -585,6 +585,14 @@ export interface TaskQueuedPrompt {
   model?: string
   reasoningEffort?: string
   media?: string[]
+  files?: TaskSteerFile[]
+}
+
+export interface TaskSteerFile {
+  filename: string
+  mimeType: string
+  size: number
+  path: string
 }
 
 export interface TaskChecks {

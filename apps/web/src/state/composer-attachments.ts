@@ -62,17 +62,49 @@ async function readAttachment(file: File, filename: string, mimeType: string): P
   return attachment
 }
 
-export function useComposerAttachments() {
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([])
+interface AttachmentDraft {
+  entries: { current: Map<number, ComposerAttachment> }
+  nextId: { current: number }
+  listeners: Set<() => void>
+}
+
+const drafts = new Map<string, AttachmentDraft>()
+
+function draftFor(key: string): AttachmentDraft {
+  let draft = drafts.get(key)
+  if (!draft) {
+    draft = { entries: { current: new Map() }, nextId: { current: 0 }, listeners: new Set() }
+    drafts.set(key, draft)
+  }
+  return draft
+}
+
+export function useComposerAttachments(key?: string) {
+  const draft = key ? draftFor(key) : undefined
+  const localEntries = useRef(new Map<number, ComposerAttachment>())
+  const localNextId = useRef(0)
+  const entries = draft?.entries ?? localEntries
+  const nextId = draft?.nextId ?? localNextId
+  const [attachments, setLocalAttachments] = useState<ComposerAttachment[]>(() => [...entries.current.values()])
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
-  const entries = useRef(new Map<number, ComposerAttachment>())
-  const nextId = useRef(0)
+  const setAttachments = (next: ComposerAttachment[]): void => {
+    if (draft) for (const listener of draft.listeners) listener()
+    else setLocalAttachments(next)
+  }
+
+  useEffect(() => {
+    if (!draft) return
+    const listener = (): void => setLocalAttachments([...draft.entries.current.values()])
+    draft.listeners.add(listener)
+    listener()
+    return () => { draft.listeners.delete(listener) }
+  }, [draft])
 
   const clear = (): void => {
     for (const entry of entries.current.values()) if (entry.preview) URL.revokeObjectURL(entry.preview)
     entries.current.clear()
   }
-  useEffect(() => clear, [])
+  useEffect(() => draft ? undefined : clear, [])
 
   const remove = (id: number): void => {
     const entry = entries.current.get(id)

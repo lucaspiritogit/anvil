@@ -2,6 +2,7 @@ import { rendererEvent, rendererIpc } from './renderer-fixture'
 import { expect, test } from 'vitest'
 import { onTestCleanup } from './test-cleanup'
 import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
 import type { AgentProcessManager as RealAgentProcessManager } from '../apps/server/src/agents/process-manager'
 import type { GitDeliveryManager as RealGitDeliveryManager } from '../apps/server/src/git'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
@@ -155,4 +156,59 @@ test('queues prompts while a task runs and drains them in order after each turn'
   store.updateTask(task.id, { settledAt: 1 })
   await expect(call('tasks:steer', { taskId: task.id, message: 'Archived', mode: 'queue' })).rejects.toThrow(/archived/)
   expect(queue(task.id)).toEqual([])
+})
+
+test('attaches files to live steers and queued prompts', async () => {
+  const databasePath = join(testHome, 'queue-files.json')
+  const options = { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') }
+  const store = new Store(databasePath, options)
+  onTestCleanup(() => store.close())
+  store.addProject({
+    id: 'project', name: 'Project', path: testHome, createdAt: 0,
+    monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github'
+  })
+  const agentProcesses = new AgentProcessManager()
+  onTestCleanup(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await agentProcesses.close()
+  })
+  const gitDelivery = new GitDeliveryManager()
+  const context = {
+    store, agentProcesses: agentProcesses as unknown as RealAgentProcessManager,
+    gitDelivery: gitDelivery as unknown as RealGitDeliveryManager, send: () => {}
+  }
+  const taskEvents = registerTaskEvents(context)
+  const memory = createTaskMemory(context)
+  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent, memory))
+  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution, promptWithProjectMemory: memory.promptWithProjectMemory })
+  registerSteeringHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
+  const call = (name: string, input?: unknown): any => handlers.get(name)!(rendererEvent, input)
+  const tick = async (): Promise<void> => {
+    for (let index = 0; index < 12; index++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  const file = (filename: string, text: string) => ({ filename, mimeType: 'text/plain', bytes: new TextEncoder().encode(text) })
+
+  const task: Task = await call('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Original task' })
+  await tick()
+  agentProcesses.emit('session', { taskId: task.id, sessionId: 'session' })
+
+  await call('tasks:steer', { taskId: task.id, message: 'Live', mode: 'steer', attachments: [file('live.txt', 'live body')] })
+  const live = agentProcesses.steering.at(-1)!.message
+  expect(live).toContain('Attached files')
+  const livePath = /"path":"([^"]+live\.txt)"/.exec(live)?.[1]
+  expect(livePath && readFileSync(livePath, 'utf8')).toBe('live body')
+
+  await call('tasks:steer', { taskId: task.id, message: 'Later', mode: 'queue', attachments: [file('later.txt', 'later body')] })
+  const [queued] = store.getTask(task.id)?.promptQueue ?? []
+  expect(queued.message).toBe('Later')
+  expect(queued.files?.map((item) => item.filename)).toEqual(['later.txt'])
+  expect(readFileSync(queued.files![0].path, 'utf8')).toBe('later body')
+
+  agentProcesses.finishTurn(task.id)
+  await tick()
+  expect(agentProcesses.starts.at(-1).prompt).toContain(queued.files![0].path)
+
+  store.taskAttachments.remove(task.id)
+  expect(existsSync(queued.files![0].path)).toBe(false)
+  expect(existsSync(livePath!)).toBe(false)
 })
