@@ -24,7 +24,7 @@ async function startLanes(context: CrewPatternContext, crew: Crew, plan: CrewLan
   const others = (index: number) => plan.lanes.filter((_, position) => position !== index).map((lane) => `${lane.name} (${lane.paths.join(', ')})`).join('; ')
   await Promise.all(plan.lanes.map((lane, index) => context.spawnWorker(crew.taskId, {
     role: 'lane', label: `Lane: ${lane.name}`, seat: seats[index % seats.length], isolate: true,
-    quotes: lane.quotes, summary: lane.summary || undefined, scope: lane.paths,
+    quotes: lane.quotes, summary: lane.summary || undefined, brief: lane.brief, scope: lane.paths,
     anvilContext: [`Other lanes, built at the same time by other agents: ${others(index) || 'none'}`]
   })))
 }

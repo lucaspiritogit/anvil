@@ -21,6 +21,7 @@ function toCrew(row: CrewRow): Crew {
     userRequest: row.userRequest,
     ...(row.notes === null ? {} : { notes: row.notes }),
     ...(row.notesUpdatedAt === null ? {} : { notesUpdatedAt: row.notesUpdatedAt }),
+    ...(row.brief === null ? {} : { brief: row.brief }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
@@ -115,6 +116,14 @@ export class CrewStore {
   setNotes(taskId: string, notes: string | undefined): Crew {
     const now = Date.now()
     const row = this.db(taskId).update(crews).set({ notes: notes ?? null, notesUpdatedAt: notes === undefined ? null : now, updatedAt: now })
+      .where(eq(crews.taskId, taskId)).returning().get()
+    if (!row) throw new Error('Crew not found')
+    return toCrew(row)
+  }
+
+  /** Keeps the orchestrator's brief for the crew's workers until they start, and for builders that start later. */
+  setBrief(taskId: string, brief: string | undefined): Crew {
+    const row = this.db(taskId).update(crews).set({ brief: brief ?? null, updatedAt: Date.now() })
       .where(eq(crews.taskId, taskId)).returning().get()
     if (!row) throw new Error('Crew not found')
     return toCrew(row)

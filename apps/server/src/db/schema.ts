@@ -397,6 +397,7 @@ export const crews = sqliteTable('crews', {
   userRequest: text('user_request').notNull(),
   notes: text('notes'),
   notesUpdatedAt: integer('notes_updated_at'),
+  brief: text('brief'),
   routerTurns: integer('router_turns').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull()

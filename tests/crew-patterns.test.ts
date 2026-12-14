@@ -556,3 +556,54 @@ test('local checkout: a crew needs a Git repository', async () => {
   await f.tick()
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'pending', deliveryStatus: 'failed', deliveryError: 'Crews need a Git repository' })
 })
+
+
+const CREW_BRIEF = '## Where the code is\n- `server/routes.ts`: `registerRoutes`'
+const LANE_BRIEF = '## Lane map\n- `server/health.ts` is new; wire it in `registerRoutes`.'
+
+test('briefs: a per-lane brief reaches only its lane, and lanes without one get the crew brief', async () => {
+  const f = fixture()
+  mkdirSync(join(f.root, 'web'))
+  mkdirSync(join(f.root, 'server'))
+  const task = await f.start('Add a /health endpoint and show it in the web footer', { pattern: 'lanes', workflow: { roles: { orchestrator: [claude], lane: [codex, claude], builder: [codex] }, maxRounds: 1 } }, undefined, { brief: CREW_BRIEF })
+  const [planner] = await f.workers(task.id, 'orchestrator')
+  expect(f.promptOf(planner)).toContain(CREW_BRIEF)
+  f.tool(planner, 'anvil_define_lanes', { lanes: [
+    { name: 'api', paths: ['server'], quotes: ['Add a /health endpoint'], summary: 'Return {ok:true}', brief: LANE_BRIEF },
+    { name: 'ui', paths: ['web'], quotes: ['show it in the web footer'], summary: '' }
+  ] })
+  await f.finish(planner)
+  const [api, ui] = await f.workers(task.id, 'lane')
+  expect(api.assignment.brief).toBe(LANE_BRIEF)
+  expect(ui.assignment.brief).toBe(CREW_BRIEF)
+  expect(f.promptOf(api)).toContain(LANE_BRIEF)
+  expect(f.promptOf(api)).not.toContain(CREW_BRIEF)
+  expect(f.promptOf(ui)).toContain(CREW_BRIEF)
+  expect(f.promptOf(ui)).not.toContain(LANE_BRIEF)
+  const plan = (await f.snapshot(task.id)).results.find((result) => result.kind === 'lane_plan')
+  expect(plan?.payload).toMatchObject({ lanes: [{ name: 'api', brief: LANE_BRIEF }, { name: 'ui' }] })
+})
+
+test('briefs: reviewers never see the crew brief that reached the builder', async () => {
+  const f = fixture()
+  const task = await f.start('Add a login form', { pattern: 'single', workflow: { roles: { builder: [codex], reviewer: [{ ...claude, lens: 'security' }] }, maxRounds: 1 } }, undefined, { brief: CREW_BRIEF })
+  const [builder] = await f.workers(task.id, 'builder')
+  expect(f.promptOf(builder)).toContain(CREW_BRIEF)
+  await f.finish(builder, 'builder-session')
+  const [reviewer] = await f.workers(task.id, 'reviewer')
+  expect(reviewer.assignment.brief).toBeUndefined()
+  expect(f.promptOf(reviewer)).not.toContain(CREW_BRIEF)
+  expect(f.promptOf(reviewer)).not.toContain('Orchestrator brief')
+})
+
+test('briefs: council seats get the crew brief and jurors do not', async () => {
+  const f = fixture()
+  const task = await f.start('Design the cache layer', { pattern: 'council', workflow: { roles: { orchestrator: [claude], seat: [codex, claude], juror: [claude], builder: [codex] }, maxRounds: 1 } }, undefined, { brief: CREW_BRIEF })
+  const seats = await f.workers(task.id, 'seat')
+  for (const seat of seats) expect(f.promptOf(seat)).toContain(CREW_BRIEF)
+  seats.forEach((seat, index) => f.tool(seat, 'anvil_submit_proposal', { title: `Plan ${index}`, body: 'Use an LRU.' }))
+  for (const seat of seats) await f.finish(seat)
+  const [juror] = await f.workers(task.id, 'juror')
+  expect(juror.assignment.brief).toBeUndefined()
+  expect(f.promptOf(juror)).not.toContain(CREW_BRIEF)
+})

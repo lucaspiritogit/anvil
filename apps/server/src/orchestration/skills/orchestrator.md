@@ -13,6 +13,7 @@ When Anvil asks you for lanes, call `anvil_define_lanes` once with two to six la
 - Each lane owns a set of repository paths (folders or files). Paths must not overlap between lanes; Anvil rejects overlaps.
 - Lanes must be buildable at the same time without waiting on each other. If the parts depend on each other's unfinished code, define fewer lanes or a single lane; Anvil then falls back to one builder.
 - Prefer folder boundaries that already exist: packages, apps, services.
+- Give a lane a `brief` when it helps its builder: the files and functions it touches by name, the constraints that apply to it (project instruction files, conventions, tests that pin behaviour), the commands that verify it and what to report back. Name only what you have read; never invent paths or commands, and do not restate the request. A lane's brief replaces the crew's brief for that lane, so keep what still applies. Read the repository to write it; never edit files.
 
 ## Synthesising a council
 

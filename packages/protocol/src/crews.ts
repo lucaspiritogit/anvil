@@ -34,6 +34,7 @@ export const DEFAULT_CREW_MAX_ROUNDS = 1
 export const DEFAULT_CREW_MAX_PARALLEL_SESSIONS = 4
 export const MAX_CREW_SUMMARY_LENGTH = 600
 export const MAX_CREW_NOTES_LENGTH = 4000
+export const MAX_CREW_BRIEF_LENGTH = 6000
 
 /** One agent seat in a workflow: which agent and model fill a role. */
 export interface CrewSeat {
@@ -67,6 +68,8 @@ export interface CrewStartInput {
 export interface CrewAssignment {
   quotes: string[]
   summary?: string
+  /** The orchestrator's handoff brief for this worker, in its own words; never the user's. */
+  brief?: string
   scope?: string[]
   /** The crew round the worker was started in. */
   round?: number
@@ -86,6 +89,8 @@ export interface Crew {
   /** The routing orchestrator's own notes, rewritten whole each time; never the user's words. */
   notes?: string
   notesUpdatedAt?: number
+  /** The routing orchestrator's brief for the workers that build or plan the change; its own words, never the user's. */
+  brief?: string
   createdAt: number
   updatedAt: number
 }
@@ -134,6 +139,8 @@ export interface CrewRoute {
   workerIds: string[]
   reason: string
   reply?: string
+  /** The orchestrator's brief that went with the message to its recipients, in its own words. */
+  brief?: string
 }
 
 export interface CrewMessage {
@@ -377,7 +384,7 @@ export interface CrewSignals {
 }
 
 export interface CrewLanePlan {
-  lanes: { name: string; paths: string[]; quotes: string[]; summary: string }[]
+  lanes: { name: string; paths: string[]; quotes: string[]; summary: string; brief?: string }[]
 }
 
 export interface CrewScore {

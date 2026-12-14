@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import { MAX_CREW_NOTES_LENGTH, type CrewAssignment, type CrewRole } from '@anvil/protocol/crews'
+import { MAX_CREW_BRIEF_LENGTH, MAX_CREW_NOTES_LENGTH, type CrewAssignment, type CrewRole } from '@anvil/protocol/crews'
 
 export interface CrewToolConnection {
   url: string
@@ -90,7 +90,7 @@ export const CREW_TOOLS: Tool[] = [
   },
   {
     name: 'anvil_route',
-    description: 'Choose who handles the user\'s request or latest message, exactly once for each. Anvil delivers the user\'s words itself, exactly as written; you only choose the recipient.',
+    description: 'Choose who handles the user\'s request or latest message, exactly once for each. Anvil delivers the user\'s words itself, exactly as written; you choose the recipient and may add a brief in your own words.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -99,6 +99,7 @@ export const CREW_TOOLS: Tool[] = [
         reply: { type: 'string', description: 'For "answer": your whole reply to the user.' },
         pipeline: { type: 'boolean', description: 'Required for "deliver" and "start_builder". True when the message asks for a code change the crew should build and check again. False when it only asks for an errand, such as opening a pull request, pushing or running a command: the agent does it and the crew does not rerun its checks.' },
         reason: { type: 'string', minLength: 1, maxLength: 300, description: 'One short sentence on why, shown to the user.' },
+        brief: { type: 'string', maxLength: MAX_CREW_BRIEF_LENGTH, description: `Optional with "start_crew", "start_builder" and "deliver", never with "answer": your markdown brief for the agents that build or plan the change, shown to them after the user's verbatim words and labelled as yours. Where the relevant code is, what to build, constraints, how to verify and what to report back. Never sent to verifiers, reviewers or jurors. At most ${MAX_CREW_BRIEF_LENGTH} characters.` },
         complexity: { type: 'string', enum: ['simple', 'medium', 'split', 'difficult'], description: 'With "start_crew" when the user chose Auto: how complex the request is.' },
         pattern: { type: 'string', enum: ['single', 'builder-verifier', 'lanes', 'best-of-n', 'council'], description: 'With "start_crew" when the user chose Auto: how the crew works.' },
         reviewers: { type: 'boolean', description: 'With "start_crew" when the user chose Auto: true when the change is risky enough for specialist reviewers.' },
@@ -135,7 +136,8 @@ export const CREW_TOOLS: Tool[] = [
               name: { type: 'string', minLength: 1, maxLength: 40 },
               paths: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', minLength: 1 }, description: 'Repository-relative folders or files this lane owns.' },
               quotes: { type: 'array', maxItems: 8, items: { type: 'string', minLength: 1 } },
-              summary: { type: 'string', maxLength: 600, description: 'Your coordination note for this lane, shown labelled as yours.' }
+              summary: { type: 'string', maxLength: 600, description: 'Your coordination note for this lane, shown labelled as yours.' },
+              brief: { type: 'string', maxLength: MAX_CREW_BRIEF_LENGTH, description: `Optional markdown brief for this lane's builder, shown labelled as yours: the files and functions it touches, constraints, how to verify and what to report back. Replaces the crew's brief for this lane. At most ${MAX_CREW_BRIEF_LENGTH} characters.` }
             },
             required: ['name', 'paths', 'quotes', 'summary'],
             additionalProperties: false

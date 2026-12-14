@@ -61,6 +61,7 @@ function routeLines(entry: OrchestratorBriefingInput['earlier'][number], labels:
     `Reason given: ${route.reason}`
   ]
   if (route.reply) lines.push('Your reply (your words, NOT the user\'s):', route.reply)
+  if (route.brief) lines.push('You gave a brief with it; the agents keep it, so it is not repeated here.')
   return lines
 }
 

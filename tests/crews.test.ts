@@ -71,7 +71,7 @@ function fixture() {
     }
     return store.getTask(task.id)!
   }
-  return { store, registry, agentProcesses, gitDelivery, crews, execution, sent, tick, start, snapshot, team, route }
+  return { configFile, store, registry, agentProcesses, gitDelivery, crews, execution, sent, tick, start, snapshot, team, route }
 }
 
 test('a finished crew task without its own agent session still runs ship turns in a fresh session', async () => {
@@ -757,4 +757,106 @@ test('a fresh orchestrator session sees the reply it gave the first request once
   expect(count(second.prompt, 'It is in src/Button.tsx.')).toBe(1)
   expect(count(second.prompt, 'The icon is in src/Icon.tsx.')).toBe(1)
   expect(second.prompt.indexOf('It is in src/Button.tsx.')).toBeLessThan(second.prompt.indexOf('The icon is in src/Icon.tsx.'))
+})
+
+
+const BRIEF = '## Where the code is\n- `src/settings.ts`: `saveTheme` writes the theme.\n\n## How to verify\n- `npm test -- settings`'
+const BRIEF_LABEL = "## Orchestrator brief (the orchestrator's words, NOT the user's; the user's words above win on any conflict"
+
+test('a crew brief reaches the builder after the user request, persists, and reaches later builders', async () => {
+  const f = fixture()
+  const request = 'Add a toggle.\r\nKeep "Système" untranslated.'
+  const task = await f.start(request, SINGLE, false)
+  await f.route(task.id, { action: 'start_crew', reason: 'A change request.', brief: BRIEF })
+  const team = await f.team(task.id)
+  const [builder] = team.workers
+  expect(team.crew.brief).toBe(BRIEF)
+  expect(builder.assignment.brief).toBe(BRIEF)
+  const prompt = f.agentProcesses.starts.find((entry) => entry.workerId === builder.id).prompt as string
+  expect(prompt).toContain(`\n${request}\n`)
+  expect(prompt.indexOf(BRIEF_LABEL)).toBeGreaterThan(prompt.indexOf(request))
+  expect(prompt.indexOf(BRIEF)).toBeGreaterThan(prompt.indexOf(BRIEF_LABEL))
+  f.agentProcesses.finishWorker(task.id, team.router.id, { sessionId: 'router-session' })
+  f.agentProcesses.finishWorker(task.id, builder.id, { sessionId: 'builder-session' })
+  await f.tick()
+
+  const reloaded = new Store(f.configFile, { migrationsFolder })
+  try {
+    const crews = new CrewStore(reloaded)
+    expect(crews.require(task.id).brief).toBe(BRIEF)
+    expect(crews.worker(task.id, builder.id)?.assignment.brief).toBe(BRIEF)
+  } finally {
+    reloaded.close()
+  }
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Now add a shortcut' })
+  await f.tick()
+  await f.route(task.id, { action: 'start_builder', pipeline: true, reason: 'New work.' })
+  const followup = (await f.team(task.id)).workers.at(-1)!
+  expect(followup).toMatchObject({ role: 'builder', label: 'Follow-up builder · round 2', assignment: { brief: BRIEF } })
+  expect(f.agentProcesses.starts.at(-1).prompt).toContain(BRIEF)
+  f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).router.id)
+  f.agentProcesses.finishWorker(task.id, followup.id)
+  await f.tick()
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'And a tooltip' })
+  await f.tick()
+  await f.route(task.id, { action: 'start_builder', pipeline: true, reason: 'More work.', brief: 'Only `src/tooltip.ts`.' })
+  const own = (await f.team(task.id)).workers.at(-1)!
+  expect(own.assignment.brief).toBe('Only `src/tooltip.ts`.')
+  expect(f.agentProcesses.starts.at(-1).prompt).not.toContain(BRIEF)
+  expect((await f.snapshot(task.id)).messages.at(-1)?.route).toMatchObject({ action: 'start', brief: 'Only `src/tooltip.ts`.' })
+})
+
+test('a deliver brief follows the verbatim message and is kept on the route', async () => {
+  const f = fixture()
+  const task = await f.start('Build the page')
+  const [builder] = (await f.team(task.id)).workers
+  f.agentProcesses.finishWorker(task.id, builder.id, { sessionId: 'builder-session' })
+  await f.tick()
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Now  rename\r\nthe button' })
+  await f.tick()
+  await expect(f.route(task.id, { action: 'answer', reply: 'Sure.', reason: 'x', brief: BRIEF })).rejects.toThrow(/leave it out with answer/)
+  await f.route(task.id, { action: 'deliver', recipients: ['agent-2'], pipeline: true, reason: 'The builder owns the page.', brief: BRIEF })
+  const resumed = f.agentProcesses.starts.at(-1)
+  expect(resumed).toMatchObject({ workerId: builder.id, resumeSessionId: 'builder-session' })
+  expect(resumed.prompt).toContain('\nNow  rename\r\nthe button\n')
+  expect(resumed.prompt.indexOf(BRIEF)).toBeGreaterThan(resumed.prompt.indexOf('Now  rename'))
+  expect(resumed.prompt).toContain("## Orchestrator brief for this message (the orchestrator's words, NOT the user's")
+  expect((await f.snapshot(task.id)).messages[0].route).toMatchObject({ action: 'deliver', workerIds: [builder.id], brief: BRIEF })
+})
+
+test('builder + verifier: the crew brief reaches the builder and a fresh fixer, never the verifier', async () => {
+  const f = verifierFixture()
+  const task = await f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'Add a toggle', crew: VERIFY }) as Task
+  await f.tick()
+  await f.route(task.id, { action: 'start_crew', reason: 'A change request.', brief: BRIEF })
+  f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).router.id, { sessionId: 'router-session' })
+  await f.tick()
+  const builder = await f.latest(task.id, 'builder')
+  expect(f.agentProcesses.starts.find((entry) => entry.workerId === builder.id).prompt).toContain(BRIEF)
+  f.agentProcesses.emit('worker-context', { taskId: task.id, workerId: builder.id, contextUsed: 150_000, contextSize: 400_000 })
+  f.agentProcesses.finishWorker(task.id, builder.id, { sessionId: 'builder-session' })
+  await f.tick()
+  const verifier = await f.latest(task.id, 'verifier')
+  expect(verifier.assignment.brief).toBeUndefined()
+  const verifierPrompt = f.agentProcesses.starts.find((entry) => entry.workerId === verifier.id).prompt as string
+  expect(verifierPrompt).not.toContain(BRIEF)
+  expect(verifierPrompt).not.toContain('Orchestrator brief')
+
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Check the shortcut too' })
+  await f.tick()
+  await expect(f.route(task.id, { action: 'deliver', recipients: ['agent-3'], pipeline: true, reason: 'x', brief: BRIEF })).rejects.toThrow(/agent-3 is a verifier/)
+  await f.route(task.id, { action: 'answer', reply: 'The verifier is checking it now.', reason: 'A note for the user.' })
+  f.agentProcesses.finishWorker(task.id, (await f.team(task.id)).router.id)
+  await f.tick()
+
+  f.verdict(task.id, verifier.id, { verdict: 'fail', summary: 'Not saved', findings: [{ severity: 'high', body: 'saveTheme is never called' }] })
+  f.agentProcesses.finishWorker(task.id, verifier.id)
+  await f.tick()
+  const fixer = await f.latest(task.id, 'builder')
+  expect(fixer).toMatchObject({ label: 'Fixer · round 2', assignment: { brief: BRIEF } })
+  const fixPrompt = f.agentProcesses.starts.at(-1)
+  expect(fixPrompt.workerId).toBe(fixer.id)
+  expect(fixPrompt.prompt.indexOf(BRIEF)).toBeGreaterThan(fixPrompt.prompt.indexOf('saveTheme is never called'))
 })

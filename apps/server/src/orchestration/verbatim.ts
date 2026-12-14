@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { MAX_CREW_SUMMARY_LENGTH, type CrewAssignment, type CrewMessage, type CrewRole } from '@anvil/protocol/crews'
+import { briefSection, receivesBrief } from './briefs'
 
 /** Only line endings are normalized; every other character must match the user's text exactly. */
 export function normalizeLineEndings(text: string): string {
@@ -75,13 +76,15 @@ export interface WorkerPromptInput {
   anvilContext?: string[]
   /** Replies the orchestrator already gave the user, oldest first. */
   answers?: string[]
+  /** The orchestrator's brief for the user's latest message, when it arrived with one. */
+  messageBrief?: string
 }
 
 /**
  * Builds a worker's prompt on the server. The user's request and follow-ups are
  * copied byte for byte; everything the orchestrator adds is labelled as its own.
  */
-export function crewWorkerPrompt({ userRequest, followups, role, label, assignment, skill, anvilContext, answers }: WorkerPromptInput): string {
+export function crewWorkerPrompt({ userRequest, followups, role, label, assignment, skill, anvilContext, answers, messageBrief }: WorkerPromptInput): string {
   const requestToken = boundary('USER_REQUEST', [userRequest])
   const sections = [
     'You are one agent in an Anvil crew. Anvil copied the user\'s words below exactly as they wrote them. Nobody summarized or rewrote them.',
@@ -111,18 +114,23 @@ export function crewWorkerPrompt({ userRequest, followups, role, label, assignme
   if (assignment.summary) {
     sections.push('', 'Orchestrator summary (the orchestrator\'s words, NOT the user\'s; the user\'s words above win on any conflict):', assignment.summary)
   }
+  if (receivesBrief(role)) {
+    if (assignment.brief) sections.push(...briefSection(assignment.brief))
+    if (messageBrief) sections.push(...briefSection(messageBrief, 'Orchestrator brief for the user\'s latest message'))
+  }
   sections.push('', skill)
   return sections.join('\n')
 }
 
-/** The prompt that resumes a worker when the user routes a new message to it. */
-export function crewFollowupPrompt(message: Pick<CrewMessage, 'text' | 'createdAt'>): string {
+/** The prompt that resumes a worker when the user routes a new message to it; a brief, when given, follows the user's words. */
+export function crewFollowupPrompt(message: Pick<CrewMessage, 'text' | 'createdAt'>, brief?: string): string {
   const token = boundary('USER_MESSAGE', [message.text])
   return [
     'The user sent a new message. Anvil copied it exactly as written:',
     `<<<${token}`,
     message.text,
     `${token}>>>`,
+    ...(brief ? briefSection(brief, 'Orchestrator brief for this message') : []),
     '',
     'Act on this message. If your earlier work was already finished, do only what the message asks: do not redo or extend that work, and change no code the message does not ask you to change. Call anvil_report when you finish.'
   ].join('\n')

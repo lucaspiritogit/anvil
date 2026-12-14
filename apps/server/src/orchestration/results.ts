@@ -3,6 +3,7 @@ import {
   type CrewComplexity, type CrewFinding, type CrewFindingSet, type CrewLanePlan, type CrewPattern, type CrewProposal, type CrewVerdict, type CrewVote
 } from '@anvil/protocol/crews'
 import { validateQuotes } from './verbatim'
+import { validateBrief } from './briefs'
 
 function text(value: unknown, field: string, max = 20_000): string {
   const result = typeof value === 'string' ? value.trim() : ''
@@ -73,6 +74,7 @@ export interface RouteChoice {
   reply?: string
   pipeline?: boolean
   reason: string
+  brief?: string
 }
 
 export function parseRoute(args: Record<string, unknown>): RouteChoice {
@@ -80,13 +82,16 @@ export function parseRoute(args: Record<string, unknown>): RouteChoice {
   const recipients = [...new Set(list(args.recipients, 'recipients').map((entry) => String(entry).trim().toLowerCase()).filter(Boolean))]
   if (args.action === 'deliver' && !recipients.length) throw new Error('Name at least one recipient to deliver to')
   const handsOff = args.action === 'deliver' || args.action === 'start_builder'
+  if (args.action === 'answer' && args.brief !== undefined) throw new Error('A brief is for the agents a request is handed to; leave it out with answer and put everything in reply')
+  const brief = validateBrief(args.brief)
   if (handsOff && typeof args.pipeline !== 'boolean') throw new Error('Set pipeline: true when the message asks for a code change the crew should check again, false when it only asks for an errand such as opening a pull request, pushing or running a command')
   return {
     action: args.action,
     recipients,
     ...(args.action === 'answer' ? { reply: text(args.reply, 'reply') } : {}),
     ...(handsOff ? { pipeline: args.pipeline as boolean } : {}),
-    reason: text(args.reason, 'reason', 300)
+    reason: text(args.reason, 'reason', 300),
+    ...(brief ? { brief } : {})
   }
 }
 
@@ -108,7 +113,8 @@ export function parseLanePlan(args: Record<string, unknown>, sources: string[]):
     if (!paths.length || paths.some((path) => !path || path.startsWith('../') || path.startsWith('/') || /^[a-z]:/i.test(path))) throw new Error(`${name} needs repository-relative paths`)
     const summary = typeof lane.summary === 'string' ? lane.summary.trim() : ''
     if (summary.length > MAX_CREW_SUMMARY_LENGTH) throw new Error(`${name}'s summary is longer than ${MAX_CREW_SUMMARY_LENGTH} characters`)
-    return { name, paths, quotes: validateQuotes(list(lane.quotes, `${name} quotes`).map(String), sources), summary }
+    const brief = validateBrief(lane.brief, `${name}'s brief`)
+    return { name, paths, quotes: validateQuotes(list(lane.quotes, `${name} quotes`).map(String), sources), summary, ...(brief ? { brief } : {}) }
   })
   if (!lanes.length) throw new Error('Define at least one lane')
   if (lanes.length > 6) throw new Error('Define at most six lanes')

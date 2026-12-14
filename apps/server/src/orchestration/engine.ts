@@ -35,6 +35,7 @@ import { applyTriage, recordTriage, routerTriageLines, startTriage, triageWorker
 import { completeWithReview, issueFixPrompt, reviewWorkerFinished } from './review'
 
 import { parseRoute, parseTriage, type TriageChoice } from './results'
+import { JUDGE_ROLES, workerBrief } from './briefs'
 
 export { parseVerdict } from './results'
 
@@ -52,6 +53,8 @@ export interface SpawnWorkerOptions {
   seat: CrewSeat
   quotes?: string[]
   summary?: string
+  /** The orchestrator's brief for this worker; without one, builders and planners get the crew's brief. */
+  brief?: string
   scope?: string[]
   cwd?: string
   /** Run in a disposable detached checkout of this commit, sharing the crew's installed dependencies. */
@@ -286,7 +289,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       .map((item) => item.reply!.length > 6000 ? `${item.reply!.slice(0, 6000)}\n[...]` : item.reply!)
   }
 
-  const initialPrompt = (task: Task, crew: Crew, worker: CrewWorker): string => {
+  const initialPrompt = (task: Task, crew: Crew, worker: CrewWorker, messageBrief?: string): string => {
     const key = `${task.id}:${worker.id}`
     const prompt = crewWorkerPrompt({
       userRequest: crew.userRequest,
@@ -296,7 +299,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       assignment: worker.assignment,
       skill: crewSkill(worker.role, { lens: worker.lens, task: workerSkills.get(key), local: sharesLocalCheckout(task, worker.cwd) }),
       anvilContext: workerContext.get(key),
-      answers: isRouter(worker) ? [] : orchestratorAnswers(task.id)
+      answers: isRouter(worker) ? [] : orchestratorAnswers(task.id),
+      messageBrief
     })
     const context = userContext(task, crew)
     return context ? `${prompt}\n\n## Context the user attached\n${context}` : prompt
@@ -409,6 +413,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const spawnWorker: CrewPatternContext['spawnWorker'] = async (taskId, options) => {
     const { task, project } = requireProject(taskId)
     const crew = crews.require(taskId)
+    const brief = workerBrief(options.role, options.brief, crew.brief)
     let worker = crews.addWorker({
       taskId,
       role: options.role,
@@ -421,6 +426,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       assignment: {
         quotes: options.quotes ?? [],
         ...(options.summary ? { summary: options.summary } : {}),
+        ...(brief ? { brief } : {}),
         ...(options.scope?.length ? { scope: options.scope } : {}),
         round: crew.round
       },
@@ -983,8 +989,9 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     if (reopened) send('task:updated', reopened)
   }
 
-  const deliver = async (taskId: string, worker: CrewWorker, message: CrewMessage): Promise<void> => {
-    const prompt = crewFollowupPrompt(message)
+  const deliver = async (taskId: string, worker: CrewWorker, message: CrewMessage, routeBrief?: string): Promise<void> => {
+    const brief = JUDGE_ROLES.has(worker.role) ? undefined : routeBrief
+    const prompt = crewFollowupPrompt(message, brief)
     if (agentProcesses.isRunning(taskId, worker.id)) {
       const agent = getAgent(worker.agentId)
       if (agent?.supportsSteering && worker.sessionId) {
@@ -996,7 +1003,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     }
     if (!worker.sessionId) {
       const task = store.getTask(taskId)!
-      queueTurn(taskId, worker, initialPrompt(task, crews.require(taskId), worker), false)
+      queueTurn(taskId, worker, initialPrompt(task, crews.require(taskId), worker, brief), false)
       return
     }
     queueTurn(taskId, worker, prompt, true)
@@ -1152,6 +1159,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       openingAnswers.add(taskId)
       note(taskId, 'done', 'The orchestrator answered without starting the crew', choice.reason, router.id)
     } else {
+      if (choice.brief) crews.setBrief(taskId, choice.brief)
       note(taskId, 'done', 'The orchestrator handed your request to the crew', choice.reason, router.id)
       recordSystemEvent(taskId, `Orchestrator handed your request to the crew: ${choice.reason}`)
       await startPattern(taskId, triage && { choice: triage, workerId: router.id })
@@ -1244,7 +1252,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         queue.shift()
         idleStates.delete(taskId)
         reopen(task, crew)
-        crews.routeMessage(taskId, message.id, { action: 'start', workerIds: [], reason: choice.reason })
+        if (choice.brief) crews.setBrief(taskId, choice.brief)
+        crews.routeMessage(taskId, message.id, { action: 'start', workerIds: [], reason: choice.reason, ...(choice.brief ? { brief: choice.brief } : {}) })
         note(taskId, 'done', 'The orchestrator handed your request to the crew', choice.reason, router.id)
         recordSystemEvent(taskId, `Orchestrator handed your request to the crew: ${choice.reason}`)
         await startPattern(taskId, triage && { choice: triage, workerId: router.id })
@@ -1261,6 +1270,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (!worker || !canReceive(task, worker)) throw new Error(`${handle} cannot receive the message. Choose from the agents Anvil listed as able to receive it.`)
       return worker
     }) : []
+    const judge = choice.brief ? recipients.find((worker) => JUDGE_ROLES.has(worker.role)) : undefined
+    if (judge) throw new Error(`${choice.recipients[recipients.indexOf(judge)]} is a ${judge.role}: it judges the work against the user's words, so it never gets a brief. Leave the brief out, or deliver only to agents that build.`)
     if (choice.action === 'start_builder' && !idle) throw new Error('The crew is working, so a new builder cannot start now. Deliver the message to a working agent, or answer it yourself.')
     queue.shift()
     let workerIds = recipients.map((worker) => worker.id)
@@ -1274,13 +1285,13 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       setStage(taskId, 'Errand')
       if (choice.action === 'start_builder') {
         const current = crews.require(taskId)
-        const worker = await spawnWorker(taskId, { role: 'builder', label: `Errand builder · round ${current.round}`, seat: fallbackSeat(current) })
+        const worker = await spawnWorker(taskId, { role: 'builder', label: `Errand builder · round ${current.round}`, seat: fallbackSeat(current), brief: choice.brief })
         sideTurns.add(`${taskId}:${worker.id}`)
         workerIds = [worker.id]
       } else {
         for (const worker of recipients) {
           if (!agentProcesses.isRunning(taskId, worker.id) && worker.status !== 'queued') sideTurns.add(`${taskId}:${worker.id}`)
-          await deliver(taskId, worker, message)
+          await deliver(taskId, worker, message, choice.brief)
         }
       }
       const names = crews.workers(taskId).filter((worker) => workerIds.includes(worker.id)).map((worker) => worker.label).join(', ')
@@ -1290,7 +1301,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       if (choice.action === 'start_builder') {
         idleStates.delete(taskId)
         const next = setStage(taskId, 'Follow-up', crews.require(taskId).round + 1)
-        workerIds = [(await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next) })).id]
+        workerIds = [(await spawnWorker(taskId, { role: 'builder', label: `Follow-up builder · round ${next.round}`, seat: fallbackSeat(next), brief: choice.brief })).id]
       } else {
         const builds = (worker: CrewWorker): boolean => worker.role === 'builder' && !ownsCheckout(task, worker)
         if (idle && recipients.some(builds)) {
@@ -1301,14 +1312,14 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
         }
         for (const worker of recipients) {
           if (!builds(worker) && !agentProcesses.isRunning(taskId, worker.id) && worker.status !== 'queued') sideTurns.add(`${taskId}:${worker.id}`)
-          await deliver(taskId, worker, message)
+          await deliver(taskId, worker, message, choice.brief)
         }
       }
       const names = crews.workers(taskId).filter((worker) => workerIds.includes(worker.id)).map((worker) => worker.label).join(', ')
       recordSystemEvent(taskId, `Orchestrator sent your message to ${names}: ${choice.reason}`)
     }
     crews.routeMessage(taskId, message.id, {
-      action: choice.action === 'start_builder' ? 'start' : choice.action, workerIds, reason: choice.reason, ...(choice.reply ? { reply: choice.reply } : {})
+      action: choice.action === 'start_builder' ? 'start' : choice.action, workerIds, reason: choice.reason, ...(choice.reply ? { reply: choice.reply } : {}), ...(choice.brief ? { brief: choice.brief } : {})
     })
     broadcast(taskId)
     return { ok: true, next: 'End your turn now.' }
