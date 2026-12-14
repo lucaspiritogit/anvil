@@ -11,8 +11,9 @@ import type { TaskCompletion } from './completion'
 import type { TaskExecutionState } from '@anvil/protocol/types'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 import { promptWithAttachments } from '../task-attachment-storage'
+import type { AgentRunJournal } from './agent-runs'
+import { MAX_RECOVERY_ATTEMPTS, retryDelay } from '../agents/agent-failure'
 
-const MAX_RECOVERY_ATTEMPTS = 3
 const RECOVERY_WINDOW_MS = 120_000
 
 interface TaskRetry {
@@ -42,7 +43,7 @@ export interface TaskExecution {
 
 /** Anvil runs one turn per claimed issue and continues to the next issue once its changes are finalized. */
 export function registerTaskExecution(
-  { store, agentProcesses, gitDelivery, send, recordSystemEvent }: TaskContext & { recordSystemEvent: RecordSystemEvent },
+  { store, agentProcesses, gitDelivery, send, recordSystemEvent, journal }: TaskContext & { recordSystemEvent: RecordSystemEvent; journal?: AgentRunJournal },
   completeTask: TaskCompletion
 ): TaskExecution {
   const settledListeners: ((taskId: string) => void)[] = []
@@ -69,12 +70,15 @@ export function registerTaskExecution(
   const sessionTurns = new Map<string, (info: ExitInfo) => void>()
   let closing = false
   const clearRetry = (taskId: string): void => {
-    clearTimeout(retries.get(taskId)?.timer)
+    const pending = retries.get(taskId)
+    clearTimeout(pending?.timer)
     retries.delete(taskId)
+    if (pending?.timer && !closing) journal?.cancelRetry(taskId)
   }
   agentProcesses.on('closing', () => {
     closing = true
-    for (const taskId of retries.keys()) clearRetry(taskId)
+    for (const pending of retries.values()) clearTimeout(pending.timer)
+    retries.clear()
   })
   const notify = (taskId: string): void => {
     const task = store.getTask(taskId)
@@ -187,12 +191,11 @@ export function registerTaskExecution(
       task.status !== 'running' || agentProcesses.isRunning(task.id) ||
       !['planning', 'working', 'recovering'].includes(state.phase)) return false
     const previous = retries.get(task.id)
-    const attempt = (previous?.attempt ?? 0) + 1
+    const attempt = (previous?.attempt ?? journal?.latest(task.id)?.attempt ?? 0) + 1
     const deadline = previous?.deadline ?? Date.now() + RECOVERY_WINDOW_MS
-    const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000) + Math.floor(Math.random() * 1_000)
-    const afterMs = retry.afterMs !== undefined && Number.isFinite(retry.afterMs) ? Math.max(0, retry.afterMs) : 0
-    const delay = Math.max(afterMs, backoff)
+    const delay = retryDelay(attempt, retry)
     if (attempt > MAX_RECOVERY_ATTEMPTS || Date.now() + delay > deadline) {
+      journal?.retryExhausted(task.id)
       recordSystemEvent(task.id, 'Automatic recovery exhausted. Task will pause for intervention.')
       return false
     }
@@ -212,6 +215,7 @@ export function registerTaskExecution(
       void (async () => {
         if (!stillCurrent()) {
           if (retries.get(task.id) === pending) clearRetry(task.id)
+          if (!closing) journal?.cancelRetry(task.id)
           return
         }
         try {
@@ -250,6 +254,7 @@ export function registerTaskExecution(
       })()
     }, delay)
     pending.timer.unref()
+    journal?.scheduleRetry(task.id, undefined, attempt, Date.now() + delay)
     recordSystemEvent(task.id, `Temporary agent failure. Retrying in ${Math.ceil(delay / 1000)}s, attempt ${attempt}/${MAX_RECOVERY_ATTEMPTS}: ${info.error ?? 'Connection failed.'}`)
     return true
   }

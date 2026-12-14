@@ -16,6 +16,8 @@ import type {
   TaskExecutionState
 } from '@anvil/protocol/types'
 import type { TaskResultNoticeKind } from '@anvil/protocol/types'
+import { AGENT_RUN_OUTCOMES, AGENT_RUN_STATUSES } from '@anvil/protocol/agent-runs'
+import type { AgentRunOutcome, AgentRunStatus } from '@anvil/protocol/agent-runs'
 import { CREW_ITEM_KINDS, CREW_PATTERNS, CREW_RESULT_KINDS, CREW_ROLES, CREW_STATUSES, CREW_WORKER_STATUSES } from '@anvil/protocol/crews'
 import type { CrewAssignment, CrewItemKind, CrewPattern, CrewResultKind, CrewRole, CrewRoute, CrewStatus, CrewTurn, CrewWorkerStatus, CrewWorkflow } from '@anvil/protocol/crews'
 
@@ -468,4 +470,29 @@ export const crewResults = sqliteTable('crew_results', {
 }, (table) => [
   index('crew_results_task_idx').on(table.taskId, table.createdAt),
   check('crew_results_kind_valid', oneOf(table.kind, CREW_RESULT_KINDS))
+])
+
+export const agentRuns = sqliteTable('agent_runs', {
+  id: text('id').primaryKey(),
+  taskId: text('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  workerId: text('worker_id'),
+  issueId: text('issue_id'),
+  agentId: text('agent_id').notNull(),
+  status: text('status').$type<AgentRunStatus>().notNull(),
+  outcome: text('outcome').$type<AgentRunOutcome>(),
+  sessionId: text('session_id'),
+  resumedSessionId: text('resumed_session_id'),
+  accepted: integer('accepted', { mode: 'boolean' }).notNull().default(false),
+  attempt: integer('attempt').notNull().default(0),
+  restarts: integer('restarts').notNull().default(0),
+  retryAt: integer('retry_at'),
+  error: text('error'),
+  startedAt: integer('started_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+  endedAt: integer('ended_at')
+}, (table) => [
+  index('agent_runs_task_idx').on(table.taskId, table.workerId, table.startedAt),
+  index('agent_runs_status_idx').on(table.status),
+  check('agent_runs_status_valid', oneOf(table.status, AGENT_RUN_STATUSES)),
+  check('agent_runs_outcome_valid', oneOf(table.outcome, AGENT_RUN_OUTCOMES))
 ])

@@ -17,10 +17,13 @@ import type { TaskMergeResult } from '../git/worktrees'
 import { promptWithAttachments } from '../task-attachment-storage'
 import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import type { TaskCompletion } from '../tasks/completion'
+import type { AgentRunJournal } from '../tasks/agent-runs'
+import { MAX_RECOVERY_ATTEMPTS, retryDelay } from '../agents/agent-failure'
 import {
   installDependencies, linkDependencies, lockfileFingerprint, removeDependencyLinks, runSetupCommand, setupNote, type SetupResult
 } from '../tasks/setup'
 import { CrewStore } from './crew-store'
+import { CREW_WORKER_RESTART_ERROR } from '../store'
 import { crewSkill, type CrewTaskSkill } from './skills'
 import type { CrewToolOwner } from './tools'
 import { COMMIT_THEN_REPORT, LEAVE_UNCOMMITTED_THEN_REPORT, crewFollowupPrompt, crewOpeningPrompt, crewRoutePrompt, crewWorkerPrompt } from './verbatim'
@@ -37,6 +40,7 @@ export { parseVerdict } from './results'
 export interface CrewEngineDependencies extends TaskContext {
   recordSystemEvent: RecordSystemEvent
   finishTask: TaskCompletion
+  journal?: AgentRunJournal
   /** Runs scoring commands; tests replace it. */
   runCommand?: (command: string, cwd: string) => Promise<SetupResult>
 }
@@ -130,6 +134,7 @@ export interface CrewEngine {
   cancel(taskId: string): boolean
   callTool(owner: CrewToolOwner, name: string, args: Record<string, unknown>): unknown
   isCrewTask(taskId: string): boolean
+  resumeInterrupted(taskId: string, workerIds: string[], prompt: string): void
 }
 
 export function validateCrewStart(input: CrewStartInput): void {
@@ -210,7 +215,7 @@ function checkoutName(workerId: string): string {
 
 /** Runs crew patterns as several agent sessions inside one task. */
 export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
-  const { store, agentProcesses, gitDelivery, send, recordSystemEvent, finishTask } = deps
+  const { store, agentProcesses, gitDelivery, send, recordSystemEvent, finishTask, journal } = deps
   const crews = new CrewStore(store)
   const usageBaselines = new Map<string, TaskUsage>()
   const usageTurns = new Map<string, { id: string; startedAt: number }>()
@@ -234,6 +239,21 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
   const sideTurns = new Set<string>()
   const openings = new Set<string>()
   const openingAnswers = new Set<string>()
+  const workerRetries = new Map<string, { attempt: number; timer?: ReturnType<typeof setTimeout> }>()
+  let closing = false
+  const clearWorkerRetries = (taskId: string): void => {
+    for (const [key, pending] of workerRetries) {
+      if (!key.startsWith(`${taskId}:`)) continue
+      clearTimeout(pending.timer)
+      workerRetries.delete(key)
+      journal?.cancelRetry(taskId, key.slice(taskId.length + 1))
+    }
+  }
+  agentProcesses.on('closing', () => {
+    closing = true
+    for (const pending of workerRetries.values()) clearTimeout(pending.timer)
+    workerRetries.clear()
+  })
 
   const broadcast = (taskId: string): void => {
     if (!store.getTask(taskId) || !crews.get(taskId)) return
@@ -638,6 +658,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const crew = crews.get(taskId)
     if (!crew) return
     finishing.add(taskId)
+    clearWorkerRetries(taskId)
     idleStates.delete(taskId)
     openings.delete(taskId)
     openingAnswers.delete(taskId)
@@ -732,6 +753,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const worker = crews.worker(taskId, workerId)
     if (!crew || !worker) return
     const status = info.cancelled ? 'cancelled' : info.code === 0 ? 'succeeded' : 'failed'
+    if (status === 'failed' && retryWorker(info, crew, worker)) return
+    if (status !== 'failed') workerRetries.delete(`${taskId}:${workerId}`)
     const updated = crews.updateWorker(taskId, workerId, { status, endedAt: Date.now(), turns: closeTurns(worker.turns), ...(info.error ? { error: info.error } : {}) })
     recordSystemEvent(taskId, `${workerLabel(updated)} ${status === 'succeeded' ? 'finished' : status}${info.error ? `: ${info.error}` : '.'}`,
       'delivery', status === 'failed' ? 'error' : 'system')
@@ -789,6 +812,56 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       recordSystemEvent(taskId, `Crew stopped: ${message}`, 'delivery', 'error')
       await finish(taskId, 'failed', message)
     }
+  }
+
+  const retryWorker = (info: ExitInfo, crew: Crew, worker: CrewWorker): boolean => {
+    const retry = info.result?.retry
+    const { taskId } = crew
+    if (closing || !retry || !worker.sessionId || crew.status !== 'running' || isRouter(worker) ||
+      queuedTurns.has(`${taskId}:${worker.id}`)) return false
+    const key = `${taskId}:${worker.id}`
+    const attempt = (workerRetries.get(key)?.attempt ?? journal?.latest(taskId, worker.id)?.attempt ?? 0) + 1
+    if (attempt > MAX_RECOVERY_ATTEMPTS) {
+      workerRetries.delete(key)
+      journal?.retryExhausted(taskId, worker.id)
+      recordSystemEvent(taskId, `${workerLabel(worker)}: automatic recovery exhausted.`, 'delivery', 'error')
+      return false
+    }
+    const delay = retryDelay(attempt, retry)
+    const pending: { attempt: number; timer?: ReturnType<typeof setTimeout> } = { attempt }
+    workerRetries.set(key, pending)
+    crews.updateWorker(taskId, worker.id, { status: 'queued', endedAt: undefined, turns: closeTurns(worker.turns), ...(info.error ? { error: info.error } : {}) })
+    journal?.scheduleRetry(taskId, worker.id, attempt, Date.now() + delay)
+    pending.timer = setTimeout(() => {
+      pending.timer = undefined
+      if (workerRetries.get(key) !== pending || closing) return
+      const current = crews.worker(taskId, worker.id)
+      if (crews.get(taskId)?.status !== 'running' || current?.status !== 'queued' || current.sessionId !== worker.sessionId) return
+      recordSystemEvent(taskId, `Resuming ${workerLabel(current)}'s saved session, attempt ${attempt}/${MAX_RECOVERY_ATTEMPTS}.`)
+      resumeWorker(taskId, worker.id, 'Continue after the connection failure. Preserve completed work and finish your assignment.')
+    }, delay)
+    pending.timer.unref()
+    recordSystemEvent(taskId, `${workerLabel(worker)}: temporary agent failure. Retrying in ${Math.ceil(delay / 1000)}s, attempt ${attempt}/${MAX_RECOVERY_ATTEMPTS}: ${info.error ?? 'Connection failed.'}`)
+    broadcast(taskId)
+    return true
+  }
+
+  const resumeInterrupted: CrewEngine['resumeInterrupted'] = (taskId, workerIds, prompt) => {
+    const task = store.getTask(taskId)
+    const crew = crews.get(taskId)
+    if (!task || !crew) throw new Error('Crew not found')
+    if (crew.status !== 'blocked') throw new Error('The crew is not waiting to resume')
+    const interrupted = new Set(workerIds)
+    const workers = crews.workers(taskId).filter((worker) => !isRouter(worker) &&
+      (interrupted.has(worker.id) || (worker.status === 'blocked' && worker.error === CREW_WORKER_RESTART_ERROR)))
+    if (!workers.some((worker) => interrupted.has(worker.id))) throw new Error('No interrupted crew worker can be resumed')
+    reopen(task, crew)
+    for (const worker of workers) {
+      if (worker.sessionId) resumeWorker(taskId, worker.id, prompt)
+      else queueTurn(taskId, worker, initialPrompt(task, crews.require(taskId), worker), false)
+    }
+    broadcast(taskId)
+    publishTask(taskId)
   }
 
   const followupFinished = async (crew: Crew, exit: ExitInfo): Promise<void> => {
@@ -1450,6 +1523,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     fix,
     cancel,
     callTool,
-    isCrewTask: (taskId) => Boolean(store.getTask(taskId)?.crewPattern)
+    isCrewTask: (taskId) => Boolean(store.getTask(taskId)?.crewPattern),
+    resumeInterrupted
   }
 }

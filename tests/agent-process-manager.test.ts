@@ -335,3 +335,17 @@ test('runs crew worker sessions side by side inside one task', async () => {
   expect(taskExits).toStrictEqual([])
   expect(manager.isTaskActive('crew')).toBe(false)
 })
+
+test('reports a turn whose startup throws synchronously as a failed start', () => {
+  const manager = new AgentProcessManager(undefined, undefined, () => { throw new Error('no executor') })
+  onTestCleanup(() => manager.close())
+  const lifecycle: [string, unknown][] = []
+  manager.on('turn-start', (info) => lifecycle.push(['turn-start', info]))
+  manager.on('turn-start-failed', (info) => lifecycle.push(['turn-start-failed', info]))
+  const agent: AgentDefinition = { id: 'custom', label: 'Custom', description: '', command: process.execPath, args: [], executionProtocol: 'acp' }
+  expect(() => manager.start({ workspace: testWorkspace(), taskId: 'sync-throw', agent, prompt: 'run', cwd: process.cwd() })).toThrow('no executor')
+  expect(lifecycle).toEqual([
+    ['turn-start', { taskId: 'sync-throw', agentId: 'custom' }],
+    ['turn-start-failed', { taskId: 'sync-throw', error: 'no executor' }]
+  ])
+})

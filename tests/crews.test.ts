@@ -6,7 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Task } from '@anvil/protocol/types'
 import type { CrewSnapshot, CrewStartInput } from '@anvil/protocol/crews'
-import { Store } from '../apps/server/src/store'
+import { CREW_WORKER_RESTART_ERROR, Store } from '../apps/server/src/store'
+import { CrewStore } from '../apps/server/src/orchestration/crew-store'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
 import { registerSteeringHandlers } from '../apps/server/src/handlers/steering'
@@ -604,4 +605,23 @@ test('builder + verifier needs a verifier seat', async () => {
   const f = verifierFixture()
   await expect(f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', prompt: 'x', crew: { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { builder: VERIFY.workflow.roles.builder } } } }))
     .rejects.toThrow('Choose a verifier for the crew')
+})
+
+test('resuming a crew after a restart also requeues workers the restart blocked before they started', async () => {
+  const f = fixture()
+  const seat = { agentId: 'codex', model: 'gpt-5.6-sol' }
+  const task = await f.start('Add a toggle', { pattern: 'best-of-n', workflow: { roles: { candidate: [seat, seat] }, maxRounds: 1 } })
+  const [first, second] = (await f.team(task.id)).workers
+  const store = new CrewStore(f.store)
+  store.updateWorker(task.id, first.id, { status: 'blocked', error: CREW_WORKER_RESTART_ERROR, sessionId: 'first-session' })
+  store.updateWorker(task.id, second.id, { status: 'blocked', error: CREW_WORKER_RESTART_ERROR, sessionId: undefined })
+  store.update(task.id, { status: 'blocked' })
+  f.agentProcesses.active.clear()
+  const before = f.agentProcesses.starts.length
+  f.crews.resumeInterrupted(task.id, [first.id], 'Anvil restarted.')
+  await f.tick()
+  const turns = f.agentProcesses.starts.slice(before)
+  expect(turns.find((turn) => turn.workerId === first.id)).toMatchObject({ resumeSessionId: 'first-session' })
+  expect(turns.find((turn) => turn.workerId === second.id)?.resumeSessionId).toBeUndefined()
+  expect((await f.team(task.id)).workers.map((worker) => worker.status)).toEqual(['running', 'running'])
 })

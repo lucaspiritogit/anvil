@@ -46,6 +46,8 @@ const AUTO_SHIP_BLOCKERS = new Set<RiskKind>(['secrets', 'migration', 'ci', 'del
 import type { PublishEvent } from './tasks/context'
 import { registerTaskEvents } from './tasks/events'
 import { registerTaskExecution } from './tasks/task-execution'
+import { AgentRunJournal } from './tasks/agent-runs'
+import { createDurableResume } from './tasks/durable-resume'
 import { Store } from './store'
 import type { TailscaleConnection } from './tailscale'
 import { TaskBranches } from './tasks/task-branch'
@@ -273,6 +275,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
 
   const send: PublishEvent = broadcast
   const context = { store, agentProcesses, gitDelivery, send }
+  const journal = new AgentRunJournal(store)
+  journal.attach(agentProcesses)
   const taskEvents = registerTaskEvents(context)
   const taskMemory = createTaskMemory(context, projectMemory, (workspaceId) => projectMemory.forWorkspace(workspaceId))
   let autoShip: (task: Task) => void = () => {}
@@ -291,8 +295,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     if (!landed.length) taskChecks.runIfConfigured(task.id)
   }
   ipc.handle('tasks:run-checks', (taskId: string) => taskChecks.run(taskId))
-  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, finishTask)
-  const crews = registerCrewEngine({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, finishTask })
+  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, journal }, finishTask)
+  const crews = registerCrewEngine({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, finishTask, journal })
   crewEngine = crews
   registerCrewHandlers(ipc, crews)
 
@@ -440,6 +444,17 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     })
   }
   review.resumeMergeConflicts()
+  const durableResume = createDurableResume({ ...context, journal, crews, execution, recordSystemEvent: taskEvents.recordSystemEvent })
+  const resumedWorkspaces = new Set<string>()
+  const resumeWorkspaces = (workspaceIds: string[]): void => {
+    const pending = workspaceIds.filter((id) => !resumedWorkspaces.has(id))
+    for (const id of pending) resumedWorkspaces.add(id)
+    if (!pending.length) return
+    void durableResume.resumeInterrupted(pending)
+      .catch((error: unknown) => console.warn('Could not resume interrupted tasks:', error))
+  }
+  store.onWorkspaceOpened((workspaceId) => resumeWorkspaces([workspaceId]))
+  setImmediate(() => resumeWorkspaces(store.getOpenedWorkspaces().map((workspace) => workspace.id)))
   const credentials = (workspaceId: string): GitHubCredentials => new GitHubCredentials(join(store.getWorkspaceDirectory(workspaceId), 'github-token.enc'), encryption, githubCliToken)
   const githubClient = new GitHubClient()
   const gitIdentity = new WorkspaceGitIdentity({

@@ -72,6 +72,23 @@ export interface ExitInfo {
   result?: TaskResult
 }
 
+export interface TurnStartInfo {
+  taskId: string
+  workerId?: string
+  issueId?: string
+  agentId: string
+  resumeSessionId?: string
+}
+
+export interface TurnAcceptedInfo {
+  taskId: string
+  workerId?: string
+}
+
+export interface TurnFailedInfo extends TurnAcceptedInfo {
+  error: string
+}
+
 export interface UsageInfo extends TaskUsage {
   taskId: string
   workerId?: string
@@ -406,6 +423,7 @@ export class AgentProcessManager extends EventEmitter {
     const onStarted = () => {
       if (started) return
       started = true
+      this.emit('turn-accepted', owner satisfies TurnAcceptedInfo)
       opts.onStarted?.()
     }
     const { agent: _agent, onStartFailed: _onStartFailed, issueTracker: _issueTracker, workerId: _workerId, ...input } = opts
@@ -575,6 +593,30 @@ export class AgentProcessManager extends EventEmitter {
     if (opts.workerId && !opts.agent.executionProtocol) throw new Error(`${opts.agent.label} cannot run as a crew worker`)
     opts.beforeDispatch?.()
     if (this.isRunning(opts.taskId, opts.workerId)) throw new Error(opts.workerId ? 'This worker is already running' : 'This task is already running')
+    this.emit('turn-start', {
+      taskId: opts.taskId, agentId: opts.agent.id,
+      ...(opts.workerId ? { workerId: opts.workerId } : {}),
+      ...(opts.issueId ? { issueId: opts.issueId } : {}),
+      ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {})
+    } satisfies TurnStartInfo)
+    const startFailed = opts.onStartFailed
+    if (startFailed) {
+      const owner: TurnFailedInfo = { taskId: opts.taskId, ...(opts.workerId ? { workerId: opts.workerId } : {}), error: '' }
+      opts.onStartFailed = (error) => {
+        this.emit('turn-start-failed', { ...owner, error: error.message } satisfies TurnFailedInfo)
+        startFailed(error)
+      }
+    }
+    try {
+      this.launch(opts)
+    } catch (error) {
+      const owner = { taskId: opts.taskId, ...(opts.workerId ? { workerId: opts.workerId } : {}) }
+      this.emit('turn-start-failed', { ...owner, error: error instanceof Error ? error.message : String(error) } satisfies TurnFailedInfo)
+      throw error
+    }
+  }
+
+  private launch(opts: StartOptions): void {
     if (opts.agent.executionProtocol) {
       this.startServer(opts, this.executor(opts.agent, opts.workspace))
       return
@@ -642,6 +684,7 @@ export class AgentProcessManager extends EventEmitter {
     let startupError: Error | undefined
     child.once('spawn', () => {
       started = true
+      this.emit('turn-accepted', { taskId } satisfies TurnAcceptedInfo)
       opts.onStarted?.()
     })
     this.executionWorkspaces.set(taskId, opts.workspace.workspaceId)

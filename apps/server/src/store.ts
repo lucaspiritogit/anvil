@@ -336,6 +336,8 @@ export interface StoreOptions {
   migrationsFolder: string
 }
 
+export const CREW_WORKER_RESTART_ERROR = 'Interrupted by app restart. Send a follow-up to continue.'
+
 export class Store {
   private readonly dataDirectory: string
   private readonly temporaryDirectory: boolean
@@ -346,6 +348,7 @@ export class Store {
   private activityDepth = 0
   private closed = false
   private readonly activityListeners = new Set<() => void>()
+  private readonly workspaceOpenedListeners = new Set<(workspaceId: string) => void>()
   private readonly taskResultNoticeListeners = new Set<(change: TaskResultNoticeChange) => void>()
   private readonly pendingTaskResultNoticeChanges: TaskResultNoticeChange[] = []
 
@@ -449,6 +452,11 @@ export class Store {
   }
 
   /** Background work spans workspaces already used during this app session. */
+  onWorkspaceOpened(listener: (workspaceId: string) => void): () => void {
+    this.workspaceOpenedListeners.add(listener)
+    return () => this.workspaceOpenedListeners.delete(listener)
+  }
+
   getOpenedWorkspaces(): Workspace[] {
     return this.getWorkspaces().filter((workspace) => this.initializedWorkspaces.has(workspace.id))
   }
@@ -1373,8 +1381,9 @@ export class Store {
       new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(activeOwners)
       new TaskAttachmentStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')).prune(activeOwners)
       new TaskMediaStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-media')).prune(new Set(this.getTasks(workspaceId).map((task) => task.id)))
-      const interrupted = 'Interrupted by app restart. Send a follow-up to continue.'
-      connection.db.update(schema.crewWorkers).set({ status: 'blocked', error: interrupted })
+      connection.db.update(schema.agentRuns).set({ status: 'interrupted', outcome: 'crashed', retryAt: null, endedAt: Date.now(), updatedAt: Date.now() })
+        .where(inArray(schema.agentRuns.status, ['running', 'retrying'])).run()
+      connection.db.update(schema.crewWorkers).set({ status: 'blocked', error: CREW_WORKER_RESTART_ERROR })
         .where(inArray(schema.crewWorkers.status, ['queued', 'running'])).run()
       connection.db.update(schema.crews).set({ status: 'blocked', updatedAt: Date.now() })
         .where(inArray(schema.crews.status, ['running', 'waiting'])).run()
@@ -1388,6 +1397,7 @@ export class Store {
           })
         }
       }
+      for (const listener of this.workspaceOpenedListeners) setImmediate(() => listener(workspaceId))
       return connection
     } catch (error) {
       this.initializedWorkspaces.delete(workspaceId)

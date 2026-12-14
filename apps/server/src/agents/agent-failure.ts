@@ -48,3 +48,11 @@ export function retryableAgentFailure(error: unknown): TaskResult['retry'] {
   }
   return { source: 'provider', ...(afterMs !== undefined ? { afterMs } : {}) }
 }
+
+export const MAX_RECOVERY_ATTEMPTS = 3
+
+export function retryDelay(attempt: number, retry: NonNullable<TaskResult['retry']>): number {
+  const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000) + Math.floor(Math.random() * 1_000)
+  const afterMs = retry.afterMs !== undefined && Number.isFinite(retry.afterMs) ? Math.max(0, retry.afterMs) : 0
+  return Math.max(afterMs, backoff)
+}
