@@ -10,6 +10,7 @@ const unitSuites = [
   'tests/desktop-updates.test.ts',
   'tests/github-pull-requests.test.ts',
   'tests/image-headers.test.ts',
+  'tests/message-images.test.ts',
   'tests/model-options.test.ts',
   'tests/notification-delivery.test.ts',
   'tests/server-connection-settings.test.ts',

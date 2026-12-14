@@ -77,3 +77,17 @@ describe('groupMediaBursts', () => {
     expect(shape([shot(0), shot(100), plain(150, 'thinking'), plain(160, 'message', 'other'), shot(200), shot(300)])).toEqual(['burst:4'])
   })
 })
+
+describe('groupMediaBursts with message images', () => {
+  it('keeps images attached to an agent message as one row, never a burst', () => {
+    const message: TaskEvent = {
+      ...plain(1_000, 'message'),
+      media: Array.from({ length: MEDIA_BURST_MIN_FRAMES + 1 }, (_, index) => ({
+        id: `message-${index}`, mimeType: 'image/png' as const, bytes: 10, width: 4, height: 3, source: 'proposal.png'
+      }))
+    }
+    const groups = groupMediaBursts([shot(900, { source: 'proposal.png' }), message])
+    expect(groups.map((group) => `${group.kind}:${group.items.length}`)).toEqual(['single:1', `single:${MEDIA_BURST_MIN_FRAMES + 1}`])
+    expect(groups[1].id).toBe(message.id)
+  })
+})

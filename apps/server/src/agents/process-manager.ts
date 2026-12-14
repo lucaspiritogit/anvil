@@ -10,6 +10,7 @@ import { parseAgentLine } from './output'
 import { getAgentAdapter } from './adapters'
 import { listModels } from './models'
 import type { AgentExecutor, TaskResult, TaskSteeringInput } from './agent-executor'
+import { MessageImages } from './message-images'
 import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION } from './task-prompts'
 import type {
   AgentDefinition,
@@ -459,11 +460,13 @@ export class AgentProcessManager extends EventEmitter {
           ...(toolNames.has('anvil_projects') ? [PROJECT_TOOL_INSTRUCTION] : [])
         ].join('\n')
         const saveTaskMedia = this.saveTaskMedia
+        const saveMedia: TaskInput['saveMedia'] = saveTaskMedia ? (media) => saveTaskMedia(opts.taskId, media) : undefined
+        const messageImages = saveMedia ? new MessageImages(input.cwd, saveMedia) : undefined
         return await client.execute({
           ...input, taskId: key, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal,
-          ...(saveTaskMedia ? { saveMedia: (media) => saveTaskMedia(opts.taskId, media) } : {})
+          ...(saveMedia ? { saveMedia } : {})
         },
-          (event) => this.emitExecutorEvent(event, issueId, owner))
+          (event) => this.emitExecutorEvent(messageImages && event.type === 'output' ? { ...event, event: messageImages.attach(event.event) } : event, issueId, owner))
       } finally {
         await taskTools?.close()
       }

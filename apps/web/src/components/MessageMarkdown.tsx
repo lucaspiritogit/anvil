@@ -137,7 +137,13 @@ function parseBlocks(source: string): Block[] {
   return blocks
 }
 
-const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|\[([^\]\n]+)\]\(\s*(?:<([^>\n]+)>|([^)\s>]+))(?:\s+"[^"]*")?\s*\)|<?((?:https?:\/\/|file:\/\/)[^\s<>]*[^\s<>.,;:!?"')\]])>?|\\([\\`*_{}[\]()#+\-.!|~>])/g
+const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(!?)\[([^\]\n]+)\]\(\s*(?:<([^>\n]+)>|([^)\s>]+))(?:\s+"[^"]*")?\s*\)|<?((?:https?:\/\/|file:\/\/)[^\s<>]*[^\s<>.,;:!?"')\]])>?|\\([\\`*_{}[\]()#+\-.!|~>])/g
+
+function isLocalPath(url: string): boolean {
+  return !url.startsWith('#') && !url.startsWith('//') && (!/^[a-z][a-z0-9+.-]*:/i.test(url) || /^([A-Za-z]:[\\/]|file:\/\/)/i.test(url))
+}
+
+const LOCAL_IMAGE_LINE = /^[ \t]*!\[[^\]\n]*\]\(\s*<?(?!(?:https?|mailto|data):)[^)\n]*\)[ \t]*$/gim
 
 function safeHref(url: string): string | null {
   return /^(https?:|mailto:)/i.test(url) ? url : null
@@ -200,14 +206,19 @@ function renderInline(text: string, keyPrefix = 'i', cwd?: string): ReactNode[] 
     const start = match.index ?? 0
     if (start > last) nodes.push(text.slice(last, start))
     const key = `${keyPrefix}-${count++}`
-    const [, ticks, code, strong, strongAlt, strike, em, emAlt, label, angleUrl, bareUrl, autolink, escaped] = match
+    const [, ticks, code, strong, strongAlt, strike, em, emAlt, bang, label, angleUrl, bareUrl, autolink, escaped] = match
     if (ticks) nodes.push(<code key={key} className="rounded-sm border border-line bg-raised px-1 py-px font-mono text-[0.88em] text-ember-300">{code.replace(/^ (.+) $/, '$1')}</code>)
     else if (strong ?? strongAlt) nodes.push(<strong key={key} className="font-semibold text-fg">{renderInline(strong ?? strongAlt, key, cwd)}</strong>)
     else if (strike) nodes.push(<del key={key} className="text-dim">{renderInline(strike, key, cwd)}</del>)
     else if (em ?? emAlt) nodes.push(<em key={key} className="italic">{renderInline(em ?? emAlt, key, cwd)}</em>)
     else if (label) {
       const url = angleUrl ?? bareUrl
-      const file = parseFileLink(url, label, cwd)
+      const local = isLocalPath(url)
+      if (bang && local) {
+        last = start + match[0].length
+        continue
+      }
+      const file = parseFileLink(local && !/^file:/i.test(url) ? `file://${url}` : url, label, cwd)
       if (file) nodes.push(<FileBadge key={key} file={file} />)
       else {
         const href = safeHref(url)
@@ -286,5 +297,5 @@ function renderBlocks(blocks: Block[], keyPrefix: string, cwd?: string): ReactNo
 }
 
 export const MessageMarkdown = memo(function MessageMarkdown({ text, cwd }: { text: string; cwd?: string }): JSX.Element {
-  return <>{renderBlocks(parseBlocks(text), 'm', cwd)}</>
+  return <>{renderBlocks(parseBlocks(text.replace(LOCAL_IMAGE_LINE, '')), 'm', cwd)}</>
 })

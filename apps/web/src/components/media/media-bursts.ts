@@ -26,6 +26,7 @@ interface Run {
   source: string
   events: TaskEvent[]
   images: number
+  standalone?: boolean
 }
 
 function eventItems(event: TaskEvent, burstId?: string): MediaItem[] {
@@ -55,6 +56,11 @@ export function groupMediaBursts(events: readonly TaskEvent[]): MediaGroup[] {
       return
     }
     const source = event.media[0].source
+    if (event.category === 'message') {
+      open.delete(worker)
+      runs.push({ orders: [order], source, events: [event], images: event.media.length, standalone: true })
+      return
+    }
     const run = open.get(worker)
     if (run && run.source === source && event.ts - run.events[run.events.length - 1].ts <= MEDIA_BURST_WINDOW_MS) {
       run.events.push(event)
@@ -68,7 +74,7 @@ export function groupMediaBursts(events: readonly TaskEvent[]): MediaGroup[] {
   })
   const groups: { order: number; group: MediaGroup }[] = []
   for (const run of runs) {
-    if (run.images >= MEDIA_BURST_MIN_FRAMES) {
+    if (!run.standalone && run.images >= MEDIA_BURST_MIN_FRAMES) {
       const id = run.events[0].id
       groups.push({ order: run.orders[0], group: { id, kind: 'burst', events: run.events, items: run.events.flatMap((event) => eventItems(event, id)) } })
       continue
