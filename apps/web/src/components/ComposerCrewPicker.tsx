@@ -46,10 +46,10 @@ export function ComposerCrewPicker({ pattern, selection, defaults, onSelect, wor
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally { setSaving(false) }
   }
-  return <div className="flex min-w-0 items-center -space-x-px">
+  return <div className="flex min-w-0 items-center gap-0.5">
     <button type="button" ref={trigger} aria-haspopup="dialog" aria-expanded={!!view} aria-label={`Workflow: ${label}`}
       onClick={() => setView('list')}
-      className="flex h-[30px] min-w-0 items-center gap-2 border border-line-strong px-2 font-mono text-xs hover:bg-hover focus-visible:outline-accent">
+      className="flex h-[30px] min-w-0 items-center gap-2 px-2 font-mono text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
       <Icon icon="users" size={14} className="shrink-0 text-accent" />
       <span className="truncate">{label}</span>
       {modified && <span title="Customized for this task" className="size-1.5 shrink-0 bg-accent" />}
@@ -57,7 +57,7 @@ export function ComposerCrewPicker({ pattern, selection, defaults, onSelect, wor
     </button>
     {single && children}
     {(!single || seats.length > 1) && <button type="button" aria-label="Customize workflow" title="Customize workflow" onClick={() => setView('edit')}
-      className="flex h-[30px] shrink-0 items-center gap-1.5 border border-line-strong px-2 font-mono text-xs text-dim hover:bg-hover hover:text-fg">
+      className="flex h-[30px] shrink-0 items-center gap-1.5 px-2 font-mono text-xs text-dim hover:bg-hover hover:text-fg">
       {!single && seats.slice(0, 3).map((seat, i) => <CrewWorkerLogo key={i} worker={{ agentId: seat.agentId, model: seat.model ?? '' }} size={14} />)}
       {!single && seats.length > 3 && <span>+{seats.length - 3}</span>}
       {single && seats.length > 1 && <span>+{seats.length - 1}</span>}

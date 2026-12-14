@@ -273,8 +273,8 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
           <textarea
             aria-label="Task prompt"
             ref={promptRef}
-            rows={5}
-            className="block w-full resize-none bg-transparent px-5 pb-3 pt-4 text-[15px] leading-relaxed outline-none placeholder:text-faint max-[700px]:min-h-[clamp(10rem,28dvh,12rem)] max-[700px]:px-4"
+            rows={4}
+            className="block w-full resize-none bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed outline-none placeholder:text-faint max-[700px]:min-h-[clamp(10rem,28dvh,12rem)] max-[700px]:px-4"
             placeholder="Describe what you want done, or ask a question"
             value={prompt}
             onChange={(event) => { setPrompt(event.target.value); mentions.syncSelection() }}
@@ -320,7 +320,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
             </ul>
           )}
           {attachments.attachmentError && <p role="alert" className="px-5 pb-3 text-xs text-danger max-[700px]:px-4">{attachments.attachmentError}</p>}
-          <div className="flex min-w-0 items-center gap-1.5 border-t border-dashed border-line px-3 py-2.5 max-[700px]:px-2">
+          <div className="flex min-w-0 items-center gap-1 px-2.5 pb-2.5 pt-1 max-[700px]:px-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -333,22 +333,22 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
                 event.currentTarget.value = ''
               }}
             />
+            <button
+              type="button"
+              aria-label="Attach file"
+              title="Attach file"
+              className="grid size-[30px] shrink-0 place-items-center text-dim transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-faint"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Icon icon="plus" size={17} aria-hidden="true" />
+            </button>
             {crewUnavailable ? modelPicker : <ComposerCrewPicker pattern={crewPattern} selection={selection} defaults={crewDefaults}
               onSelect={selectWorkflow} workflow={crewWorkflow} onWorkflowChange={setCrewOverride}
               modified={!!crewOverride} agents={agents} builder={builderSeat}>
               {modelPicker}
             </ComposerCrewPicker>}
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
-              <button
-                type="button"
-                aria-label="Attach file"
-                title="Attach file"
-                className="grid h-8 w-9 shrink-0 place-items-center border border-line-strong text-dim transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-faint"
-                disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Icon icon="paperclip" size={17} aria-hidden="true" />
-              </button>
               <button
                 type="submit"
                 aria-label={busy ? 'Starting…' : 'Send'}

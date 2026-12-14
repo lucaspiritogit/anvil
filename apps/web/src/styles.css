@@ -390,6 +390,13 @@
     background-size: 12px 12px;
   }
 
+  .model-detail-dither {
+    background-image: radial-gradient(color-mix(in srgb, currentColor 55%, transparent) 0.9px, transparent 1px);
+    background-size: 4px 4px;
+    mask-image: linear-gradient(to left, black, transparent);
+    opacity: 0.6;
+  }
+
   .dot-field {
     background-image: radial-gradient(color-mix(in srgb, var(--color-dim) 18%, transparent) 0.8px, transparent 0.8px);
     background-size: 12px 12px;

@@ -113,43 +113,46 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
       </WindowTitlebar>
       <ModeSwitch />
 
-      <div className="flex shrink-0 flex-col gap-2 px-2.5 pt-2.5 pb-3">
+      <div className="flex shrink-0 flex-col gap-0.5 px-2 pt-2 pb-2">
         <button
-          className="flex h-9 shrink-0 items-center gap-2 bg-accent px-2.5 text-xs font-semibold text-canvas enabled:hover:brightness-110 disabled:bg-overlay disabled:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="group flex h-8 shrink-0 items-center gap-2.5 px-2 text-xs font-medium text-fg hover:bg-hover disabled:text-faint focus-visible:outline-2 focus-visible:outline-accent"
           aria-label="New task"
           title="New task"
           disabled={!workspaceId}
           onClick={() => { focusTaskComposer(); if (mobileNavigation) onNavigate() }}
         >
-          <Icon icon="pencil" size={16} aria-hidden="true" />
-          New Task
+          <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center bg-accent text-canvas group-disabled:bg-overlay group-disabled:text-faint">
+            <Icon icon="plus" size={12} />
+          </span>
+          New task
           {parseAccelerator(newTaskShortcut) && (
-            <kbd aria-hidden="true" className="ml-auto border border-b-2 border-canvas/35 px-[5px] font-mono text-[11px] leading-[15px] font-medium">
+            <kbd aria-hidden="true" className="ml-auto font-mono text-[11px] font-normal text-faint">
               {formatAccelerator(newTaskShortcut, IS_MAC)}
             </kbd>
           )}
         </button>
-        <div className="flex items-center gap-2 h-9 px-2.5 border border-line-strong bg-void focus-within:border-accent">
-          <Icon icon="search" size={16} className="shrink-0 text-dim" aria-hidden="true" />
+        <div className="group flex h-8 items-center gap-2.5 px-2 text-dim hover:bg-hover focus-within:bg-hover focus-within:text-fg">
+          <Icon icon="search" size={14} className="shrink-0" aria-hidden="true" />
           <input
             type="search"
             aria-label="Search tasks"
             placeholder="Search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="w-full min-w-0 bg-transparent text-xs text-fg placeholder:text-faint outline-none [&::-webkit-search-cancel-button]:appearance-none"
+            onKeyDown={(event) => { if (event.key === 'Escape' && search) { event.preventDefault(); setSearch('') } }}
+            className="w-full min-w-0 bg-transparent text-xs text-fg placeholder:text-dim outline-none [&::-webkit-search-cancel-button]:appearance-none"
           />
           {search ? (
             <button className="text-dim hover:text-fg" aria-label="Clear search" onClick={() => setSearch('')}>
               <Icon icon="x" size={14} aria-hidden="true" />
             </button>
           ) : (
-            <kbd aria-hidden="true" className="border border-b-2 border-line-strong px-[5px] font-mono text-[11px] leading-[15px] font-medium text-dim">/</kbd>
+            <kbd aria-hidden="true" className="font-mono text-[11px] text-faint opacity-0 transition-opacity group-hover:opacity-100">/</kbd>
           )}
         </div>
       </div>
 
-      <nav aria-label="Tasks" className="flex flex-1 min-h-0 flex-col border-t border-line pt-1">
+      <nav aria-label="Tasks" className="flex flex-1 min-h-0 flex-col">
         <SidebarTaskList
           key={listKey}
           active={active}

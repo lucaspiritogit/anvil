@@ -93,7 +93,7 @@ test('the same model ID keeps separate agent choices and forwards the Codex opti
     .toEqual({ '["codex","shared-model"]': 'native-max', '["opencode","shared-model"]': 'max' })
 })
 
-test('a thinking level on a model row picks the provider, the model and the level in one click', async ({ page }, testInfo) => {
+test('a thinking level on the reasoning slider picks the provider, the model and the level in one click', async ({ page }, testInfo) => {
   await page.goto(fixture)
   await page.evaluate(() => {
     window.anvil.agents.models = async (agentId) => ({
@@ -106,20 +106,24 @@ test('a thinking level on a model row picks the provider, the model and the leve
   const composer = page.getByRole('form', { name: 'Start a task' })
   const agent = composer.getByRole('button', { name: /^(Choose a model|Model:)/ })
   let dialog = await browseProvider(agent, 'codex')
-  await expect(effortRow(dialog, 'Shared Model')).toHaveText(['low', 'max'])
-  await expect(effortRow(dialog, 'Other Model')).toHaveText(['medium', 'high'])
+  await expect(await effortRow(dialog, 'Shared Model')).toHaveText(['low', 'max'])
+  await expect(await effortRow(dialog, 'Other Model')).toHaveText(['medium', 'high'])
   await dialog.getByRole('navigation', { name: 'Providers' }).getByRole('button', { name: 'OpenCode', exact: true }).click()
-  await expect(effortRow(dialog, 'Shared Model')).toHaveText(['fast', 'max'])
+  await expect(await effortRow(dialog, 'Shared Model')).toHaveText(['fast', 'max'])
   await page.screenshot({ path: testInfo.outputPath('model-row-levels.png') })
-  await effortRow(dialog, 'Shared Model').nth(1).click()
+  await (await effortRow(dialog, 'Shared Model')).nth(1).click()
+  await expect(dialog.getByRole('button', { name: 'Shared Model', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(composer.getByRole('button', { name: 'Model: Shared Model', exact: true })).toBeVisible()
   await expect(effortOf(agent)).toHaveText('· max')
 
   dialog = await browseProvider(agent, 'opencode')
-  await expect(effortRow(dialog)).toHaveText(['fast', 'max'])
-  await expect(effortRow(dialog).nth(1)).toBeChecked()
-  await effortRow(dialog, 'Other Model').first().click()
+  await expect(await effortRow(dialog)).toHaveText(['fast', 'max'])
+  await expect((await effortRow(dialog)).nth(1)).toBeChecked()
+  await page.screenshot({ path: testInfo.outputPath('model-slider-selected.png') })
+  await (await effortRow(dialog, 'Other Model')).first().click()
+  await page.keyboard.press('Escape')
   await expect(composer.getByRole('button', { name: 'Model: Other Model', exact: true })).toBeVisible()
   await expect(effortOf(agent)).toHaveText('· medium')
   await composer.getByRole('textbox').fill('One click for both')
