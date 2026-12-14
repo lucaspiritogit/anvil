@@ -1,6 +1,7 @@
 import { WorkspaceAgentAccounts } from './WorkspaceAgentAccounts'
 import { version } from '../../package.json'
 import type { JSX } from 'react'
+import { Icon } from '../icons'
 import { SETTINGS_SECTIONS } from '../settings-sections'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ComposerModelPicker } from './ComposerModelPicker'
@@ -30,8 +31,7 @@ import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-reque
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
 import { DEFAULT_CREW_DEFAULTS, type CrewDefaults } from '@anvil/protocol/crews'
-import { CrewLimits, CrewWorkflowEditor } from './CrewWorkflowEditor'
-import { CrewSkills } from './CrewSkills'
+import { WorkflowLibrary } from './WorkflowLibrary'
 
 const DiffThemePreview = lazy(async () => ({
   default: (await import('./DiffThemePreview')).DiffThemePreview
@@ -592,11 +592,21 @@ function CommandRow({ title, description, placeholder, value, onSave, disabled }
 }
 
 export function SettingsPage(): JSX.Element {
-  const pageRef = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => { pageRef.current?.focus() }, [])
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const contentRef = useRef<HTMLElement>(null)
+  const selectSection = useStore((s) => s.setSettingsSection)
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
   const workspaceId = useStore((s) => s.activeWorkspaceId)
   const workspaceName = useStore((s) => s.workspaces.find((workspace) => workspace.id === s.activeWorkspaceId)?.name)
   const section = useStore((s) => s.settingsSection)
+  useLayoutEffect(() => {
+    contentRef.current?.scrollTo(0, 0)
+    dialogRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [section])
   const [memoryEnabled, setMemoryEnabled] = useState(false)
   const [memoryEmbeddingModel, setMemoryEmbeddingModel] = useState(DEFAULT_EMBEDDING_MODEL)
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState(DEFAULT_OLLAMA_BASE_URL)
@@ -657,8 +667,36 @@ export function SettingsPage(): JSX.Element {
   const statusTone = failed.length > 0 ? 'bg-danger-tint text-danger-text' : saving ? 'bg-run-tint text-run-text' : saved ? 'bg-ok-tint text-ok-text' : 'bg-overlay text-dim'
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col bg-canvas" data-testid="settings-page" ref={pageRef} tabIndex={-1}>
-      <main className="min-h-0 flex-1 overflow-y-auto px-8 py-8 max-[600px]:px-5" aria-labelledby="settings-section-title">
+    <dialog ref={dialogRef} data-testid="settings-page" aria-label="Settings"
+      className="m-auto h-[min(760px,calc(100dvh-72px))] max-h-none w-[min(1024px,calc(100vw-80px))] max-w-none overflow-hidden border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
+      onCancel={(event) => { event.preventDefault(); setSettingsOpen(false) }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return
+        const bounds = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) setSettingsOpen(false)
+      }}>
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-raised px-4">
+        <Icon icon="settings" size={16} className="text-accent" />
+        <h1 className="font-mono text-sm font-semibold">Settings</h1>
+        <kbd aria-hidden="true" className="ml-auto border border-line-strong px-1.5 font-mono text-[10px] text-dim">esc</kbd>
+        <button type="button" aria-label="Back to workspace" title="Close settings" onClick={() => setSettingsOpen(false)}
+          className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
+          <Icon icon="x" size={16} />
+        </button>
+      </header>
+      <div className="grid min-h-0 flex-1 grid-cols-[204px_minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="flex min-h-0 flex-col overflow-auto border-r border-line py-2 max-[760px]:flex-row max-[760px]:border-b max-[760px]:border-r-0 max-[760px]:py-0">
+          {SETTINGS_SECTIONS.map((item) => (
+            <button type="button" key={item.id} aria-current={section === item.id ? 'page' : undefined}
+              className={cn('flex h-10 shrink-0 items-center gap-2.5 whitespace-nowrap px-4 text-[13px] focus-visible:-outline-offset-2 focus-visible:outline-accent',
+                section === item.id ? 'row-selected text-fg' : 'text-dim hover:bg-hover hover:text-fg')}
+              onClick={() => selectSection(item.id)}>
+              <Icon icon={item.icon} size={16} aria-hidden="true" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      <main ref={contentRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-6 max-[600px]:p-4" aria-labelledby="settings-section-title">
         <div className="mx-auto max-w-[760px]">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <p className="min-w-0 break-words font-mono text-[11px] tracking-[0.12em] text-dim uppercase" aria-label="Settings workspace">Workspace: <span className="text-fg normal-case tracking-normal">{workspaceName}</span></p>
@@ -667,7 +705,7 @@ export function SettingsPage(): JSX.Element {
               <span role="status">{saving ? 'Saving settings…' : saved ? 'Saved' : 'Changes save automatically.'}</span>
             </span>
           </div>
-          <h2 id="settings-section-title" className="font-mono text-[28px] font-semibold tracking-[-0.02em]">{currentSection.label}</h2>
+          <h2 id="settings-section-title" className="font-mono text-[22px] font-semibold tracking-[-0.02em]">{currentSection.label}</h2>
           <p className="mb-6 mt-2 text-sm leading-normal text-dim">{currentSection.description}</p>
           {(projectRemovalError || failed.length > 0) && <div aria-live="polite" className="mb-6 min-w-0 space-y-2 break-words border border-danger/40 bg-danger-tint px-4 py-3 text-xs">
             {projectRemovalError && <p role="alert" className="text-danger-text">{projectRemovalError}</p>}
@@ -858,35 +896,12 @@ export function SettingsPage(): JSX.Element {
               </div>}
             </SettingsPanel>}
             {section === 'connections' && <ConnectionsSettings workspaceId={workspaceId} />}
-            {section === 'crews' && <>
-              <SettingsPanel title="Default crew" aside="Used when you pick a crew pattern in the composer. The composer's model builds; empty roles use it too.">
-                <div className="px-4 py-3.5">
-                  <CrewWorkflowEditor
-                    pattern="auto"
-                    defaults
-                    workflow={crewDefaults.workflow}
-                    agents={agents}
-                    fallback={{ agentId: composer.agentId || settings?.defaultAgentId || 'codex', model: composer.modelsByAgent[composer.agentId] || undefined }}
-                    showLimits={false}
-                    onChange={(workflow) => {
-                      const next = { ...crewDefaults, workflow }
-                      setCrewDefaults(next)
-                      persist({ crewDefaults: next })
-                    }}
-                  />
-                </div>
-              </SettingsPanel>
-              <SettingsPanel title="Limits">
-                <SettingRow title="Rounds, sessions and budget" description="Fix rounds is how often a builder may answer failed checks before the crew hands over to you. A crew pauses and asks you when it reaches the budget.">
-                  <CrewLimits all workflow={crewDefaults.workflow} onChange={(workflow) => {
-                    const next = { ...crewDefaults, workflow }
-                    setCrewDefaults(next)
-                    persist({ crewDefaults: next })
-                  }} />
-                </SettingRow>
-              </SettingsPanel>
-              <CrewSkills />
-            </>}
+            {section === 'crews' && <WorkflowLibrary defaults={crewDefaults} agents={agents}
+              fallback={{ agentId: composer.agentId || settings?.defaultAgentId || 'codex', model: composer.modelsByAgent[composer.agentId] || undefined }}
+              onChange={(next) => {
+                setCrewDefaults(next)
+                persist({ crewDefaults: next })
+              }} />}
             {section === 'display' && <>
               <SettingsPanel title="Text">
                 <SettingRow title="Font size" description="Scales text and controls across Anvil automatically.">
@@ -952,6 +967,7 @@ export function SettingsPage(): JSX.Element {
           <p className="mt-8 text-right font-mono text-[11px] text-faint" aria-label="Anvil version">anvil v{version}</p>
         </div>
       </main>
-    </div>
+      </div>
+    </dialog>
   )
 }

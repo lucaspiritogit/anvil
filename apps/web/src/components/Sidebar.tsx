@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_KEYBINDINGS, formatAccelerator, parseAccelerator } from '@anvil/protocol/keybindings'
 import { Icon } from '../icons'
 import { IS_MAC } from '../keys'
-import { SETTINGS_SECTIONS } from '../settings-sections'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
@@ -29,10 +28,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const tasks = useStore((state) => state.tasks)
   const taskSeenAt = useStore((state) => state.taskSeenAt)
   const view = useStore((state) => state.view)
-  const settingsOpen = useStore((state) => state.settingsOpen)
   const mode = useStore((state) => state.mode)
-  const settingsSection = useStore((state) => state.settingsSection)
-  const setSettingsSection = useStore((state) => state.setSettingsSection)
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
   const showAnalytics = useStore((state) => state.showAnalytics)
   const showShipQueue = useStore((state) => state.showShipQueue)
@@ -75,33 +71,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
     else setArchivedExpanded((previous) => !previous)
   }
 
-  if (settingsOpen) return (
-    <aside aria-label="Sidebar" className="flex min-h-0 flex-col border-r border-line bg-canvas max-[700px]:border-b max-[700px]:border-r-0">
-      <WindowTitlebar>
-        <AnvilBrand />
-        <span aria-hidden="true" className="mx-1.5 shrink-0 font-mono text-xs text-faint">/</span>
-        <h1 className="font-mono text-xs font-normal text-dim lowercase">Settings</h1>
-      </WindowTitlebar>
-      <nav aria-label="Settings sections" className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line pt-1.5 max-[700px]:flex-row max-[700px]:overflow-x-auto max-[700px]:pt-0">
-        {SETTINGS_SECTIONS.map((section) => (
-          <button key={section.id} aria-current={settingsSection === section.id ? 'page' : undefined}
-            className={cn('flex h-[38px] shrink-0 items-center gap-2.5 px-4 text-left text-[13px] whitespace-nowrap focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', settingsSection === section.id ? 'row-selected text-fg' : 'text-dim hover:bg-hover hover:text-fg')}
-            onClick={() => setSettingsSection(section.id)}>
-            <Icon icon={section.icon} size={16} aria-hidden="true" />
-            {section.label}
-          </button>
-        ))}
-      </nav>
-      <div className="mx-2.5 mt-2 mb-2.5 flex shrink-0 items-center justify-between gap-2 border-t border-line pt-2">
-        <button className="flex h-8 min-w-0 items-center gap-2 px-2 text-left text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
-          onClick={() => setSettingsOpen(false)}>
-          <Icon icon="arrow-left-to-line" size={14} aria-hidden="true" />
-          Back to workspace
-        </button>
-        <kbd aria-hidden="true" className="border border-b-2 border-line-strong px-1.5 font-mono text-[10px] text-dim">esc</kbd>
-      </div>
-    </aside>
-  )
   if (mode === 'design') return <DesignSidebar />
   return (
     <aside

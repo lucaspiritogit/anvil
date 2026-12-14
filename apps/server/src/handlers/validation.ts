@@ -143,7 +143,7 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
       return entry
     }, 20)
     const list = input.presets === undefined || (Array.isArray(input.presets) && input.presets.length === 0) ? [] : presets(input.presets, `${field}.presets`)
-    return normalizeCrewDefaults({ workflow: input.workflow, presets: list })
+    return normalizeCrewDefaults({ workflow: input.workflow, presets: list, defaultWorkflow: input.defaultWorkflow })
   }),
   keybindings: optional(object({ toggleSidebar: text(128, false), focusTaskComposer: text(128, false), cycleThinking: text(128, false) })),
   diffThemes: optional(object({

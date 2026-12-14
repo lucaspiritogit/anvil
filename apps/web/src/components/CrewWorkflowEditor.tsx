@@ -5,11 +5,9 @@ import {
 } from '@anvil/protocol/crews'
 import type { AgentDefinition } from '@anvil/protocol/types'
 import { useAgentModels } from '../state/agent-models'
-import { catalogueModelOptions } from '../model-options'
 import { Icon } from '../icons'
-import { ProviderModelSelect } from './ProviderModelSelect'
+import { ComposerModelPicker } from './ComposerModelPicker'
 import { MenuSelect } from './MenuSelect'
-import { CrewWorkerLogo } from './CrewWorkerChip'
 import { field } from '../ui'
 
 const ROLE_HINT: Record<CrewRole, string> = {
@@ -24,7 +22,7 @@ const ROLE_HINT: Record<CrewRole, string> = {
 }
 
 /** The roles shown when triage picks the pattern: the ones the user may want to choose ahead. */
-const AUTO_ROLES = [{ role: 'verifier' as const, min: 0, max: 3 }, { role: 'reviewer' as const, min: 0, max: 6 }]
+const AUTO_ROLES = [{ role: 'builder' as const, min: 1, max: 1 }, { role: 'orchestrator' as const, min: 1, max: 1 }, { role: 'verifier' as const, min: 0, max: 3 }, { role: 'reviewer' as const, min: 0, max: 6 }]
 
 /** Every role a default workflow can fill, each optional, with the largest count any pattern allows. */
 const DEFAULT_ROLE_ENTRIES = CREW_DEFAULT_ROLES.map((role) => ({
@@ -51,20 +49,15 @@ function SeatRow({ seat, agents, onChange, onRemove, removable, label, lens }: {
   const catalogue = useAgentModels(seat.agentId)
   const capabilities = seat.model ? catalogue?.reasoningByModel?.[seat.model] : undefined
   const efforts = capabilities?.options ?? []
-  const defaultEffort = efforts.find((option) => option.id === capabilities?.default)
-  const models = catalogueModelOptions(catalogue, seat.agentId, seat.model ?? '')
+  const select = (agentId: string, model: string, reasoningEffort?: string): void =>
+    onChange({ agentId, model, ...(reasoningEffort ? { reasoningEffort } : {}), ...(seat.lens ? { lens: seat.lens } : {}) })
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <span className="grid size-[30px] shrink-0 place-items-center border border-line bg-canvas">
-        <CrewWorkerLogo worker={{ agentId: seat.agentId, model: seat.model ?? '' }} size={16} />
-      </span>
-      <MenuSelect
-        label={`${label} agent`}
-        value={seat.agentId}
-        options={agents.map((agent) => ({ value: agent.id, label: agent.label }))}
-        onChange={(agentId) => onChange({ agentId, ...(seat.lens ? { lens: seat.lens } : {}) })}
-        className="w-[140px]"
-      />
+    <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={label}>
+      <div className="min-w-0 flex-[1_1_200px] [&>button]:w-full [&>button>span.truncate]:flex-1 [&>button>span.truncate]:text-left">
+        <ComposerModelPicker agents={agents} agentId={seat.agentId} selectedModels={{ [seat.agentId]: seat.model ?? '' }}
+          value={seat.model ?? ''} onChange={select} effort={{ value: seat.reasoningEffort, options: efforts, onChange: select }}
+          fallbackLabel={agents.find((agent) => agent.id === seat.agentId)?.label ?? seat.agentId} />
+      </div>
       {lens && (
         <MenuSelect
           label={`${label} lens`}
@@ -75,42 +68,6 @@ function SeatRow({ seat, agents, onChange, onRemove, removable, label, lens }: {
           className="w-[130px]"
         />
       )}
-      <div className="min-w-[180px] flex-1">
-        {models.length ? (
-          <MenuSelect
-            label={`${label} model`}
-            value={seat.model ?? ''}
-            options={[{ value: '', label: 'Agent default' }, ...models.map((option) => ({ value: option.id, label: option.name, description: option.name === option.id ? undefined : option.id }))]}
-            onChange={(model) => onChange({ ...seat, model: model || undefined, reasoningEffort: undefined })}
-            className="w-full"
-          />
-        ) : (
-          <ProviderModelSelect
-            models={[]}
-            loading={!catalogue}
-            error={catalogue?.error}
-            value={seat.model ?? ''}
-            onChange={(model) => onChange({ ...seat, model: model || undefined, reasoningEffort: undefined })}
-          />
-        )}
-      </div>
-      <MenuSelect
-        label={`${label} effort`}
-        title="Thinking"
-        icon="brain"
-        value={efforts.some((option) => option.id === seat.reasoningEffort) ? seat.reasoningEffort! : ''}
-        disabled={!efforts.length}
-        placeholder={!catalogue ? 'Loading…' : 'No effort'}
-        options={efforts.length ? [
-          { value: '', label: defaultEffort ? `Default (${defaultEffort.level})` : 'Default' },
-          ...efforts.map((option, index) => ({ value: option.id, label: option.level, meter: { level: index + 1, max: efforts.length } }))
-        ] : []}
-        onChange={(effort) => {
-          const { reasoningEffort: _omit, ...rest } = seat
-          onChange(effort ? { ...rest, reasoningEffort: effort } : rest)
-        }}
-        className="w-[150px]"
-      />
       {removable && (
         <button type="button" aria-label={`Remove ${label}`} title={`Remove ${label}`} onClick={onRemove}
           className="grid size-[30px] shrink-0 place-items-center border border-line-strong text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
@@ -139,17 +96,16 @@ export function CrewWorkflowEditor({ pattern, workflow, agents, fallback, onChan
   const setSeats = (role: CrewRole, seats: CrewSeat[]): void => onChange({ ...workflow, roles: { ...workflow.roles, [role]: seats } })
   const entries = (defaults ? DEFAULT_ROLE_ENTRIES : pattern === 'auto' ? AUTO_ROLES : CREW_PATTERN_ROLES[pattern]).filter((entry) => !roles || roles.includes(entry.role))
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-3">
       {entries.map(({ role, min, max }) => {
         const saved = workflow.roles[role] ?? []
         const seats = saved.length >= min ? saved : [...saved, ...Array.from({ length: min - saved.length }, () => fallback)]
         const label = CREW_ROLE_LABEL[role]
         return (
-          <fieldset key={role} className="grid min-w-0 gap-2">
-            <legend className="mb-1 flex w-full items-baseline justify-between gap-3">
-              <span className="text-sm font-medium">{label}{max > 1 ? 's' : ''}{min === 0 && <span className="ml-1.5 text-xs font-normal text-dim">optional</span>}</span>
-              <span className="text-xs text-dim">{ROLE_HINT[role]}</span>
-            </legend>
+          <div key={role} className="grid min-w-0 gap-1.5">
+            {seats.length > 0 && <span title={ROLE_HINT[role]} className="mb-1 font-mono text-[11px] uppercase tracking-wider text-soft">
+              {label}{seats.length > 1 ? `s (${seats.length})` : ''}
+            </span>}
             {seats.map((seat, index) => (
               <SeatRow
                 key={index}
@@ -167,14 +123,14 @@ export function CrewWorkflowEditor({ pattern, workflow, agents, fallback, onChan
                 const seat = seats.at(-1) ?? fallback
                 setSeats(role, [...seats, role === 'reviewer' ? { agentId: seat.agentId, ...(seat.model ? { model: seat.model } : {}), lens: nextLens(seats) } : seat])
               }}
-                className="flex h-[30px] w-fit items-center gap-1.5 border border-dashed border-line-strong px-2 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
+                title={ROLE_HINT[role]} className="flex h-6 w-fit items-center gap-1.5 px-1 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
                 <Icon icon="plus" size={13} aria-hidden="true" />Add {label.toLowerCase()}
               </button>
             )}
-          </fieldset>
+          </div>
         )
       })}
-      {showLimits && <CrewLimits workflow={workflow} onChange={onChange} pattern={pattern} />}
+      {showLimits && <details className="border-t border-line pt-3"><summary className="mb-2 cursor-pointer font-mono text-xs text-dim hover:text-fg">Execution limits</summary><CrewLimits workflow={workflow} onChange={onChange} pattern={pattern} /></details>}
     </div>
   )
 }

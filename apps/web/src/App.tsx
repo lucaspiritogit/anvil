@@ -63,8 +63,7 @@ export function App(): JSX.Element {
   const applyTaskDeleted = useStore((s) => s.applyTaskDeleted)
   const applyTaskResultNoticeChange = useStore((s) => s.applyTaskResultNoticeChange)
   const settingsOpen = useStore((s) => s.settingsOpen)
-  const design = useStore((s) => s.mode === 'design') && !settingsOpen
-  const workspaceHidden = settingsOpen || design
+  const design = useStore((s) => s.mode === 'design')
   const taskMenu = useStore((s) => s.taskMenu)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
@@ -73,10 +72,6 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (settingsOpen || switching) setCommandPaletteOpen(false)
-    if (settingsOpen) {
-      setTerminalOpen(false)
-      setTerminalCreated(false)
-    }
   }, [settingsOpen, switching])
 
   const closeMobileNavigation = useCallback((returnFocus: boolean): void => {
@@ -190,10 +185,8 @@ export function App(): JSX.Element {
     }
   }, [setSettingsOpen])
 
-  // Native dialogs occupy the browser's top layer even inside a hidden workspace.
-  // Suspend them during settings and restore their mounted forms on return.
   useLayoutEffect(() => {
-    if (workspaceHidden) {
+    if (design) {
       suspendedDialogs.current = [...(workspaceRef.current?.querySelectorAll<HTMLDialogElement>('dialog:modal') ?? [])]
       for (const dialog of suspendedDialogs.current) dialog.close()
     } else {
@@ -202,7 +195,7 @@ export function App(): JSX.Element {
       }
       suspendedDialogs.current = []
     }
-  }, [workspaceHidden, ready])
+  }, [design, ready])
 
   useLayoutEffect(() => {
     if (sidebarCollapsed && document.activeElement?.closest('[aria-label="Task sidebar"]')) {
@@ -246,16 +239,12 @@ export function App(): JSX.Element {
         return
       }
       if ((event.target as HTMLElement)?.closest('[data-terminal]')) return
-      if (event.key === 'Escape' && mobileNavigation && mobileNavigationOpen) {
+      if (!settingsOpen && event.key === 'Escape' && mobileNavigation && mobileNavigationOpen) {
         event.preventDefault()
         closeMobileNavigation(true)
         return
       }
-      if (event.key === 'Escape' && useStore.getState().settingsOpen) {
-        event.preventDefault()
-        setSettingsOpen(false)
-        return
-      }
+
       if (matchesAccelerator(event, 'Mod+,')) {
         event.preventDefault()
         if (!settingsOpen) setSettingsOpen(true)
@@ -307,7 +296,7 @@ export function App(): JSX.Element {
       <div
         className={cn(
           'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
-          workspaceHidden
+          design
             ? 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1 max-[700px]:grid-rows-[auto_minmax(0,1fr)]'
             : sidebarCollapsed
               ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
@@ -315,7 +304,7 @@ export function App(): JSX.Element {
         )}
       >
         <OverviewBackground />
-        {!workspaceHidden && mobileNavigation && mobileNavigationOpen && (
+        {!design && mobileNavigation && mobileNavigationOpen && (
           <button
             type="button"
             aria-label="Dismiss navigation"
@@ -333,20 +322,20 @@ export function App(): JSX.Element {
           />
         </div>
         <div ref={workspaceRef} tabIndex={-1} aria-hidden={mobileNavigation && mobileNavigationOpen || undefined}
-          className={cn('relative flex min-w-0 min-h-0 flex-col outline-none', workspaceHidden && 'hidden')}
-          inert={workspaceHidden || switching || (mobileNavigation && mobileNavigationOpen)}>
+          className={cn('relative flex min-w-0 min-h-0 flex-col outline-none', design && 'hidden')}
+          inert={design || switching || (mobileNavigation && mobileNavigationOpen)}>
           <div className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} mobileNavigation={mobileNavigation}
             mobileNavigationOpen={mobileNavigationOpen} navigationButtonRef={mobileNavigationButtonRef} onToggleNavigation={toggleNavigation} /></div>
-          {!settingsOpen && terminalCreated && <TerminalDock key={`${workspaceId}:${projectId ?? ''}`} projectId={projectId ?? undefined}
+          {terminalCreated && <TerminalDock key={`${workspaceId}:${projectId ?? ''}`} projectId={projectId ?? undefined}
             projectName={projectId ? activeProject?.name ?? 'project' : '~'} task={terminalTask} open={terminalOpen}
             onCollapse={() => setTerminalOpen(false)} onSummary={setTerminalSummary}
             onCloseAll={() => { setTerminalOpen(false); setTerminalCreated(false) }} />}
-          {!settingsOpen && <StatusBar projectName={projectId ? activeProject?.name ?? 'project' : 'no project'}
-            terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />}
+          <StatusBar projectName={projectId ? activeProject?.name ?? 'project' : 'no project'}
+            terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
         {design && <div className="contents" inert={switching}><Suspense fallback={null}><DesignMode key={workspaceId} /></Suspense></div>}
-        {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="p-5 text-sm text-dim">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
+        {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/60 text-sm text-fg">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
       </div>
       {switching && <div role="status" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">Switching workspace…</div>}
       {workspaceError && <div role="alert" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">

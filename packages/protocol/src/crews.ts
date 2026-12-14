@@ -275,6 +275,7 @@ export interface CrewPreset {
 export interface CrewDefaults {
   workflow: CrewWorkflow
   presets: CrewPreset[]
+  defaultWorkflow?: string
 }
 
 export const DEFAULT_CREW_DEFAULTS: CrewDefaults = {
@@ -324,7 +325,13 @@ export function normalizeCrewDefaults(value: unknown): CrewDefaults {
     if (typeof entry.name !== 'string' || !entry.name.trim() || !isCrewPattern(entry.pattern)) return []
     return [{ name: entry.name.trim().slice(0, 60), pattern: entry.pattern, workflow: normalizeCrewWorkflow(entry.workflow) }]
   }).slice(0, 20) : []
-  return { workflow: normalizeCrewWorkflow(input.workflow), presets }
+  const key = input.defaultWorkflow
+  const valid = isCrewPatternChoice(key) || presets.some((preset) => key === crewPresetKey(preset))
+  return { workflow: normalizeCrewWorkflow(input.workflow), presets, ...(valid && typeof key === 'string' ? { defaultWorkflow: key } : {}) }
+}
+
+export function crewPresetKey(preset: CrewPreset): string {
+  return `preset:${preset.name}`
 }
 
 export function isCrewPatternChoice(value: unknown): value is CrewPatternChoice {

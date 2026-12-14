@@ -14,7 +14,7 @@ import { cn } from '../ui'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
-import { DEFAULT_CREW_DEFAULTS, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewPatternChoice, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
+import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
 import { ComposerCrewPicker } from './ComposerCrewPicker'
 
 const successDuration = 1800
@@ -23,15 +23,6 @@ const maxStamps = 2
 
 interface CreatedStamp { id: string; title: string; project: string }
 const CHECKOUT_MODE_KEY = 'anvil.composerCheckoutMode'
-
-const CREW_PATTERN_KEY = 'anvil.composer.crewPattern'
-
-function readCrewPattern(): CrewPatternChoice {
-  try {
-    const value = window.localStorage.getItem(CREW_PATTERN_KEY)
-    return isCrewPatternChoice(value) ? value : 'single'
-  } catch { return 'single' }
-}
 
 function readCheckoutMode(): TaskCheckoutMode {
   try { return window.localStorage.getItem(CHECKOUT_MODE_KEY) === 'local' ? 'local' : 'worktree' } catch { return 'worktree' }
@@ -86,12 +77,15 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
   const [switchingBranch, setSwitchingBranch] = useState(false)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
   const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
-  const [crewPattern, setCrewPatternState] = useState<CrewPatternChoice>(readCrewPattern)
+  const [choice, setChoice] = useState<string | null>(null)
   const [crewOverride, setCrewOverride] = useState<CrewWorkflow | null>(null)
-  const crewWorkflow = crewOverride ?? crewDefaults.workflow
-  const setCrewPattern = (pattern: CrewPatternChoice): void => {
-    setCrewPatternState(pattern)
-    try { window.localStorage.setItem(CREW_PATTERN_KEY, pattern) } catch { /* storage is optional */ }
+  const selection = choice ?? crewDefaults.defaultWorkflow ?? 'single'
+  const preset = crewDefaults.presets.find((entry) => crewPresetKey(entry) === selection)
+  const crewPattern = preset?.pattern ?? (isCrewPatternChoice(selection) ? selection : 'single')
+  const crewWorkflow = crewOverride ?? preset?.workflow ?? crewDefaults.workflow
+  const selectWorkflow = (key: string): void => {
+    setChoice(key)
+    setCrewOverride(null)
   }
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
     setCheckoutModeState(mode)
@@ -144,17 +138,33 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree'
   const crewUnavailable = !projectId ? 'Crews need a project' : isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
-  const builderSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
-  const crewInput = (pattern: CrewPatternChoice): CrewStartInput | undefined => {
-    if (crewUnavailable) return undefined
-    const reviewers = crewWorkflow.roles.reviewer ?? []
-    if (pattern === 'single' && !reviewers.length) return undefined
-    const roles = pattern === 'single' ? { reviewer: reviewers } : crewWorkflow.roles
-    const workflow = { ...crewWorkflow, roles: { ...roles, builder: [builderSeat] } }
-    return { pattern, workflow: crewWorkflowFor(pattern, workflow, { agentId, ...(model.trim() ? { model: model.trim() } : {}) }) }
-  }
+  const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
+  const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
+  const pattern = crewUnavailable ? 'single' : prefixed?.pattern ?? crewPattern
+  const configured = crewUnavailable ? undefined : crewWorkflow.roles.builder?.[0]
+  const builder = configured ?? builderSeat
+  const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
+  const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
+  const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
+  const requiresModel = !agent || (!primary.model?.trim() && !configured && primary.agentId === agentId) || (primary.agentId === agentId && loadingEfforts)
+  const modelPicker = (
+    <ComposerModelPicker
+      agentId={agentId}
+      agents={agents}
+      selectedModels={preferences.modelsByAgent}
+      value={model}
+      onChange={preferences.setSelection}
+      ghost
+      effort={{
+        value: reasoningEffort,
+        options: reasoningOptions,
+        onChange: setReasoningEffort,
+        note: loadingEfforts ? 'Loading efforts…' : catalogue?.error || (model && !capabilities) ? 'Reasoning unavailable' : undefined
+      }}
+    />
+  )
   const submit = async (): Promise<void> => {
-    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || switchingBranch || (isolated && isRepository === false) || submitting.current) return
+    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || switchingBranch || (isolated && isRepository === false) || submitting.current) return
     submitting.current = true
     restorePromptFocus.current = document.activeElement === promptRef.current
     if (successTimer.current) clearTimeout(successTimer.current)
@@ -162,25 +172,25 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
     setShowSuccess(false)
     setBusy(true)
     setError(null)
-    const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
     const requestPrompt = (prefixed?.prompt ?? prompt).trim()
-    const crew = crewInput(prefixed?.pattern ?? crewPattern)
     try {
       const task = await startTask({
         projectId,
-        agentId,
+        agentId: primary.agentId,
         checkoutMode: projectId ? checkoutMode : 'local',
         ...(isolated && startBase ? { startBase } : {}),
         prompt: requestPrompt,
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
-        model: model.trim() || undefined,
+        model: primary.model,
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
-        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+        ...(primary.reasoningEffort !== undefined ? { reasoningEffort: primary.reasoningEffort } : {}),
         ...(crew ? { crew } : {})
       })
       draft.clearSubmitted()
       if (mounted.current) {
         attachments.reset()
+        setCrewOverride(null)
+        setChoice(null)
         const project = useStore.getState().projects.find((entry) => entry.id === task?.projectId)?.name ?? 'no project'
         const stamp = task ? { id: task.id, title: taskName(task), project } : null
         setCreated(stamp)
@@ -323,29 +333,11 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
                 event.currentTarget.value = ''
               }}
             />
-            <ComposerModelPicker
-              agentId={agentId}
-              agents={agents}
-              selectedModels={preferences.modelsByAgent}
-              value={model}
-              onChange={preferences.setSelection}
-              ghost
-              effort={{
-                value: reasoningEffort,
-                options: reasoningOptions,
-                onChange: setReasoningEffort,
-                note: loadingEfforts ? 'Loading efforts…' : catalogue?.error || (model && !capabilities) ? 'Reasoning unavailable' : undefined
-              }}
-            />
-            <ComposerCrewPicker
-              pattern={crewPattern}
-              onPatternChange={setCrewPattern}
-              workflow={crewWorkflow}
-              onWorkflowChange={setCrewOverride}
-              agents={agents}
-              builder={builderSeat}
-              unavailable={crewUnavailable}
-            />
+            {crewUnavailable ? modelPicker : <ComposerCrewPicker pattern={crewPattern} selection={selection} defaults={crewDefaults}
+              onSelect={selectWorkflow} workflow={crewWorkflow} onWorkflowChange={setCrewOverride}
+              modified={!!crewOverride} agents={agents} builder={builderSeat}>
+              {modelPicker}
+            </ComposerCrewPicker>}
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
               <button
                 type="button"
@@ -362,7 +354,7 @@ function TaskComposerDraft({ projectId, draftKey }: { projectId: string | null; 
                 aria-label={busy ? 'Starting…' : 'Send'}
                 title={busy ? 'Starting…' : 'Send'}
                 className="flex h-8 shrink-0 items-center gap-2 bg-accent px-2.5 text-[13px] font-semibold text-canvas transition-[filter,background-color] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-overlay disabled:text-faint @max-[420px]/composer:px-2"
-                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || !agent || !model.trim() || loadingEfforts || busy || switchingBranch || (isolated && isRepository === false)}
+                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || busy || switchingBranch || (isolated && isRepository === false)}
               >
                 <span aria-hidden="true" className="@max-[420px]/composer:hidden">Start</span>
                 <span aria-hidden="true" className="bg-canvas/20 px-1 font-mono text-[11px] font-medium">↵</span>

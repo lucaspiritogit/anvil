@@ -39,6 +39,7 @@ export function PickerDialog({ anchorRef, label, onClose, children, wide = false
       aria-label={label}
       className={`fixed m-0 h-[min(400px,calc(100dvh-16px))] max-h-none ${wide ? 'w-[min(640px,calc(100vw-16px))]' : 'w-[min(420px,calc(100vw-16px))]'} max-w-none overflow-hidden border border-line-strong bg-overlay p-0 text-fg shadow-[0_0_0_1px_var(--color-void)] backdrop:bg-black/20`}
       onKeyDownCapture={(event) => {
+        if ((event.target as HTMLElement).closest('dialog') !== event.currentTarget) return
         if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
@@ -48,7 +49,7 @@ export function PickerDialog({ anchorRef, label, onClose, children, wide = false
           event.preventDefault()
         }
         if (event.key === 'Tab') {
-          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')]
+          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary')].filter((item) => item.getClientRects().length > 0)
           const first = controls[0]
           const last = controls.at(-1)
           if (event.shiftKey && document.activeElement === first) {

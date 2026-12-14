@@ -65,6 +65,7 @@ test('creates one Default workspace and starts new profiles with independent app
     keybindings: { toggleSidebar: 'Mod+Y', focusTaskComposer: 'Mod+K', cycleThinking: 'Mod+Shift+T' },
     diffThemes: { dark: 'github-dark', light: 'github-light' },
     crewDefaults: {
+      defaultWorkflow: 'preset:Careful',
       workflow: { roles: { verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 2, maxParallelSessions: 3, budgetUsd: 5 },
       presets: [{ name: 'Careful', pattern: 'builder-verifier', workflow: { roles: { builder: [{ agentId: 'codex' }], verifier: [{ agentId: 'claude' }] }, maxRounds: 1, maxParallelSessions: 4 } }]
     }

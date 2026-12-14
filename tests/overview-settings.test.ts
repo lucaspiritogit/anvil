@@ -75,6 +75,11 @@ test('rejects invalid wallpaper and settings payloads', () => {
   }
   call('settings:set', { crewDefaults: { workflow: { roles: { verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 2, budgetUsd: 3 } } })
   expect(store.getSettings().crewDefaults).toStrictEqual({ workflow: { roles: { verifier: [{ agentId: 'claude', model: 'opus' }] }, maxRounds: 2, maxParallelSessions: 4, budgetUsd: 3 }, presets: [] })
+  const workflow = { roles: {}, maxRounds: 1 }
+  call('settings:set', { crewDefaults: { workflow, presets: [{ name: 'Compare', pattern: 'best-of-n', workflow }], defaultWorkflow: 'preset:Compare' } })
+  expect(store.getSettings().crewDefaults.defaultWorkflow).toBe('preset:Compare')
+  call('settings:set', { crewDefaults: { workflow, presets: [], defaultWorkflow: 'preset:Compare' } })
+  expect(store.getSettings().crewDefaults.defaultWorkflow).toBeUndefined()
 })
 
 test('persists settings and wallpaper selection across restarts', async () => {

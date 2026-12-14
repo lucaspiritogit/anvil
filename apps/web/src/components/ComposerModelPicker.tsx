@@ -23,13 +23,14 @@ export interface ModelEffortChoice {
   note?: string
 }
 
-export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint, effort }: {
+export function ComposerModelPicker({ agents, agentId, selectedModels, value, onChange, ghost, hint, effort, fallbackLabel }: {
   agents: AgentDefinition[]
   agentId: string
   selectedModels: Record<string, string>
   value: string
   onChange: (agentId: string, model: string) => void
   ghost?: boolean
+  fallbackLabel?: string
   hint?: string
   effort?: ModelEffortChoice
 }): JSX.Element {
@@ -38,6 +39,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
   const catalogue = useAgentModels(agentId)
   const selected = describeModel(value.trim(), agentId, catalogue?.displayByModel?.[value.trim()])
   const agent = agents.find((candidate) => candidate.id === agentId)
+  const fallback = fallbackLabel ? `${fallbackLabel} · Agent default` : 'Choose a model'
   const effortLabel = effort ? effort.options.find((option) => option.id === effort.value)?.level ?? effort.note : undefined
 
   return (
@@ -45,8 +47,8 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
       <button
         ref={triggerRef}
         type="button"
-        aria-label={selected.name ? `Model: ${selected.name}` : 'Choose a model'}
-        aria-description={agent && selected.name ? agent.label : undefined}
+        aria-label={selected.name ? `Model: ${selected.name}` : fallback}
+        aria-description={agent && (selected.name || fallbackLabel) ? agent.label : undefined}
         title={`${selected.name ? `${agent?.label} · ${selected.name} · ${selected.providerName} credentials` : 'Choose a model'}${effortLabel ? ` · thinking: ${effortLabel}` : ''}${hint ? ` · ${hint}` : ''}`}
         disabled={!agents.length}
         aria-haspopup="dialog"
@@ -56,7 +58,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
       >
         {agent && selected.name ? <AgentIcon agentId={agentId} label={agent.label} size={16} />
           : <Icon icon="brain-circuit" size={16} className="shrink-0 text-dim" aria-hidden="true" />}
-        <span className="truncate">{selected.name || 'Choose a model'}</span>
+        <span className="truncate">{selected.name || fallback}</span>
         {selected.name && effortLabel && <span data-effort className="shrink-0 text-dim">· {effortLabel}</span>}
         <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" aria-hidden="true" />
       </button>
