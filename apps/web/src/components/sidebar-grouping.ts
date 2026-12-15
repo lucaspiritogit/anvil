@@ -1,0 +1,162 @@
+import type { Project, Task } from '@anvil/protocol/types'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { taskActivityAt } from '@anvil/protocol/task-review'
+import { needsAttention, taskStatusKind, type TaskStatusKind } from './task-status'
+
+export type SidebarFilter = 'all' | 'active' | 'needs-you' | 'done'
+
+export const SIDEBAR_FILTERS: readonly { id: SidebarFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'needs-you', label: 'Needs you' },
+  { id: 'done', label: 'Done' }
+]
+
+export type OrphanReason = 'missing' | 'archived' | 'not-session'
+
+export interface SidebarTreeTask {
+  task: Task
+  project?: Project
+  status: TaskStatusKind
+  orphan?: OrphanReason
+}
+
+export interface SidebarTreeSession {
+  session: Task
+  project?: Project
+  status: TaskStatusKind
+  children: SidebarTreeTask[]
+  totalChildren: number
+  runningChildren: number
+  attention: SidebarTreeTask[]
+}
+
+export interface SidebarTree {
+  sessions: SidebarTreeSession[]
+  standalone: SidebarTreeTask[]
+  counts: Record<SidebarFilter, number>
+}
+
+export function matchesSidebarFilter(status: TaskStatusKind, filter: SidebarFilter): boolean {
+  switch (filter) {
+    case 'all':
+      return true
+    case 'active':
+      return status === 'running' || status === 'needs-input'
+    case 'needs-you':
+      return needsAttention(status)
+    case 'done':
+      return status === 'done'
+  }
+}
+
+export function normalizeSidebarQuery(query: string): string {
+  return query.trim().toLowerCase()
+}
+
+export function matchesSidebarSearch(task: Task, project: Project | undefined, query: string): boolean {
+  const search = normalizeSidebarQuery(query)
+  if (!search) return true
+  const fields = [task.title, task.prompt.trim().split('\n')[0], task.branchName, project?.name]
+  return fields.some((text) => text?.toLowerCase().includes(search))
+}
+
+function byActivity(first: { task: Task }, second: { task: Task }): number {
+  return taskActivityAt(second.task) - taskActivityAt(first.task)
+}
+
+export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {} }: {
+  workspaceId: string | null
+  projects: Project[]
+  tasks: Task[]
+  query?: string
+  filter?: SidebarFilter
+  taskSeenAt?: Record<string, number>
+}): SidebarTree {
+  const projectById = new Map(projects.map((project) => [project.id, project]))
+  const live = tasks.filter((task) => task.workspaceId === workspaceId && task.settledAt === undefined)
+  const all = new Map(tasks.filter((task) => task.workspaceId === workspaceId).map((task) => [task.id, task]))
+  const counts: Record<SidebarFilter, number> = { all: 0, active: 0, 'needs-you': 0, done: 0 }
+  const sessions = new Map<string, SidebarTreeSession & { matches: boolean }>()
+  const standalone: SidebarTreeTask[] = []
+  const narrowing = normalizeSidebarQuery(query) !== '' || filter !== 'all'
+  const projectOf = (task: Task) => task.projectId ? projectById.get(task.projectId) : undefined
+  const passes = (task: Task, status: TaskStatusKind) =>
+    matchesSidebarFilter(status, filter) && matchesSidebarSearch(task, projectOf(task), query)
+  const tally = (status: TaskStatusKind) => {
+    for (const option of SIDEBAR_FILTERS) if (matchesSidebarFilter(status, option.id)) counts[option.id] += 1
+  }
+
+  for (const task of live) {
+    if (!isSessionTask(task)) continue
+    const status = taskStatusKind(task, taskSeenAt[task.id])
+    tally(status)
+    sessions.set(task.id, {
+      session: task, project: projectOf(task), status, children: [], totalChildren: 0, runningChildren: 0, attention: [],
+      matches: passes(task, status)
+    })
+  }
+
+  for (const task of live) {
+    if (isSessionTask(task)) continue
+    const status = taskStatusKind(task, taskSeenAt[task.id])
+    tally(status)
+    const item: SidebarTreeTask = { task, project: projectOf(task), status }
+    const parent = task.parentTaskId ? sessions.get(task.parentTaskId) : undefined
+    if (!parent) {
+      if (task.parentTaskId) {
+        const ancestor = all.get(task.parentTaskId)
+        item.orphan = !ancestor ? 'missing' : ancestor.settledAt !== undefined ? 'archived' : 'not-session'
+      }
+      if (passes(task, status)) standalone.push(item)
+      continue
+    }
+    parent.totalChildren += 1
+    if (status === 'running') parent.runningChildren += 1
+    if (needsAttention(status)) parent.attention.push(item)
+    parent.children.push(item)
+  }
+
+  const result: SidebarTreeSession[] = []
+  for (const { matches, ...group } of sessions.values()) {
+    const visible = narrowing ? group.children.filter((child) => passes(child.task, child.status)) : group.children
+    if (!matches && visible.length === 0) continue
+    result.push({ ...group, children: [...visible].sort(byActivity), attention: [...group.attention].sort(byActivity) })
+  }
+
+  result.sort((first, second) => taskActivityAt(second.session) - taskActivityAt(first.session))
+  standalone.sort(byActivity)
+  return { sessions: result, standalone, counts }
+}
+
+export function sessionChildNeedsYou(group: Pick<SidebarTreeSession, 'attention'>): boolean {
+  return group.attention.length > 0
+}
+
+export function formatDiffStat(task: Pick<Task, 'additions' | 'deletions'>): string | undefined {
+  if (task.additions <= 0 && task.deletions <= 0) return undefined
+  return `+${task.additions} −${task.deletions}`
+}
+
+export type TaskRowMeta =
+  | { kind: 'diff'; additions: number; deletions: number; label: string }
+  | { kind: 'steps'; steps: number; label: string }
+
+export function taskRowMeta(task: Pick<Task, 'additions' | 'deletions'>, steps?: number): TaskRowMeta | undefined {
+  const diff = formatDiffStat(task)
+  if (diff) return { kind: 'diff', additions: task.additions, deletions: task.deletions, label: diff }
+  if (steps === undefined || steps <= 0) return undefined
+  return { kind: 'steps', steps, label: `${steps} step${steps === 1 ? '' : 's'}` }
+}
+
+export function relativeAge(timestamp: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
+export function taskRelativeTime(task: Task, now: number): string {
+  return relativeAge(taskActivityAt(task), now)
+}

@@ -20,6 +20,7 @@ import { ProviderIcon } from './ProviderIcon'
 import { ProjectAvatar } from './ProjectAvatar'
 import { SidebarCardDither } from './SidebarCardDither'
 import { describeModel } from '../model-options'
+import { relativeAge } from './sidebar-grouping'
 
 const TASK_INDICATORS = {
   queued: { glyph: 'queued', label: 'Queued', tone: 'text-idle', meta: 'text-dim' },
@@ -64,14 +65,6 @@ function taskIssueIndicator(presentation: NonNullable<ReturnType<typeof taskIssu
     case 'complete':
       return { ...TASK_INDICATORS.done, label: presentation.label }
   }
-}
-
-function relativeAge(timestamp: number, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
 const LANDING_MS = 2000
