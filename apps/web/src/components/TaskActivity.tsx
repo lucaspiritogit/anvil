@@ -1,8 +1,8 @@
 import type { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX } from 'react'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
-import { StatusGlyph } from './StatusGlyph'
 import { cn } from '../ui'
+import { progressLabel } from './output-follow'
 
 function activityLabel(task: Task, event?: TaskEvent): string {
   if (task.deliveryStatus === 'preparing') return 'Preparing branch…'
@@ -23,16 +23,29 @@ function activityLabel(task: Task, event?: TaskEvent): string {
   }
 }
 
-export function TaskActivity({ task, event, presentation, className }: { presentation?: ReturnType<typeof taskIssuePresentation>; task: Task; event?: TaskEvent; className?: string }): JSX.Element | null {
+export function StreamCursor({ className }: { className?: string }): JSX.Element {
+  return <span aria-hidden="true" data-stream-cursor="" className={cn('stream-cursor inline-block w-[1ch] text-center font-mono leading-none select-none', className)} />
+}
+
+export function TaskActivity({ task, event, presentation, steps = 0, partial = false, plan, className }: {
+  presentation?: ReturnType<typeof taskIssuePresentation>
+  task: Task
+  event?: TaskEvent
+  steps?: number
+  partial?: boolean
+  plan?: { done: number; total: number } | null
+  className?: string
+}): JSX.Element | null {
   if (task.deliveryStatus !== 'merge_conflict' && (task.status !== 'running' || (presentation && presentation.status !== 'working'))) return null
-  const label = activityLabel(task, event)
+  const activity = activityLabel(task, event)
+  const special = task.deliveryStatus === 'preparing' || activity.startsWith('Resolving merge conflicts')
+  const label = special ? activity : progressLabel(steps, partial, plan)
 
   return (
-    <div role="status" aria-label="Agent activity" aria-live="polite" aria-atomic="true" className={cn('bg-run-tint px-3 py-1.5 text-xs', className ?? 'my-2')}>
-      <span className="flex items-center gap-2 motion-safe:animate-breathe">
-        <StatusGlyph glyph="running" className="text-run" />
-        <span className="block truncate font-mono leading-[18px] text-run-text" title={label}>{label}</span>
-      </span>
+    <div role="status" aria-label="Agent activity" aria-description={activity} aria-live="polite" aria-atomic="true" title={activity}
+      className={cn('flex min-w-0 items-center gap-2 py-1.5 text-[12px]', className ?? 'my-2')}>
+      <StreamCursor className="text-run" />
+      <span className="block truncate font-mono leading-[18px] tabular-nums text-run-text">{label}</span>
     </div>
   )
 }

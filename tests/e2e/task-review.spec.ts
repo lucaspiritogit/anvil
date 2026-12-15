@@ -123,7 +123,7 @@ test('ship conflicts stay in progress while the agent resolves them', async ({ p
   await expect(page.getByRole('img', { name: 'Resolving conflicts' }).first()).toBeVisible()
   const output = page.getByRole('region', { name: 'Output', exact: true })
   await expect(output.getByRole('log', { name: 'Task output' })).toBeVisible()
-  await expect(output.getByRole('status', { name: 'Agent activity' })).toContainText('Resolving merge conflicts with user-current')
+  await expect(output.getByRole('status', { name: 'Agent activity' })).toHaveAttribute('title', /Resolving\ merge\ conflicts\ with\ user\-current/)
   await page.screenshot({ path: testInfo.outputPath('merge-conflict-resolving.png') })
 
   await page.evaluate(() => window.mergeConflictTest.resolve())

@@ -520,6 +520,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     : 'Select a line to leave a note for the agent'}</span>, [pending.length, readOnlyDiff])
   // Submission is visible immediately, even while the turn is still stopping.
   const presentation = useMemo(() => taskIssuePresentation(task, snapshot), [task, snapshot])
+  const plan = useMemo(() => snapshot?.children.length ? { done: snapshot.children.filter((issue) => issue.status === 'complete').length, total: snapshot.children.length } : null, [snapshot])
 
   const rootRef = useRef<HTMLDivElement>(null)
   const wide = useWideLayout(rootRef)
@@ -684,7 +685,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
         <ChatBrowser.Provider value={{ taskId: task.id, show: () => browser.setShown(true) }}>
           <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
-            crew={outputCrew} />
+            crew={outputCrew} plan={plan} />
         </ChatBrowser.Provider>
 
         {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)}

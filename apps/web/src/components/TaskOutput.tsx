@@ -10,7 +10,8 @@ import { CrewWorkerLogo } from './CrewWorkerChip'
 import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon, type IconName } from '../icons'
-import { TaskActivity } from './TaskActivity'
+import { StreamCursor, TaskActivity } from './TaskActivity'
+import { atBottom, followReceived, followScrolled, initialFollow, jumpLabel, pauseFollow, resumeFollow } from './output-follow'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -41,8 +42,14 @@ interface TaskOutputProps {
   presentation: ReturnType<typeof taskIssuePresentation>
   onOpenChanges?: () => void
   crew?: CrewOutputFilter
+  plan?: OutputPlan | null
   /** Shown inside another surface, such as a dialog: no tab panel id and no worker picker. */
   embedded?: boolean
+}
+
+export interface OutputPlan {
+  done: number
+  total: number
 }
 
 /** Narrows the output to one crew worker's session. */
@@ -52,13 +59,13 @@ export interface CrewOutputFilter {
   onChange: (workerId: string | null) => void
 }
 
-export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew, embedded }: TaskOutputProps): JSX.Element {
+export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew, plan, embedded }: TaskOutputProps): JSX.Element {
   const frozenEvents = useRef<TaskEvent[] | undefined>(undefined)
   const events = useStore(useCallback((state) => visible ? state.eventsByTask[task.id] : frozenEvents.current, [task.id, visible]))
   useLayoutEffect(() => {
     if (visible) frozenEvents.current = events
   }, [events, visible])
-  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} embedded={embedded} />
+  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} plan={plan} embedded={embedded} />
 }, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible || sameProps(previous, next))
 
 function sameProps(previous: TaskOutputProps, next: TaskOutputProps): boolean {
@@ -84,7 +91,8 @@ function storedOutputDetails(): { edits: boolean; results: boolean } {
   }
 }
 
-function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, embedded }: {
+function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, plan, embedded }: {
+  plan?: OutputPlan | null
   task: Task
   visible: boolean
   presentation: ReturnType<typeof taskIssuePresentation>
@@ -109,7 +117,12 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const wasVisible = useRef(false)
   const entering = useRef(false)
   const settlingEntry = useRef(false)
-  const [follow, setFollow] = useState(true)
+  const [followState, setFollowState] = useState(initialFollow)
+  const follow = followState.following
+  const newCount = followState.newLines
+  const eventTotal = useRef(0)
+  eventTotal.current = events?.length ?? 0
+  const setFollow = useCallback((on: boolean): void => setFollowState((current) => on ? (current.following && current.newLines === 0 ? current : resumeFollow(eventTotal.current)) : pauseFollow(current, eventTotal.current)), [])
   const attempt = useRef<Direction>('initial')
   const pending = useRef<Direction | null>(null)
   const needsHistory = history === null
@@ -117,8 +130,6 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const [silentCategories, setSilentCategories] = useState<ReadonlySet<OutputFilterCategory>>(new Set())
   const [details, setDetails] = useState(storedOutputDetails)
   const [query, setQuery] = useState('')
-  const [newCount, setNewCount] = useState(0)
-  const tailBaseline = useRef(0)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const copyTimer = useRef(0)
   const seen = useRef<Set<string> | null>(null)
@@ -329,7 +340,6 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     attempt.current = 'initial'
     seen.current = null
     setFollow(true)
-    setNewCount(0)
     setExpandedIds(new Set())
     setLightboxKey(null)
     void loadTaskEvents(task.id)
@@ -362,7 +372,6 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       anchor.current = null
       pending.current = null
       setFollow(true)
-      setNewCount(0)
     }
     if (entering.current) {
       if (!history?.loaded || history.loading || history.error || settlingEntry.current) return
@@ -475,12 +484,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   }
 
   useEffect(() => {
-    if (follow || !history?.followingLatest) {
-      setNewCount(0)
-      return
-    }
-    setNewCount(Math.max(0, (events?.length ?? 0) - tailBaseline.current))
-  }, [events, follow, history?.followingLatest])
+    setFollowState((current) => history?.followingLatest ? followReceived(current, events?.length ?? 0) : current.newLines ? { ...current, newLines: 0 } : current)
+  }, [events, history?.followingLatest])
 
   useEffect(() => {
     if (!externalJump || !visible) return
@@ -520,7 +525,6 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       restoringAnchor.current = true
       anchor.current = null
       pending.current = null
-      tailBaseline.current = events?.length ?? 0
       setFollow(false)
       virtualizer.scrollToIndex(index + 1, { align: 'center' })
       let attempts = 0
@@ -575,7 +579,6 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (!output) return
     output.scrollTo({ top: output.scrollHeight, behavior: scrollBehavior() })
     setFollow(true)
-    setNewCount(0)
   }
 
   const copyEvent = useCallback((id: string, text: string): void => {
@@ -704,16 +707,11 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             onScroll={(event) => {
               if (!visible || restoringAnchor.current) return
               const output = event.currentTarget
-              const atTail = history?.followingLatest === true && output.scrollHeight - output.scrollTop - output.clientHeight < 40
-              if (atTail) {
-                setFollow(true)
-                setNewCount(0)
-                anchor.current = null
-              } else {
-                if (follow) tailBaseline.current = events?.length ?? 0
-                setFollow(false)
-                captureAnchor()
-              }
+              const metrics = { scrollTop: output.scrollTop, scrollHeight: output.scrollHeight, clientHeight: output.clientHeight }
+              if (history?.followingLatest === true) setFollowState((current) => followScrolled(current, metrics, events?.length ?? 0))
+              else setFollow(false)
+              if (history?.followingLatest === true && atBottom(metrics)) anchor.current = null
+              else captureAnchor()
             }}>
             <div ref={headRef} className="-mx-5 flex flex-col gap-2 border-b border-line bg-canvas px-5 pt-3 pb-2">
               <PromptBlock text={task.prompt} ts={task.startedAt} />
@@ -747,7 +745,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                     {mode === 'raw' && history?.loaded && <RawLog lines={raw} copied={copiedId === RAW_COPY_ID} onCopy={() => copyEvent(RAW_COPY_ID, rawText(raw))} />}
                   </> : item.index === items.length + 1 ? <>
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
-                    <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} className="mb-2" />
+                    {history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
+                      steps={turn.steps.length} partial={!!history?.hasOlder} plan={plan} className="mb-2" />}
                   </> : entry?.type === 'fold' ? <FoldRow fold={entry} railStart={railStart} railEnd={railEnd} onToggle={toggleFold} />
                   : row && (use
                     ? <ToolRow use={use} result={result} permission={row.permission} railStart={railStart} railEnd={railEnd} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
@@ -767,18 +766,15 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               })}
             </div>
           </div>
-          {newCount > 0 && !follow && history?.followingLatest === true ? <button
-            className="absolute bottom-3 right-4 z-10 border border-line-strong bg-overlay px-3 py-1 text-xs text-fg shadow-[0_0_0_1px_var(--color-void)] hover:bg-hover motion-safe:animate-row-in"
+          {(!follow || history?.hasNewer || history?.followingLatest === false) && <button type="button"
+            disabled={!!history?.loading} title={live ? 'Return to the live end of the output' : 'Return to the latest output'}
+            className="absolute bottom-3 left-1/2 z-10 flex h-7 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line-strong bg-overlay px-3 text-[12px] text-fg shadow-[0_0_0_1px_var(--color-void)] hover:bg-hover disabled:opacity-45 motion-safe:animate-row-in focus-visible:outline focus-visible:outline-accent"
             onClick={() => {
-              if (history?.hasNewer) load('latest')
+              if (history?.hasNewer || history?.followingLatest === false) load('latest')
               else scrollToTail()
             }}>
-            ↓ {newCount} new event{newCount === 1 ? '' : 's'}
-          </button> : (!follow || history?.hasNewer || history?.followingLatest === false) && <button
-            aria-label="Jump to latest" disabled={!!history?.loading}
-            className="absolute bottom-3 right-4 z-10 flex size-7 items-center justify-center border border-line-strong bg-overlay text-dim shadow-[0_0_0_1px_var(--color-void)] hover:text-fg disabled:opacity-45 motion-safe:animate-row-in"
-            onClick={() => load('latest')}>
-            <Icon icon="chevron-down" size={14} aria-hidden="true" />
+            {live ? <StreamCursor className="text-run" /> : <Icon icon="chevron-down" size={13} aria-hidden="true" className="text-dim" />}
+            <span className="tabular-nums">{jumpLabel(history?.followingLatest ? newCount : 0, live)}</span>
           </button>}
         </div>
         {lightboxKey !== null && <MediaLightbox items={media.items} currentKey={lightboxKey} onChange={openMedia} onClose={closeMedia} />}
