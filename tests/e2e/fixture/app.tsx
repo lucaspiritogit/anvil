@@ -272,7 +272,7 @@ window.outputTest = {
   release: (fail = false) => { releaseOutput?.(fail); releaseOutput = null }
 }
 
-let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: DEFAULT_CREW_DEFAULTS }
+let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, tailscaleHttpsPort: 443, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: DEFAULT_CREW_DEFAULTS }
 
 const fixtureDesign: { design: Design; canvas: DesignCanvas; html: Record<string, string> } | null = query.has('design') ? {
   design: { id: 'design-1', workspaceId: 'default', projectId: null, name: 'Fixture design', createdAt: 0 },

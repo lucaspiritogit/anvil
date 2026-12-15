@@ -51,13 +51,15 @@ export function registerConnectionsHandlers(
   let allowOtherDevices = false
   let desiredAllowOtherDevices = false
   let desiredTailscaleHttps = false
+  let desiredTailscalePort = 443
+  let appliedTailscalePort: number | undefined
   let closed = false
   let pending = false
   let queuedTransitions = 0
   let lastError: string | undefined
   let transitions = Promise.resolve()
 
-  const saveConnectionSettings = (workspaceId: string, patch: Partial<Pick<Settings, 'allowOtherDevices' | 'tailscaleHttps'>>): void => {
+  const saveConnectionSettings = (workspaceId: string, patch: Partial<Pick<Settings, 'allowOtherDevices' | 'tailscaleHttps' | 'tailscaleHttpsPort'>>): void => {
     // CLI access stays fixed for this process, including across workspace changes.
     // Leave saved desktop connection preferences intact.
     if (!headlessAccess) store.setSettings(patch, workspaceId)
@@ -88,10 +90,11 @@ export function registerConnectionsHandlers(
     lastError = message
     void publish(workspaceId).catch((error) => console.error('Could not publish Tailscale status:', error))
   })
-  const configureTailscale = async (workspaceId: string, requested: boolean): Promise<string | undefined> => {
+  const configureTailscale = async (workspaceId: string, requested: boolean, port: number): Promise<string | undefined> => {
     try {
       if (requested && !tailscale) throw new Error('Tailscale HTTPS is unavailable in this server.')
-      await tailscale?.configure(requested)
+      await tailscale?.configure(requested, port)
+      appliedTailscalePort = requested ? port : undefined
       return undefined
     } catch (error) {
       desiredTailscaleHttps = false
@@ -99,7 +102,7 @@ export function registerConnectionsHandlers(
       return error instanceof Error ? error.message : 'Could not configure Tailscale HTTPS.'
     }
   }
-  const applyModes = async (workspaceId: string, requested: boolean, requestedTailscale: boolean): Promise<void> => {
+  const applyModes = async (workspaceId: string, requested: boolean, requestedTailscale: boolean, tailscalePort: number): Promise<void> => {
     const errors: string[] = []
     if (requested !== allowOtherDevices) {
       try {
@@ -114,17 +117,17 @@ export function registerConnectionsHandlers(
     }
 
     const tailscaleEnabled = tailscale?.status().tailscaleHttps ?? false
-    if (requestedTailscale !== tailscaleEnabled) {
-      const error = await configureTailscale(workspaceId, requestedTailscale)
+    if (requestedTailscale !== tailscaleEnabled || (requestedTailscale && tailscalePort !== appliedTailscalePort)) {
+      const error = await configureTailscale(workspaceId, requestedTailscale, tailscalePort)
       if (error) errors.push(error)
     }
     lastError = errors.length ? errors.join(' ') : undefined
   }
-  const enqueue = (workspaceId: string, requested: boolean, requestedTailscale: boolean): Promise<void> => {
+  const enqueue = (workspaceId: string, requested: boolean, requestedTailscale: boolean, tailscalePort: number): Promise<void> => {
     transitions = transitions.catch(() => {}).then(async () => {
       if (closed) return
       try {
-        await applyModes(workspaceId, requested, requestedTailscale)
+        await applyModes(workspaceId, requested, requestedTailscale, tailscalePort)
       } finally {
         queuedTransitions -= 1
         pending = queuedTransitions > 0
@@ -138,7 +141,7 @@ export function registerConnectionsHandlers(
     store.getSettings(workspaceId)
     return snapshot()
   })
-  ipc.handle('connections:configure', async ({ workspaceId, allowOtherDevices: requested, password, tailscaleHttps }, context) => {
+  ipc.handle('connections:configure', async ({ workspaceId, allowOtherDevices: requested, password, tailscaleHttps, tailscaleHttpsPort }, context) => {
     if (closed) throw new Error('Anvil server is closing.')
     if (pending) throw new Error('Connection settings are still changing. Try again when the change finishes.')
     if (store.getActiveWorkspace().id !== workspaceId) throw new Error('Workspace changed; reload Connections and try again.')
@@ -155,14 +158,17 @@ export function registerConnectionsHandlers(
       throw new Error('Set a valid server password before enabling LAN access.')
     }
 
-    saveConnectionSettings(workspaceId, { allowOtherDevices: requested, tailscaleHttps: requestedTailscale })
+    const requestedPort = tailscaleHttpsPort ?? desiredTailscalePort
+    saveConnectionSettings(workspaceId, { allowOtherDevices: requested, tailscaleHttps: requestedTailscale, tailscaleHttpsPort: requestedPort })
     lastError = undefined
-    if (requested !== desiredAllowOtherDevices || requestedTailscale !== desiredTailscaleHttps) {
+    const portChanged = requestedTailscale && requestedPort !== desiredTailscalePort
+    desiredTailscalePort = requestedPort
+    if (requested !== desiredAllowOtherDevices || requestedTailscale !== desiredTailscaleHttps || portChanged) {
       desiredAllowOtherDevices = requested
       desiredTailscaleHttps = requestedTailscale
       queuedTransitions += 1
       pending = true
-      context.deferUntilResponse(() => enqueue(workspaceId, requested, requestedTailscale))
+      context.deferUntilResponse(() => enqueue(workspaceId, requested, requestedTailscale, requestedPort))
     } else {
       changed(workspaceId, await snapshot())
     }
@@ -175,17 +181,18 @@ export function registerConnectionsHandlers(
     const requestedTailscale = headlessAccess === 'tailscale' ? true : headlessAccess ? false : settings.tailscaleHttps
     desiredAllowOtherDevices = requested
     desiredTailscaleHttps = requestedTailscale
+    desiredTailscalePort = settings.tailscaleHttpsPort
     lastError = undefined
     if (requested && !await passwordConfigured()) {
       saveConnectionSettings(workspaceId, { allowOtherDevices: false })
       desiredAllowOtherDevices = false
-      await applyModes(workspaceId, false, requestedTailscale)
+      await applyModes(workspaceId, false, requestedTailscale, desiredTailscalePort)
       lastError = lastError
         ? `The stored server password is missing or invalid; LAN access was disabled. ${lastError}`
         : 'The stored server password is missing or invalid; LAN access was disabled.'
       return publish(workspaceId)
     }
-    await applyModes(workspaceId, requested, requestedTailscale)
+    await applyModes(workspaceId, requested, requestedTailscale, desiredTailscalePort)
     return publish(workspaceId)
   }
   const activate = (workspaceId: string): Promise<ConnectionsStatus> => {

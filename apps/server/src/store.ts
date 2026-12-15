@@ -44,9 +44,14 @@ const DEFAULT_SETTINGS: Settings = {
   caffeineMode: false,
   allowOtherDevices: false,
   tailscaleHttps: false,
+  tailscaleHttpsPort: 443,
   keybindings: DEFAULT_KEYBINDINGS,
   diffThemes: DEFAULT_DIFF_THEMES,
   crewDefaults: DEFAULT_CREW_DEFAULTS
+}
+
+function isTcpPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535
 }
 
 const ANALYTICS_TASK_STATUSES: TaskStatus[] = ['pending', 'running', 'succeeded', 'failed', 'cancelled']
@@ -88,6 +93,7 @@ const SETTING_KEYS = [
   'caffeineMode',
   'allowOtherDevices',
   'tailscaleHttps',
+  'tailscaleHttpsPort',
   'keybindings',
   'diffThemes',
   'crewDefaults',
@@ -655,6 +661,7 @@ export class Store {
           else if (row.key === 'memoryEmbeddingModel') current.memoryEmbeddingModel = row.value.trim() && row.value.length <= 512 && !/\s/.test(row.value) ? row.value : DEFAULT_EMBEDDING_MODEL
           else if (row.key === 'ollamaBaseUrl') current.ollamaBaseUrl = isOllamaBaseUrl(row.value) ? row.value : DEFAULT_OLLAMA_BASE_URL
           else if (row.key === 'contextCompactionThreshold') current.contextCompactionThreshold = Number(row.value) >= 1 && Number(row.value) <= 100 ? Number(row.value) : 75
+          else if (row.key === 'tailscaleHttpsPort') current.tailscaleHttpsPort = isTcpPort(Number(row.value)) ? Number(row.value) : 443
           else if (row.key === 'fontSize') current.fontSize = normalizeFontSize(Number(row.value))
           else if (row.key === 'keybindings') current.keybindings = decodeKeybindings(row.value)
           else if (row.key === 'diffThemes') current.diffThemes = decodeDiffThemes(row.value)
@@ -674,6 +681,7 @@ export class Store {
     if (next.chatLinkBrowser !== undefined && next.chatLinkBrowser !== 'anvil' && next.chatLinkBrowser !== 'system') throw new Error('Invalid browser for chat links')
     if (next.autoCompactContext !== undefined && typeof next.autoCompactContext !== 'boolean') throw new Error('Auto-compaction must be a boolean')
     if (next.tailscaleHttps !== undefined && typeof next.tailscaleHttps !== 'boolean') throw new Error('Tailscale HTTPS must be a boolean')
+    if (next.tailscaleHttpsPort !== undefined && !isTcpPort(next.tailscaleHttpsPort)) throw new Error('Tailscale HTTPS port must be an integer from 1 to 65535')
     if (next.allowOtherDevices !== undefined && typeof next.allowOtherDevices !== 'boolean') throw new Error('Allow other devices must be a boolean')
     if (next.contextCompactionThreshold !== undefined && (!Number.isInteger(next.contextCompactionThreshold) || next.contextCompactionThreshold < 1 || next.contextCompactionThreshold > 100)) throw new Error('Context threshold must be an integer from 1 to 100')
     if (next.diffThemes !== undefined && (!next.diffThemes || typeof next.diffThemes !== 'object' || !isDiffThemeName(next.diffThemes.dark) || !isDiffThemeName(next.diffThemes.light))) throw new Error('Diff themes must name a dark and a light theme')
