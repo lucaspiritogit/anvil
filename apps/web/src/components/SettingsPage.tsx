@@ -610,6 +610,7 @@ export function SettingsPage(): JSX.Element {
   const removeProject = useStore((s) => s.removeProject)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
 
+  const [chatLinkBrowser, setChatLinkBrowser] = useState(settings?.chatLinkBrowser ?? 'anvil')
   const [autoCompactContext, setAutoCompactContext] = useState(settings?.autoCompactContext ?? true)
   const [contextCompactionThreshold, setContextCompactionThreshold] = useState(settings?.contextCompactionThreshold ?? 75)
   const [keybindings, setKeybindings] = useState<Keybindings>(
@@ -643,6 +644,7 @@ export function SettingsPage(): JSX.Element {
     setFontSize(hydrated.fontSize)
     setDiffThemes(hydrated.diffThemes ?? DEFAULT_DIFF_THEMES)
     setCrewDefaults(hydrated.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
+    setChatLinkBrowser(hydrated.chatLinkBrowser ?? 'anvil')
     setAutoCompactContext(hydrated.autoCompactContext ?? true)
     setContextCompactionThreshold(hydrated.contextCompactionThreshold ?? 75)
     setKeybindings(hydrated.keybindings)
@@ -759,6 +761,18 @@ export function SettingsPage(): JSX.Element {
                 </SettingRow>
               </SettingsPanel>
             </>}
+            {section === 'general' && <SettingsPanel title="Chat">
+              <SettingRow title="Open links in" description="Choose where web links from chat open in the desktop app.">
+                <Select aria-label="Open chat links in" value={chatLinkBrowser} onChange={(event) => {
+                  const browser = event.target.value === 'system' ? 'system' : 'anvil'
+                  setChatLinkBrowser(browser)
+                  persist({ chatLinkBrowser: browser })
+                }}>
+                  <option value="anvil">Anvil browser</option>
+                  <option value="system">System default browser</option>
+                </Select>
+              </SettingRow>
+            </SettingsPanel>}
             {section === 'general' && <UpdateSettings />}
             {section === 'general' && activeProject && (
               <SettingsPanel title={<><span aria-hidden="true">▲ </span>Danger zone</>} tone="danger">
