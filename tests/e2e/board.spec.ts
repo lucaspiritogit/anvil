@@ -40,7 +40,7 @@ test('starting a card dispatches it with the composer selection and moves it to 
 test('the task menu archives a finished task and its view unarchives it', async ({ page }) => {
   await page.goto(fixture)
   const board = page.getByRole('button', { name: 'Board', exact: true })
-  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
+  const task = page.getByRole('main').getByRole('button', { name: 'Open task: Polish task cards', exact: true })
   const archive = page.getByRole('menuitem', { name: 'Archive', exact: true })
   await board.click()
   await task.click({ button: 'right' })
@@ -62,7 +62,7 @@ test('the task menu archives a finished task and its view unarchives it', async 
 test('a failed archive keeps the task and reports the error', async ({ page }) => {
   await page.goto(`${fixture}?settleFailure=1`)
   await page.getByRole('button', { name: 'Board', exact: true }).click()
-  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
+  const task = page.getByRole('main').getByRole('button', { name: 'Open task: Polish task cards', exact: true })
   await task.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click()
   await expect(page.getByRole('status', { name: 'Notifications' })).toContainText('Settlement failed for testing')

@@ -70,7 +70,7 @@ test('choosing this computer while the home server is remote starts the session 
 test('board cards identify the execution computer for active and archived tasks', async ({ page }) => {
   await page.goto(`${fixture}?electron&machineNames`)
   await page.getByRole('button', { name: 'Board', exact: true }).click()
-  const card = (title: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Open task: ${title}`, exact: true }) })
+  const card = (title: string) => page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('button', { name: `Open task: ${title}`, exact: true }) })
   await expect(card('Review sidebar changes')).toContainText('Studio')
   await expect(card('Build streaming support')).toContainText('Build-PC')
   await expect(card('Clean up old logs')).toContainText('Build-PC')

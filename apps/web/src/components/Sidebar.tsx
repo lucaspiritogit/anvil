@@ -1,45 +1,97 @@
-import type { JSX, ReactNode, RefObject } from 'react'
-import { useEffect, useMemo, useState } from 'react'
-import type { TaskKind } from '@anvil/protocol/types'
+import type { JSX, RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
-import { SidebarSessionList } from './SidebarTaskList'
+import { SidebarTreeList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
-import { sidebarTasks } from './sidebar-tasks'
+import { SIDEBAR_FILTERS, normalizeSidebarQuery, sidebarTree, type SidebarFilter } from './sidebar-grouping'
 import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
 
 const ICON_BUTTON = 'grid size-8 shrink-0 place-items-center text-dim hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent'
+const COLLAPSED_KEY = 'anvil.sidebar.collapsedSessions'
 
-function SectionHeader({ label, count, newLabel, shortcut, disabled, onNew, children }: {
-  label: string
-  count: number
-  newLabel: string
-  shortcut?: string
-  disabled: boolean
-  onNew: () => void
-  children?: ReactNode
-}): JSX.Element {
+function readCollapsed(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
+    return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function QuietSearch({ value, onChange }: { value: string; onChange: (value: string) => void }): JSX.Element {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [focused, setFocused] = useState(false)
+  const engaged = focused || value !== ''
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 pl-4 pr-2">
-      <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-soft">{label}</h2>
-      <span className="font-mono text-[11px] tabular-nums text-faint">{count}</span>
-      {children}
+    <div className="flex h-8 min-w-0 flex-1 items-center">
       <button
         type="button"
-        className="group ml-auto flex h-7 shrink-0 items-center gap-2 px-1.5 hover:bg-hover disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-accent"
-        aria-label={newLabel}
-        title={newLabel}
-        disabled={disabled}
-        onClick={onNew}
+        tabIndex={-1}
+        aria-hidden="true"
+        title="Search sessions and tasks (/)"
+        className={cn('grid size-8 shrink-0 place-items-center hover:text-fg', engaged ? 'text-soft' : 'text-faint')}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => inputRef.current?.focus()}
       >
-        {shortcut && <kbd aria-hidden="true" className="font-mono text-[11px] text-faint">{shortcut}</kbd>}
-        <span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center bg-accent text-canvas group-disabled:bg-overlay group-disabled:text-faint">
-          <Icon icon="plus" size={12} />
-        </span>
+        <Icon icon="search" size={14} aria-hidden="true" />
       </button>
+      <input
+        ref={inputRef}
+        type="search"
+        aria-label="Search tasks"
+        title={engaged ? undefined : 'Search sessions and tasks (/)'}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          onChange('')
+          event.currentTarget.blur()
+        }}
+        className={cn(
+          'h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-fg caret-accent outline-none [&::-webkit-search-cancel-button]:appearance-none',
+          !engaged && 'cursor-pointer'
+        )}
+      />
+      {value && (
+        <button type="button" className="grid size-7 shrink-0 place-items-center text-faint hover:text-fg" aria-label="Clear search" title="Clear search" onClick={() => { onChange(''); inputRef.current?.focus() }}>
+          <Icon icon="x" size={13} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; counts: Record<SidebarFilter, number>; onChange: (filter: SidebarFilter) => void }): JSX.Element {
+  return (
+    <div role="tablist" aria-label="Filter sessions and tasks" className="flex shrink-0 gap-0.5 px-2 pb-1.5">
+      {SIDEBAR_FILTERS.map((option) => {
+        const selected = option.id === filter
+        return (
+          <button
+            key={option.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            className={cn(
+              'flex h-7 items-center gap-1.5 px-2 text-[12.5px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent',
+              selected ? 'row-selected text-fg' : 'text-dim hover:bg-hover hover:text-soft'
+            )}
+            onClick={() => onChange(option.id)}
+          >
+            {option.label}
+            <span className={cn('font-mono text-[11px] tabular-nums', selected ? 'text-soft' : 'text-faint')}>{counts[option.id]}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -65,6 +117,8 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useStore((state) => state.toggleSidebar)
   const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<SidebarFilter>('all')
+  const [collapsed, setCollapsed] = useState(readCollapsed)
   const [now, setNow] = useState(Date.now())
 
   useEffect(() => {
@@ -76,12 +130,18 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
     setSearch('')
   }, [workspaceId])
 
-  const query = search.trim().toLowerCase()
+  const query = normalizeSidebarQuery(search)
 
-  const snapshots = useSidebarIssueSnapshots(Boolean(query))
-  const { sessions } = useMemo(() => sidebarTasks({
-    workspaceId, projects, tasks, query, snapshots, taskSeenAt
-  }), [workspaceId, projects, tasks, query, snapshots, taskSeenAt])
+  const snapshots = useSidebarIssueSnapshots(false)
+  const tree = useMemo(() => sidebarTree({
+    workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt
+  }), [workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt])
+  const toggleSession = useCallback((sessionId: string) => setCollapsed((previous) => {
+    const next = new Set(previous)
+    if (!next.delete(sessionId)) next.add(sessionId)
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next])) } catch { }
+    return next
+  }), [])
   const reviewCount = useMemo(() => tasks.filter(isShipQueueTask).length, [tasks])
   const scope = view.kind === 'board' ? view.sessionId ?? null : null
   const navigate = (show: () => void): void => {
@@ -89,7 +149,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
     if (mobileNavigation) onNavigate()
   }
   const toggleScope = (taskId: string): void => navigate(() => showBoard(scope === taskId ? undefined : taskId))
-  const compose = (kind: TaskKind): void => navigate(() => focusTaskComposer(kind))
   const sidebarHidden = mobileNavigation ? !mobileNavigationOpen : sidebarCollapsed
   const pages: { label: string; icon: IconName; current: boolean; open: () => void }[] = [
     { label: 'Board', icon: 'square-kanban', current: view.kind === 'board', open: () => navigate(() => showBoard()) },
@@ -137,41 +196,31 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         </button>
       </WindowTitlebar>
 
-      <div className="shrink-0 px-2 pt-2 pb-1">
-        <div className="group flex h-8 items-center gap-2.5 px-2 text-dim hover:bg-hover focus-within:bg-hover focus-within:text-fg">
-          <Icon icon="search" size={14} className="shrink-0" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search tasks"
-            placeholder="Search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Escape' && search) { event.preventDefault(); setSearch('') } }}
-            className="w-full min-w-0 bg-transparent text-xs text-fg placeholder:text-dim outline-none [&::-webkit-search-cancel-button]:appearance-none"
-          />
-          {search ? (
-            <button className="text-dim hover:text-fg" aria-label="Clear search" onClick={() => setSearch('')}>
-              <Icon icon="x" size={14} aria-hidden="true" />
-            </button>
-          ) : (
-            <kbd aria-hidden="true" className="font-mono text-[11px] text-faint opacity-0 transition-opacity group-hover:opacity-100">/</kbd>
-          )}
-        </div>
-      </div>
-
-      <nav aria-label="Sessions" className="flex min-h-0 flex-1 flex-col">
-        <SectionHeader
-          label="Sessions"
-          count={sessions.length}
-          newLabel="New session"
+      <div className="flex shrink-0 items-center gap-1 pl-1.5 pr-2 pt-1.5">
+        <QuietSearch value={search} onChange={setSearch} />
+        <button
+          type="button"
+          className={cn(ICON_BUTTON, 'disabled:text-faint disabled:hover:bg-transparent')}
+          aria-label="New task"
+          title="New task"
           disabled={!workspaceId}
-          onNew={() => compose('session')}
-        />
-        <SidebarSessionList
-          sessions={sessions}
-          hasSearch={Boolean(query)}
+          onClick={() => navigate(() => focusTaskComposer('task'))}
+        >
+          <Icon icon="plus" size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <FilterTabs filter={filter} counts={tree.counts} onChange={setFilter} />
+
+      <nav aria-label="Sessions and tasks" className="flex min-h-0 flex-1 flex-col border-t border-line">
+        <SidebarTreeList
+          tree={tree}
+          onNewSession={workspaceId ? () => navigate(() => focusTaskComposer('session')) : undefined}
+          narrowing={Boolean(query) || filter !== 'all'}
+          collapsed={collapsed}
+          onToggleSession={toggleSession}
           scope={scope}
           onToggleScope={toggleScope}
+          snapshots={snapshots}
           now={now}
           view={view}
           onNavigate={mobileNavigation ? onNavigate : undefined}

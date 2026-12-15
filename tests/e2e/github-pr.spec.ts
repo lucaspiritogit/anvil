@@ -44,7 +44,7 @@ test('Open PR previews the remote, drafts editable fields, and shows created PR 
   await expect(ship).toBeEnabled()
   await expect(more).toBeFocused()
   await page.getByRole('button', { name: 'Board', exact: true }).click()
-  await expect(page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true }) })).toContainText('#42')
+  await expect(page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true }) })).toContainText('#42')
 })
 
 test('cancelling the PR dialog does not push or ship', async ({ page }) => {
@@ -71,7 +71,7 @@ for (const [platform, modifier] of [['darwin', 'Meta'], ['linux', 'Control']] as
       window.anvil.github.openUrl = async (url) => { urls.push(url) }
     })
     const board = page.getByRole('button', { name: 'Board', exact: true })
-    const reviewTask = page.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true })
+    const reviewTask = page.getByRole('main').getByRole('button', { name: 'Open task: Review sidebar changes', exact: true })
     await board.click()
     await reviewTask.dispatchEvent('click', modifier === 'Meta' ? { metaKey: true } : { ctrlKey: true })
     await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()

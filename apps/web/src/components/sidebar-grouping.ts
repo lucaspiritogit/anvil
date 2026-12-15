@@ -1,4 +1,4 @@
-import type { Project, Task } from '@anvil/protocol/types'
+import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { taskActivityAt } from '@anvil/protocol/task-review'
 import { needsAttention, taskStatusKind, type TaskStatusKind } from './task-status'
@@ -54,10 +54,10 @@ export function normalizeSidebarQuery(query: string): string {
   return query.trim().toLowerCase()
 }
 
-export function matchesSidebarSearch(task: Task, project: Project | undefined, query: string): boolean {
+export function matchesSidebarSearch(task: Task, project: Project | undefined, query: string, extra: readonly string[] = []): boolean {
   const search = normalizeSidebarQuery(query)
   if (!search) return true
-  const fields = [task.title, task.prompt.trim().split('\n')[0], task.branchName, project?.name]
+  const fields = [task.title, task.prompt.trim().split('\n')[0], task.branchName, project?.name, ...extra]
   return fields.some((text) => text?.toLowerCase().includes(search))
 }
 
@@ -65,13 +65,14 @@ function byActivity(first: { task: Task }, second: { task: Task }): number {
   return taskActivityAt(second.task) - taskActivityAt(first.task)
 }
 
-export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {} }: {
+export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {}, snapshots }: {
   workspaceId: string | null
   projects: Project[]
   tasks: Task[]
   query?: string
   filter?: SidebarFilter
   taskSeenAt?: Record<string, number>
+  snapshots?: ReadonlyMap<string, TaskIssueSnapshot | null>
 }): SidebarTree {
   const projectById = new Map(projects.map((project) => [project.id, project]))
   const live = tasks.filter((task) => task.workspaceId === workspaceId && task.settledAt === undefined)
@@ -82,7 +83,8 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
   const narrowing = normalizeSidebarQuery(query) !== '' || filter !== 'all'
   const projectOf = (task: Task) => task.projectId ? projectById.get(task.projectId) : undefined
   const passes = (task: Task, status: TaskStatusKind) =>
-    matchesSidebarFilter(status, filter) && matchesSidebarSearch(task, projectOf(task), query)
+    matchesSidebarFilter(status, filter)
+    && matchesSidebarSearch(task, projectOf(task), query, snapshots?.get(task.id)?.children.map((issue) => issue.title))
   const tally = (status: TaskStatusKind) => {
     for (const option of SIDEBAR_FILTERS) if (matchesSidebarFilter(status, option.id)) counts[option.id] += 1
   }

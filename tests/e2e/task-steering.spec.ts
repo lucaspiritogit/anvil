@@ -87,8 +87,8 @@ test('rejected steering preserves the draft and allows retry', async ({ page }) 
 test('pending task shows its queued indicator and accepts a recovery prompt', async ({ page }, testInfo) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&pending=1')
   await page.getByRole('button', { name: 'Board', exact: true }).click()
-  const boardTask = page.getByRole('button', { name: 'Open task: Layout test task', exact: true })
-  const queuedIndicator = page.getByRole('listitem').filter({ has: boardTask }).getByTitle('Queued', { exact: true })
+  const boardTask = page.getByRole('main').getByRole('button', { name: 'Open task: Layout test task', exact: true })
+  const queuedIndicator = page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Open task: Layout test task', exact: true }) }).getByTitle('Queued', { exact: true })
   await expect(queuedIndicator).toHaveClass(/text-idle/)
   await expect(queuedIndicator).toContainText('□')
   await boardTask.click()
@@ -203,7 +203,7 @@ test('steer composer attaches files and keeps the draft across navigation', asyn
 
   await page.getByRole('button', { name: 'Board', exact: true }).click()
   await expect(composer).toHaveCount(0)
-  await page.getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
   await expect(input).toHaveValue('Half typed instruction')
   await expect(files.getByText('notes.txt')).toBeVisible()
 

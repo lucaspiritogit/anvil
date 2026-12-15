@@ -5,7 +5,7 @@ const fixture = '/tests/e2e/fixture/'
 test('right-click deletion requires confirmation and removes the task', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Board', exact: true }).click()
-  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
+  const task = page.getByRole('main').getByRole('button', { name: 'Open task: Polish task cards', exact: true })
   await task.click({ button: 'right' })
   const deletion = page.getByRole('menuitem', { name: 'Delete', exact: true })
   await expect(page.getByRole('menuitem', { name: 'Archive', exact: true })).toBeFocused()
@@ -31,13 +31,13 @@ test('right-click deletion requires confirmation and removes the task', async ({
   await dialog.getByRole('button', { name: 'Delete task', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(task).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Open task: Build streaming support', exact: true })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button', { name: 'Open task: Build streaming support', exact: true })).toBeVisible()
 })
 
 test('failed deletion keeps the task and shows the error', async ({ page }) => {
   await page.goto(`${fixture}?deleteFailure=1`)
   await page.getByRole('button', { name: 'Board', exact: true }).click()
-  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
+  const task = page.getByRole('main').getByRole('button', { name: 'Open task: Polish task cards', exact: true })
   await task.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete task', exact: true }).click()

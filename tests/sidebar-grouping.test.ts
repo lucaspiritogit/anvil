@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import type { Project, Task } from '@anvil/protocol/types'
+import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import {
   formatDiffStat, matchesSidebarFilter, matchesSidebarSearch, relativeAge, sessionChildNeedsYou, sidebarTree, taskRowMeta
 } from '../apps/web/src/components/sidebar-grouping'
@@ -125,6 +125,13 @@ describe('sidebar tree', () => {
     expect(shape(tree(tasks, { query: ' TOKEN ' }))).toEqual({ sessions: [['s1', ['c1']]], standalone: ['t1'] })
     expect(shape(tree(tasks, { query: 'refresh' }))).toEqual({ sessions: [['s1', []]], standalone: [] })
     expect(shape(tree(tasks, { query: 'anvil' })).sessions).toHaveLength(2)
+  })
+
+  test('search also matches issue titles from task snapshots', () => {
+    const tasks = [session('s1'), makeTask('c1', { parentTaskId: 's1' }), makeTask('t1')]
+    const snapshots = new Map([['t1', { children: [{ title: 'Wire quiet search' }] } as unknown as TaskIssueSnapshot]])
+    const result = sidebarTree({ workspaceId: 'ws-1', projects: [project], tasks, taskSeenAt: seen(tasks), query: 'quiet', snapshots })
+    expect(shape(result)).toEqual({ sessions: [], standalone: ['t1'] })
   })
 })
 
