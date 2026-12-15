@@ -73,6 +73,7 @@ export interface ClientHost {
   openAnvilUrl(url: string): Promise<void>
   browserState(taskId: string): Promise<BrowserObservationState>
   browserLayout(layout: BrowserObservationLayout): Promise<void>
+  browserCapture?(taskId: string): Promise<string | null>
   browserViewport(input: BrowserViewportRequest): Promise<BrowserObservationState>
   browserNavigate?(input: BrowserNavigationRequest): Promise<BrowserObservationState>
   onBrowserChanged(handler: (state: BrowserObservationState) => void): () => void
@@ -281,6 +282,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       ...(host.openChatUrl ? { openExternal: host.openChatUrl } : {}),
       state: host.browserState,
       layout: host.browserLayout,
+      ...(host.browserCapture ? { capture: host.browserCapture } : {}),
       viewport: host.browserViewport,
       ...(host.browserNavigate ? { navigate: (input: BrowserNavigationRequest): Promise<BrowserObservationState> => {
         const machineId = router.taskMachine(input.taskId)

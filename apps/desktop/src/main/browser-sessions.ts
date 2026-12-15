@@ -281,6 +281,13 @@ export class BrowserSessionManager {
     this.place(session)
   }
 
+  async capture(taskId: string): Promise<string | null> {
+    const session = this.sessions.get(taskId)
+    if (!session || session.view.webContents.isDestroyed() || !session.layout?.visible) return null
+    const image = await session.view.webContents.capturePage()
+    return image.isEmpty() ? null : `data:image/jpeg;base64,${image.toJPEG(90).toString('base64')}`
+  }
+
   viewport(taskId: string, viewport: BrowserViewport): BrowserObservationState {
     const session = this.session(taskId)
     if (!BROWSER_VIEWPORTS[viewport]) throw new Error('Browser viewport must be desktop or mobile')

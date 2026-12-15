@@ -448,6 +448,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:open-anvil-url', openExternalAnvilUrl)
     desktop.handle('desktop:browser-state', (taskId) => browserSessions.state(taskId))
     desktop.handle('desktop:browser-layout', (layout) => browserSessions.layout(layout))
+    desktop.handle('desktop:browser-capture', (taskId) => browserSessions.capture(taskId))
     desktop.handle('desktop:browser-viewport', (input) => browserSessions.viewport(input.taskId, input.viewport))
     desktop.handle('desktop:browser-navigate', (input) => {
       if (input.machineId) browserTaskMachines.set(input.taskId, input.machineId)

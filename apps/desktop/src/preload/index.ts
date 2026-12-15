@@ -56,6 +56,7 @@ const api = createAnvilApi('anvil://app', {
   openAnvilUrl: (value) => ipcRenderer.invoke('desktop:open-anvil-url', value),
   browserState: (taskId) => ipcRenderer.invoke('desktop:browser-state', taskId),
   browserLayout: (layout) => ipcRenderer.invoke('desktop:browser-layout', layout),
+  browserCapture: (taskId) => ipcRenderer.invoke('desktop:browser-capture', taskId),
   browserViewport: (input) => ipcRenderer.invoke('desktop:browser-viewport', input),
   browserNavigate: (input) => ipcRenderer.invoke('desktop:browser-navigate', input),
   serverTarget: () => ipcRenderer.invoke('desktop:server-target'),

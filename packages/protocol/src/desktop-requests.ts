@@ -28,6 +28,7 @@ export interface DesktopRequests {
   'desktop:open-anvil-url': string
   'desktop:browser-state': string
   'desktop:browser-layout': BrowserObservationLayout
+  'desktop:browser-capture': string
   'desktop:browser-viewport': BrowserViewportRequest
   'desktop:browser-navigate': BrowserNavigationRequest
   'desktop:server-target': undefined
