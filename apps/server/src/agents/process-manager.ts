@@ -11,7 +11,7 @@ import { getAgentAdapter } from './adapters'
 import { listModels } from './models'
 import type { AgentExecutor, TaskResult, TaskSteeringInput } from './agent-executor'
 import { MessageImages } from './message-images'
-import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION } from './task-prompts'
+import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION, UI_SCREENSHOT_INSTRUCTION } from './task-prompts'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -453,17 +453,19 @@ export class AgentProcessManager extends EventEmitter {
         }
         if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(key, client)
         const toolNames = new Set(taskTools?.mcpServers.map((server) => server.name) ?? [])
-        const prompt = [
-          input.prompt,
+        const instructions = [
+          ...(taskTools ? [UI_SCREENSHOT_INSTRUCTION] : []),
           ...(toolNames.has('anvil_browser') ? [BROWSER_TOOL_INSTRUCTION] : []),
           ...(toolNames.has('anvil_ports') ? [PORT_TOOL_INSTRUCTION] : []),
           ...(toolNames.has('anvil_projects') ? [PROJECT_TOOL_INSTRUCTION] : [])
-        ].join('\n')
+        ]
+        const withInstructions = (prompt: string) => [prompt, ...instructions].join('\n')
         const saveTaskMedia = this.saveTaskMedia
         const saveMedia: TaskInput['saveMedia'] = saveTaskMedia ? (media) => saveTaskMedia(opts.taskId, media) : undefined
         const messageImages = saveMedia ? new MessageImages(input.cwd, saveMedia) : undefined
         return await client.execute({
-          ...input, taskId: key, prompt, mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal,
+          ...input, taskId: key, prompt: withInstructions(input.prompt), mcpServers: taskTools?.mcpServers, onStarted, signal: controller.signal,
+          ...(input.resumeFallbackPrompt ? { resumeFallbackPrompt: withInstructions(input.resumeFallbackPrompt) } : {}),
           ...(saveMedia ? { saveMedia } : {})
         },
           (event) => this.emitExecutorEvent(messageImages && event.type === 'output' ? { ...event, event: messageImages.attach(event.event) } : event, issueId, owner))
