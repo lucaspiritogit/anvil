@@ -21,6 +21,7 @@ import * as schema from './db/schema'
 import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { advanceTaskWorkingTime, isTaskWorking, type TaskWorkingTime } from '@anvil/protocol/task-timing'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
+import { isSessionTask, sessionPreview } from '@anvil/protocol/task-sessions'
 import { DEFAULT_KEYBINDINGS, normalizeKeybindings } from '@anvil/protocol/keybindings'
 import type { Project, Task, TaskComment, TaskEvent, TaskTurnUsage, Settings, TaskExecutionState, Workspace, WorkspacePreferences, ComposerPreferences, TaskResultNotice, TaskResultNoticeChange, TaskResultNoticeKind } from '@anvil/protocol/types'
 import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_COLOR_PATTERN, isWallpaperId } from '@anvil/protocol/appearance'
@@ -170,6 +171,8 @@ function toTask(row: TaskRow): Task {
   return {
     id: row.id,
     checkoutMode: row.checkoutMode,
+    ...(row.kind === 'session' ? { kind: 'session' as const } : {}),
+    ...(row.parentTaskId === null ? {} : { parentTaskId: row.parentTaskId }),
     ...(row.startBase === null ? {} : { startBase: row.startBase }),
     ...(row.projectId === null ? {} : { projectId: row.projectId }),
     ...(row.crewPattern === null ? {} : { crewPattern: row.crewPattern }),
@@ -260,7 +263,14 @@ function withoutDerived(task: Task): Task {
   const persistedTask = { ...task }
   delete persistedTask.pullRequest
   delete persistedTask.reasoningEffort
+  delete persistedTask.lastMessage
   return persistedTask
+}
+
+function withLastMessage(task: Task, summary: string | null | undefined): Task {
+  if (!isSessionTask(task)) return task
+  const lastMessage = sessionPreview(summary)
+  return lastMessage === undefined ? task : { ...task, lastMessage }
 }
 
 function withReasoningEffort(task: Task, state: TaskExecutionState | undefined): Task {
@@ -304,6 +314,8 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     projectId: task.projectId ?? null,
     crewPattern: task.crewPattern ?? null,
     checkoutMode: task.checkoutMode ?? 'worktree',
+    kind: task.kind ?? 'task',
+    parentTaskId: task.parentTaskId ?? null,
     startBase: task.startBase ?? null,
     expectedFiles: task.expectedFiles ?? null,
     reviewPaths: task.reviewPaths ?? null,
@@ -925,8 +937,22 @@ export class Store {
     const db = this.workspaceConnection(workspaceId).db
     const pullRequests = new Map(db.select().from(schema.taskPullRequests).all().map((link) => [link.taskId, link]))
     const executions = new Map(db.select().from(schema.taskExecutions).all().map((row) => [row.taskId, row.state]))
-    return db.select().from(tasks).where(isNull(tasks.designId)).orderBy(desc(tasks.startedAt)).all()
-      .map((row) => withCurrentPullRequest(withReasoningEffort(toTask(row), executions.get(row.id)), pullRequests.get(row.id)))
+    const rows = db.select().from(tasks).where(isNull(tasks.designId)).orderBy(desc(tasks.startedAt)).all()
+    const sessionIds = rows.filter((row) => row.kind === 'session').map((row) => row.id)
+    const summaries = new Map<string, string | null>(sessionIds.length
+      ? db.select({ taskId: taskReports.taskId, summary: taskReports.summary }).from(taskReports)
+        .where(inArray(taskReports.taskId, sessionIds)).all().map((report) => [report.taskId, report.summary])
+      : [])
+    return rows.map((row) => withLastMessage(
+      withCurrentPullRequest(withReasoningEffort(toTask(row), executions.get(row.id)), pullRequests.get(row.id)),
+      summaries.get(row.id)
+    ))
+  }
+
+  private withSessionMessage(db: AnvilDatabase, task: Task): Task {
+    if (!isSessionTask(task)) return task
+    const report = db.select({ summary: taskReports.summary }).from(taskReports).where(eq(taskReports.taskId, task.id)).get()
+    return withLastMessage(task, report?.summary)
   }
 
   getTaskResultNotices(workspaceId = this.getActiveWorkspace().id): TaskResultNotice[] {
@@ -1073,7 +1099,7 @@ export class Store {
     for (const change of noticeChanges) this.taskResultNoticeChanged(change)
     if (current.status !== next.status || current.deliveryStatus !== next.deliveryStatus) this.activityChanged()
     const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
-    return withCurrentPullRequest(withReasoningEffort(next, execution), link)
+    return this.withSessionMessage(db, withCurrentPullRequest(withReasoningEffort(next, execution), link))
   }
 
   settleTask(id: string, now = Date.now()): Task {
@@ -1106,7 +1132,7 @@ export class Store {
       if (row) {
         const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
         const execution = db.select().from(schema.taskExecutions).where(eq(schema.taskExecutions.taskId, id)).get()?.state
-        return withCurrentPullRequest(withReasoningEffort(toTask(row), execution), link)
+        return this.withSessionMessage(db, withCurrentPullRequest(withReasoningEffort(toTask(row), execution), link))
       }
     }
     return undefined

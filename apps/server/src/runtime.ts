@@ -39,6 +39,7 @@ import { createTaskCompletion, type TaskCompletion } from './tasks/completion'
 import { createTaskChecks } from './tasks/task-checks'
 import { taskRiskFlags, type RiskKind } from '@anvil/protocol/task-risk'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import type { Task } from '@anvil/protocol/types'
 
 const AUTO_SHIP_BLOCKERS = new Set<RiskKind>(['secrets', 'migration', 'ci', 'deletion'])
@@ -198,7 +199,9 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     }
     const portConnection = await openPortTools(taskId)
     const projectConnection = await openProjectTools(taskId)
+    const owner = store.getTask(taskId)
     return {
+      ...(owner && isSessionTask(owner) ? { session: true } : {}),
       mcpServers: [
         ...(issueConnection ? [{ name: 'anvil_issue_tracker', url: issueConnection.url, headers: issueConnection.headers, required: true }] : []),
         ...(browserConnection ? [{ name: 'anvil_browser', url: browserConnection.url, headers: browserConnection.headers, required: false }] : []),

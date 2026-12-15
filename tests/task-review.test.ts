@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest'
 import type { Task } from '@anvil/protocol/types'
 import {
-  compareTasksByInboxOrder,
+  compareTasksInInboxGroup,
   isTaskFinishedUnseen,
   isTaskWorking,
   taskActivityAt,
-  taskAttentionRank,
+  taskInboxGroup,
   taskNeedsReview
 } from '@anvil/protocol/task-review'
 
@@ -60,61 +60,48 @@ test('working detection covers running tasks and active delivery states', () => 
   expect(isTaskWorking(makeTask({ deliveryStatus: 'merge_conflict', settledAt: 300 }))).toBe(false)
 })
 
-test('inbox rank orders unseen finished, working, queued, then opened idle sessions', () => {
-  const unseenReview = makeTask({ id: 'review', deliveryStatus: 'reviewable' })
-  const unseenApproved = makeTask({ id: 'approved', deliveryStatus: 'approved' })
-  const unseenNoChanges = makeTask({ id: 'no-changes', deliveryStatus: 'no_changes' })
-  const unseenLocal = makeTask({ id: 'local', checkoutMode: 'local', deliveryStatus: 'reviewable' })
-  const unseenFailed = makeTask({ id: 'failed', status: 'failed', deliveryStatus: 'agent_failed' })
+test('inbox groups follow what a task needs, not whether it was opened', () => {
+  const review = makeTask({ id: 'review', deliveryStatus: 'reviewable' })
+  const localReview = makeTask({ id: 'local', checkoutMode: 'local', deliveryStatus: 'reviewable' })
+  const agentFailed = makeTask({ id: 'failed', status: 'failed', deliveryStatus: 'agent_failed' })
+  const deliveryFailed = makeTask({ id: 'delivery-failed', deliveryStatus: 'failed' })
+  for (const waiting of [review, localReview, agentFailed, deliveryFailed]) {
+    expect(taskInboxGroup(waiting, undefined)).toBe('needs-you')
+    expect(taskInboxGroup(waiting, 250)).toBe('needs-you')
+  }
+
+  const approved = makeTask({ id: 'approved', deliveryStatus: 'approved' })
+  const noChanges = makeTask({ id: 'no-changes', deliveryStatus: 'no_changes' })
+  const localDone = makeTask({ id: 'local-done', checkoutMode: 'local', deliveryStatus: 'unavailable' })
+  for (const finished of [approved, noChanges, localDone]) {
+    expect(taskInboxGroup(finished, undefined)).toBe('needs-you')
+    expect(taskInboxGroup(finished, 150)).toBe('needs-you')
+    expect(taskInboxGroup(finished, 200)).toBe('done')
+  }
+
   const running = makeTask({ id: 'running', status: 'running', deliveryStatus: 'working', endedAt: undefined })
   const finalizing = makeTask({ id: 'finalizing', deliveryStatus: 'finalizing' })
   const didNotCommit = makeTask({ id: 'did-not-commit', deliveryStatus: 'did_not_commit' })
   const conflict = makeTask({ id: 'conflict', deliveryStatus: 'merge_conflict' })
   const queued = makeTask({ id: 'queued', status: 'pending', deliveryStatus: 'preparing', endedAt: undefined })
-  const cancelled = makeTask({ id: 'cancelled', status: 'cancelled', deliveryStatus: 'unavailable' })
-
-  for (const finished of [unseenReview, unseenApproved, unseenNoChanges, unseenLocal, unseenFailed]) {
-    expect(taskAttentionRank(finished, undefined)).toBe(0)
-    expect(taskAttentionRank(finished, 150)).toBe(0)
-    expect(taskAttentionRank(finished, 200)).toBe(3)
-    expect(taskAttentionRank(finished, 250)).toBe(3)
+  for (const working of [running, finalizing, didNotCommit, conflict, queued]) {
+    expect(taskInboxGroup(working, undefined)).toBe('working')
+    expect(taskInboxGroup(working, 250)).toBe('working')
   }
 
-  expect(taskNeedsReview(unseenReview, 250)).toBe(true)
-
-  for (const working of [running, finalizing, didNotCommit, conflict]) {
-    expect(taskAttentionRank(working, undefined)).toBe(1)
-    expect(taskAttentionRank(working, 250)).toBe(1)
-  }
-
-  expect(taskAttentionRank(queued, undefined)).toBe(2)
-  expect(taskAttentionRank(cancelled, undefined)).toBe(3)
-  expect(taskAttentionRank(makeTask({ settledAt: 300 }), undefined)).toBe(3)
+  expect(taskInboxGroup(makeTask({ status: 'cancelled', deliveryStatus: 'unavailable' }), undefined)).toBe('done')
 })
 
-test('inbox comparator sorts by attention rank and tie-breaks by most recent activity', () => {
-  const unseenOld = makeTask({ id: 'unseen-old', deliveryStatus: 'reviewable', startedAt: 10, endedAt: 100 })
-  const unseenNew = makeTask({ id: 'unseen-new', status: 'failed', deliveryStatus: 'agent_failed', startedAt: 20, endedAt: 300 })
-  const workingOld = makeTask({ id: 'working-old', status: 'running', deliveryStatus: 'working', startedAt: 150, endedAt: undefined })
-  const workingNew = makeTask({ id: 'working-new', deliveryStatus: 'merge_conflict', startedAt: 50, endedAt: 400 })
+test('tasks in one inbox group sort by most recent activity with queued tasks last', () => {
+  const runningOld = makeTask({ id: 'running-old', status: 'running', deliveryStatus: 'working', startedAt: 150, endedAt: undefined })
+  const conflictNew = makeTask({ id: 'conflict-new', deliveryStatus: 'merge_conflict', startedAt: 50, endedAt: 400 })
   const queued = makeTask({ id: 'queued', status: 'pending', deliveryStatus: 'preparing', startedAt: 500, endedAt: undefined })
-  const openedNew = makeTask({ id: 'opened-new', deliveryStatus: 'reviewable', startedAt: 10, endedAt: 600 })
-  const openedOld = makeTask({ id: 'opened-old', deliveryStatus: 'no_changes', startedAt: 10, endedAt: 200 })
 
-  expect(taskActivityAt(workingOld)).toBe(150)
-  expect(taskActivityAt(openedNew)).toBe(600)
-
-  const seenAt = { 'opened-new': 650, 'opened-old': 250 }
-  const sorted = [openedOld, queued, workingOld, unseenOld, openedNew, workingNew, unseenNew]
-    .sort((first, second) => compareTasksByInboxOrder(first, second, seenAt))
-
-  expect(sorted.map((task) => task.id)).toEqual([
-    'unseen-new',
-    'unseen-old',
-    'working-new',
-    'working-old',
-    'queued',
-    'opened-new',
-    'opened-old'
+  expect(taskActivityAt(runningOld)).toBe(150)
+  expect(taskActivityAt(conflictNew)).toBe(400)
+  expect([queued, runningOld, conflictNew].sort(compareTasksInInboxGroup).map((task) => task.id)).toEqual([
+    'conflict-new',
+    'running-old',
+    'queued'
   ])
 })

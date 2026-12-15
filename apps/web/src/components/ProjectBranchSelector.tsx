@@ -15,6 +15,7 @@ interface Props {
   onStartBaseChange: (startBase?: string) => void
   onTransitioning: (transitioning: boolean) => void
   leading?: ReactNode
+  session?: boolean
 }
 
 type OpenPicker = 'project' | 'location' | 'branch' | null
@@ -25,7 +26,7 @@ const BRANCH_RETRY_INTERVAL_MS = 1_000
 const BRANCH_RETRY_LIMIT = 5
 
 export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disabled,
-  onCheckoutModeChange, onStartBaseChange, onTransitioning, leading }: Props): JSX.Element {
+  onCheckoutModeChange, onStartBaseChange, onTransitioning, leading, session = false }: Props): JSX.Element {
   const projects = useStore((state) => state.projects)
   const project = projects.find((project) => project.id === projectId)
   const selectProject = useStore((state) => state.selectProject)
@@ -241,9 +242,9 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
           aria-description={locationLabel}
           aria-haspopup="dialog"
           aria-expanded={open === 'location'}
-          title={worktree ? 'Runs on a dedicated branch in an isolated worktree, then lands through Ship' : 'Runs in the project’s current checkout as a single turn'}
+          title={session ? 'Sessions run in the project’s current checkout and start separate tasks for changes' : worktree ? 'Runs on a dedicated branch in an isolated worktree, then lands through Ship' : 'Runs in the project’s current checkout as a single turn'}
           className={triggerClass}
-          disabled={controlsDisabled}
+          disabled={controlsDisabled || session}
           onClick={() => setOpen('location')}
         >
           <Icon icon={worktree ? 'layers' : 'monitor'} size={15} className="shrink-0" aria-hidden="true" />

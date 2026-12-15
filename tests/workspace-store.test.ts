@@ -152,6 +152,26 @@ test('persists checkout settings and defaults omitted task records to managed wo
   expect(store.getTask(based.id)).toMatchObject({ checkoutMode: 'worktree', startBase: 'origin/main' })
 })
 
+test('persists session kind and parent links, and leaves ordinary tasks unmarked', () => {
+  const { open } = fixture()
+  let store = open()
+  addProject(store)
+  const session = store.addTask({ ...taskInput('session'), checkoutMode: 'local', kind: 'session' })
+  const child = store.addTask({ ...taskInput('child'), parentTaskId: session.id })
+  const plain = store.addTask({ ...taskInput('plain'), kind: 'task' })
+  expect(store.updateTask(session.id, { title: 'Renamed' })).toMatchObject({ kind: 'session', title: 'Renamed' })
+  store.close()
+
+  store = open()
+  expect(store.getTask(session.id)).toMatchObject({ kind: 'session', checkoutMode: 'local' })
+  expect(store.getTask(child.id)).toMatchObject({ parentTaskId: session.id })
+  expect(store.getTask(child.id)).not.toHaveProperty('kind')
+  expect(store.getTask(plain.id)).not.toHaveProperty('kind')
+  expect(store.getTask(plain.id)).not.toHaveProperty('parentTaskId')
+  expect(store.getTasks().find((task) => task.id === session.id)).toMatchObject({ kind: 'session' })
+  expect(store.getTasks().find((task) => task.id === child.id)).toMatchObject({ parentTaskId: session.id })
+})
+
 test('does not share mutable defaults, returned preferences or caller-owned objects', () => {
   const { open } = fixture()
   const store = open()

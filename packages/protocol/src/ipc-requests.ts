@@ -1,5 +1,5 @@
 import type { UpdatableAgentId } from './agent-updates'
-import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskFileAttachment, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskSteerMode } from './types'
+import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskFileAttachment, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskKind, TaskSteerMode } from './types'
 import type { BrowserHostResponse } from './browser-host'
 import type { PortExposeRequest } from './ports'
 
@@ -83,7 +83,7 @@ export interface IpcRequests {
   'tasks:diff': string
   'tasks:usage-turns': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
+  'tasks:start': { kind?: TaskKind; parentTaskId?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
   'crews:get': string
   'crews:message': import('./crews').CrewMessageInput
   'crews:answer': import('./crews').CrewAnswerInput

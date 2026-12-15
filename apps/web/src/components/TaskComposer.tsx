@@ -74,6 +74,9 @@ export function TaskComposer(): JSX.Element {
 function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: string | null; workspaceId: string | null; draftKey: string }): JSX.Element {
   const agents = useStore((state) => state.agents)
   const startTask = useStore((state) => state.startTask)
+  const openTask = useStore((state) => state.openTask)
+  const session = useStore((state) => state.taskComposerKind === 'session')
+  const setTaskComposerKind = useStore((state) => state.setTaskComposerKind)
   const [machineId, setMachineId] = useComposerMachine()
   const taskComposerFocusRequest = useStore((state) => state.taskComposerFocusRequest)
   const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
@@ -161,8 +164,8 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     prompt.setSelectionRange(prompt.value.length, prompt.value.length)
   }, [taskComposerFocusRequest])
 
-  const isolated = Boolean(projectId) && checkoutMode === 'worktree'
-  const crewUnavailable = !projectId ? 'Crews need a project' : isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
+  const isolated = Boolean(projectId) && checkoutMode === 'worktree' && !session
+  const crewUnavailable = session ? 'Sessions run a single agent' : !projectId ? 'Crews need a project' : isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
   const pattern = crewUnavailable ? 'single' : prefixed?.pattern ?? crewPattern
@@ -179,7 +182,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
       description: `Workflow: ${CREW_PATTERN_LABEL[crewChoice]}${selection === crewChoice ? ' · current' : ''}`,
       apply: () => selectWorkflow(crewChoice)
     }))),
-    ...(projectId ? [
+    ...(projectId && !session ? [
       { id: 'checkout:worktree', name: '/worktree', keywords: 'isolated branch checkout', description: `Run in an isolated worktree${checkoutMode === 'worktree' ? ' · current' : ''}`, apply: () => setCheckoutMode('worktree') },
       { id: 'checkout:local', name: '/local', keywords: 'current checkout', description: `Run in the current checkout${checkoutMode === 'local' ? ' · current' : ''}`, apply: () => setCheckoutMode('local') }
     ] : []),
@@ -222,7 +225,8 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         projectId,
         ...(machineId ? { machineId } : {}),
         agentId: primary.agentId,
-        checkoutMode: projectId ? checkoutMode : 'local',
+        ...(session ? { kind: 'session' as const } : {}),
+        checkoutMode: projectId && !session ? checkoutMode : 'local',
         ...(isolated && startBase ? { startBase } : {}),
         prompt: requestPrompt,
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
@@ -232,7 +236,10 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         ...(crew ? { crew } : {})
       })
       draft.clearSubmitted()
-      if (mounted.current) {
+      if (session && task) {
+        setTaskComposerKind('task')
+        void openTask(task.id)
+      } else if (mounted.current) {
         attachments.reset()
         if (crewOverride) updateChoice({ key: selection })
         const project = useStore.getState().projects.find((entry) => entry.id === task?.projectId)?.name ?? 'no project'
@@ -264,13 +271,14 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
 
   return (
     <div>
-      <h1 className="mb-8 text-center text-3xl font-semibold tracking-tight text-fg max-[700px]:mb-5 max-[700px]:text-2xl">Let’s start building</h1>
+      <h1 className="mb-8 text-center text-3xl font-semibold tracking-tight text-fg max-[700px]:mb-5 max-[700px]:text-2xl">{session ? 'Start a session' : 'Let’s start building'}</h1>
       {preferences.saveError && <p role="alert" className="text-danger">{preferences.saveError}. Change a task option to retry saving.</p>}
       {isolated && isRepository === false && <p role="alert" className="-mt-2 mb-3 text-xs text-danger">An isolated worktree requires a Git repository. Use the current checkout instead.</p>}
       <ProjectBranchSelector
         key={projectId ?? 'no-project'}
         projectId={projectId}
-        checkoutMode={projectId ? checkoutMode : 'local'}
+        checkoutMode={projectId && !session ? checkoutMode : 'local'}
+        session={session}
         onCheckoutModeChange={setCheckoutMode}
         startBase={startBase}
         disabled={busy}
@@ -281,7 +289,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
       <div className="corner-marks p-1.5">
       <form
         ref={composerRef}
-        aria-label="Start a task"
+        aria-label={session ? 'Start a session' : 'Start a task'}
         className={cn(
           '@container/composer relative overflow-hidden border border-line-strong bg-raised focus-within:border-accent/60 transition-colors',
           dragging && 'border-accent bg-accent/5',
@@ -315,12 +323,25 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         }}
       >
         <fieldset disabled={busy} className="min-w-0">
+          {session && (
+            <p className="flex items-center gap-2 px-5 pt-3 font-mono text-[11px] text-dim max-[700px]:px-4">
+              <Icon icon="waypoints" size={13} className="shrink-0 text-ember-400" aria-hidden="true" />
+              <span className="min-w-0 truncate"><span className="text-ember-400">Session</span> · stays open, never archives on its own, starts tasks for you</span>
+              <button
+                type="button"
+                className="ml-auto shrink-0 text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={() => { setTaskComposerKind('task'); promptRef.current?.focus() }}
+              >
+                Start a task instead
+              </button>
+            </p>
+          )}
           <textarea
             aria-label="Task prompt"
             ref={promptRef}
             rows={4}
             className="block w-full resize-none bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed outline-none placeholder:text-faint max-[700px]:min-h-[clamp(10rem,28dvh,12rem)] max-[700px]:px-4"
-            placeholder="Describe what you want done, or ask a question"
+            placeholder={session ? 'What should this session plan or look after?' : 'Describe what you want done, or ask a question'}
             value={prompt}
             onChange={(event) => { setPrompt(event.target.value); mentions.syncSelection(); slash.syncSelection() }}
             onSelect={() => { mentions.syncSelection(); slash.syncSelection() }}

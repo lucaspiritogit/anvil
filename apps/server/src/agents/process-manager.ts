@@ -11,7 +11,7 @@ import { getAgentAdapter } from './adapters'
 import { listModels } from './models'
 import type { AgentExecutor, TaskResult, TaskSteeringInput } from './agent-executor'
 import { MessageImages } from './message-images'
-import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION, UI_SCREENSHOT_INSTRUCTION } from './task-prompts'
+import { BROWSER_TOOL_INSTRUCTION, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION, SESSION_INSTRUCTION, UI_SCREENSHOT_INSTRUCTION } from './task-prompts'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -27,6 +27,7 @@ const ANSI = /\u001b\[[0-9;?]*[ -\/]*[@-~]/g
 
 export interface TaskToolConnection {
   mcpServers: NonNullable<TaskInput['mcpServers']>
+  session?: boolean
   close(): void | Promise<void>
 }
 
@@ -455,7 +456,8 @@ export class AgentProcessManager extends EventEmitter {
           ...(taskTools ? [UI_SCREENSHOT_INSTRUCTION] : []),
           ...(toolNames.has('anvil_browser') ? [BROWSER_TOOL_INSTRUCTION] : []),
           ...(toolNames.has('anvil_ports') ? [PORT_TOOL_INSTRUCTION] : []),
-          ...(toolNames.has('anvil_projects') ? [PROJECT_TOOL_INSTRUCTION] : [])
+          ...(toolNames.has('anvil_projects') ? [PROJECT_TOOL_INSTRUCTION] : []),
+          ...(toolNames.has('anvil_projects') && taskTools?.session ? [SESSION_INSTRUCTION] : [])
         ]
         const withInstructions = (prompt: string) => [prompt, ...instructions].join('\n')
         const saveTaskMedia = this.saveTaskMedia

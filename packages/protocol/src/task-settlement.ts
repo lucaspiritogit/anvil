@@ -1,5 +1,6 @@
 import type { Task } from './types'
 import { isLocalTask } from './task-checkout'
+import { isSessionTask } from './task-sessions'
 
 export const TASK_SETTLE_TTL_MS = 2 * 24 * 60 * 60 * 1000
 
@@ -19,7 +20,7 @@ export function canSettleTask(task: Task): boolean {
 }
 
 export function settlementDeadline(task: Task): number | undefined {
-  if (!canSettleTask(task)) return undefined
+  if (isSessionTask(task) || !canSettleTask(task)) return undefined
   // Older approved tasks predate reviewedAt, so use their completion time.
   const eligibleAt = task.unarchivedAt ?? (task.deliveryStatus === 'approved' ? task.reviewedAt ?? task.endedAt : task.endedAt)
   return eligibleAt === undefined ? undefined : eligibleAt + TASK_SETTLE_TTL_MS

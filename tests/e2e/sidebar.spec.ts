@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+import { chooseProject, restoreComposerSelection } from './composer-setup'
 
 const fixture = '/tests/e2e/fixture/'
 
@@ -138,11 +139,16 @@ test('large project collections do not add controls or overflow to the sidebar',
   await page.screenshot({ path: testInfo.outputPath('sidebar-workspace-wide.png') })
 })
 
-test('New Task shows its shortcut and / focuses search without stealing typing', async ({ page }) => {
+test('each container has its own create button and / focuses search without stealing typing', async ({ page }) => {
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')
   const search = sidebar.getByRole('searchbox', { name: 'Search tasks' })
-  await expect(sidebar.getByRole('button', { name: 'New task' }).locator('kbd')).toHaveText(/N$/)
+  const tasksNav = sidebar.getByRole('navigation', { name: 'Tasks' })
+  const sessionsNav = sidebar.getByRole('navigation', { name: 'Sessions' })
+  await expect(sidebar.getByRole('button', { name: 'New task' })).toHaveCount(1)
+  await expect(tasksNav.getByRole('button', { name: 'New task' }).locator('kbd')).toHaveText(/N$/)
+  await expect(sessionsNav.getByRole('button', { name: 'New session' })).toBeVisible()
+  await expect(sessionsNav.getByText('Long-lived chats that start tasks for you.')).toBeVisible()
   await expect(sidebar.getByRole('button', { name: 'Open terminal', exact: true })).toHaveCount(0)
 
   await page.locator('body').click({ position: { x: 600, y: 20 } })
@@ -154,21 +160,33 @@ test('New Task shows its shortcut and / focuses search without stealing typing',
   await expect(sidebar.getByRole('button', { name: 'Clear search' })).toBeVisible()
 })
 
-test('sidebar renders a flat cross-project task list without per-project headers or collapse arrows', async ({ page }) => {
+const taskOrder = (nav: Locator) => () => nav.locator('ul').first().locator(':scope > li[data-index]').evaluateAll((items) =>
+  items
+    .map((item) => ({
+      id: item.getAttribute('data-task-id') ?? `[${item.getAttribute('data-task-group')}]`,
+      index: Number(item.getAttribute('data-index'))
+    }))
+    .sort((a, b) => a.index - b.index)
+    .map((item) => item.id)
+)
+
+test('tasks are grouped by what they need across projects without per-project headers or collapse arrows', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')
   const nav = sidebar.getByRole('navigation', { name: 'Tasks' })
-  const activeItems = nav.locator('ul').first().locator(':scope > li[data-task-id]')
 
-  await expect(activeItems).toHaveCount(5)
-  await expect.poll(() => activeItems.evaluateAll((items) => {
-    const rows = items.map((item) => item.getBoundingClientRect())
+  await expect(nav.locator('ul').first().locator(':scope > li[data-task-id]')).toHaveCount(5)
+  await expect.poll(taskOrder(nav)).toEqual(['[needs-you]', 'review', 'approved', 'output', 'failed', '[working]', 'running'])
+  await expect.poll(() => nav.locator('ul').first().locator(':scope > li[data-index]').evaluateAll((items) => {
+    const rows = items
+      .sort((a, b) => Number(a.getAttribute('data-index')) - Number(b.getAttribute('data-index')))
+      .map((item) => item.getBoundingClientRect())
     return rows.every((row, index) => index === 0 || Math.abs(row.top - rows[index - 1].bottom) < 1)
   })).toBe(true)
+  await expect(nav.getByRole('heading')).toHaveText(['Tasks', /^Needs you\s*4$/, /^Working\s*1$/])
   await expect(nav.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true })).toBeVisible()
   await expect(nav.getByRole('button', { name: 'Open task: Layout test task', exact: true })).toBeVisible()
-  await expect(nav.getByRole('heading')).toHaveCount(0)
   await expect(nav.getByRole('button', { name: /^(Anvil|Workbench)$/i })).toHaveCount(0)
   await expect(nav.getByRole('button', { name: /collapse|expand/i })).toHaveCount(0)
 
@@ -177,7 +195,7 @@ test('sidebar renders a flat cross-project task list without per-project headers
   await expect(expandables.first()).toContainText('Archived')
 })
 
-test('inbox ordering keeps unseen finished and working tasks on top and moves opened tasks into the idle region', async ({ page }) => {
+test('ready-to-ship and failed tasks stay in Needs you after opening while finished tasks move to a compact Done group', async ({ page }) => {
   await page.addInitScript(() => {
     const seenAt = Date.now() - 5 * 60 * 1000
     window.localStorage.setItem('anvil-task-seen-at', JSON.stringify({
@@ -189,26 +207,16 @@ test('inbox ordering keeps unseen finished and working tasks on top and moves op
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(fixture)
   const nav = page.locator('aside[aria-label="Task sidebar"]').getByRole('navigation', { name: 'Tasks' })
-  const activeOrder = () => nav.locator('ul').first().locator(':scope > li[data-task-id]').evaluateAll((items) =>
-    items
-      .map((item) => ({ id: item.getAttribute('data-task-id')!, index: Number(item.getAttribute('data-index')) }))
-      .sort((a, b) => a.index - b.index)
-      .map((item) => item.id)
-  )
+  const order = taskOrder(nav)
 
-  await expect.poll(activeOrder).toEqual(['review', 'running', 'approved', 'output', 'failed'])
-  const reviewBefore = (await nav.locator('li[data-task-id="review"]').boundingBox())!
-  const runningBefore = (await nav.locator('li[data-task-id="running"]').boundingBox())!
-  const approvedBefore = (await nav.locator('li[data-task-id="approved"]').boundingBox())!
-  expect(reviewBefore.y).toBeLessThan(runningBefore.y)
-  expect(runningBefore.y).toBeLessThan(approvedBefore.y)
+  await expect.poll(order).toEqual(['[needs-you]', 'review', 'failed', '[working]', 'running', '[done]', 'approved', 'output'])
+  const reviewHeight = (await nav.locator('li[data-task-id="review"]').boundingBox())!.height
+  const doneHeight = (await nav.locator('li[data-task-id="approved"]').boundingBox())!.height
+  expect(doneHeight).toBeLessThan(reviewHeight)
 
   await nav.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true }).click()
   await expect(nav.locator('li[data-task-id="review"] button[aria-current="page"]')).toBeVisible()
-  await expect.poll(activeOrder).toEqual(['running', 'review', 'approved', 'output', 'failed'])
-  const runningAfter = (await nav.locator('li[data-task-id="running"]').boundingBox())!
-  const reviewAfter = (await nav.locator('li[data-task-id="review"]').boundingBox())!
-  expect(runningAfter.y).toBeLessThan(reviewAfter.y)
+  await expect.poll(order).toEqual(['[needs-you]', 'review', 'failed', '[working]', 'running', '[done]', 'approved', 'output'])
 
   await page.evaluate(async () => {
     const current = (await window.anvil.tasks.list()).find((task) => task.id === 'output')!
@@ -216,10 +224,99 @@ test('inbox ordering keeps unseen finished and working tasks on top and moves op
       detail: { ...current, status: 'succeeded', deliveryStatus: 'reviewable', endedAt: Date.now() - 1000 }
     }))
   })
-  await expect.poll(activeOrder).toEqual(['output', 'running', 'review', 'approved', 'failed'])
+  await expect.poll(order).toEqual(['[needs-you]', 'output', 'review', 'failed', '[working]', 'running', '[done]', 'approved'])
 
-  await nav.getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
-  await expect.poll(activeOrder).toEqual(['running', 'output', 'review', 'approved', 'failed'])
+  await page.evaluate(async () => {
+    const current = (await window.anvil.tasks.list()).find((task) => task.id === 'running')!
+    window.dispatchEvent(new CustomEvent('fixture:task-updated', {
+      detail: { ...current, status: 'succeeded', deliveryStatus: 'approved', endedAt: Date.now() - 500 }
+    }))
+  })
+  await expect.poll(order).toEqual(['[needs-you]', 'running', 'output', 'review', 'failed', '[done]', 'approved'])
+
+  await nav.getByRole('button', { name: 'Open task: Build streaming support', exact: true }).click()
+  await expect.poll(order).toEqual(['[needs-you]', 'output', 'review', 'failed', '[done]', 'running', 'approved'])
+})
+
+test('sessions are pinned above tasks, show what they last said and scope the task list to what they started', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('anvil-task-seen-at', JSON.stringify({ 'session-notes': Date.now(), approved: Date.now() }))
+  })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto(`${fixture}?sessions`)
+  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
+  const sessions = sidebar.getByRole('navigation', { name: 'Sessions' })
+  const nav = sidebar.getByRole('navigation', { name: 'Tasks' })
+  const taskIds = () => nav.locator('ul').first().locator(':scope > li[data-task-id]').evaluateAll((items) =>
+    items.map((item) => item.getAttribute('data-task-id')!).sort())
+
+  await expect(sessions.getByRole('heading', { name: 'Sessions' })).toBeVisible()
+  await expect(sessions.locator('li[data-task-id]')).toHaveCount(2)
+  await expect.poll(() => sessions.locator('li[data-task-id]').evaluateAll((items) => items.map((item) => item.getAttribute('data-task-id'))))
+    .toEqual(['session-roadmap', 'session-notes'])
+  expect((await sessions.boundingBox())!.y).toBeLessThan((await nav.boundingBox())!.y)
+  await expect(nav.locator('li[data-task-id^="session-"]')).toHaveCount(0)
+
+  const roadmap = sessions.locator('li[data-task-id="session-roadmap"]')
+  await expect(roadmap.getByRole('button', { name: 'Open session: Roadmap and triage', exact: true })).toBeVisible()
+  await expect(roadmap.locator('[data-session-line]')).toHaveText('Collapse the Done group by default?')
+  await expect(sessions.locator('li[data-task-id="session-notes"] [data-session-line]')).toHaveText('Drafted notes for 0.9.2. Nothing pending.')
+  await roadmap.hover()
+  await expect(roadmap.getByRole('button', { name: 'Archive session: Roadmap and triage' })).toHaveAttribute('title', 'Archive session')
+
+  await expect(nav.locator('li[data-task-id="review"] [data-task-origin]')).toHaveText('↳ Roadmap and triage')
+  await expect(nav.locator('li[data-task-id="running"] [data-task-origin]')).toHaveText('↳ Roadmap and triage')
+  await expect(nav.locator('li[data-task-id="output"] [data-task-origin]')).toHaveCount(0)
+  await expect.poll(taskIds).toEqual(['approved', 'failed', 'output', 'review', 'running'])
+
+  const counts = roadmap.getByRole('button', { name: 'Show only tasks started by Roadmap and triage: 1 working, 1 need you' })
+  await expect(counts).toHaveAttribute('aria-pressed', 'false')
+  await counts.click()
+  const chip = nav.getByRole('button', { name: 'Showing tasks started by Roadmap and triage. Show all tasks.' })
+  await expect(chip).toHaveText('from Roadmap and triage')
+  await expect.poll(taskIds).toEqual(['approved', 'review', 'running'])
+  await expect(roadmap.getByRole('button', { name: /^Show all tasks: 1 working, 1 need you$/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(sessions.locator('li[data-task-id]')).toHaveCount(2)
+
+  await chip.click()
+  await expect(chip).toHaveCount(0)
+  await expect.poll(taskIds).toEqual(['approved', 'failed', 'output', 'review', 'running'])
+
+  await sidebar.getByRole('searchbox', { name: 'Search tasks' }).fill('release notes')
+  await expect(sessions.locator('li[data-task-id]')).toHaveCount(1)
+  await expect(nav.getByText('No matching tasks.')).toBeVisible()
+})
+
+test('the Sessions create button starts a session in the current checkout and opens it', async ({ page }) => {
+  await restoreComposerSelection(page)
+  await page.addInitScript(() => localStorage.setItem('anvil.composerCheckoutMode', 'worktree'))
+  await page.goto(fixture)
+  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
+  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
+  const sessions = sidebar.getByRole('navigation', { name: 'Sessions' })
+  await expect(page.getByRole('button', { name: 'Execution location' })).toHaveAttribute('aria-description', 'Isolated worktree')
+
+  await sessions.getByRole('button', { name: 'New session' }).click()
+  const composer = page.getByRole('form', { name: 'Start a session' })
+  await expect(page.getByRole('heading', { name: 'Start a session' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Execution location' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Execution location' })).toHaveAttribute('aria-description', 'Local checkout')
+
+  await composer.getByRole('button', { name: 'Start a task instead' }).click()
+  await expect(page.getByRole('form', { name: 'Start a task' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Let’s start building' })).toBeVisible()
+
+  await sessions.getByRole('button', { name: 'New session' }).click()
+  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Plan the release')
+  await composer.getByRole('textbox', { name: 'Task prompt' }).press('Enter')
+  await expect.poll(() => page.evaluate(() => window.composerTest.starts.map((start) => ({ kind: start.kind, checkoutMode: start.checkoutMode, crew: start.crew }))))
+    .toEqual([{ kind: 'session', checkoutMode: 'local', crew: undefined }])
+  const started = sessions.getByRole('button', { name: 'Open session: Plan the release', exact: true })
+  await expect(started).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.getByRole('navigation', { name: 'Tasks' }).getByRole('button', { name: /Plan the release/ })).toHaveCount(0)
+
+  await sidebar.getByRole('button', { name: 'New task' }).click()
+  await expect(page.getByRole('form', { name: 'Start a task' })).toBeVisible()
 })
 
 test('sticky Archived section stays anchored at the bottom, holds cross-project archived tasks, toggles, and auto-expands on search', async ({ page }) => {

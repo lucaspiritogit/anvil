@@ -100,6 +100,7 @@ export const TASK_ATTACHMENT_LIMITS = {
 
 export type TaskStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type TaskCheckoutMode = 'worktree' | 'local'
+export type TaskKind = 'task' | 'session'
 
 export type TaskResultNoticeKind = 'reviewable' | 'no_changes' | 'completed'
 
@@ -511,6 +512,9 @@ export interface WorkspacePreferences {
 export interface Task {
   machineId?: string
   checkoutMode?: TaskCheckoutMode
+  kind?: TaskKind
+  parentTaskId?: string
+  lastMessage?: string
   startBase?: string
   expectedFiles?: string[]
   reviewPaths?: string[]

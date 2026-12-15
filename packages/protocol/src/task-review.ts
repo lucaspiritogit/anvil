@@ -30,16 +30,16 @@ export function taskNeedsReview(task: Task, seenAt: number | undefined): boolean
   return false
 }
 
-export function taskAttentionRank(task: Task, seenAt: number | undefined): number {
-  if (task.settledAt !== undefined) return 3
-  if (isTaskFinishedUnseen(task, seenAt)) return 0
-  if (isTaskWorking(task)) return 1
-  if (task.status === 'pending') return 2
-  return 3
+export type TaskInboxGroup = 'needs-you' | 'working' | 'done'
+
+export function taskInboxGroup(task: Task, seenAt: number | undefined): TaskInboxGroup {
+  if (isTaskWorking(task) || task.status === 'pending') return 'working'
+  if (task.status === 'failed' || task.deliveryStatus === 'failed' || task.deliveryStatus === 'agent_failed') return 'needs-you'
+  if (task.status === 'succeeded' && task.deliveryStatus === 'reviewable') return 'needs-you'
+  return isTaskFinishedUnseen(task, seenAt) ? 'needs-you' : 'done'
 }
 
-export function compareTasksByInboxOrder(first: Task, second: Task, taskSeenAt: Record<string, number>): number {
-  const rankDifference = taskAttentionRank(first, taskSeenAt[first.id]) - taskAttentionRank(second, taskSeenAt[second.id])
-  if (rankDifference !== 0) return rankDifference
-  return taskActivityAt(second) - taskActivityAt(first)
+export function compareTasksInInboxGroup(first: Task, second: Task): number {
+  const queued = Number(first.status === 'pending') - Number(second.status === 'pending')
+  return queued || taskActivityAt(second) - taskActivityAt(first)
 }

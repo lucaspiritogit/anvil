@@ -218,6 +218,10 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const attachments = input.attachments?.length ? parseTaskAttachments(input.attachments) : undefined
       const project = store.getProjects(workspaceId).find((project) => project.id === input.projectId)
       if (input.projectId !== undefined && !project) throw new Error('Project not found')
+      const session = input.kind === 'session'
+      if (session && input.checkoutMode === 'worktree') throw new Error('Sessions run in the current checkout')
+      if (session && input.crew) throw new Error('Sessions cannot run a crew')
+      if (input.parentTaskId !== undefined && store.getTask(input.parentTaskId)?.workspaceId !== workspaceId) throw new Error('Parent task not found')
       if (!project) {
         if (input.checkoutMode === 'worktree') throw new Error('Worktree tasks require a project')
         if (input.startBase !== undefined) throw new Error('Task start bases require a project')
@@ -245,13 +249,15 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         ...(attachments && supportsInlineImages ? extractVisionImages(attachments) : [])
       ]
       const model = input.model || agent.defaultModel
-      const checkoutMode = input.checkoutMode ?? (project ? 'worktree' : 'local')
+      const checkoutMode = session ? 'local' : input.checkoutMode ?? (project ? 'worktree' : 'local')
       if (checkoutMode === 'local' && input.startBase !== undefined) throw new Error('Local checkout tasks cannot choose a worktree start base')
       const taskId = randomUUID()
       const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, { id: taskId, workspaceId })
       const task: Task = {
         id: taskId,
         checkoutMode,
+        ...(session ? { kind: 'session' as const } : {}),
+        ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
         ...(input.startBase === undefined ? {} : { startBase: input.startBase }),
         workspaceId,
         ...(project ? { projectId: project.id } : {}),

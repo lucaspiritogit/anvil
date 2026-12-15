@@ -550,6 +550,31 @@ test('runs local checkout tasks directly without issue plans', async () => {
   expect(store.getTask(local.id)?.settledAt).toBeTypeOf('number')
 })
 
+test('starts sessions in the current checkout and links tasks only to an existing parent', async () => {
+  const { store, project, agentProcesses, call, tick } = setupIpc()
+  const start = (input: Record<string, unknown>) => call('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Plan the release', ...input })
+
+  const session: Task = await start({ kind: 'session' })
+  await tick()
+  expect(store.getTask(session.id)).toMatchObject({ kind: 'session', checkoutMode: 'local', cwd: project.path, status: 'running' })
+  expect(store.getTask(session.id)).not.toHaveProperty('branchName')
+  expect(agentProcesses.starts.at(-1)).toMatchObject({ taskId: session.id, cwd: project.path, issueTracker: false })
+  expect(store.getTask((await start({ kind: 'session', checkoutMode: 'local' })).id)).toMatchObject({ kind: 'session', checkoutMode: 'local' })
+
+  await expect(start({ kind: 'session', checkoutMode: 'worktree' })).rejects.toThrow('Sessions run in the current checkout')
+  await expect(start({ kind: 'session', crew: { pattern: 'single', workflow: { roles: {}, maxRounds: 1 } } })).rejects.toThrow('Sessions cannot run a crew')
+  await expect(start({ parentTaskId: 'missing' })).rejects.toThrow('Parent task not found')
+  expect(() => start({ kind: 'chat' })).toThrow(/kind/)
+  expect(() => start({ parentTaskId: 'not a task id' })).toThrow(/parentTaskId/)
+  expect(store.getTasks().filter((task) => task.kind === 'session')).toHaveLength(2)
+
+  const child: Task = await start({ parentTaskId: session.id, prompt: 'Fix the parser' })
+  await tick()
+  expect(store.getTask(child.id)).toMatchObject({ parentTaskId: session.id, checkoutMode: 'worktree' })
+  expect(store.getTask(child.id)).not.toHaveProperty('kind')
+  expect(store.getTask((await start({ kind: 'task' })).id)).not.toHaveProperty('kind')
+})
+
 test('fails worktree tasks without a Git repository', async () => {
   const { store, project, agentProcesses, call, tick } = setupIpc()
   GitDeliveryManager.repository = false

@@ -168,6 +168,32 @@ test('later session turns such as shipping do not replace the saved report', asy
   expect(f.store.getTaskReport(id)).toMatch(/delivery approved[\s\S]*Fixed the parser\.$/)
 })
 
+test('a session carries a preview of its last message once a turn ends, and ordinary tasks never do', async () => {
+  const f = fixture()
+  const session = await f.registry.invoke('tasks:start', { kind: 'session', projectId: 'project', agentId: 'codex', prompt: 'Plan the week' }) as Task
+  await vi.waitFor(() => expect(f.agents.isRunning(session.id)).toBe(true))
+  f.store.updateTask(session.id, { sessionId: 'planning-session' })
+  expect(f.store.getTask(session.id)).not.toHaveProperty('lastMessage')
+  f.say(session.id, 'I will read the roadmap.')
+  f.say(session.id, 'roadmap contents', 'tool_result')
+  await f.finish(session.id, '**Drafted** the plan.\n\nShould I start the first task?')
+  const preview = 'Should I start the first task?'
+  expect(f.store.getTask(session.id)).toMatchObject({ kind: 'session', status: 'succeeded', lastMessage: preview })
+  expect(f.store.getTasks().find((task) => task.id === session.id)?.lastMessage).toBe(preview)
+  expect(f.store.updateTask(session.id, { title: 'Weekly plan', lastMessage: 'ignored' })?.lastMessage).toBe(preview)
+  expect(f.reopen().getTask(session.id)?.lastMessage).toBe(preview)
+
+  await f.registry.invoke('tasks:steer', { taskId: session.id, message: 'Yes, start it' })
+  expect(f.store.getTask(session.id)).toMatchObject({ status: 'running', lastMessage: preview })
+  await f.finish(session.id, 'Started the parser task.')
+  expect(f.store.getTask(session.id)?.lastMessage).toBe('Started the parser task.')
+
+  const id = await f.start()
+  await f.finish(id, 'Fixed the parser. Tests pass.')
+  expect(f.store.getTask(id)).not.toHaveProperty('lastMessage')
+  expect(f.store.getTasks().find((task) => task.id === id)).not.toHaveProperty('lastMessage')
+})
+
 test('an app restart saves the report of the interrupted run', async () => {
   const f = fixture()
   const id = await f.start()

@@ -92,6 +92,21 @@ if (query.has('openPr')) {
     ? { ...task, pullRequest: { number: 42, url: 'https://github.com/developer/anvil/pull/42' } }
     : task)
 }
+if (query.has('sessions')) {
+  const roadmap: Task = {
+    ...base, id: 'session-roadmap', kind: 'session', checkoutMode: 'local', title: 'Roadmap and triage', prompt: 'Plan the sidebar work',
+    deliveryStatus: 'unavailable', branchName: 'main', startedAt: now - 3 * 60 * 60 * 1000, endedAt: now - 60 * 1000, reviewedAt: undefined,
+    filesChanged: 0, additions: 0, lastMessage: 'Collapse the Done group by default?'
+  }
+  tasks = [
+    roadmap,
+    {
+      ...roadmap, id: 'session-notes', title: 'Release notes helper', prompt: 'Keep the release notes current', projectId: projects[1].id,
+      startedAt: now - 5 * 60 * 60 * 1000, endedAt: now - 3 * 60 * 60 * 1000, lastMessage: 'Drafted notes for 0.9.2. Nothing pending.'
+    },
+    ...tasks.map((task) => ['running', 'review', 'approved'].includes(task.id) ? { ...task, parentTaskId: roadmap.id } : task)
+  ]
+}
 if (query.has('multiArchived')) {
   tasks = [
     ...tasks,

@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { DEFAULT_WORKSPACE_ID, MAX_WORKSPACE_NAME_LENGTH } from '@anvil/protocol/types'
-import type { ComposerPreferences, TaskCheckoutMode } from '@anvil/protocol/types'
+import type { ComposerPreferences, TaskCheckoutMode, TaskKind } from '@anvil/protocol/types'
 
 type TaskReviewPolicy = 'review_each_issue' | 'review_at_task_end'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
@@ -110,6 +110,8 @@ export const tasks = sqliteTable(
     id: text('id').primaryKey(),
     reviewPolicy: text('review_policy').$type<TaskReviewPolicy>().notNull().default('review_each_issue'),
     checkoutMode: text('checkout_mode').$type<TaskCheckoutMode>().notNull().default('worktree'),
+    kind: text('kind').$type<TaskKind>().notNull().default('task'),
+    parentTaskId: text('parent_task_id'),
     startBase: text('start_base'),
     workspaceId: text('workspace_id').notNull().default(DEFAULT_WORKSPACE_ID)
       .references(() => workspaces.id, { onDelete: 'restrict' }),

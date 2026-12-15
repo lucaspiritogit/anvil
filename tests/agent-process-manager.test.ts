@@ -3,7 +3,7 @@ import { onTestCleanup } from './test-cleanup'
 import { expect, test, vi } from 'vitest'
 import { once } from 'node:events'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
-import { planningPrompt } from '../apps/server/src/agents/task-prompts'
+import { PROJECT_TOOL_INSTRUCTION, SESSION_INSTRUCTION, planningPrompt } from '../apps/server/src/agents/task-prompts'
 import type { AgentDefinition, TaskEvent } from '@anvil/protocol/types'
 
 test('captures process output, cancels tasks and awaits shutdown', async () => {
@@ -256,6 +256,41 @@ test('omits browser guidance when the browser task tool is unavailable', async (
   expect(received[0]?.prompt).toContain('Use anvil_issue_tracker tools.')
   expect(received[0]?.prompt).not.toContain('anvil_browser')
   expect(received[0]?.mcpServers?.map((server) => server.name)).toEqual(['anvil_issue_tracker'])
+})
+
+test('adds the session guidance only to session turns that have the project tools', async () => {
+  const received: import('../apps/server/src/agents/agent-executor').TaskInput[] = []
+  const executor: import('../apps/server/src/agents/agent-executor').AgentExecutor = {
+    async execute(input) {
+      received.push(input)
+      return { taskId: input.taskId, status: 'succeeded', output: '', changedFiles: [] }
+    }
+  }
+  const tool = (name: string) => ({ name, url: 'http://127.0.0.1:1234/mcp', headers: { Authorization: name }, required: false })
+  const manager = new AgentProcessManager(executor, undefined, undefined, async (taskId) => ({
+    mcpServers: taskId === 'session-without-projects' ? [tool('anvil_ports')] : [tool('anvil_projects')],
+    ...(taskId.startsWith('session') ? { session: true } : {}),
+    close: () => {}
+  }))
+  onTestCleanup(() => manager.close())
+  for (const taskId of ['session', 'task', 'session-without-projects']) {
+    const exited = once(manager, 'exit')
+    manager.start({
+      workspace: testWorkspace(), taskId, prompt: 'Plan the release', resumeFallbackPrompt: 'Recover the plan', cwd: process.cwd(),
+      agent: { id: 'test', label: 'Test', description: '', command: 'unused', args: [], executionProtocol: 'codex-app-server' }
+    })
+    await exited
+  }
+  const [session, task, withoutProjects] = received
+  for (const message of [session?.prompt, session?.resumeFallbackPrompt]) {
+    expect(message).toContain(PROJECT_TOOL_INSTRUCTION)
+    expect(message).toContain(SESSION_INSTRUCTION)
+  }
+  expect(session?.prompt.startsWith('Plan the release\n')).toBe(true)
+  expect(task?.prompt).toContain(PROJECT_TOOL_INSTRUCTION)
+  expect(task?.prompt).not.toContain(SESSION_INSTRUCTION)
+  expect(task?.resumeFallbackPrompt).not.toContain(SESSION_INSTRUCTION)
+  expect(withoutProjects?.prompt).not.toContain(SESSION_INSTRUCTION)
 })
 
 test('routes live steering to running Claude turns and rejects it once the turn ends', async () => {

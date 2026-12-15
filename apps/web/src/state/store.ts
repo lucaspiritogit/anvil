@@ -23,7 +23,7 @@ import type {
   TaskMergeAndPushPreview,
   TaskMergePreview,
   TaskPushPreview,
-  Settings, Workspace, WorkspaceSnapshot, WorkspaceSettingsChange, TaskCheckoutMode,
+  Settings, Workspace, WorkspaceSnapshot, WorkspaceSettingsChange, TaskCheckoutMode, TaskKind,
   TaskResultNotice, TaskResultNoticeChange, TaskSteerMode
 } from '@anvil/protocol/types'
 
@@ -179,6 +179,7 @@ interface AnvilState {
   gitInitError: string | null
 
   taskComposerFocusRequest: number
+  taskComposerKind: TaskKind
   settingsOpen: boolean
   settingsSection: SettingsSectionId
   settingsProjectId: string | null
@@ -224,7 +225,7 @@ interface AnvilState {
   sendComments: (taskId: string) => Promise<void>
 
   loadAgentModels: (agentId: string) => Promise<void>
-  startTask: (input: { machineId?: string; projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
+  startTask: (input: { machineId?: string; projectId?: string | null; kind?: TaskKind; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
   steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string; media?: string[]; targets?: string[] }) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
@@ -236,7 +237,8 @@ interface AnvilState {
   showHome: () => void
   showAnalytics: () => void
   showShipQueue: () => void
-  focusTaskComposer: () => void
+  focusTaskComposer: (kind?: TaskKind) => void
+  setTaskComposerKind: (kind: TaskKind) => void
 
   applyEvent: (event: TaskEvent) => void
   applyEvents: (events: TaskEvent[]) => void
@@ -484,6 +486,7 @@ export const useStore = create<AnvilState>((set, get) => ({
   shippingTaskIds: {},
 
   taskComposerFocusRequest: 0,
+  taskComposerKind: 'task',
   settingsOpen: false,
   settingsSection: 'general',
   settingsProjectId: null,
@@ -668,7 +671,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ machineId, projectId: requestedProjectId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
+  startTask: async ({ machineId, projectId: requestedProjectId, kind, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
@@ -677,6 +680,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     const input = {
       workspaceId,
       ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
+      ...(kind === 'session' ? { kind } : {}),
       ...(startBase ? { startBase } : {}),
       ...(images?.length ? { images } : {}),
       ...(attachments?.length ? { attachments } : {}),
@@ -1004,14 +1008,16 @@ export const useStore = create<AnvilState>((set, get) => ({
   showHome: () => set({ ...evictTaskEvents(), view: { kind: 'home' } }),
   showAnalytics: () => set({ ...evictTaskEvents(), view: { kind: 'analytics' } }),
   showShipQueue: () => set({ ...evictTaskEvents(), view: { kind: 'ship-queue' } }),
-  focusTaskComposer: () => set((state) => {
+  focusTaskComposer: (kind) => set((state) => {
     if (!state.activeWorkspaceId || state.workspaceSwitching || state.settingsOpen || state.taskMenu) return state
     return {
       ...evictTaskEvents(),
       view: { kind: 'home' },
+      taskComposerKind: kind === 'session' ? 'session' : 'task',
       taskComposerFocusRequest: state.taskComposerFocusRequest + 1
     }
   }),
+  setTaskComposerKind: (kind) => set({ taskComposerKind: kind }),
 
   applyEvent: (event) => set((s) => reduceTaskEvent(s, event)),
   applyEvents: (events) => set((s) => {

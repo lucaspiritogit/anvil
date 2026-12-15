@@ -6,6 +6,7 @@ import { TaskIssues } from '../apps/server/src/tasks/task-issues'
 import { registerTestIpc } from './test-ipc'
 import type { Task } from '@anvil/protocol/types'
 import { GitDeliveryManager, handlers, testHome } from './issue-tracker-doubles'
+import { TASK_SETTLE_TTL_MS, settlementDeadline } from '@anvil/protocol/task-settlement'
 
 test('settles eligible tasks at the review TTL and persists manual settlement', async () => {
   const options = { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') }
@@ -99,6 +100,29 @@ test('settles eligible tasks at the review TTL and persists manual settlement', 
     store.updateTask('manual', { status: 'running' })
     expect(store.getTask('manual')?.settledAt, 'Resuming a task returns it to active work').toBe(undefined)
     expect(store.getTask('manual')?.reviewedAt).toBe(undefined)
+  } finally {
+    store.close()
+  }
+})
+
+test('never settles a session on the TTL but archives it on request', () => {
+  const store = new Store(join(testHome, 'session-settlement/config.json'), { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') })
+  try {
+    const idle: Task = {
+      workspaceId: 'default', id: 'idle-task', title: 'Idle', prompt: 'Idle', agentId: 'codex', agentLabel: 'Codex',
+      cwd: testHome, checkoutMode: 'local', status: 'succeeded', deliveryStatus: 'no_changes', startedAt: 1, endedAt: 2,
+      inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0, filesChanged: 0, additions: 0, deletions: 0
+    }
+    store.addTask(idle)
+    store.addTask({ ...idle, id: 'idle-session', kind: 'session' })
+    expect(settlementDeadline(store.getTask('idle-task')!)).toBe(2 + TASK_SETTLE_TTL_MS)
+    expect(settlementDeadline(store.getTask('idle-session')!)).toBeUndefined()
+    const later = 2 + TASK_SETTLE_TTL_MS * 10
+    expect(store.settleDueTasks(later).map((task) => task.id)).toEqual(['idle-task'])
+    expect(store.getTask('idle-session')?.settledAt).toBeUndefined()
+    expect(store.settleTask('idle-session', later)).toMatchObject({ kind: 'session', settledAt: later })
+    expect(store.unarchiveTask('idle-session').settledAt).toBeUndefined()
+    expect(store.settleDueTasks(later + TASK_SETTLE_TTL_MS * 10)).toEqual([])
   } finally {
     store.close()
   }

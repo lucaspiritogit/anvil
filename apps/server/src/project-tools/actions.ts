@@ -1,13 +1,14 @@
 import { mkdir, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { Project, Task } from '@anvil/protocol/types'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import type { Store } from '../store'
 import type { ProjectSource, ProjectToolHandler } from './server'
 
 export const TASKS_PER_TASK = 10
 
 export interface ProjectToolDependencies {
-  store: Pick<Store, 'getTask' | 'getProjects' | 'getActiveWorkspace'>
+  store: Pick<Store, 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace'>
   invoke(channel: string, input: unknown): unknown
   initRepository(path: string): Promise<unknown>
   recordSystemEvent(taskId: string, text: string): void
@@ -50,14 +51,20 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
 
   const startTask = async (task: Task, project: Project, prompt: string): Promise<Task> => {
     const count = started.get(task.id) ?? 0
-    if (count >= TASKS_PER_TASK) throw new Error(`This task already started ${TASKS_PER_TASK} tasks; ask the user to start more`)
+    if (isSessionTask(task)) {
+      const inFlight = deps.store.getTasks(task.workspaceId).filter((candidate) => candidate.parentTaskId === task.id &&
+        candidate.settledAt === undefined && (candidate.status === 'running' || candidate.status === 'pending')).length
+      if (inFlight >= TASKS_PER_TASK) throw new Error(`This session already has ${TASKS_PER_TASK} tasks in flight; wait for one to finish`)
+    } else if (count >= TASKS_PER_TASK) {
+      throw new Error(`This task already started ${TASKS_PER_TASK} tasks; ask the user to start more`)
+    }
     if (deps.store.getActiveWorkspace().id !== task.workspaceId) {
       throw new Error('The user switched Anvil to another workspace; ask them to switch back to start the task')
     }
     started.set(task.id, count + 1)
     try {
       const created = await deps.invoke('tasks:start', {
-        workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, prompt,
+        workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, prompt, parentTaskId: task.id,
         ...(task.model ? { model: task.model } : {}),
         ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {})
       }) as Task

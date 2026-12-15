@@ -5,6 +5,7 @@ import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { canSettleTask, isTaskSettled, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
+import { sessionAsksQuestion } from '@anvil/protocol/task-sessions'
 import { useStore } from '../state/store'
 import { cancelTaskIntent, intendToOpenTask } from '../state/task-prefetch'
 import { taskName } from '../task-name'
@@ -83,6 +84,12 @@ interface SidebarTaskProps {
   now: number
   active: boolean
   compact?: boolean
+  origin?: string
+  session?: boolean
+  sessionWorking?: number
+  sessionNeedsYou?: number
+  scoped?: boolean
+  onToggleScope?: (taskId: string) => void
   onNavigate?: () => void
   rowProps?: ComponentPropsWithRef<'li'> & { 'data-index'?: number; 'data-task-id'?: string }
 }
@@ -103,7 +110,7 @@ function sameSidebarTaskProps(previous: SidebarTaskProps, next: SidebarTaskProps
     : Object.is(a, b))
 }
 
-export const SidebarTask = memo(function SidebarTask({ task, machineName, snapshot, project, now, active, compact = false, rowProps, onNavigate }: SidebarTaskProps): JSX.Element {
+export const SidebarTask = memo(function SidebarTask({ task, machineName, snapshot, project, now, active, compact = false, origin, session = false, sessionWorking = 0, sessionNeedsYou = 0, scoped = false, onToggleScope, rowProps, onNavigate }: SidebarTaskProps): JSX.Element {
   const openTask = useStore((state) => state.openTask)
   const archived = isTaskSettled(task)
   const toggleArchive = useStore((state) => archived ? state.unarchiveTask : state.settleTask)
@@ -116,7 +123,18 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
   const eligible = archived || canSettleTask(task)
   const deadline = settlementDeadline(task)
   const presentation = taskIssuePresentation(task, snapshot)
-  const indicator = shipping ? TASK_INDICATORS.shipping : presentation ? taskIssueIndicator(presentation) : taskIndicator(task, finishedUnseen)
+  const taskState = shipping ? TASK_INDICATORS.shipping : presentation ? taskIssueIndicator(presentation) : taskIndicator(task, finishedUnseen)
+  const indicator = session && !compact && (taskState?.glyph === 'done' || taskState?.glyph === 'review') ? undefined : taskState
+  const noun = session ? 'session' : 'task'
+  const asks = session && task.status !== 'running' && sessionAsksQuestion(task)
+  const sessionLine = task.status === 'running' ? 'Working'
+    : task.lastMessage ?? (task.status === 'failed' ? task.error?.trim().split('\n')[0] || 'Failed' : task.status === 'pending' ? 'Queued' : 'No reply yet')
+  const sessionCounts = sessionWorking + sessionNeedsYou > 0 && (
+    <>
+      {sessionWorking > 0 && <span className="flex items-center gap-0.5 text-run-text"><StatusGlyph glyph="running" />{sessionWorking}</span>}
+      {sessionNeedsYou > 0 && <span className="flex items-center gap-0.5 text-review-text"><StatusGlyph glyph="review" />{sessionNeedsYou}</span>}
+    </>
+  )
   const showStatusLabel = Boolean(indicator && !('quiet' in indicator && indicator.quiet))
   const createdAt = useStore((state) => state.createdTask?.id === task.id ? state.createdTask.at : null)
   const [landing, setLanding] = useState(false)
@@ -129,11 +147,11 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
     return () => clearTimeout(timer)
   }, [createdAt])
   const statusIcon = (
-    <span role={indicator ? 'img' : undefined} aria-label={indicator?.label} title={indicator?.label} className={cn('flex shrink-0 items-center justify-center', compact ? 'w-4 text-xs' : 'w-[18px] text-[13px]', landing ? 'text-ember-400' : indicator?.tone ?? 'text-faint')}>
+    <span role={indicator ? 'img' : undefined} aria-label={indicator?.label} title={indicator?.label} className={cn('flex shrink-0 items-center justify-center', compact ? 'w-4 text-xs' : 'w-[18px] text-[13px]', landing ? 'text-ember-400' : indicator?.tone ?? (session && (finishedUnseen || active) ? 'text-ember-400' : 'text-faint'))}>
       {landing ? <span aria-hidden="true" className="font-mono">◇</span>
         : indicator && 'icon' in indicator ? <Icon icon={indicator.icon} size={compact ? 14 : 15} aria-hidden="true" />
         : indicator ? <StatusGlyph glyph={indicator.glyph} />
-          : <Icon icon="folder" size={compact ? 14 : 15} aria-hidden="true" />}
+          : <Icon icon={session ? 'waypoints' : 'folder'} size={compact ? 14 : 15} aria-hidden="true" />}
     </span>
   )
 
@@ -167,6 +185,7 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
   const title = [
     `Server: ${machineName}`,
     ...(project ? [project.name] : []),
+    ...(origin ? [`Started by: ${origin}`] : []),
     task.prompt,
     ...(task.pullRequest ? [task.pullRequest.url, `${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`] : [])
   ].join('\n')
@@ -196,7 +215,7 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
       >
         {active && <SidebarCardDither />}
         <button
-          aria-label={`Open task: ${taskName(task)}`}
+          aria-label={`Open ${noun}: ${taskName(task)}`}
           aria-current={active ? 'page' : undefined}
           className={cn(
             'relative z-10 flex w-full min-w-0 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent',
@@ -244,13 +263,28 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
                   {relativeAge(task.endedAt ?? task.startedAt, now)}
                 </span>
               </span>
+              {session ? (
+                <span className="flex w-full min-w-0 items-center gap-2 text-xs leading-4">
+                  <span className="flex w-[18px] shrink-0 justify-center">
+                    {asks ? <span aria-hidden="true" className="font-mono font-semibold text-ember-400">?</span> : project && <ProjectAvatar project={project} size={18} />}
+                  </span>
+                  <span data-session-line className={cn('min-w-0 flex-1 truncate', task.status === 'running' ? 'text-run-text' : asks ? 'text-fg' : active ? 'text-soft' : 'text-dim')}>
+                    {sessionLine}
+                  </span>
+                  {sessionCounts && <span aria-hidden="true" className="invisible flex shrink-0 items-center gap-2 px-1 font-mono text-[11px]">{sessionCounts}</span>}
+                </span>
+              ) : (
               <span className="flex w-full min-w-0 items-center gap-2 font-mono text-[11px] leading-4">
                 <span className="flex w-[18px] shrink-0 justify-center">
                   {project && <ProjectAvatar project={project} size={18} />}
                 </span>
                 <span className={cn('flex min-w-0 flex-1 items-center gap-1.5', active ? 'text-soft' : 'text-dim')}>
                   {project && <span className="truncate">{project.name}</span>}
-                  {task.branchName && (
+                  {origin ? (
+                    <span data-task-origin className="min-w-0 flex-1 truncate text-ember-400" title={`Started by ${origin}`}>
+                      ↳ {origin}
+                    </span>
+                  ) : task.branchName && (
                     <span className="min-w-0 flex-1 truncate text-faint" title={task.branchName}>
                       {project && '· '}{task.branchName}
                     </span>
@@ -269,16 +303,32 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
                   {modelIcon}
                 </span>
               </span>
+              )}
             </>
           )}
         </button>
+        {session && !compact && sessionCounts && (
+          <button
+            type="button"
+            aria-pressed={scoped}
+            aria-label={`${scoped ? 'Show all tasks' : `Show only tasks started by ${taskName(task)}`}: ${sessionWorking} working, ${sessionNeedsYou} need you`}
+            title={scoped ? 'Show all tasks' : 'Show only the tasks this session started'}
+            className={cn(
+              'absolute bottom-1.5 right-2.5 z-20 flex h-5 items-center gap-2 px-1 font-mono text-[11px] hover:bg-overlay focus-visible:outline focus-visible:outline-accent',
+              scoped && 'bg-overlay shadow-[inset_0_0_0_1px_var(--color-line-strong)]'
+            )}
+            onClick={() => onToggleScope?.(task.id)}
+          >
+            {sessionCounts}
+          </button>
+        )}
         {eligible && (
           <button
-            aria-label={`${archived ? 'Unarchive' : 'Archive'} task: ${taskName(task)}`}
-            title={archived ? 'Unarchive task' : deadline === undefined ? 'Archive task' : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
+            aria-label={`${archived ? 'Unarchive' : 'Archive'} ${noun}: ${taskName(task)}`}
+            title={archived ? `Unarchive ${noun}` : deadline === undefined ? `Archive ${noun}` : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
             className={cn(
               'absolute right-2 z-20 grid place-items-center border border-line-strong bg-overlay text-dim opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
-              archived ? 'top-1 h-6 px-2 text-xs font-medium text-fg [@media(hover:none)]:opacity-100' : 'top-1.5 size-7'
+              archived ? 'top-1 h-6 px-2 text-xs font-medium text-fg [@media(hover:none)]:opacity-100' : compact ? 'top-0.5 size-7' : session ? 'top-0.5 size-6' : 'top-1.5 size-7'
             )}
             disabled={updating}
             onClick={() => void changeArchiveStatus()}

@@ -10,7 +10,7 @@ import { createProjectToolHandler, TASKS_PER_TASK } from '../apps/server/src/pro
 
 const caller = { id: 'caller', workspaceId: 'w1', agentId: 'codex', model: 'gpt', reasoningEffort: 'high', title: 'Plan the app' } as Task
 
-function fixture() {
+function fixture(owner: Task = caller, existing: Task[] = []) {
   const projects: Project[] = []
   const events: Array<[string, string]> = []
   let tasks = 0
@@ -23,7 +23,7 @@ function fixture() {
   })
   const initRepository = vi.fn(async () => {})
   const handle = createProjectToolHandler({
-    store: { getTask: (id) => id === caller.id ? caller : undefined, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never },
+    store: { getTask: (id) => id === owner.id ? owner : undefined, getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never },
     invoke: invoke as never,
     initRepository,
     recordSystemEvent: (taskId, text) => { events.push([taskId, text]) }
@@ -47,7 +47,7 @@ test('creates a project and starts a task in it with the calling task\'s agent',
   expect(result).toEqual({ project: { id: 'p-1', name: 'shop', path: '/ws/projects/shop' }, task: { id: 'task-1', title: 'Build a shop' } })
   expect(f.invoke).toHaveBeenCalledWith('projects:create', { name: 'shop', workspaceId: 'w1' })
   expect(f.invoke).toHaveBeenCalledWith('tasks:start', {
-    workspaceId: 'w1', projectId: 'p-1', agentId: 'codex', prompt: 'Build a shop', model: 'gpt', reasoningEffort: 'high'
+    workspaceId: 'w1', projectId: 'p-1', agentId: 'codex', prompt: 'Build a shop', parentTaskId: 'caller', model: 'gpt', reasoningEffort: 'high'
   })
   expect(f.events).toContainEqual(['task-1', 'Started by task "Plan the app"'])
 })
@@ -75,6 +75,29 @@ test('starts tasks in existing projects up to a limit per task', async () => {
   await expect(f.handle('caller', { name: 'anvil_start_task', projectId: 'p-1', prompt: 'Fix it' })).rejects.toThrow('ask the user')
   const created = await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'new', name: 'web' }, prompt: 'Build' })
   expect(created).toMatchObject({ project: { name: 'web' }, taskError: expect.stringContaining('ask the user') })
+})
+
+test('caps a session by its tasks in flight instead of its lifetime total', async () => {
+  const session = { ...caller, id: 'session', kind: 'session' } as Task
+  const children: Task[] = []
+  const f = fixture(session, children)
+  const start = () => f.handle('session', { name: 'anvil_start_task', projectId: 'p-1', prompt: 'Fix it' })
+  await f.handle('session', { name: 'anvil_create_project', source: { kind: 'new', name: 'api' } })
+  for (let index = 0; index < TASKS_PER_TASK + 2; index++) await start()
+  expect(f.invoke).toHaveBeenLastCalledWith('tasks:start', expect.objectContaining({ parentTaskId: 'session' }))
+
+  const child = (id: string, patch: Partial<Task>) => ({ id, workspaceId: 'w1', parentTaskId: 'session', status: 'running', ...patch }) as Task
+  children.push(
+    ...Array.from({ length: TASKS_PER_TASK - 1 }, (_, index) => child(`child-${index}`, { status: index % 2 ? 'running' : 'pending' })),
+    child('finished', { status: 'succeeded' }),
+    child('archived', { settledAt: 1 }),
+    child('elsewhere', { parentTaskId: 'another-session' })
+  )
+  await start()
+  children.push(child('last', {}))
+  await expect(start()).rejects.toThrow(`This session already has ${TASKS_PER_TASK} tasks in flight; wait for one to finish`)
+  children[0] = child('child-0', { status: 'succeeded' })
+  await start()
 })
 
 test('serves the project tools over MCP to the agent turn that owns them', async () => {
