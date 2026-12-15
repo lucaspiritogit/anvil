@@ -757,7 +757,7 @@ window.anvil = {
   },
   browser: {
     state: async (taskId) => ({ taskId, open: query.has('browser'), viewport: 'desktop' }),
-    layout: async () => {},
+    layout: async ({ visible }) => { document.body.dataset.browserVisible = String(visible) },
     viewport: async ({ taskId, viewport }) => ({ taskId, open: query.has('browser'), viewport }),
     onChanged: () => noop
   },

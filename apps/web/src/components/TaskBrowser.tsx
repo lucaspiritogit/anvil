@@ -1,6 +1,7 @@
 import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BROWSER_VIEWPORTS, BROWSER_ZOOM_LEVELS, browserAddress, type BrowserNavigationAction, type BrowserObservationState } from '@anvil/protocol/browser-observation'
+import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon } from '../icons'
 
@@ -50,6 +51,7 @@ export function useTaskBrowser(taskId: string): BrowserObservationState {
 
 export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserObservationState; visible: boolean; onClose: () => void; hint?: string }): JSX.Element {
   const { taskId, open, viewport } = state
+  const settingsOpen = useStore((s) => s.settingsOpen)
   const navigateAvailable = Boolean(window.anvil.browser.navigate)
   const [address, setAddress] = useState(state.url ?? '')
   const [editing, setEditing] = useState(false)
@@ -121,7 +123,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
     const place = (layout: Parameters<typeof window.anvil.browser.layout>[0]): void => {
       void window.anvil.browser.layout(layout).catch(() => {})
     }
-    if (!open || !visible || !frame || dragging) {
+    if (!open || !visible || !frame || dragging || settingsOpen) {
       place(hidden)
       setFrameSize(null)
       return
@@ -159,7 +161,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
       window.removeEventListener('resize', schedule)
       place(hidden)
     }
-  }, [open, taskId, viewport, visible, zoom, fitted, dragging])
+  }, [open, taskId, viewport, visible, zoom, fitted, dragging, settingsOpen])
 
   const dimensions = BROWSER_VIEWPORTS[viewport]
   const nextViewport = viewport === 'desktop' ? 'mobile' : 'desktop'

@@ -304,3 +304,14 @@ test('Settings floats over the workspace and fits narrow windows', async ({ page
   await page.mouse.click(3, 3)
   await expect(dialog).toBeHidden()
 })
+
+test('Settings hides the native task browser until dismissed', async ({ page }) => {
+  await page.goto(`${fixture}?scenario=output&electron&browser`)
+  const body = page.locator('body')
+  await expect(body).toHaveAttribute('data-browser-visible', 'true')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
+  await expect(body).toHaveAttribute('data-browser-visible', 'false')
+  await page.keyboard.press('Escape')
+  await expect(body).toHaveAttribute('data-browser-visible', 'true')
+})
