@@ -25,7 +25,6 @@ import { isSessionTask, sessionPreview } from '@anvil/protocol/task-sessions'
 import { DEFAULT_KEYBINDINGS, normalizeKeybindings } from '@anvil/protocol/keybindings'
 import type { Project, Task, TaskComment, TaskEvent, TaskTurnUsage, Settings, TaskExecutionState, Workspace, WorkspacePreferences, ComposerPreferences, TaskResultNotice, TaskResultNoticeChange, TaskResultNoticeKind } from '@anvil/protocol/types'
 import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_COLOR_PATTERN, isWallpaperId } from '@anvil/protocol/appearance'
-import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL, isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, normalizeDiffThemes, isDiffThemeName } from '@anvil/protocol/diff-themes'
 import { DEFAULT_CREW_DEFAULTS, normalizeCrewDefaults } from '@anvil/protocol/crews'
 
@@ -33,9 +32,6 @@ const DEFAULT_SETTINGS: Settings = {
   chatLinkBrowser: 'anvil',
   autoCompactContext: true,
   contextCompactionThreshold: 75,
-  memoryEnabled: false,
-  memoryEmbeddingModel: DEFAULT_EMBEDDING_MODEL,
-  ollamaBaseUrl: DEFAULT_OLLAMA_BASE_URL,
   fontSize: DEFAULT_FONT_SIZE,
   overviewBackgroundMode: 'color',
   overviewBackgroundColor: DEFAULT_OVERVIEW_COLOR,
@@ -84,9 +80,6 @@ const SETTING_KEYS = [
   'chatLinkBrowser',
   'autoCompactContext',
   'contextCompactionThreshold',
-  'memoryEnabled',
-  'memoryEmbeddingModel',
-  'ollamaBaseUrl',
   'fontSize',
   'defaultAgentId',
   'defaultModel',
@@ -102,7 +95,7 @@ const SETTING_KEYS = [
 ] as const
 
 function encodeSetting(key: keyof Settings, value: Settings[keyof Settings]): string {
-  if (key === 'autoCompactContext' || key === 'caffeineMode' || key === 'memoryEnabled' || key === 'tailscaleHttps') return String(value === true)
+  if (key === 'autoCompactContext' || key === 'caffeineMode' || key === 'tailscaleHttps') return String(value === true)
   if (key === 'keybindings') return JSON.stringify(value)
   if (key === 'diffThemes') return JSON.stringify(value)
   if (key === 'crewDefaults') return JSON.stringify(normalizeCrewDefaults(value))
@@ -669,13 +662,11 @@ export class Store {
       .all()
       .reduce<Settings>(
         (current, row) => {
-          if (row.key === 'autoCompactContext' || row.key === 'caffeineMode' || row.key === 'memoryEnabled' || row.key === 'tailscaleHttps') current[row.key] = row.value === 'true'
+          if (row.key === 'autoCompactContext' || row.key === 'caffeineMode' || row.key === 'tailscaleHttps') current[row.key] = row.value === 'true'
           else if (row.key === 'chatLinkBrowser') current.chatLinkBrowser = row.value === 'system' ? 'system' : 'anvil'
           else if (row.key === 'overviewBackgroundMode') current.overviewBackgroundMode = row.value === 'image' ? 'image' : 'color'
           else if (row.key === 'overviewBackgroundColor') current.overviewBackgroundColor = OVERVIEW_COLOR_PATTERN.test(row.value) ? row.value : DEFAULT_OVERVIEW_COLOR
           else if (row.key === 'overviewWallpaperId') current.overviewWallpaperId = isWallpaperId(row.value) ? row.value : null
-          else if (row.key === 'memoryEmbeddingModel') current.memoryEmbeddingModel = row.value.trim() && row.value.length <= 512 && !/\s/.test(row.value) ? row.value : DEFAULT_EMBEDDING_MODEL
-          else if (row.key === 'ollamaBaseUrl') current.ollamaBaseUrl = isOllamaBaseUrl(row.value) ? row.value : DEFAULT_OLLAMA_BASE_URL
           else if (row.key === 'contextCompactionThreshold') current.contextCompactionThreshold = Number(row.value) >= 1 && Number(row.value) <= 100 ? Number(row.value) : 75
           else if (row.key === 'tailscaleHttpsPort') current.tailscaleHttpsPort = isTcpPort(Number(row.value)) ? Number(row.value) : 443
           else if (row.key === 'fontSize') current.fontSize = normalizeFontSize(Number(row.value))

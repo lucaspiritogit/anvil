@@ -4,7 +4,6 @@ export const SETTINGS_SECTIONS = [
   { id: 'crews', icon: 'users', label: 'Crews', description: 'Choose a pattern to create a workflow, or edit a saved one.' },
   { id: 'source-control', icon: 'git-branch', label: 'Source control', description: 'Connect GitHub and choose how to handle task branches.' },
   { id: 'shortcuts', icon: 'keyboard', label: 'Keyboard shortcuts', description: 'Make Anvil work with your keyboard.' },
-  { id: 'memory', icon: 'brain', label: 'Memory', description: 'Reuse context from completed tasks in the same project.' },
   { id: 'connections', icon: 'waypoints', label: 'Connections', description: 'Manage remote access through Tailscale.' },
   { id: 'display', icon: 'monitor', label: 'Display', description: 'Adjust text size and the background of your workspace.' }
 ] as const

@@ -52,7 +52,7 @@ async function turnFixture(issueCount = 2) {
   onTestCleanup(() => agents.close())
   const context = { store, gitDelivery: git, agentProcesses: agents as unknown as RealAgentProcessManager,
     send: () => {}, recordSystemEvent: () => {} }
-  const finish = vi.fn(createTaskCompletion(context, () => {}, { rememberCompletedTask: async () => {} }))
+  const finish = vi.fn(createTaskCompletion(context, () => {}))
   const execution = registerTaskExecution(context, finish)
   const state = execution.initializeTask(task.id, repo)
   const tracker = store.issueTracker('project', task.workspaceId)

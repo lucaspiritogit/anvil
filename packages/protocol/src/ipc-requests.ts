@@ -133,6 +133,5 @@ export interface IpcRequests {
 }
 
 export type IpcChannel = keyof IpcRequests
-export type IpcSendChannel = 'terminals:write' | 'terminals:resize'
 export type IpcInvokeChannel = IpcChannel
 export type IpcArgs<C extends IpcChannel> = undefined extends IpcRequests[C] ? [input?: IpcRequests[C]] : [IpcRequests[C]]

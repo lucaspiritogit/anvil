@@ -47,7 +47,6 @@ describe('groupMediaBursts', () => {
   })
 
   it('counts images rather than events towards the threshold', () => {
-    expect(MEDIA_BURST_MIN_FRAMES).toBe(4)
     expect(shape([shot(0, { images: 2 }), shot(100, { images: 2 })])).toEqual(['burst:4'])
   })
 

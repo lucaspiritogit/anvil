@@ -743,10 +743,6 @@ export class AgentProcessManager extends EventEmitter {
     return true
   }
 
-  cancelAll(): void {
-    for (const key of [...this.procs.keys(), ...this.serverExecutions.keys()]) this.cancelKey(key)
-  }
-
   /** Reject new work, cancel active turns, and await all owned server processes. */
   close(): Promise<void> {
     if (this.shutdown) return this.shutdown

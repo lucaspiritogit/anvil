@@ -2,8 +2,6 @@ import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
 import { localTaskPrompt, planningPrompt } from '../agents/task-prompts'
-import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
-import type { TaskMemory } from '../memory/task-memory'
 import type { RecordSystemEvent, TaskContext } from './context'
 import type { TaskExecution } from './task-execution'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
@@ -14,11 +12,10 @@ import { installDependencies } from './setup'
 interface TaskStartContext extends TaskContext {
   recordSystemEvent: RecordSystemEvent
   stopTask: TaskExecution['stopTask']
-  promptWithProjectMemory: TaskMemory['promptWithProjectMemory']
 }
 
 export function registerTaskStarts(context: TaskStartContext): (taskId: string) => Promise<Task> {
-  const { store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask, promptWithProjectMemory } = context
+  const { store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask } = context
   const starting = new Set<string>()
   let closing = false
   let scheduled = false
@@ -79,8 +76,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           })!
           send('task:updated', localTask)
           recordSystemEvent(task.id, `Using local checkout: ${project.path}`)
-          const enrichedPrompt = startsWithAgentInvocation(task.prompt) ? task.prompt : await promptWithProjectMemory(project.id, task.prompt, task.workspaceId)
-          const prompt = localTaskPrompt(promptWithAttachments(enrichedPrompt, attachments))
+          const prompt = localTaskPrompt(promptWithAttachments(task.prompt, attachments))
           if (git.isRepository) await gitDelivery.captureWorkingTree(task.id, project.path)
           requireRunningTask()
           agentProcesses.start({
@@ -119,9 +115,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         }
         await installDependencies(project, prepared.cwd, (text, failed) => recordSystemEvent(task.id, text, undefined, failed ? 'error' : undefined))
         requireRunningTask()
-        // Memory enriches agent input; it must not hold up branch creation.
-        const enrichedPrompt = startsWithAgentInvocation(task.prompt) ? task.prompt : await promptWithProjectMemory(project.id, task.prompt, task.workspaceId)
-        const prompt = planningPrompt(promptWithAttachments(enrichedPrompt, attachments), state)
+        const prompt = planningPrompt(promptWithAttachments(task.prompt, attachments), state)
         requireRunningTask()
         agentProcesses.start({
           workspace,

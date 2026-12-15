@@ -80,8 +80,6 @@ export const DIFF_THEME_NAMES = [
   'vitesse-light'
 ] as const
 
-export type DiffThemeName = (typeof DIFF_THEME_NAMES)[number]
-
 const DIFF_THEME_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/
 
 export function isDiffThemeName(value: unknown): value is string {

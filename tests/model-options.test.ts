@@ -2,7 +2,6 @@ import { test, expect } from 'vitest'
 import {
   catalogueModelOptions,
   describeModel,
-  groupModelsByProvider,
   humanizeModelName,
   modelMatchesQuery,
   normalizeModelSearch
@@ -60,11 +59,6 @@ test('groups routed models by credential provider and retains submitted IDs', ()
   expect(router.company).toBe('OpenAI')
   expect(router.providerName).toBe('OpenRouter')
   expect(router.id, 'Never strip the credential provider from submitted IDs').toBe('openrouter/openai/gpt-5.4')
-  const groups = groupModelsByProvider([...claudeModels, router])
-  expect(groups.map((group) => group.providerId)).toStrictEqual(['anthropic', 'openrouter'])
-  expect(groups.find((group) => group.providerId === 'openrouter')!.models.map((model) => model.id)).toStrictEqual([
-    'openrouter/anthropic/claude-sonnet-4-6', 'openrouter/openai/gpt-5.4'
-  ])
 })
 
 test('labels free, unknown and provider-specific models', async () => {
@@ -152,6 +146,6 @@ test('labels Antigravity models by their creator under one Antigravity provider'
   }, 'antigravity')
   expect(options.map((option) => option.company)).toEqual(['Google', 'Google', 'Anthropic', 'OpenAI'])
   expect(options.map((option) => option.name)).toEqual(['Gemini 3.0 Pro', 'Gemini 3.0 Flash', 'Sonnet 5.0', 'GPT OSS 120B'])
-  expect(groupModelsByProvider(options)).toMatchObject([{ providerId: 'antigravity', providerName: 'Antigravity' }])
+  expect(options.every((option) => option.providerId === 'antigravity' && option.providerName === 'Antigravity')).toBe(true)
   expect(describeModel('', 'antigravity').providerName).toBe('')
 })

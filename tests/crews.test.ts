@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Task } from '@anvil/protocol/types'
@@ -37,11 +37,11 @@ function fixture() {
   const sent: [string, unknown][] = []
   const context: TaskContext = { store, agentProcesses: agentProcesses as never, gitDelivery: gitDelivery as never, send: (channel, payload) => { sent.push([channel, payload]) } }
   const events = registerTaskEvents(context)
-  const completion = createTaskCompletion(context, events.recordSystemEvent, { rememberCompletedTask: vi.fn(async () => {}) })
+  const completion = createTaskCompletion(context, events.recordSystemEvent)
   const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
   const crews = registerCrewEngine({ ...context, recordSystemEvent: events.recordSystemEvent, finishTask: completion })
   registerCrewHandlers(registry, crews)
-  registerTaskHandlers(registry, { ...context, ...events, ...execution, crews, promptWithProjectMemory: async (_id: string, prompt: string) => prompt })
+  registerTaskHandlers(registry, { ...context, ...events, ...execution, crews })
   registerSteeringHandlers(registry, { ...context, ...events, ...execution, crews })
   onTestCleanup(async () => {
     agentProcesses.emit('closing')

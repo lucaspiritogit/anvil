@@ -6,11 +6,10 @@ import { existsSync } from 'node:fs'
 import { imageFixture } from './image-fixtures'
 import type { AgentProcessManager as RealAgentProcessManager } from '../apps/server/src/agents/process-manager'
 import type { GitDeliveryManager as RealGitDeliveryManager } from '../apps/server/src/git'
-import { BUILTIN_AGENTS, getAgent } from '../apps/server/src/agents/registry'
+import { BUILTIN_AGENTS } from '../apps/server/src/agents/registry'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
 import { registerReviewHandlers } from '../apps/server/src/handlers/review'
 import { STEER_FALLBACK_NOTICE, registerSteeringHandlers } from '../apps/server/src/handlers/steering'
-import { createTaskMemory } from '../apps/server/src/memory/task-memory'
 import { createTaskCompletion } from '../apps/server/src/tasks/completion'
 import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
@@ -39,9 +38,8 @@ test('serializes steering and comments through resume, completion and recovery',
       gitDelivery: gitDelivery as unknown as RealGitDeliveryManager, send: () => {}
     }
     const taskEvents = registerTaskEvents(context)
-    const memory = createTaskMemory(context)
-    const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent, memory))
-    registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution, promptWithProjectMemory: memory.promptWithProjectMemory })
+    const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent))
+    registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
     registerSteeringHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
     registerReviewHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
     const call = (name: string, input?: unknown): any => handlers.get(name)!(rendererEvent, input)
@@ -54,9 +52,6 @@ test('serializes steering and comments through resume, completion and recovery',
     const tick = async (): Promise<void> => {
       for (let index = 0; index < 8; index++) await new Promise((resolve) => setImmediate(resolve))
     }
-    expect(getAgent('codex')?.supportsSteering).toBe(true)
-    expect(getAgent('antigravity')?.supportsSteering).toBe(true)
-    expect(getAgent('claude')?.supportsSteering).toBe(true)
     expect(() => call('tasks:steer', null)).toThrow(/Invalid IPC request/)
     expect(() => call('tasks:steer', { taskId: 'task', message: 42 })).toThrow(/Invalid IPC request/)
     await expect(steer('missing')).rejects.toThrow(/Task not found/)

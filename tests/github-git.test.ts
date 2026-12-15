@@ -18,8 +18,9 @@ test('previews and pushes real repositories while preserving checkout, authorshi
   const manager = new GitDeliveryManager(join(directory, 'worktrees'), async (cwd, args, _accepted, env) => {
     commands.push(args)
     expect(env, 'No token or author environment overrides').toStrictEqual({ GIT_TERMINAL_PROMPT: '0' })
-    expect(args.includes(remoteUrl), 'Unknown test remote').toBeTruthy()
-    const mapped = args.map((arg) => arg === remoteUrl ? remote : arg)
+    const isGitHubRemote = (arg: string): boolean => /github\.com[:/]/.test(arg)
+    expect(args.some(isGitHubRemote), 'Unknown test remote').toBeTruthy()
+    const mapped = args.map((arg) => isGitHubRemote(arg) ? remote : arg)
     return { stdout: git(cwd, ...mapped), stderr: '', exitCode: 0 }
   })
   try {
@@ -74,7 +75,7 @@ test('previews and pushes real repositories while preserving checkout, authorshi
     git(repo, 'push', remote, `${sourceCommit}:refs/heads/main`)
     await expect(manager.pushPullRequestBranch(repo, preview)).rejects.toThrow(/branches or remote changed/)
     git(repo, 'remote', 'set-url', 'origin', 'https://github.com/other/project.git')
-    await expect(manager.pushPullRequestBranch(repo, preview)).rejects.toThrow()
+    await expect(manager.pushPullRequestBranch(repo, preview)).rejects.toThrow(/branches or remote changed/)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

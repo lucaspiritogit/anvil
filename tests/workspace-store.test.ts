@@ -59,7 +59,6 @@ test('creates one Default workspace and starts new profiles with independent app
   addProject(store)
   const custom: Settings = {
     autoCompactContext: false, contextCompactionThreshold: 85,
-    memoryEnabled: true, memoryEmbeddingModel: 'custom-model', ollamaBaseUrl: 'http://127.0.0.1:1234/v1',
     fontSize: 18, overviewBackgroundMode: 'image', overviewBackgroundColor: '#123456', overviewWallpaperId: 'test.png',
     defaultAgentId: 'codex', defaultModel: 'custom-model',
     caffeineMode: true, tailscaleHttps: true, tailscaleHttpsPort: 8443, chatLinkBrowser: 'system',

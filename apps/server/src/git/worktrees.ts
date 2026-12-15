@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
@@ -123,51 +122,6 @@ export async function checkoutBranch(
       baseCommit: (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim(), initializedRepository: false
     }
   })
-}
-
-/** Manual rebase uses the task's retained worktree while rewriting its branch. */
-export async function createRebaseWorktree(
-  context: GitContext,
-  projectPath: string,
-  taskId: string,
-  branchName: string,
-  check: () => void
-): Promise<string> {
-  const worktreePath = taskWorktree(context, taskId)
-  if (existsSync(worktreePath)) {
-    await verifyTaskWorktree(projectPath, worktreePath, branchName)
-    if ((await git(worktreePath, ['status', '--porcelain=v1', '--untracked-files=all'])).stdout.trim()) {
-      throw new Error('Commit or stash changes in the task worktree before rebasing.')
-    }
-    return worktreePath
-  }
-  await mkdir(dirname(taskWorktree(context, taskId)), { recursive: true })
-  check()
-  await git(projectPath, ['worktree', 'prune'], [0, 1, 128])
-  check()
-  await git(projectPath, ['worktree', 'add', worktreePath, branchName])
-  return worktreePath
-}
-
-/** Current commit of the task worktree, or null when there is none to read.
- * Runs synchronously so turn-end recording stays ordered with the exit event. */
-export function worktreeHead(context: GitContext, taskId: string): string | null {
-  const worktree = taskWorktree(context, taskId)
-  if (!existsSync(worktree)) {
-    return null
-  }
-  try {
-    const head = execFileSync('git', ['-C', worktree, 'rev-parse', 'HEAD'], {
-      encoding: 'utf8',
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-      maxBuffer: 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
-    })
-    return head.trim() || null
-  } catch {
-    return null
-  }
 }
 
 export function crewCheckoutPath(context: GitContext, ownerTaskId: string, name: string): string {

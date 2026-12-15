@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { dialog } from './issue-tracker-doubles'
 import { pickProjectFolder, readProjectFile, releaseProjectFolder } from '../apps/desktop/src/main/project-folder'
 import { onTestCleanup } from './test-cleanup'
@@ -10,7 +10,7 @@ test('desktop folder dialog links the selected folder in place for the local ser
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'anvil-local-project-')))
   onTestCleanup(() => rmSync(root, { recursive: true, force: true }))
   Object.assign(dialog, { showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [root] })) })
-  expect(await pickProjectFolder(true)).toEqual({ name: root.split('/').at(-1), path: root })
+  expect(await pickProjectFolder(true)).toEqual({ name: basename(root), path: root })
 })
 
 test('desktop folder dialog reads the selected checkout in bounded chunks and releases it', async () => {
@@ -21,7 +21,7 @@ test('desktop folder dialog reads the selected checkout in bounded chunks and re
   Object.assign(dialog, { showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [root] })) })
   const chosen = await pickProjectFolder(false)
   if (!chosen || !('token' in chosen)) throw new Error('Expected an upload selection')
-  expect(chosen).toMatchObject({ name: root.split('/').at(-1), entries: [
+  expect(chosen).toMatchObject({ name: basename(root), entries: [
     { path: '.git', type: 'directory' }, { path: '.git/HEAD', type: 'file' }
   ] })
   expect((dialog as { showOpenDialog: ReturnType<typeof vi.fn> }).showOpenDialog).toHaveBeenCalledWith({ title: 'Add project from disk', properties: ['openDirectory'] })

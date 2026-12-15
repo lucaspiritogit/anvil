@@ -15,9 +15,7 @@ for (const filename of candidates) {
   for (const path of ['out/main/index.js', 'out/preload/index.js', 'out/server/index.js', 'out/server/public/index.html', 'out/server/public/closing.html']) {
     assert(entries.includes(`/${path}`), `Missing ${path}`)
   }
-  for (const directory of ['db', 'memory']) {
-    assert(entries.some((entry) => entry.startsWith(`/out/server/${directory}/migrations/`) && entry.endsWith('.sql')), `Missing ${directory} migrations`)
-  }
+  assert(entries.some((entry) => entry.startsWith('/out/server/db/migrations/') && entry.endsWith('.sql')), 'Missing db migrations')
   const server = extractFile(archive, join('out', 'server', 'index.js')).toString()
   assert(server.includes('anvil_get_plan'), 'Server must include issue tools')
   assert(!/importLegacyPlans|Legacy parent missing|legacy-import\.ts/.test(server), 'Obsolete tracker importer is packaged')

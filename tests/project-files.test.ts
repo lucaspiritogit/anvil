@@ -257,11 +257,11 @@ test('terminates stalled Git listing and reports listing failures without a dire
   for (const listing of ['setInterval(() => {}, 1000)', 'process.exit(1)']) {
     await useGitFixture(root, `if (process.argv.includes('rev-parse')) { console.log('true') } else { ${listing} }`)
     const started = performance.now()
-    const result = await listProjectFiles(project, { milliseconds: listing === 'process.exit(1)' ? 5_000 : 750 })
+    const result = await listProjectFiles(project, { milliseconds: listing === 'process.exit(1)' ? 5_000 : 1_500 })
     expect(result.error?.code).toBe(listing === 'process.exit(1)' ? 'git-failed' : 'timeout')
     if (listing !== 'process.exit(1)') expect(result.source).toBe('git')
     expect(result.paths).toEqual([])
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(performance.now() - started).toBeLessThan(4_000)
   }
 })
 

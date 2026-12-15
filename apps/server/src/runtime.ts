@@ -32,9 +32,6 @@ import { resolveTaskMedia, TaskMediaTokens } from './task-media-storage'
 import { registerSteeringHandlers } from './handlers/steering'
 import { registerWorkspaceHandlers } from './handlers/workspaces'
 import { registerConnectionsHandlers, registerSettingsHandlers } from './handlers/settings'
-import { createProjectMemory } from './memory/project-memory'
-import { WorkspaceProjectMemory } from './memory/workspace-project-memory'
-import { createTaskMemory } from './memory/task-memory'
 import { createTaskCompletion, type TaskCompletion } from './tasks/completion'
 import { createTaskChecks } from './tasks/task-checks'
 import { taskRiskFlags, type RiskKind } from '@anvil/protocol/task-risk'
@@ -75,7 +72,6 @@ export interface BrowserCapabilityProvider {
 export interface RuntimeOptions {
   dataDirectory: string
   migrationsDirectory: string
-  memoryMigrationsDirectory: string
   encryption?: CredentialEncryption
   openUrl?(url: string): Promise<void>
   tailscale?: TailscaleConnection
@@ -249,22 +245,15 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     return join(store.getWorkspaceDirectory(workspaceId), 'worktrees')
   }, githubRemoteGit)
   const taskBranches = new TaskBranches({ store, gitDelivery, send: broadcast })
-  const projectMemory = new WorkspaceProjectMemory(store, (workspaceId, settings) => createProjectMemory({
-    dataDirectory: join(store.getWorkspaceDirectory(workspaceId), 'memory'),
-    workspaceId,
-    migrationsFolder: options.memoryMigrationsDirectory,
-    settings
-  }))
 
   const send: PublishEvent = broadcast
   const context = { store, agentProcesses, gitDelivery, send }
   const journal = new AgentRunJournal(store)
   journal.attach(agentProcesses)
   const taskEvents = registerTaskEvents(context)
-  const taskMemory = createTaskMemory(context, projectMemory, (workspaceId) => projectMemory.forWorkspace(workspaceId))
   let autoShip: (task: Task) => void = () => {}
   const taskChecks = createTaskChecks(context, taskEvents.recordSystemEvent, undefined, (task) => autoShip(task))
-  const completeTask = createTaskCompletion(context, taskEvents.recordSystemEvent, taskMemory)
+  const completeTask = createTaskCompletion(context, taskEvents.recordSystemEvent)
   const reportLanded = ({ task, targetBranch, origin }: LandedTask): void => {
     taskEvents.recordSystemEvent(task.id, `${origin ? `origin/${targetBranch}` : targetBranch} already contains ${task.headCommit!.slice(0, 8)}. Task marked as shipped.`)
     send('task:updated', task)
@@ -292,7 +281,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     }
     return library
   }, (change) => {
-    projectMemory.settingsChanged(change.workspaceId)
     broadcast('settings:changed', change)
   })
   const connections = registerConnectionsHandlers(
@@ -310,7 +298,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       resumeAccounts = await accounts.pauseWorkspace(workspaceId)
       resumeModels = await pauseWorkspaceModelDiscovery(workspaceId)
       await agentProcesses.invalidateWorkspaceClients(workspaceId)
-      await projectMemory.closeWorkspace(workspaceId)
       const polling = polls.get(workspaceId)
       polls.delete(workspaceId)
       await polling?.close()
@@ -333,7 +320,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       resumeAccounts = await accounts.pauseWorkspace(workspaceId)
       resumeModels = await pauseWorkspaceModelDiscovery(workspaceId)
       await agentProcesses.invalidateWorkspaceClients(workspaceId)
-      await projectMemory.closeWorkspace(workspaceId)
       const polling = polls.get(workspaceId)
       polls.delete(workspaceId)
       await polling?.close()
@@ -378,7 +364,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     broadcast('agents:models:changed', workspaceId)
   })
   const closeProjectImports = registerProjectHandlers(ipc, { store, gitDelivery, agentProcesses, send: context.send, stopTask: execution.stopTask,
-    deferTaskCleanup: execution.deferTaskCleanup, skipTaskCleanup: execution.skipTaskCleanup, projectMemory, projectsChanged: (workspaceId) => {
+    deferTaskCleanup: execution.deferTaskCleanup, skipTaskCleanup: execution.skipTaskCleanup, projectsChanged: (workspaceId) => {
     agentCommands.invalidate(workspaceId)
     if (workspaceId === store.getActiveWorkspace().id) broadcast('projects:changed', store.getProjects(workspaceId))
   } })
@@ -388,8 +374,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     ...taskEvents,
     ...execution,
     crews,
-    mediaTokens,
-    promptWithProjectMemory: taskMemory.promptWithProjectMemory
+    mediaTokens
   })
   const sessionNaming = createSessionNaming(context, taskEvents.recordSystemEvent)
   const reviewContext = {
@@ -524,8 +509,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => remoteBrowserTools.close()),
         Promise.resolve().then(() => remoteBrowserTransport.close()),
         Promise.resolve().then(() => githubPolling.close()),
-        Promise.resolve().then(() => landedDetection.close()),
-        Promise.resolve().then(() => projectMemory.close())
+        Promise.resolve().then(() => landedDetection.close())
       ])
       store.close()
       events.removeAllListeners()
@@ -557,7 +541,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     initializeConnections: connections.initialize,
     connectionsStatus: connections.status,
     terminals,
-    agentProcesses,
-    projectMemory
+    agentProcesses
   }
 }

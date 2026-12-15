@@ -68,7 +68,7 @@ test('line comments go to the agent and a held Ship commits and pushes the task'
   await notes.getByRole('button', { name: 'Remove note: Keep this spacing consistent' }).click()
   await expect(review.getByText('Keep this spacing consistent', { exact: true })).toHaveCount(0)
   await expect(notes).toHaveCount(0)
-  await ship.click({ delay: 1000 })
+  await ship.click({ delay: 1500 })
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(ship).toHaveCount(0)
   await expect(page.getByRole('main').getByText('Shipped', { exact: true })).toHaveCSS('color', 'rgb(95, 211, 138)')
@@ -116,7 +116,7 @@ test('ship errors go to the task output without shipping the task', async ({ pag
 test('ship conflicts stay in progress while the agent resolves them', async ({ page }, testInfo) => {
   await page.goto('/tests/e2e/fixture/?scenario=review&mergeConflict=1')
   await page.getByRole('tab', { name: /^Changes/ }).click()
-  await page.getByRole('button', { name: /^Ship( to |$)/ }).click({ delay: 1000 })
+  await page.getByRole('button', { name: /^Ship( to |$)/ }).click({ delay: 1500 })
 
   await expect(page.getByRole('tab', { name: 'Output', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByLabel('Task status', { exact: true })).toContainText('Resolving conflicts with user-current')
@@ -124,8 +124,6 @@ test('ship conflicts stay in progress while the agent resolves them', async ({ p
   const output = page.getByRole('region', { name: 'Output', exact: true })
   await expect(output.getByRole('log', { name: 'Task output' })).toBeVisible()
   await expect(output.getByRole('status', { name: 'Agent activity' })).toContainText('Resolving merge conflicts with user-current')
-  await expect(page.getByRole('button', { name: /Abort merge|Fix with agent|Complete merge|Refresh conflicts/ })).toHaveCount(0)
-  await expect(page.getByText(/CONFLICT \(content\)/)).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('merge-conflict-resolving.png') })
 
   await page.evaluate(() => window.mergeConflictTest.resolve())

@@ -8,8 +8,7 @@ import { onTestCleanup } from './test-cleanup'
 export function registerTestIpc(): ReturnType<typeof createAnvilRuntime> {
   const runtime = createAnvilRuntime({
     dataDirectory: process.env.ANVIL_DATA_DIR ?? join(testHome, '.anvil-composer'),
-    migrationsDirectory: resolve('apps/server/src/db/migrations'),
-    memoryMigrationsDirectory: resolve('apps/server/src/memory/migrations')
+    migrationsDirectory: resolve('apps/server/src/db/migrations')
   })
   for (const channel of runtime.channels()) {
     handlers.set(channel, (_event, input) => runtime.invoke(channel, input))

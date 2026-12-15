@@ -72,9 +72,6 @@ test('rejects invalid wallpaper and settings payloads', () => {
   for (const fontSize of [11, 19, 14.5, '16', null]) {
     expect(() => call('settings:set', { fontSize })).toThrow(/Invalid IPC request/)
   }
-  for (const patch of [{ memoryEnabled: 'true' }, { memoryEmbeddingModel: '' }, { memoryEmbeddingModel: 'bad model' }, { ollamaBaseUrl: 'file:///tmp' }, { ollamaBaseUrl: 'http://user:password@localhost/v1' }]) {
-    expect(() => call('settings:set', patch)).toThrow(/Invalid IPC request/)
-  }
   for (const patch of [{ diffThemes: null }, { diffThemes: { dark: 'github-dark' } }, { diffThemes: { dark: 'bad theme', light: 'github-light' } }, { diffThemes: { dark: 'github-dark', light: 'bad theme' } }]) {
     expect(() => call('settings:set', patch)).toThrow(/Invalid IPC request/)
   }
@@ -91,7 +88,7 @@ test('rejects invalid wallpaper and settings payloads', () => {
 })
 
 test('persists settings and wallpaper selection across restarts', async () => {
-  call('settings:set', { fontSize: 16, memoryEnabled: true, memoryEmbeddingModel: 'custom-model', ollamaBaseUrl: 'http://127.0.0.1:11434/v1', diffThemes: { dark: 'github-dark', light: 'github-light' } })
+  call('settings:set', { fontSize: 16, diffThemes: { dark: 'github-dark', light: 'github-light' } })
   writeFileSync(join(root, 'wallpaper', 'test.png'), imageFixture())
   expect(await call('wallpapers:list')).toStrictEqual([{ id: 'test.png', name: 'test.png', width: 4, height: 3 }])
   expect(await call('wallpapers:read', 'test.png')).toMatch(/^data:image\/png;base64,/)
@@ -103,9 +100,6 @@ test('persists settings and wallpaper selection across restarts', async () => {
   store.close()
   store = new Store(database, options)
   expect(store.getSettings().fontSize, 'Font size survives restart').toBe(16)
-  expect(store.getSettings().memoryEnabled).toBe(true)
-  expect(store.getSettings().memoryEmbeddingModel).toBe('custom-model')
-  expect(store.getSettings().ollamaBaseUrl).toBe('http://127.0.0.1:11434/v1')
   expect(store.getSettings().overviewBackgroundMode).toBe('image')
   expect(store.getSettings().overviewBackgroundColor).toBe('#123456')
   expect(store.getSettings().overviewWallpaperId).toBe('test.png')

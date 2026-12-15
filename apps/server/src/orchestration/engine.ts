@@ -36,8 +36,6 @@ import { completeWithReview, issueFixPrompt, reviewWorkerFinished } from './revi
 
 import { parseRoute, parseTriage, type TriageChoice } from './results'
 
-export { parseVerdict } from './results'
-
 export interface CrewEngineDependencies extends TaskContext {
   recordSystemEvent: RecordSystemEvent
   finishTask: TaskCompletion

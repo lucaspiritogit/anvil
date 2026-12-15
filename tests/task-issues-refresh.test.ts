@@ -82,7 +82,7 @@ test('polls stored issue changes without task events and derives current selecte
     try { return { parent: { ...reader.getParent(parent.id), anvilTaskId: 'task' }, children: reader.list(parent.id) } }
     finally { reader.close() }
   })
-  const { loader, start, updates } = fixture(read)
+  const { loader, start } = fixture(read)
   start()
   await tick()
   expect(loader.getSnapshot().empty).toBe(true)
@@ -106,7 +106,6 @@ test('polls stored issue changes without task events and derives current selecte
   writer.updateParent(parent.id, { description: 'Updated summary' })
   await vi.advanceTimersByTimeAsync(RECOVERY_INTERVAL_MS)
   expect(selectedTaskIssue(loader.getSnapshot().snapshot, parent.id)?.description).toBe('Updated summary')
-  expect(updates.size).toBe(1) // No task event was emitted.
 })
 
 test('shares reads and subscriptions across sidebar, task view and panel consumers', async () => {

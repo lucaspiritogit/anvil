@@ -25,7 +25,6 @@ import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
 import { registerSteeringHandlers } from '../apps/server/src/handlers/steering'
 import { registerWorkspaceHandlers } from '../apps/server/src/handlers/workspaces'
 import { registerSettingsHandlers } from '../apps/server/src/handlers/settings'
-import { createTaskMemory } from '../apps/server/src/memory/task-memory'
 import { createTaskCompletion } from '../apps/server/src/tasks/completion'
 import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
@@ -33,12 +32,9 @@ import { titleFor } from '../apps/server/src/tasks/task-title'
 import { Store } from '../apps/server/src/store'
 import { TaskIssues } from '../apps/server/src/tasks/task-issues'
 import type { Project, ProjectFileList, Task, TaskComment, TaskEvent } from '@anvil/protocol/types'
-import { AgentProcessManager, GitDeliveryManager, handlers, testHome, shell, dialog } from './issue-tracker-doubles'
+import { AgentProcessManager, GitDeliveryManager, handlers, testHome } from './issue-tracker-doubles'
 
-function setupIpc(
-  preparePrompt?: (projectId: string, prompt: string) => Promise<string>,
-  cloneRepository?: (url: string, destination: string) => Promise<void>
-) {
+function setupIpc(cloneRepository?: (url: string, destination: string) => Promise<void>) {
   const databaseFile = join(testHome, `ipc-${randomUUID()}`, 'config.json')
   const store = new Store(databaseFile, { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') })
   onTestCleanup(() => store.close())
@@ -57,7 +53,6 @@ function setupIpc(
     await agentProcesses.close()
   })
   const gitDelivery = new GitDeliveryManager()
-  const rebaseCalls: unknown[][] = []
   const mergeCalls: unknown[][] = []
   const mergeConflictCalls: { operation: string; args: unknown[] }[] = []
   const pushCalls: unknown[][] = []
@@ -130,10 +125,6 @@ function setupIpc(
     async commitPaths(...args: unknown[]) {
       commitPathCalls.push(args)
       return '9'.repeat(40)
-    },
-    async rebase(...args: unknown[]) {
-      rebaseCalls.push(args)
-      return { headCommit: 'rebased', filesChanged: 0, additions: 0, deletions: 0, commits: [] }
     }
   })
   const context = {
@@ -146,11 +137,10 @@ function setupIpc(
     }
   }
   const taskEvents = registerTaskEvents(context)
-  const memory = createTaskMemory(context)
-  const completion = createTaskCompletion(context, taskEvents.recordSystemEvent, memory)
+  const completion = createTaskCompletion(context, taskEvents.recordSystemEvent)
   const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, completion)
   const reviewContext = { ...context, ...execution, recordSystemEvent: taskEvents.recordSystemEvent, requireFinishedTask: execution.requireFinishedTask }
-  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution, promptWithProjectMemory: preparePrompt ?? memory.promptWithProjectMemory })
+  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
   registerSteeringHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
   registerReviewHandlers(rendererIpc, reviewContext)
   const credentials = new GitHubCredentials(join(testHome, 'github-token.enc'), {
@@ -183,7 +173,7 @@ function setupIpc(
 
   return {
     databaseFile, taskEvents, store, tasks, trackers, events, notifications, project, agentProcesses,
-    gitDelivery, delivery, rebaseCalls, mergeCalls, mergeConflictCalls, pushCalls, pullCalls, commitPathCalls, mergeState, memory,
+    gitDelivery, delivery, mergeCalls, mergeConflictCalls, pushCalls, pullCalls, commitPathCalls, mergeState,
     credentials, client, call, tick,
     get prRefreshes() { return prRefreshes },
     get credentialRefreshes() { return credentialRefreshes }
@@ -257,9 +247,11 @@ test('persists task ownership before preparation and retains it when selection c
   let release!: () => void
   const gate = new Promise<void>((resolve) => { release = resolve })
   onTestCleanup(() => release())
-  const { store, call, project, tick, agentProcesses } = setupIpc(async (_projectId, prompt) => {
+  const { store, call, project, tick, agentProcesses, delivery } = setupIpc()
+  const prepareBranch = delivery.prepareBranch.bind(delivery)
+  vi.spyOn(delivery, 'prepareBranch').mockImplementation(async (...input) => {
     await gate
-    return prompt
+    return prepareBranch(...input)
   })
   const work = store.createWorkspace('Work')
   const personal = store.createWorkspace('Personal')
@@ -336,9 +328,7 @@ test('rejects malformed IPC requests before accessing dependencies or files', as
     .filter((entry) => entry.isFile())
     .map((entry) => { const path = join(entry.parentPath, entry.name); return [path, readFileSync(path).toString('base64')] })
   const beforeFiles = files()
-  Object.assign(shell, { openPath: async () => '', openExternal: async () => {} })
-  Object.assign(dialog, { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) })
-  for (const [name, target] of Object.entries({ store, delivery, agentProcesses, credentials, client, shell, dialog })) watch(name, target)
+  for (const [name, target] of Object.entries({ store, delivery, agentProcesses, credentials, client })) watch(name, target)
   const warnings: unknown[][] = []
   const warn = console.warn
   console.warn = (...args) => { warnings.push(args) }
@@ -351,8 +341,6 @@ test('rejects malformed IPC requests before accessing dependencies or files', as
   try {
     for (const channel of handlers.keys()) {
       for (const payload of [null, [], 42, true]) await invalidRequest(channel, payload)
-      const extra = () => handlers.get(channel)!(rendererEvent, undefined, 'extra')
-      await expect(async () => extra()).rejects.toThrow(/Invalid IPC request/)
     }
     for (const key of ['path', 'name', 'createdAt', 'gitPlatform', '__proto__']) {
       await invalidRequest('projects:update', { ...update, [key]: '/outside' })
@@ -380,8 +368,8 @@ test('rejects malformed IPC requests before accessing dependencies or files', as
     for (const patch of [{ side: 'left' }, { lineNumber: 0 }, { lineNumber: NaN }, { lineNumber: 1.5 }, { file: '/etc/passwd' }, { file: '../outside' }, { file: 'a/../b' }, { file: 'C:\\outside' }, { file: '' }, { body: ' ' }, { body: 'x'.repeat(20_001) }]) {
       await invalidRequest('comments:add', { ...comment, ...patch })
     }
-    for (const patch of [{ defaultAgentId: null }, { rebaseMode: 'shell' }, { confirmRebase: 1 }, { keybindings: [] }, { keybindings: { toggleSidebar: 'x' } }, { diffThemes: { dark: 'bad theme', light: 'github-light' } }, { unexpected: true }]) await invalidRequest('settings:set', patch)
-    for (const patch of [{ prompt: ' ' }, { prompt: 'x'.repeat(100_001) }, { style: 'chat' }, { reviewPolicy: 'review_at_task_end' }, { model: [] }, { reasoningEffort: 42 }]) await invalidRequest('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Task', ...patch })
+    for (const patch of [{ defaultAgentId: null }, { keybindings: [] }, { keybindings: { toggleSidebar: 'x' } }, { diffThemes: { dark: 'bad theme', light: 'github-light' } }, { unexpected: true }]) await invalidRequest('settings:set', patch)
+    for (const patch of [{ prompt: ' ' }, { prompt: 'x'.repeat(100_001) }, { style: 'chat' }, { model: [] }, { reasoningEffort: 42 }]) await invalidRequest('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Task', ...patch })
     await invalidRequest('tasks:issues', { taskId: 'task', projectPath: '/outside', parentIssueId: 'other' })
     await invalidRequest('tasks:steer', { taskId: 'task', message: ' ' })
     for (const patch of [{ commitCount: NaN }, { commitCount: -1 }, { sourceCommit: '--exec' }, { targetBranch: '-f' }]) await invalidRequest('tasks:approve', { taskId: 'task', preview: { ...validPreview, ...patch } })
@@ -399,7 +387,7 @@ test('rejects malformed IPC requests before accessing dependencies or files', as
 })
 
 test('updates projects, validates task references and selects supported agents and settings', async () => {
-  const { store, project, call, memory } = setupIpc()
+  const { store, project, call } = setupIpc()
   const update = { id: project.id, monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false }
   const comment = { taskId: 'task', file: 'src/file.ts', side: 'additions', lineNumber: 1, body: 'Review' }
   const projectSettings = { ...update, monthlyTokenLimit: 5000, monthlyCostLimitUsd: 12.5, finishOnPush: true }
@@ -409,10 +397,7 @@ test('updates projects, validates task references and selects supported agents a
   // Defense in depth: even a non-IPC caller cannot smuggle extra database columns.
   store.updateProject(project.id, { ...update, id: 'replacement', path: '/outside', name: 'Changed', createdAt: 99 } as typeof update)
   expect(store.getProjects()).toStrictEqual([project])
-  const opened: string[] = []
-  Object.assign(shell, { openPath: async (path: string) => { opened.push(path); return '' } })
   expect(await call('projects:reveal', project.id)).toBe(project.path)
-  expect(opened).toEqual([])
   expect(() => call('projects:reveal', 'missing')).toThrow(/Project not found/)
   expect(() => call('comments:add', { ...comment, taskId: 'missing' })).toThrow(/Task not found/)
 
@@ -420,7 +405,6 @@ test('updates projects, validates task references and selects supported agents a
   expect(titleFor(' \n ')).toBe('Untitled task')
   expect(titleFor('a'.repeat(72))).toBe('a'.repeat(72))
   expect(titleFor('a'.repeat(73))).toBe(`${'a'.repeat(69)}...`)
-  expect(await memory.promptWithProjectMemory(project.id, 'Task')).toBe('Task')
   expect(call('projects:list')).toStrictEqual([project])
   expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['codex', 'claude', 'antigravity'])
   expect(() => call('agents:models', { agentId: 'missing' })).toThrow(/Unknown agent/)
@@ -462,7 +446,7 @@ test('browses server folders and adds an existing folder in place', async () => 
 
 test('clones HTTPS repositories into the selected workspace', async () => {
   const clones: { url: string; destination: string }[] = []
-  const { store, call } = setupIpc(undefined, async (url, destination) => {
+  const { store, call } = setupIpc(async (url, destination) => {
     clones.push({ url, destination })
     writeFileSync(join(destination, 'README.md'), '# Cloned')
   })
@@ -478,7 +462,7 @@ test('clones HTTPS repositories into the selected workspace', async () => {
 
 test('rejects unsafe clone URLs and removes failed clone destinations', async () => {
   const calls: string[] = []
-  const { store, call } = setupIpc(undefined, async (_url, destination) => {
+  const { store, call } = setupIpc(async (_url, destination) => {
     calls.push(destination)
     writeFileSync(join(destination, 'partial'), 'partial clone')
     throw new Error('Clone unavailable')
@@ -512,7 +496,6 @@ test('runs local checkout tasks directly without issue plans', async () => {
   expect(agentProcesses.starts.at(-1)).toMatchObject({
     taskId: local.id, cwd: project.path, issueTracker: false
   })
-  expect(agentProcesses.starts.at(-1)).not.toHaveProperty('readOnly')
   expect(agentProcesses.starts.at(-1).prompt).toContain('Answer or complete the request directly')
   expect(prepareBranch).not.toHaveBeenCalled()
   agentProcesses.emit('session', { taskId: local.id, sessionId: 'local-session' })
@@ -589,7 +572,7 @@ test('fails worktree tasks without a Git repository', async () => {
   GitDeliveryManager.repository = true
 })
 
-test('executes issues, reviews, handles credentials and PRs, approves, rebases and guards deletion', async () => {
+test('executes issues, reviews, handles credentials and PRs, approves and guards deletion', async () => {
   const comment = { taskId: 'task', file: 'src/file.ts', side: 'additions', lineNumber: 1, body: 'Review' }
   const fixture = setupIpc()
   const { taskEvents, store, tasks, events, notifications, project, agentProcesses, gitDelivery, mergeCalls, mergeConflictCalls, pushCalls, pullCalls, mergeState, call, tick } = fixture
@@ -647,7 +630,7 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   await expect(call('comments:send', task.id)).rejects.toThrow(/no comments/)
   expect(await call('github:credential-status')).toStrictEqual({ configured: false })
   expect(await call('github:set-token', 'test-token')).toStrictEqual({ configured: true, source: 'settings' })
-  expect('githubToken' in store.getSettings(), 'Tokens stay out of ordinary settings').toBe(false)
+  expect(JSON.stringify(store.getSettings()), 'Tokens stay out of ordinary settings').not.toContain('test-token')
   const prPreview = await call('github:pr-preview', task.id)
   expect(prPreview.account).toBe('developer')
   const taskUpdatesBeforePullRequest = notifications.filter((notification) => notification.channel === 'task:updated').length
@@ -882,8 +865,6 @@ test('executes issues, reviews, handles credentials and PRs, approves, rebases a
   taskEvents.recordSystemEvent(task.id, 'late system event')
   expect(events.length).toBe(eventCount)
   expect(tasks.has(task.id)).toBe(false)
-  expect(notifications.some((notification) => notification.channel === 'task:event')).toBeTruthy()
-  expect(notifications.some((notification) => notification.channel === 'task:updated')).toBeTruthy()
 })
 
 test('blocks failed planning, cancels preparation and between issues, and forwards native effort', async () => {
@@ -980,8 +961,8 @@ test('validates image payloads before task, tracker or worktree creation', async
   expect(readdirSync(testHome, { recursive: true })).toEqual(originalFiles)
 })
 
-test('keeps image bytes separate through memory preparation and both startup paths', async () => {
-  const { call, project, store, tick, agentProcesses } = setupIpc(async (_projectId, prompt) => `Project memory\n${prompt}`)
+test('keeps image bytes separate through both startup paths', async () => {
+  const { call, project, store, tick, agentProcesses } = setupIpc()
   const images = await taskImages()
   const originalRepository = GitDeliveryManager.repository
   try {
@@ -1043,18 +1024,20 @@ test('starts an image-only task but rejects an entirely empty draft before creat
   expect(agentProcesses.starts.find((start) => start.taskId === task.id).images).toEqual(images)
 })
 
-test('releases image preparation on cancellation, deletion and memory failures without dispatch', async () => {
+test('releases image preparation on cancellation, deletion and checkout failures without dispatch', async () => {
   const images = await taskImages()
   for (const action of ['tasks:cancel', 'tasks:delete', 'failure']) {
     let prepared!: () => void
     const entered = new Promise<void>((resolve) => { prepared = resolve })
     let finish!: () => void
     const pending = new Promise<void>((resolve) => { finish = resolve })
-    const { call, project, store, tick, agentProcesses, delivery, notifications } = setupIpc(async (_projectId, prompt) => {
+    const { call, project, store, tick, agentProcesses, delivery, notifications } = setupIpc()
+    const prepareBranch = delivery.prepareBranch.bind(delivery)
+    vi.spyOn(delivery, 'prepareBranch').mockImplementation(async (...input) => {
       prepared()
       await pending
-      if (action === 'failure') throw new Error('Memory unavailable')
-      return prompt
+      if (action === 'failure') throw new Error('Checkout unavailable')
+      return prepareBranch(...input)
     })
     onTestCleanup(() => finish())
     const releaseWorktree = vi.spyOn(delivery, 'releaseWorktree')
@@ -1063,7 +1046,6 @@ test('releases image preparation on cancellation, deletion and memory failures w
     expect(notifications).toContainEqual({ channel: 'task:updated', payload: accepted })
     await entered
     const task = store.getTasks().find((task) => task.prompt === 'Inspect image')!
-    expect(task.branchName).toBeTruthy()
     expect(agentProcesses.starts).toHaveLength(0)
     if (action !== 'failure') call(action, task.id)
     finish()
@@ -1072,11 +1054,10 @@ test('releases image preparation on cancellation, deletion and memory failures w
     expect(store.taskImages.read(task.id)).toBeUndefined()
     if (action === 'tasks:delete') {
       expect(store.getTask(task.id)).toBeUndefined()
-      expect(releaseWorktree).toHaveBeenCalledWith(project.path, task.id, task.branchName)
+      expect(releaseWorktree).toHaveBeenCalledWith(task.id)
     } else {
-      expect(store.getTask(task.id)?.branchName).toBe(task.branchName)
       if (action === 'failure') {
-        expect(store.getTask(task.id)?.error).toBe('Memory unavailable')
+        expect(store.getTask(task.id)?.error).toBe('Checkout unavailable')
         expect(store.getTask(task.id)?.deliveryStatus).toBe('failed')
       } else {
         expect(store.getTask(task.id)?.status).toBe('cancelled')

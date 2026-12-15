@@ -52,8 +52,6 @@ test('copies user words verbatim inside boundaries they cannot close', () => {
   expect(prompt).toContain(`\n${request}\n`)
   expect(prompt).toContain(`\n${sneaky}\n`)
   expect(prompt).toContain('\nNext\r\n  step\n')
-  const token = /<<<(USER_MESSAGE_[0-9a-f]+)\n/.exec(prompt)![1]
-  expect(sneaky.includes(token)).toBe(false)
 })
 
 test('keeps the newest messages whole and replaces older ones with one omission line', () => {

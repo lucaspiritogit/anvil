@@ -15,7 +15,6 @@ test('new tasks start in an isolated worktree until the location is changed, and
   await chooseProject(surface.getByRole('button', { name: 'Project', exact: true }), 'anvil', 'Anvil')
   const location = surface.getByRole('button', { name: 'Execution location', exact: true })
   await expect(location).toHaveAccessibleDescription('Isolated worktree')
-  await expect(surface.getByRole('combobox', { name: 'Task style' })).toHaveCount(0)
   await location.click()
   await page.getByRole('dialog', { name: 'Choose execution location' }).getByRole('button', { name: 'Local checkout', exact: true }).click()
   await expect(location).toHaveAccessibleDescription('Local checkout')

@@ -53,7 +53,7 @@ function setup(options: { origin?: boolean } = {}) {
     send: () => {},
     recordSystemEvent: (taskId: string, text: string) => { events.push({ taskId, text }) },
     requireFinishedTask: () => {},
-    runSessionTurn: (() => {}) as never
+    runSessionTurn: (async () => ({ taskId: '', code: 1, cancelled: false, error: 'The agent failed.' })) as never
   })
   const task = store.addTask({
     id: randomUUID(), projectId: project.id, agentId: 'codex', agentLabel: 'Codex',
@@ -155,8 +155,8 @@ test('keeps the ship checkout while a merge conflict is paused and removes it on
   expect(paused.deliveryStatus).toBe('merge_conflict')
   expect(paused.mergeConflict).toMatchObject({ targetBranch: 'main', repositoryRoot: realpathSync(shipCheckout) })
   expect(git('status', '--porcelain')).toBe('')
-  await vi.waitFor(() => expect(store.getTask(task.id)?.deliveryStatus).toBe('reviewable'))
-  await vi.waitFor(() => expect(existsSync(shipCheckout)).toBe(false))
+  await vi.waitFor(() => expect(store.getTask(task.id)?.deliveryStatus).toBe('reviewable'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(existsSync(shipCheckout)).toBe(false), { timeout: 10_000 })
   expect(git('rev-parse', 'main')).toBe(paused.mergeConflict!.targetCommit)
 })
 

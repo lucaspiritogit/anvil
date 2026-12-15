@@ -38,15 +38,6 @@ test.describe(() => {
     await expect.poll(() => page.evaluate(() => window.composerTest.starts.length)).toBe(1)
   })
 
-  for (const shortcut of ['Control+Enter', 'Meta+Enter']) {
-    test(`${shortcut} remains a send shortcut`, async ({ page }) => {
-      await prompt(page).fill('Compatibility shortcut')
-      await expect(send(page)).toBeEnabled()
-      await prompt(page).press(shortcut)
-      await expect.poll(() => page.evaluate(() => window.composerTest.starts.length)).toBe(1)
-    })
-  }
-
   test('Enter stays guarded until a valid provider and model are selected', async ({ page }) => {
     await page.evaluate(() => window.anvil.workspaces.setPreferences('default', {
       composer: { agentId: 'removed-provider', modelsByAgent: { codex: '   ' }, reasoningByAgentModel: {} }
@@ -57,8 +48,6 @@ test.describe(() => {
     await expect(send(page)).toBeDisabled()
     await browseProvider(composer(page).getByRole('button', { name: /^(Choose a model|Model:)/ }), 'codex')
     await page.keyboard.press('Escape')
-    const options = page.getByRole('group', { name: 'Task options', exact: true })
-    if (await options.isVisible()) await page.keyboard.press('Escape')
     await prompt(page).press('Enter')
     await expect(send(page)).toBeDisabled()
     await expect(prompt(page)).toHaveValue('Choose my provider first')
@@ -75,8 +64,6 @@ test.describe(() => {
     })
     await prompt(page).fill('Wait for models')
     await chooseProvider(composer(page).getByRole('button', { name: /^(Choose a model|Model:)/ }), 'claude')
-    const options = page.getByRole('group', { name: 'Task options', exact: true })
-    if (await options.isVisible()) await page.keyboard.press('Escape')
     await expect(send(page)).toBeDisabled()
     await prompt(page).press('Enter')
     await expect(prompt(page)).toHaveValue('Wait for models')

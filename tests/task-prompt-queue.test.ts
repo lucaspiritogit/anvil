@@ -7,7 +7,6 @@ import type { AgentProcessManager as RealAgentProcessManager } from '../apps/ser
 import type { GitDeliveryManager as RealGitDeliveryManager } from '../apps/server/src/git'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
 import { STEER_FALLBACK_NOTICE, registerSteeringHandlers } from '../apps/server/src/handlers/steering'
-import { createTaskMemory } from '../apps/server/src/memory/task-memory'
 import { createTaskCompletion } from '../apps/server/src/tasks/completion'
 import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
@@ -37,9 +36,8 @@ test('queues prompts while a task runs and drains them in order after each turn'
     send: (channel: string, payload: unknown) => { if (channel === 'task:updated') published.push(payload as Task) }
   }
   const taskEvents = registerTaskEvents(context)
-  const memory = createTaskMemory(context)
-  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent, memory))
-  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution, promptWithProjectMemory: memory.promptWithProjectMemory })
+  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent))
+  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
   registerSteeringHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
   const call = (name: string, input?: unknown): any => handlers.get(name)!(rendererEvent, input)
   const tick = async (): Promise<void> => {
@@ -178,9 +176,8 @@ test('attaches files to live steers and queued prompts', async () => {
     gitDelivery: gitDelivery as unknown as RealGitDeliveryManager, send: () => {}
   }
   const taskEvents = registerTaskEvents(context)
-  const memory = createTaskMemory(context)
-  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent, memory))
-  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution, promptWithProjectMemory: memory.promptWithProjectMemory })
+  const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent }, createTaskCompletion(context, taskEvents.recordSystemEvent))
+  registerTaskHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
   registerSteeringHandlers(rendererIpc, { ...context, ...taskEvents, ...execution })
   const call = (name: string, input?: unknown): any => handlers.get(name)!(rendererEvent, input)
   const tick = async (): Promise<void> => {

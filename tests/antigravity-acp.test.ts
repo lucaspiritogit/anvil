@@ -41,7 +41,6 @@ test('registers Antigravity as an ACP agent with an isolated subscription enviro
   expect(BUILTIN_AGENTS[0].id).toBe('codex')
   expect(ANTIGRAVITY_ACP_PROFILE).toMatchObject({ command: agent.command, args: agent.args, label: 'Antigravity' })
   expect(ANTIGRAVITY_ACP_PROFILE.compactionPrompt).toBeUndefined()
-  expect(() => ANTIGRAVITY_ACP_PROFILE.requireWorkspaceModel('gemini-3-pro')).not.toThrow()
   expect(getAgentAdapter('antigravity').createExecutor(testWorkspace())).toBeInstanceOf(AntigravityAcpClient)
 
   const workspace = testWorkspace()

@@ -85,7 +85,7 @@ test('shows connected Codex, Claude, and two-row Antigravity limits', () => {
   const providers = workspaceUsageProviders({
     codex: codexLimits, claude: claudeLimits, antigravity: antigravityLimits,
     codexConnected: true, claudeConnected: true, antigravityConnected: true
-  })
+  }, Date.UTC(2026, 0, 1))
   expect(providers.map((provider) => provider.id)).toEqual(['codex', 'claude', 'antigravity'])
   expect(providers[0].rows[0].limits[0].remainingPercent).toBe(60)
   expect(providers[1].rows[0].limits.map((limit) => [limit.label, limit.remainingPercent])).toEqual([

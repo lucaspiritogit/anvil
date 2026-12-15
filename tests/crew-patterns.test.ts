@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import type { Task } from '@anvil/protocol/types'
 import { crewIssues, type CrewRole, type CrewSnapshot, type CrewStartInput, type CrewWorker } from '@anvil/protocol/crews'
 import { Store } from '../apps/server/src/store'
@@ -40,11 +40,11 @@ function fixture(options: { checkCommand?: string; passing?: (cwd: string, comma
   const sent: [string, unknown][] = []
   const context: TaskContext = { store, agentProcesses: agentProcesses as never, gitDelivery: gitDelivery as never, send: (channel, payload) => { sent.push([channel, payload]) } }
   const events = registerTaskEvents(context)
-  const completion = createTaskCompletion(context, events.recordSystemEvent, { rememberCompletedTask: vi.fn(async () => {}) })
+  const completion = createTaskCompletion(context, events.recordSystemEvent)
   const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
   const crews = registerCrewEngine({ ...context, recordSystemEvent: events.recordSystemEvent, finishTask: completion, runCommand })
   registerCrewHandlers(registry, crews)
-  registerTaskHandlers(registry, { ...context, ...events, ...execution, crews, promptWithProjectMemory: async (_id: string, prompt: string) => prompt })
+  registerTaskHandlers(registry, { ...context, ...events, ...execution, crews })
   registerSteeringHandlers(registry, { ...context, ...events, ...execution, crews })
   onTestCleanup(async () => {
     agentProcesses.emit('closing')

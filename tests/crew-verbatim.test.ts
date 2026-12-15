@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { crewFollowupPrompt, crewWorkerPrompt, validateAssignment, validateQuotes, validateSummary } from '../apps/server/src/orchestration/verbatim'
+import { crewFollowupPrompt, crewWorkerPrompt, validateQuotes } from '../apps/server/src/orchestration/verbatim'
 
 const request = 'Add a dark mode toggle to the settings page.\r\nKeep the "Système" label in French — don\'t translate it.\nUse   three spaces here.'
 
@@ -21,14 +21,6 @@ test('normalizes only line endings when matching quotes', () => {
 
 test('matches quotes against follow-ups too and removes duplicates', () => {
   expect(validateQuotes(['ship it', 'ship it'], [request, 'Looks good, ship it'])).toStrictEqual(['ship it'])
-})
-
-test('limits and labels the orchestrator summary', () => {
-  expect(validateSummary('  short  ')).toBe('short')
-  expect(validateSummary('   ')).toBeUndefined()
-  expect(() => validateSummary('x'.repeat(601))).toThrow(/under 600/)
-  const assignment = validateAssignment({ quotes: ['dark mode toggle'], summary: 'UI only', scope: ['apps/web/**'] }, [request])
-  expect(assignment).toStrictEqual({ quotes: ['dark mode toggle'], summary: 'UI only', scope: ['apps/web/**'] })
 })
 
 test('copies the request and follow-ups byte for byte and labels everything else', () => {

@@ -15,9 +15,6 @@ files:
   - out/server/**
 asarUnpack:
   - node_modules/node-pty/**
-  # PGlite loads its PostgreSQL and extension WebAssembly assets from disk.
-  - node_modules/@electric-sql/pglite/**
-  - node_modules/@electric-sql/pglite-pgvector/**
 mac:
   identity: "-"
   sign: scripts/sign-macos.cjs

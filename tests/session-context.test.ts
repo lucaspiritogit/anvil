@@ -24,7 +24,6 @@ import {
   SESSION_CONTEXT_REFRESHED, SESSION_REPLY_LIMIT, TASK_UPDATE_INSTRUCTION, TASK_UPDATE_LABEL, SESSION_TASKS_LISTED, sessionBriefing, sessionExchanges, sessionTaskLines,
   type SessionBriefingInput, type SessionExchange
 } from '../apps/server/src/tasks/session-context'
-import { createTaskMemory } from '../apps/server/src/memory/task-memory'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
 import { AgentProcessManager, GitDeliveryManager } from './issue-tracker-doubles'
 import { migrationsFolder } from './migration-fixture'
@@ -175,11 +174,10 @@ function fixture() {
     const context: TaskContext = {
       store, agentProcesses: agents as never, gitDelivery: new GitDeliveryManager() as never, send: () => {}
     }
-    const taskMemory = createTaskMemory(context)
     const events = registerTaskEvents(context)
-    const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, createTaskCompletion(context, events.recordSystemEvent, taskMemory))
+    const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, createTaskCompletion(context, events.recordSystemEvent))
     const registry = createHandlerRegistry()
-    registerTaskHandlers(registry, { ...context, ...events, ...execution, promptWithProjectMemory: taskMemory.promptWithProjectMemory })
+    registerTaskHandlers(registry, { ...context, ...events, ...execution })
     registerSteeringHandlers(registry, { ...context, ...events, ...execution })
     const tools = createProjectToolHandler({
       store, invoke: (channel, input) => registry.invoke(channel as never, input as never), initRepository: async () => {}, recordSystemEvent: events.recordSystemEvent

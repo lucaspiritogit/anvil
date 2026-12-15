@@ -25,7 +25,6 @@ test('subtask searches show only parent rows for active and archived tasks', asy
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await page.getByRole('searchbox').fill('active queued')
   await expect(sidebar.locator('li[data-task-id="review"]')).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: /subtasks/i })).toHaveCount(0)
   await expect(sidebar.locator('li li')).toHaveCount(0)
 
   await page.getByRole('searchbox').fill('archived queued')

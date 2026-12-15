@@ -1,10 +1,9 @@
-import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
-import type { Task, TaskExecutionState, TaskResultNotice } from '@anvil/protocol/types'
+import type { Task, TaskResultNotice } from '@anvil/protocol/types'
 import { Store } from '../apps/server/src/store'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
@@ -42,11 +41,9 @@ function fixture() {
     send: () => {}
   }
   const events = registerTaskEvents(context)
-  const rememberCompletedTask = vi.fn(async () => {})
-  const promptWithProjectMemory = vi.fn(async (_projectId: string, prompt: string) => prompt)
-  const completion = createTaskCompletion(context, events.recordSystemEvent, { rememberCompletedTask })
+  const completion = createTaskCompletion(context, events.recordSystemEvent)
   const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
-  registerTaskHandlers(registry, { ...context, ...events, ...execution, promptWithProjectMemory })
+  registerTaskHandlers(registry, { ...context, ...events, ...execution })
   registerSteeringHandlers(registry, { ...context, ...events, ...execution })
   registerReviewHandlers(registry, { ...context, ...events, ...execution })
   onTestCleanup(async () => {
@@ -64,7 +61,7 @@ function fixture() {
     return store.getTask(task.id)!
   }
   return {
-    root, registry, agentProcesses, gitCalls, rememberCompletedTask, promptWithProjectMemory, start, tick,
+    root, registry, agentProcesses, gitCalls, start, tick,
     get store() { return store },
     reopen() {
       store.close()
@@ -92,7 +89,6 @@ test('runs tasks without a project in their own workspace directory without proj
   const snapshot = callIssueTool(f.store, task.id, task.workspaceId, 'anvil_get_task', { taskId: task.id }) as { issueSummary: { total: number } }
   expect(snapshot.issueSummary.total).toBe(0)
   expect(() => callIssueTool(f.store, task.id, task.workspaceId, 'anvil_get_plan', {})).toThrow('Task has no issue plan')
-  expect(f.promptWithProjectMemory).not.toHaveBeenCalled()
   for (const gitCall of f.gitCalls) expect(gitCall).not.toHaveBeenCalled()
 })
 
@@ -117,7 +113,6 @@ test('completes, resumes, settles and persists a task without a project', async 
   await f.tick()
   const settled = f.registry.invoke('tasks:settle', task.id) as Task
   expect(settled.settledAt).toEqual(expect.any(Number))
-  expect(f.rememberCompletedTask).not.toHaveBeenCalled()
   for (const gitCall of f.gitCalls) expect(gitCall).not.toHaveBeenCalled()
 
   const reopened = f.reopen()
@@ -211,51 +206,4 @@ test('rejects project-dependent settings before creating a projectless task', as
   await expect(f.registry.invoke('tasks:start', { projectId: 'missing', agentId: 'codex', prompt: 'Invalid task' })).rejects.toThrow('Project not found')
   expect(f.store.getTasks()).toEqual([])
   expect(f.agentProcesses.starts).toEqual([])
-})
-
-test('preserves project tasks, executions, events, comments and notices when migrating', () => {
-  const root = mkdtempSync(join(tmpdir(), 'anvil-projectless-migration-'))
-  const olderMigrationsFolder = join(root, 'older-migrations')
-  mkdirSync(olderMigrationsFolder)
-  const migrationDirectories = readdirSync(migrationsFolder).sort()
-  const projectlessMigration = migrationDirectories.findIndex((directory) => directory.endsWith('_furry_black_bolt'))
-  for (const migrationDirectory of migrationDirectories.slice(0, projectlessMigration)) {
-    cpSync(join(migrationsFolder, migrationDirectory), join(olderMigrationsFolder, migrationDirectory), { recursive: true })
-  }
-  const rebuiltTables = [...readFileSync(join(migrationsFolder, migrationDirectories[projectlessMigration], 'migration.sql'), 'utf8')
-    .matchAll(/CREATE TABLE `__new_(\w+)`/g)].map((match) => match[1])
-  for (const migrationDirectory of migrationDirectories.slice(projectlessMigration + 1).filter((name) => !name.endsWith('_drop_task_style') && !name.endsWith('_remove_issue_review_and_task_stacks'))) {
-    const migration = readFileSync(join(migrationsFolder, migrationDirectory, 'migration.sql'), 'utf8')
-    const changedTables = migration.replace(/REFERENCES `\w+`/g, '')
-    const rerun = rebuiltTables.some((table) => changedTables.includes(`\`${table}\``))
-    cpSync(join(migrationsFolder, migrationDirectory), join(olderMigrationsFolder, rerun ? `${migrationDirectory}_before_projectless` : migrationDirectory), { recursive: true })
-  }
-  const configFile = join(root, 'config.json')
-  let store = new Store(configFile, { migrationsFolder: olderMigrationsFolder })
-  onTestCleanup(() => {
-    store.close()
-    rmSync(root, { recursive: true, force: true })
-  })
-  store.addProject({ id: 'project', name: 'Project', path: join(root, 'project'), createdAt: 1,
-    monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github' })
-  const parent = store.addTask({ id: randomUUID(), projectId: 'project', checkoutMode: 'worktree',
-    agentId: 'codex', agentLabel: 'Codex', title: 'Parent', prompt: 'Parent task', cwd: join(root, 'project'),
-    status: 'running', startedAt: 1, deliveryStatus: 'working', branchName: 'task/parent', baseCommit: 'base',
-    inputTokens: 1, outputTokens: 2, cachedTokens: 0, totalTokens: 3, costUsd: null, filesChanged: 1, additions: 1, deletions: 0 })
-  store.updateTask(parent.id, { status: 'succeeded', deliveryStatus: 'reviewable', headCommit: 'head' })
-  const state: TaskExecutionState = { taskId: parent.id, projectPath: parent.cwd, parentIssueId: '',
-    phase: 'complete', issueIds: [], currentIssueId: null, error: null, reasoningEffort: 'high' }
-  store.saveTaskExecution(state)
-  store.addComment({ id: 'comment', taskId: parent.id, file: 'src/app.ts', side: 'additions', lineNumber: 1,
-    body: 'Keep this comment', createdAt: 2, sentAt: null })
-  store.appendEvent({ id: 'event', taskId: parent.id, ts: 2, stream: 'stdout', kind: 'output', category: 'message', text: 'Keep this output' })
-  const notice = store.getTaskResultNotices()[0]
-  store.close()
-  store = new Store(configFile, { migrationsFolder })
-
-  expect(store.getTask(parent.id)).toMatchObject({ projectId: 'project', branchName: 'task/parent', baseCommit: 'base', headCommit: 'head' })
-  expect(store.getTaskExecution(parent.id)).toEqual(state)
-  expect(store.getComments(parent.id)).toMatchObject([{ id: 'comment', body: 'Keep this comment' }])
-  expect(store.readEvents(parent.id)).toMatchObject([{ id: 'event', text: 'Keep this output' }])
-  expect(store.getTaskResultNotices()).toMatchObject([{ id: notice.id, taskId: parent.id }])
 })

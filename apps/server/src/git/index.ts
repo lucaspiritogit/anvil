@@ -19,7 +19,7 @@ import type {
   BranchSyncStatus
 } from '@anvil/protocol/types'
 import { status, init, branches, switchProjectBranch, createProjectBranch, resolveWorktreeBase, withRepoLock, defaultBranch } from './repository'
-import { releaseWorktree, prepareBranch, checkoutBranch, worktreeHead, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, changeDiff, prepareShipCheckout, releaseShipCheckout, type CrewCheckout, type ShipCheckout, type TaskMergeResult } from './worktrees'
+import { releaseWorktree, prepareBranch, checkoutBranch, taskWorktree, crewCheckoutPath, addInspectionWorktree, addWorkerWorktree, commitWorkerWorktree, removeCrewCheckout, resetTaskWorktree, mergeIntoTaskWorktree, concludeTaskMerge, changedFiles, changeDiff, prepareShipCheckout, releaseShipCheckout, type CrewCheckout, type ShipCheckout, type TaskMergeResult } from './worktrees'
 import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, landedBranchRefs, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
@@ -27,7 +27,7 @@ import { getSyncStatus, pull, type BranchSyncTarget } from './sync'
 import { snapshotCheckout, applyToCheckout, changedPaths, dropCheckoutSnapshots } from './snapshots'
 import { getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeState } from './diff'
 
-export type { PreparedCheckout, FinalizeOptions, FinalizedCheckout, IssueDiffSource, MergeResult } from './types'
+export type { PreparedCheckout, FinalizedCheckout, IssueDiffSource } from './types'
 
 export class GitDeliveryManager {
   private readonly context: GitContext
@@ -336,10 +336,6 @@ export class GitDeliveryManager {
       await git(root, ['commit', '--only', '-m', message, '--', ...[...changed].map((path) => `./${path}`)], [0], env)
       return (await git(root, ['rev-parse', 'HEAD'])).stdout.trim()
     })
-  }
-
-  worktreeHead(taskId: string): string | null {
-    return worktreeHead(this.context, taskId)
   }
 
   getIssueDiff(repoPath: string, source: IssueDiffSource): Promise<TaskDiff | null> {

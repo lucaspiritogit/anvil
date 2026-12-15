@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises'
-import type { ProjectMemory } from '../memory/project-memory'
 import type { TaskContext } from '../tasks/context'
 import type { TaskExecution } from '../tasks/task-execution'
 import type { Project, ProjectFolderListing } from '@anvil/protocol/types'
@@ -20,7 +19,6 @@ interface ProjectHandlerDependencies extends Pick<TaskContext, 'store' | 'gitDel
   stopTask: TaskExecution['stopTask']
   deferTaskCleanup: TaskExecution['deferTaskCleanup']
   skipTaskCleanup: TaskExecution['skipTaskCleanup']
-  projectMemory?: ProjectMemory
   projectsChanged?(workspaceId: string): void
   cloneRepository?(url: string, destination: string): Promise<void>
 }
@@ -77,7 +75,7 @@ async function cloneHttpsRepository(url: string, destination: string): Promise<v
 }
 
 export function registerProjectHandlers(ipc: HandlerRegistry, {
-  store, gitDelivery, agentProcesses, send, stopTask, deferTaskCleanup, skipTaskCleanup, projectMemory, projectsChanged,
+  store, gitDelivery, agentProcesses, send, stopTask, deferTaskCleanup, skipTaskCleanup, projectsChanged,
   cloneRepository = cloneHttpsRepository
 }: ProjectHandlerDependencies): () => Promise<void> {
   const importer = createProjectImporter(store, projectsChanged)
@@ -192,8 +190,6 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
   ipc.handle('projects:remove', async (id: string) => {
     const workspaceId = store.getActiveWorkspace().id
     const project = store.getProjects(workspaceId).find((entry) => entry.id === id)
-    const memory = projectMemory && 'forWorkspace' in projectMemory
-      ? (projectMemory as import('../memory/workspace-project-memory').WorkspaceProjectMemory).forWorkspace(workspaceId) : projectMemory
     const projectTasks = store.getTasks(workspaceId).filter((task) => task.projectId === id)
     if (projectTasks.some((task) => task.deliveryStatus === 'merge_conflict' || task.mergeConflict)) {
       throw new Error('Abort the paused task merge before removing this project')
@@ -214,13 +210,6 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
       else if (usesManagedWorktree(task)) {
         if (project && task.branchName) void gitDelivery.releaseWorktree(project.path, task.id, task.branchName)
         else void gitDelivery.releaseWorktree(task.id)
-      }
-    }
-    if (memory) {
-      try {
-        await memory.forgetProject(id)
-      } catch (error) {
-        console.warn(`Could not remove project memory for project ${id}:`, error)
       }
     }
     projectsChanged?.(workspaceId)

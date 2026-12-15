@@ -28,13 +28,12 @@ export const safeStorage = {
 export const dialog = {}
 export const shell = {}
 export class BrowserWindow {}
-export const createProjectMemory = () => undefined
 export const listModels = () => []
 export const invalidateWorkspaceModels = () => {}
 export const closeModelDiscovery = async () => {}
 const agentInstances = new Set<AgentProcessManager>()
 export class AgentProcessManager extends EventEmitter {
-  constructor(private readonly databasePath?: string, _parse?: unknown, _executor?: unknown, _workspace?: unknown,
+  constructor(private readonly databasePath?: string, _executor?: unknown, _workspace?: unknown,
     private readonly openTaskTools?: (taskId: string) => Promise<TaskToolConnection>) {
     super()
     if (process.env.ANVIL_TEST_HOME) agentInstances.add(this)
@@ -138,11 +137,9 @@ export class AgentProcessManager extends EventEmitter {
 export class GitDeliveryManager {
   static repository = true
   static failFinalize = false
-  static failPrepare = false
   static head = 0
   async status(): Promise<any> { return { isRepository: GitDeliveryManager.repository, gitAvailable: true } }
   async prepareBranch(_projectPath?: string, _taskId?: string, _check?: () => void, base?: { commit: string; branch: string }): Promise<any> {
-    if (GitDeliveryManager.failPrepare) throw new Error('prepare failed')
     return { cwd: testHome, baseCommit: base?.commit ?? 'base', branchName: 'task', baseBranch: base?.branch ?? 'main' }
   }
   async checkoutBranch(): Promise<any> { return this.prepareBranch() }
@@ -229,7 +226,6 @@ export class GitDeliveryManager {
     if (GitDeliveryManager.head === 0) return 'a'.repeat(40)
     return GitDeliveryManager.head.toString(16).padStart(40, '0')
   }
-  worktreeHead(): string | null { return GitDeliveryManager.worktreeHeadValue }
   async getIssueDiff(_path: string, source: any): Promise<any> {
     if (source.baseCommit && source.headCommit) return { patch: `${source.baseCommit}..${source.headCommit}`, commits: [] }
     if (source.taskBaseCommit && source.taskHeadCommit) return { patch: `${source.taskBaseCommit}..${source.taskHeadCommit}`, commits: [] }
@@ -241,7 +237,6 @@ export function resetTestDoubles(): void {
   handlers.clear()
   GitDeliveryManager.repository = true
   GitDeliveryManager.failFinalize = false
-  GitDeliveryManager.failPrepare = false
   GitDeliveryManager.head = 0
   GitDeliveryManager.worktreeHeadValue = null
   for (const agent of agentInstances) {
