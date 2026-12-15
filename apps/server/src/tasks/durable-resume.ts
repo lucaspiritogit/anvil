@@ -1,5 +1,6 @@
 import { AGENT_RUN_RESTART_LIMIT, type AgentRun } from '@anvil/protocol/agent-runs'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
 import { taskRecoveryPrompt } from '../agents/task-prompts'
@@ -8,6 +9,7 @@ import { restartableRun, type AgentRunJournal } from './agent-runs'
 import type { RecordSystemEvent, TaskContext } from './context'
 import { withTaskOperation } from './operations'
 import { resumeTaskTurn } from './resume'
+import { sessionTurn } from './session-context'
 import type { TaskExecution } from './task-execution'
 
 export interface DurableResumeDependencies extends TaskContext {
@@ -64,7 +66,8 @@ export function createDurableResume(deps: DurableResumeDependencies): { resumeIn
         if (!state) throw new Error('The task has no saved execution state')
         if (hasIssuePlan(state) && state.phase === 'complete') throw new Error('The task plan is already complete')
         return `${restartPrompt(restart)}\n\n${taskRecoveryPrompt(current, state)}`
-      }
+      },
+      session: (current, prompt) => isSessionTask(current) ? sessionTurn(store, current, prompt, false) : undefined
     }))
     recordSystemEvent(task.id, `Resumed the saved agent session after the app restart (${restart}/${AGENT_RUN_RESTART_LIMIT}).`)
   }

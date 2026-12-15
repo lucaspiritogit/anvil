@@ -1,12 +1,13 @@
 import type { BranchSyncStatus, Issue, Task, TaskComment, TaskExecutionState, TaskMergeConflict } from '@anvil/protocol/types'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 
 const TOOLS = 'Use anvil_issue_tracker tools.'
 export const UI_SCREENSHOT_INSTRUCTION = 'Only when you make a user-visible UI change, attach screenshots showing the finished change before ending your turn. For local captures, save screenshots outside the repository and include them in the final reply as Markdown images with absolute file paths. If capture is unavailable, briefly explain why.'
 export const BROWSER_TOOL_INSTRUCTION = 'Use anvil_browser when the user asks to see, preview, or interact with the UI. The browser is shared and persists between turns, so call browser_snapshot before acting. For user-visible UI changes with a local web preview, use browser_open to show the updated app even without a preview request. Navigate to the changed state, call browser_screenshot to attach it to the task, and leave the page open and the server running for the user to interact with.'
 export const PROJECT_TOOL_INSTRUCTION = 'When the user asks for a new project or for work in another project, use anvil_create_project or anvil_start_task so the project appears in Anvil; a folder you only create yourself does not.'
-export const SESSION_INSTRUCTION = 'This is a long-lived Anvil session. Plan, answer and coordinate here. For each self-contained change, call anvil_start_task so it runs as its own task with its own diff, then tell the user what you started.'
+export const SESSION_INSTRUCTION = 'This is a long-lived Anvil session. Plan, answer and coordinate here. For each self-contained change, call anvil_start_task so it runs as its own task with its own diff, then tell the user what you started. Anvil replaces your agent session with a new one when its context grows and briefs the new one from your notes, the user\'s messages and your replies. Keep your notes current with anvil_write_notes: write down what you would need to carry on, in the same turn you learn it. When a task you started ends, Anvil sends you its report; anvil_get_task_report reads it again.'
 export const PORT_TOOL_INSTRUCTION = 'After starting a server the user should see, call expose_port and give the user the returned URLs instead of a bare localhost address.'
 
 const FINISH_ISSUE = 'Commit finished work and end your turn; Anvil completes the issue. Call anvil_block_issue if unfinished.'
@@ -54,7 +55,7 @@ export function taskRecoveryPrompt(task: Task, state: TaskExecutionState): strin
   if (!hasIssuePlan(state)) {
     return [
       'Continue after the connection failure. Preserve completed work and follow the latest request.',
-      localTaskPrompt(task.prompt)
+      isSessionTask(task) ? 'Carry on from the user\'s latest message in this session.' : localTaskPrompt(task.prompt)
     ].join('\n')
   }
   const work = state.phase === 'planning'

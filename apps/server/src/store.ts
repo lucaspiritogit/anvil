@@ -221,7 +221,9 @@ function toTask(row: TaskRow): Task {
     additions: row.additions,
     deletions: row.deletions,
     ...(row.deliveryError === null ? {} : { deliveryError: row.deliveryError }),
-    ...(row.sessionId === null ? {} : { sessionId: row.sessionId })
+    ...(row.sessionId === null ? {} : { sessionId: row.sessionId }),
+    ...(row.sessionNotes === null ? {} : { sessionNotes: row.sessionNotes }),
+    ...(row.sessionTurns ? { sessionTurns: row.sessionTurns } : {})
   }
 }
 
@@ -349,6 +351,8 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     contextSize: task.contextSize ?? null,
     contextCompactionError: task.contextCompactionError ?? null,
     sessionId: task.sessionId ?? null,
+    sessionNotes: task.sessionNotes ?? null,
+    sessionTurns: task.sessionTurns ?? 0,
     promptQueue: task.promptQueue?.length ? task.promptQueue : null
   }
 }
@@ -1336,6 +1340,14 @@ export class Store {
       events: this.sequencedEvents(taskId, page),
       nextCursor: hasMore ? page.at(-1)!.sequence : null
     }
+  }
+
+  readConversation(taskId: string, limit: number): Pick<TaskEvent, 'ts' | 'kind' | 'text'>[] {
+    if (!this.getTask(taskId)) return []
+    return this.taskConnection(taskId).db
+      .select({ ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
+      .where(and(eq(taskEvents.taskId, taskId), or(eq(taskEvents.kind, 'delivery'), eq(taskEvents.category, 'message'))))
+      .orderBy(desc(taskEvents.sequence)).limit(limit).all().reverse()
   }
 
   private beginTaskReport(db: AnvilDatabase, taskId: string): void {

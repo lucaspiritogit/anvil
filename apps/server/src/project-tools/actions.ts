@@ -8,7 +8,7 @@ import type { ProjectSource, ProjectToolHandler } from './server'
 export const TASKS_PER_TASK = 10
 
 export interface ProjectToolDependencies {
-  store: Pick<Store, 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace'>
+  store: Pick<Store, 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace' | 'updateTask' | 'getTaskReport'>
   invoke(channel: string, input: unknown): unknown
   initRepository(path: string): Promise<unknown>
   recordSystemEvent(taskId: string, text: string): void
@@ -80,6 +80,16 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
   return async (taskId, call) => {
     const task = caller(taskId)
     if (call.name === 'anvil_list_projects') return { projects: deps.store.getProjects(task.workspaceId).map(summary) }
+    if (call.name === 'anvil_write_notes') {
+      if (!isSessionTask(task)) throw new Error('Only sessions keep notes')
+      deps.store.updateTask(task.id, { sessionNotes: call.notes || undefined })
+      return { ok: true, characters: call.notes.length }
+    }
+    if (call.name === 'anvil_get_task_report') {
+      const child = deps.store.getTask(call.taskId)
+      if (!isSessionTask(task) || child?.parentTaskId !== task.id) throw new Error('Task not found among the tasks this session started')
+      return { report: deps.store.getTaskReport(child.id) ?? `Task ${child.id} is still running.` }
+    }
     if (call.name === 'anvil_start_task') {
       const project = deps.store.getProjects(task.workspaceId).find((entry) => entry.id === call.projectId)
       if (!project) throw new Error('Project not found; call anvil_list_projects for the ids')

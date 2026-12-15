@@ -573,6 +573,8 @@ export interface Task {
   contextCompacting?: boolean
   /** Agent session to resume, so review follow-ups keep the original context. */
   sessionId?: string
+  sessionNotes?: string
+  sessionTurns?: number
 }
 
 export type TaskChecksStatus = 'running' | 'passed' | 'failed'
@@ -588,6 +590,7 @@ export interface TaskQueuedPrompt {
   reasoningEffort?: string
   media?: string[]
   files?: TaskSteerFile[]
+  fromAnvil?: boolean
 }
 
 export interface TaskSteerFile {

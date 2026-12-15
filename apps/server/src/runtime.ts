@@ -158,7 +158,10 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     invoke: (channel, input) => ipc.invoke(channel, input),
     initRepository: (path) => gitDelivery.init(path),
     recordSystemEvent: (taskId, text) => taskEvents.recordSystemEvent(taskId, text)
-  }))
+  }), (taskId) => {
+    const task = store.getTask(taskId)
+    return Boolean(task && isSessionTask(task))
+  })
   const openProjectTools = async (taskId: string): Promise<ProjectToolConnection | undefined> => {
     try {
       return await projectTools.open(taskId)

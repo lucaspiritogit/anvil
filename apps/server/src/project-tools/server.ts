@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
 
 export interface ProjectToolConnection {
   url: string
@@ -15,6 +16,8 @@ export type ProjectToolCall =
   | { name: 'anvil_list_projects' }
   | { name: 'anvil_create_project'; source: ProjectSource; prompt?: string }
   | { name: 'anvil_start_task'; projectId: string; prompt: string }
+  | { name: 'anvil_write_notes'; notes: string }
+  | { name: 'anvil_get_task_report'; taskId: string }
 
 export type ProjectToolHandler = (taskId: string, call: ProjectToolCall) => Promise<unknown>
 
@@ -57,6 +60,28 @@ export const PROJECT_TOOLS: Tool[] = [{
   }
 }]
 
+export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS, {
+  name: 'anvil_write_notes',
+  description: `Replace your whole notes document with \`notes\`. Anvil keeps it for you and briefs any new agent session of yours from it, so it is your memory of earlier turns. Each call overwrites the previous notes; nothing is appended. At most ${MAX_SESSION_NOTES_LENGTH} characters.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      notes: { type: 'string', description: 'The complete notes, in your own words: decisions the user made, standing preferences, what is open, what the user is waiting on and what each task you started is for.' }
+    },
+    required: ['notes'],
+    additionalProperties: false
+  }
+}, {
+  name: 'anvil_get_task_report',
+  description: 'Read the report of a task you started from this session: its status, changes, errors and the final message of its agent. Anvil also sends you this report when the task ends.',
+  inputSchema: {
+    type: 'object',
+    properties: { task_id: { type: 'string', description: 'The task id that anvil_start_task returned.' } },
+    required: ['task_id'],
+    additionalProperties: false
+  }
+}]
+
 function record(input: unknown, allowed: string[]): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected an object')
   const args = input as Record<string, unknown>
@@ -78,6 +103,17 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
     const args = record(input, ['project_id', 'prompt'])
     return { name, projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000) }
   }
+  if (name === 'anvil_get_task_report') {
+    const args = record(input, ['task_id'])
+    return { name, taskId: text(args.task_id, 'task_id', 200) }
+  }
+  if (name === 'anvil_write_notes') {
+    const args = record(input, ['notes'])
+    if (typeof args.notes !== 'string') throw new Error('notes must be a string')
+    const notes = args.notes.trim()
+    if (notes.length > MAX_SESSION_NOTES_LENGTH) throw new Error(`Your notes are ${notes.length} characters; the limit is ${MAX_SESSION_NOTES_LENGTH}. Shorten them and call anvil_write_notes again with the whole document.`)
+    return { name, notes }
+  }
   if (name === 'anvil_create_project') {
     const args = record(input, ['name', 'clone_url', 'path', 'prompt'])
     const given = (['name', 'clone_url', 'path'] as const).filter((key) => args[key] !== undefined)
@@ -96,7 +132,7 @@ export class ProjectToolServer {
   private starting?: Promise<string>
   private closed = false
 
-  constructor(private readonly handle: ProjectToolHandler) {}
+  constructor(private readonly handle: ProjectToolHandler, private readonly session: (taskId: string) => boolean = () => false) {}
 
   port(): number | undefined {
     const address = this.server?.listening ? this.server.address() : undefined
@@ -135,7 +171,7 @@ export class ProjectToolServer {
       if (!owner?.active) return context.body(null, 403)
       const turn = owner.turn
       const protocol = new Server({ name: 'anvil_projects', version: '1.0.0' }, { capabilities: { tools: {} } })
-      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: PROJECT_TOOLS }))
+      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: this.session(owner.taskId) ? SESSION_TOOLS : PROJECT_TOOLS }))
       protocol.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
         try {
           if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) throw new Error('Agent turn has ended')

@@ -167,7 +167,9 @@ export const tasks = sqliteTable(
     contextUsed: integer('context_used'),
     contextSize: integer('context_size'),
     contextCompactionError: text('context_compaction_error'),
-    sessionId: text('session_id')
+    sessionId: text('session_id'),
+    sessionNotes: text('session_notes'),
+    sessionTurns: integer('session_turns').notNull().default(0)
   },
   (table) => [
     // Plain columns, not `sql`…DESC`` — drizzle-kit re-emits a raw index
