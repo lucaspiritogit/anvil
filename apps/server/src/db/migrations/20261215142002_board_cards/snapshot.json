@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "af086b83-9dd6-466c-9321-3a37c6622a9f",
+  "id": "e4331a55-9d49-4649-b2c5-37b585b8d818",
   "prevIds": [
-    "5a683d39-5fdb-4399-95bc-2eee26628bd7"
+    "03ebb994-30f5-4e99-a28a-45b63ccca889"
   ],
   "ddl": [
     {
@@ -2513,6 +2513,26 @@
       "default": null,
       "generated": null,
       "name": "session_id",
+      "entityType": "columns",
+      "table": "tasks"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_notes",
+      "entityType": "columns",
+      "table": "tasks"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "session_turns",
       "entityType": "columns",
       "table": "tasks"
     },
