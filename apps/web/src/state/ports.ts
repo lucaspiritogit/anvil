@@ -4,24 +4,52 @@ import type { PortForward } from '@anvil/protocol/ports'
 
 export const TAILSCALE_HINT = 'Enable Tailscale HTTPS in Settings to get a private URL.'
 
-const usePorts = create<{ ports: PortForward[] }>(() => ({ ports: [] }))
+const HOME = ''
+const EMPTY: PortForward[] = []
+const usePorts = create<{ ports: Record<string, PortForward[]> }>(() => ({ ports: {} }))
 let listening = false
+const machineListeners = new Map<string, number>()
+const machineStops = new Map<string, () => void>()
 
-export function refreshPortForwards(): Promise<void> {
-  return window.anvil.ports.list().then((ports) => { usePorts.setState({ ports }) }, () => undefined)
+function setPorts(machine: string, ports: PortForward[]): void {
+  usePorts.setState((state) => ({ ports: { ...state.ports, [machine]: ports } }))
+}
+
+export function refreshPortForwards(taskId?: string): Promise<void> {
+  const machine = window.anvil.ports.machine(taskId) ?? HOME
+  return window.anvil.ports.list(machine === HOME ? undefined : taskId).then((ports) => { setPorts(machine, ports) }, () => undefined)
 }
 
 function listen(): void {
   if (listening) return
   listening = true
-  window.anvil.ports.onChanged((ports) => { usePorts.setState({ ports }) })
+  window.anvil.ports.onChanged((ports) => { setPorts(HOME, ports) })
   window.anvil.app.onReady(() => { void refreshPortForwards() })
   void refreshPortForwards()
 }
 
-export function usePortForwards(): PortForward[] {
-  useEffect(listen, [])
-  return usePorts((state) => state.ports)
+function listenMachine(machine: string, taskId: string): () => void {
+  machineListeners.set(machine, (machineListeners.get(machine) ?? 0) + 1)
+  if (!machineStops.has(machine)) {
+    machineStops.set(machine, window.anvil.ports.onChanged((ports) => { setPorts(machine, ports) }, taskId))
+    void refreshPortForwards(taskId)
+  }
+  return () => {
+    const count = (machineListeners.get(machine) ?? 1) - 1
+    if (count > 0) { machineListeners.set(machine, count); return }
+    machineListeners.delete(machine)
+    machineStops.get(machine)?.()
+    machineStops.delete(machine)
+  }
+}
+
+export function usePortForwards(taskId?: string): PortForward[] {
+  const machine = window.anvil.ports.machine(taskId) ?? HOME
+  useEffect(() => {
+    listen()
+    return machine === HOME || !taskId ? undefined : listenMachine(machine, taskId)
+  }, [machine, taskId])
+  return usePorts((state) => state.ports[machine] ?? EMPTY)
 }
 
 function openBrowserWindow(): Window | null {
@@ -37,7 +65,8 @@ export function confirmPublish(port: number): boolean {
 export async function openPortOnThisComputer(port: number, options: { taskId?: string; label?: string; path?: string } = {}): Promise<void> {
   const path = options.path ?? '/'
   const desktop = window.anvil.ports.desktop
-  const published = !desktop && usePorts.getState().ports.some((forward) => forward.port === port && forward.privateUrl)
+  const machine = window.anvil.ports.machine(options.taskId) ?? HOME
+  const published = !desktop && (usePorts.getState().ports[machine] ?? EMPTY).some((forward) => forward.port === port && forward.privateUrl)
   if (!desktop && !published && !confirmPublish(port)) return
   const popup = desktop ? null : openBrowserWindow()
   try {
@@ -49,7 +78,7 @@ export async function openPortOnThisComputer(port: number, options: { taskId?: s
       ...(options.label ? { label: options.label } : {})
     })
     if (desktop) {
-      await desktop.openExternal({ port, token: grant.token, ...(path !== '/' ? { path } : {}) })
+      await desktop.openExternal({ port, token: grant.token, ...(path !== '/' ? { path } : {}) }, options.taskId)
       return
     }
     if (!grant.privateUrl) throw new Error(grant.privateUrlError ?? TAILSCALE_HINT)

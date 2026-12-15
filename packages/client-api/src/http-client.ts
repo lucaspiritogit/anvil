@@ -26,34 +26,40 @@ export function createRpcInvoker(url: string) {
 export function createHttpClient(url: string, onReady: () => void, onFailure: (message: string) => void, onBuildChanged: () => void = () => {}) {
   const terminalRequests = new Map<string, TerminalRequest[]>()
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
-  const events = new EventSource(`${url}/events`)
+  let events: EventSource
   let disposed = false
   let hasBeenReady = false
   let serverBuild: string | undefined
-  events.onopen = () => {
-    void fetch(`${url}/health`).then(async (response) => {
-      const health = await response.json() as { ok?: boolean; build?: unknown }
-      if (!response.ok || health.ok !== true) throw new Error('Anvil server is unavailable')
-      if (!disposed && events.readyState === EventSource.OPEN) {
-        if (typeof health.build === 'string') {
-          if (serverBuild !== undefined && serverBuild !== health.build) {
-            onBuildChanged()
-            return
+  const connect = (): void => {
+    events = new EventSource(`${url}/events`)
+    const current = events
+    events.onopen = () => {
+      void fetch(`${url}/health`).then(async (response) => {
+        const health = await response.json() as { ok?: boolean; build?: unknown }
+        if (!response.ok || health.ok !== true) throw new Error('Anvil server is unavailable')
+        if (!disposed && events === current && current.readyState === EventSource.OPEN) {
+          if (typeof health.build === 'string') {
+            if (serverBuild !== undefined && serverBuild !== health.build) {
+              onBuildChanged()
+              return
+            }
+            serverBuild = health.build
           }
-          serverBuild = health.build
+          hasBeenReady = true
+          onReady()
         }
-        hasBeenReady = true
-        onReady()
-      }
-    }).catch((error: Error) => onFailure(error.message))
+      }).catch((error: Error) => onFailure(error.message))
+    }
+    events.onerror = () => {
+      if (hasBeenReady && events === current) onFailure('Disconnected from Anvil server. Reconnecting…')
+    }
+    events.onmessage = (event) => {
+      if (events !== current) return
+      const { channel, payload } = JSON.parse(event.data) as { channel: string; payload: unknown }
+      for (const listener of listeners.get(channel) ?? []) listener(payload)
+    }
   }
-  events.onerror = () => {
-    if (hasBeenReady) onFailure('Disconnected from Anvil server. Reconnecting…')
-  }
-  events.onmessage = (event) => {
-    const { channel, payload } = JSON.parse(event.data) as { channel: string; payload: unknown }
-    for (const listener of listeners.get(channel) ?? []) listener(payload)
-  }
+  connect()
   const post = createRpcInvoker(url)
   const drainTerminalRequests = async (sessionId: string, queue: TerminalRequest[]): Promise<void> => {
     while (queue.length > 0) {
@@ -134,6 +140,13 @@ export function createHttpClient(url: string, onReady: () => void, onFailure: (m
       const receive = (payload: unknown): void => listener(payload as T)
       subscriptions.add(receive)
       return () => { subscriptions.delete(receive) }
+    },
+    reconnect(): void {
+      if (disposed) return
+      events.close()
+      hasBeenReady = false
+      serverBuild = undefined
+      connect()
     },
     close(): void {
       disposed = true

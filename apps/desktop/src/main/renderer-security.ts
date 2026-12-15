@@ -86,7 +86,9 @@ export async function openExternalLink(value: unknown): Promise<void> {
 export function isDesignFileUrl(value: string, serverUrl: string): boolean {
   try {
     const url = new URL(value)
-    return url.origin === new URL(serverUrl).origin && url.pathname.startsWith('/design-files/')
+    const server = new URL(serverUrl)
+    return url.protocol === server.protocol && url.host === server.host && !url.username && !url.password &&
+      /^(?:\/machines\/[a-f0-9]{16})?\/design-files\//.test(url.pathname)
   } catch {
     return false
   }

@@ -289,6 +289,21 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
     }
   })
 
+  ipc.handle('projects:origin-url', async (id) => {
+    const project = store.getProjects().find((item) => item.id === id)
+    if (!project) throw new Error('Project not found')
+    try {
+      const remote = (await git(project.path, ['remote', 'get-url', 'origin'])).stdout.trim()
+      if (!/^https?:\/\//.test(remote)) return remote || null
+      const url = new URL(remote)
+      url.username = ''
+      url.password = ''
+      return url.href
+    } catch {
+      return null
+    }
+  })
+
   ipc.handle('projects:checkout', async ({ projectId, branchName }) => {
     const workspaceId = store.getActiveWorkspace().id
     const project = store.getProjects().find((item) => item.id === projectId)

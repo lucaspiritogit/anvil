@@ -8,6 +8,14 @@ export interface DesktopServerConnectionState {
   remotes?: string[]
 }
 
+export interface DesktopMachine {
+  id: string
+  url: string
+  label: string
+  local?: boolean
+  home?: boolean
+}
+
 export interface DesktopRequests {
   'desktop:pick-wallpaper': undefined
   'desktop:pick-project-folder': undefined
@@ -23,17 +31,21 @@ export interface DesktopRequests {
   'desktop:browser-navigate': BrowserNavigationRequest
   'desktop:server-target': undefined
   'desktop:set-server-target': ServerTarget
+  'desktop:machines': undefined
+  'desktop:add-machine': string
+  'desktop:remove-machine': string
   'desktop:update-state': undefined
   'desktop:update-check': undefined
   'desktop:update-install': undefined
   'desktop:port-forward': DesktopPortForward
-  'desktop:port-stop': { port: number }
+  'desktop:port-stop': { port: number; machineId?: string }
   'desktop:port-open': DesktopPortForward & { path?: string }
 }
 
 export interface DesktopPortForward {
   port: number
   token: string
+  machineId?: string
 }
 
 function portNumber(value: unknown): value is number {
@@ -47,8 +59,9 @@ function portRequest(value: unknown, keys: string[], optional: string[] = []): v
 }
 
 function portForward(value: unknown, withPath = false): boolean {
-  if (!portRequest(value, ['port', 'token'], withPath ? ['path'] : [])) return false
+  if (!portRequest(value, ['port', 'token'], withPath ? ['path', 'machineId'] : ['machineId'])) return false
   if (typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token)) return false
+  if (value.machineId !== undefined && (typeof value.machineId !== 'string' || !/^[a-f0-9]{16}$/.test(value.machineId))) return false
   return value.path === undefined || (typeof value.path === 'string' && value.path.length <= 4_096 && value.path.startsWith('/') && !value.path.startsWith('//') && !/[\x00-\x20\\]/.test(value.path))
 }
 
@@ -83,7 +96,8 @@ function browserViewport(value: unknown): value is BrowserViewportRequest {
 function browserNavigation(value: unknown): value is BrowserNavigationRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const input = value as Partial<BrowserNavigationRequest>
-  if (Object.keys(input).some((key) => !['taskId', 'action', 'url'].includes(key))) return false
+  if (Object.keys(input).some((key) => !['taskId', 'action', 'url', 'machineId'].includes(key))) return false
+  if (input.machineId !== undefined && (typeof input.machineId !== 'string' || !/^[a-f0-9]{16}$/.test(input.machineId))) return false
   if (!text(input.taskId) || !BROWSER_NAVIGATION_ACTIONS.includes(input.action as BrowserNavigationRequest['action'])) return false
   return input.action === 'open' ? text(input.url) : input.url === undefined
 }
@@ -109,6 +123,7 @@ export function isDesktopRequest<C extends keyof DesktopRequests>(channel: C, va
     case 'desktop:pick-wallpaper':
     case 'desktop:pick-project-folder':
     case 'desktop:server-target':
+    case 'desktop:machines':
     case 'desktop:update-state':
     case 'desktop:update-check':
     case 'desktop:update-install': return value === undefined
@@ -120,7 +135,7 @@ export function isDesktopRequest<C extends keyof DesktopRequests>(channel: C, va
     case 'desktop:open-anvil-url': return isAnvilRepositoryUrl(value)
     case 'desktop:port-forward': return portForward(value)
     case 'desktop:port-open': return portForward(value, true)
-    case 'desktop:port-stop': return portRequest(value, ['port'])
+    case 'desktop:port-stop': return portRequest(value, ['port'], ['machineId']) && (value.machineId === undefined || (typeof value.machineId === 'string' && /^[a-f0-9]{16}$/.test(value.machineId)))
     default: return text(value)
   }
 }

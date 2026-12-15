@@ -323,6 +323,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'projects:git-init': id,
   'projects:branches': id,
   'projects:github-owner': id,
+  'projects:origin-url': id,
   'projects:files': object({ projectId: id }),
   'projects:checkout': object({ projectId: id, branchName: text(1024) }),
   'projects:create-branch': object({ projectId: id, branchName: text(1024) }),

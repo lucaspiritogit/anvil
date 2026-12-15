@@ -278,7 +278,7 @@ interface AnvilState {
   sendComments: (taskId: string) => Promise<void>
 
   loadAgentModels: (agentId: string) => Promise<void>
-  startTask: (input: { projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
+  startTask: (input: { machineId?: string; projectId?: string | null; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
   steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string; media?: string[]; targets?: string[] }) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
@@ -821,13 +821,14 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ projectId: requestedProjectId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
+  startTask: async ({ machineId, projectId: requestedProjectId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
     if (get().activeProjectId !== projectId) throw new Error('The selected project changed. Review the task and try again.')
-    const task = await window.anvil.tasks.start({
-      workspaceId: get().activeWorkspaceId ?? undefined,
+    const workspaceId = get().activeWorkspaceId ?? undefined
+    const input = {
+      workspaceId,
       ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
       ...(startBase ? { startBase } : {}),
       ...(images?.length ? { images } : {}),
@@ -835,7 +836,10 @@ export const useStore = create<AnvilState>((set, get) => ({
       ...(fileReferences?.length ? { fileReferences } : {}),
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       ...(crew ? { crew } : {})
-    })
+    }
+    const task = machineId && workspaceId
+      ? await window.anvil.tasks.startOnMachine(machineId, workspaceId, input)
+      : await window.anvil.tasks.start(input)
     if (generation !== workspaceGeneration) return undefined
     set((s) => ({
       // SSE may deliver preparation, cancellation, or failure before the RPC

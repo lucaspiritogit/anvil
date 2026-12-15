@@ -159,7 +159,7 @@ test('Electron Connections validates, reconnects, restores, and resets its serve
     { mode: 'remote', url: 'https://remote.example' }
   ])
   await page.evaluate(() => window.desktopServerTest.release())
-  await expect(page.getByText('Server ready. Reloading Anvil…', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server ready. Anvil is now using it.', { exact: true })).toBeVisible()
   await expect(page.getByText('https://remote.example', { exact: true }).first()).toBeVisible()
   expect(await page.evaluate(() => window.desktopServerTest.reconnects)).toBe(1)
 
@@ -172,7 +172,7 @@ test('Electron Connections validates, reconnects, restores, and resets its serve
 
   await page.getByRole('radio', { name: /Built-in local server/ }).click()
   await page.getByRole('button', { name: 'Use built-in local server', exact: true }).click()
-  await expect(page.getByText('Server ready. Reloading Anvil…', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server ready. Anvil is now using it.', { exact: true })).toBeVisible()
   await expect(page.getByText('http://127.0.0.1:4780', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.desktopServerTest.calls)).toEqual([{ mode: 'local' }])
 

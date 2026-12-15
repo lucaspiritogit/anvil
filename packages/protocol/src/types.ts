@@ -513,6 +513,7 @@ export interface WorkspacePreferences {
 }
 
 export interface Task {
+  machineId?: string
   checkoutMode?: TaskCheckoutMode
   startBase?: string
   designId?: string

@@ -8,7 +8,7 @@ const MAX_EXPRESSION_LENGTH = 20_000
 const MAX_RESULT_LENGTH = 100_000
 const MAX_TEXT_LENGTH = 20_000
 const MAX_SESSIONS = 8
-export type BrowserPortForwarder = (port: number, taskId: string) => Promise<number | undefined>
+export type BrowserPortForwarder = (port: number, taskId: string) => Promise<number | 'direct' | undefined>
 
 export interface BrowserSessionView {
   webContents: WebContents
@@ -152,6 +152,7 @@ export class BrowserSessionManager {
     if (this.forwarder && port !== undefined) {
       try {
         const localPort = await this.forwarder(port, taskId)
+        if (localPort === 'direct') return value
         if (localPort !== undefined) {
           url.hostname = 'localhost'
           url.port = String(localPort)

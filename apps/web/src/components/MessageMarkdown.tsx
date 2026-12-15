@@ -150,7 +150,7 @@ function safeHref(url: string): string | null {
 }
 
 function openLocalhost(href: string): ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined {
-  if (!window.anvil.ports.remote) return undefined
+  if (!window.anvil.ports.remote()) return undefined
   const link = localhostLink(href)
   if (!link) return undefined
   return (event) => {

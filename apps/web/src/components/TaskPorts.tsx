@@ -34,7 +34,7 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
   const openHere = (): Promise<void> => run(async () => {
     if (desktop) {
       const grant = await window.anvil.ports.expose({ port: forward.port, createdBy: 'user', taskId })
-      const opened = await desktop.openExternal({ port: forward.port, token: grant.token })
+      const opened = await desktop.openExternal({ port: forward.port, token: grant.token }, taskId)
       setLocalPort(opened.localPort)
       return
     }
@@ -70,7 +70,7 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
         : <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
           onClick={() => void publish()}>Create private URL</button>}
       <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
-        onClick={() => void run(() => window.anvil.ports.stop(forward.port))}>Stop</button>
+        onClick={() => void run(() => window.anvil.ports.stop(forward.port, taskId))}>Stop</button>
     </div>
     {forward.privateUrl && <p className="text-[11px] text-faint">Anyone on your tailnet can open this.</p>}
     {!forward.privateUrl && forward.privateUrlError && <p className="text-[11px] text-dim">{forward.privateUrlError}</p>}
@@ -79,7 +79,7 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
 }
 
 export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string; onOpenBrowser?: (url: string) => void; className?: string }): JSX.Element | null {
-  const ports = usePortForwards()
+  const ports = usePortForwards(taskId)
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -88,7 +88,7 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
   const [port, setPort] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const remote = window.anvil.ports.remote
+  const remote = window.anvil.ports.remote(taskId)
 
   useEffect(() => {
     if (!open) return

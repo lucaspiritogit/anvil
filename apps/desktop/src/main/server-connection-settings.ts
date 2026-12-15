@@ -90,6 +90,24 @@ export class ServerConnectionSettings {
     return normalized
   }
 
+  async addRemote(url: string): Promise<string[]> {
+    const normalized = serverAddress(url)
+    const record = await this.read()
+    const remotes = await this.remotes()
+    if (!remotes.includes(normalized)) remotes.push(normalized)
+    await this.write(storedTarget(record) ?? { mode: 'local' }, remotes)
+    return remotes
+  }
+
+  async removeRemote(url: string): Promise<string[]> {
+    const record = await this.read()
+    const target = storedTarget(record) ?? { mode: 'local' }
+    if (target.mode === 'remote' && target.url === url) throw new Error('Switch the home server away from this machine before removing it.')
+    const remotes = (await this.remotes()).filter((remote) => remote !== url)
+    await this.write(target, remotes)
+    return remotes
+  }
+
   private async write(target: ServerTarget, remotes: string[]): Promise<void> {
     const record: StoredServerConnectionSettings = { version: 1, target, ...(remotes.length ? { remotes } : {}) }
     await mkdir(this.profileDirectory, { recursive: true, mode: 0o700 })

@@ -152,6 +152,15 @@ test('places adaptive and zoomed layouts in the renderer-provided output pane', 
   fixture.manager.closeAll()
 })
 
+test('keeps loopback urls on this computer when the forwarder reports a direct local machine', async () => {
+  const fixture = browserFixture()
+  fixture.manager.setPortForwarder(vi.fn(async (_port: number, taskId: string) => taskId === 'local-task' ? 'direct' as const : undefined))
+  fixture.manager.setRemoteHost('100.64.0.10')
+  expect(await fixture.manager.navigate('local-task', 'open', 'http://localhost:3000/')).toMatchObject({ url: 'http://localhost:3000/' })
+  expect(await fixture.manager.navigate('remote-task', 'open', 'http://localhost:3000/')).toMatchObject({ url: 'http://100.64.0.10:3000/' })
+  fixture.manager.closeAll()
+})
+
 test('exposes browser actions through a turn-scoped MCP connection', async () => {
   const fixture = browserFixture()
   const server = new BrowserToolServer(fixture.manager)

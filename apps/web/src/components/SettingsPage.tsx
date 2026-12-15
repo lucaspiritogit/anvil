@@ -73,7 +73,7 @@ function UpdateSettings(): JSX.Element {
   const [result, setResult] = useState<ManualUpdateCheckResult | null>(null)
   const available = !import.meta.env.DEV
   const desktopActive = desktopUpdatesActive(desktop)
-  const remote = window.anvil.desktopUpdates?.managesServer === false
+  const remote = window.anvil.desktopUpdates?.managesServer() === false
   const showServerCheck = !desktopUpdatesCoverServer(desktop)
   const checkNow = (): void => {
     setChecking(true)
@@ -177,7 +177,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
     <section aria-labelledby="desktop-server-target" className="mb-6 border border-line bg-raised">
       <h3 id="desktop-server-target" className="border-b border-line px-4 py-2.5 font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim">Connect to remote server</h3>
       <div className="px-4 pt-3.5">
-      <p className="mb-4 text-xs text-dim">Choose the server used by this Electron client. Applying a change verifies the server, saves the choice for future launches, and reloads Anvil to reconnect.</p>
+      <p className="mb-4 text-xs text-dim">Choose the server used by this Electron client. Applying a change verifies the server, and saves the choice for future launches. Anvil switches over without reloading the window.</p>
 
       <div className="mb-1 border border-line-strong bg-canvas p-3 text-xs">
         <span className="block font-mono text-[10px] tracking-[0.12em] text-dim uppercase">Active client target</span>
@@ -236,7 +236,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
       )}
 
       {pending && <p role="status" className="mt-3 text-xs text-dim">Verifying the server before reconnecting…</p>}
-      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Reloading Anvil…</p>}
+      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Anvil is now using it.</p>}
       {requestError && <p role="alert" className="mt-3 text-xs text-danger">{requestError}</p>}
       </div>
     </section>
