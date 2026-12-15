@@ -1,4 +1,4 @@
-import type { JSX, PointerEvent as ReactPointerEvent, RefObject } from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BROWSER_VIEWPORTS, BROWSER_ZOOM_LEVELS, browserAddress, type BrowserNavigationAction, type BrowserObservationState } from '@anvil/protocol/browser-observation'
 import { useStore } from '../state/store'
@@ -8,6 +8,8 @@ import { Icon } from '../icons'
 const BROWSER_HEADER_HEIGHT = 64
 const BROWSER_DEFAULT_WIDTH_RATIO = 0.48
 const BROWSER_MIN_WIDTH_RATIO = 0.2
+const BROWSER_MIN_SIBLING_WIDTH = 240
+const BROWSER_HANDLE_WIDTH = 8
 const BROWSER_RATIO_STORAGE_KEY = 'anvil.browser-pane-ratio'
 
 function clampBrowserRatio(value: number): number {
@@ -181,7 +183,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
     }
     const dimensions = BROWSER_VIEWPORTS[viewport]
     const measure = (): void => {
-      const maximumWidth = Math.floor(container.clientWidth * (expanded ? 1 : ratio))
+      const maximumWidth = expanded ? container.clientWidth : Math.floor(container.clientWidth * ratio) - BROWSER_HANDLE_WIDTH
       const maximumHeight = container.clientHeight - BROWSER_HEADER_HEIGHT
       if (maximumWidth < 1 || maximumHeight < 1) return
       const scale = Math.min(1, maximumWidth / dimensions.width, maximumHeight / dimensions.height)
@@ -259,25 +261,70 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
     ? `${dimensions.width} × ${dimensions.height}${fitScale < 1 ? ` · ${Math.round(fitScale * 100)}%` : ''}`
     : frameSize ? `${frameSize.width} × ${frameSize.height}` : `${dimensions.width} × ${dimensions.height}`
 
+  const resizeLimits = (container: HTMLElement): { total: number; min: number; max: number } => {
+    const total = container.getBoundingClientRect().width
+    const min = total * BROWSER_MIN_WIDTH_RATIO
+    let max = Math.max(min, total - BROWSER_MIN_SIBLING_WIDTH)
+    if (fitted) {
+      const scale = Math.min(1, Math.max(0, container.clientHeight - BROWSER_HEADER_HEIGHT) / dimensions.height)
+      max = Math.max(min, Math.min(max, Math.floor(dimensions.width * scale) + BROWSER_HANDLE_WIDTH))
+    }
+    return { total, min, max }
+  }
+
+  const resizeTo = (container: HTMLElement, width: number): number | null => {
+    const { total, min, max } = resizeLimits(container)
+    if (total < 1) return null
+    const next = Math.min(max, Math.max(min, width)) / total
+    setRatio(next)
+    return next
+  }
+
   const startResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    const pane = paneRef.current
+    const container = pane?.parentElement
+    if (!pane || !container) return
     event.preventDefault()
-    const container = paneRef.current?.parentElement
-    if (!container) return
-    const rect = container.getBoundingClientRect()
+    const handle = event.currentTarget
+    const pointerId = event.pointerId
+    const startX = event.clientX
+    const startWidth = pane.getBoundingClientRect().width
+    let latest: number | null = null
+    try { handle.setPointerCapture(pointerId) } catch {}
     setDragging(true)
     const move = (e: PointerEvent): void => {
-      setRatio(clampBrowserRatio((rect.right - e.clientX) / rect.width))
+      if (e.pointerId !== pointerId) return
+      latest = resizeTo(container, startWidth + startX - e.clientX) ?? latest
     }
-    const up = (e: PointerEvent): void => {
+    const finish = (e: PointerEvent): void => {
+      if (e.pointerId !== pointerId) return
       window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      const next = clampBrowserRatio((rect.right - e.clientX) / rect.width)
-      setRatio(next)
-      storeBrowserRatio(next)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      try { handle.releasePointerCapture(pointerId) } catch {}
+      if (latest !== null) storeBrowserRatio(latest)
       setDragging(false)
     }
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+  }
+
+  const nudgeResize = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const pane = paneRef.current
+    const container = pane?.parentElement
+    if (!pane || !container) return
+    event.preventDefault()
+    const step = (event.shiftKey ? 96 : 24) * (event.key === 'ArrowLeft' ? 1 : -1)
+    const next = resizeTo(container, pane.getBoundingClientRect().width + step)
+    if (next !== null) storeBrowserRatio(next)
+  }
+
+  const resetResize = (): void => {
+    setRatio(BROWSER_DEFAULT_WIDTH_RATIO)
+    storeBrowserRatio(BROWSER_DEFAULT_WIDTH_RATIO)
   }
 
   const stepZoom = (direction: 1 | -1): void => {
@@ -291,15 +338,20 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
   return (
     <section ref={paneRef} aria-label="Browser"
       style={expanded ? undefined : fitted
-        ? paneSize ? { width: paneSize.width, height: paneSize.height + BROWSER_HEADER_HEIGHT } : undefined
+        ? paneSize ? { width: paneSize.width + BROWSER_HANDLE_WIDTH, height: paneSize.height + BROWSER_HEADER_HEIGHT } : undefined
         : { width: `${ratio * 100}%` }}
       className={cn('@container flex min-h-0 shrink-0 flex-col overflow-hidden border-line bg-canvas',
-        expanded ? 'absolute inset-0 z-20 h-full w-full' : 'relative self-start border-l',
+        expanded ? 'absolute inset-0 z-20 h-full w-full' : 'relative self-start pl-2',
         !expanded && !fitted && 'h-full self-stretch',
         !expanded && fitted && !paneSize && 'h-full w-[48%]')}>
-      {!expanded && <div role="separator" aria-orientation="vertical" aria-label="Resize browser pane" title="Resize browser pane"
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
-        onPointerDown={startResize} />}
+      {!expanded && <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize browser pane"
+        aria-valuemin={Math.round(BROWSER_MIN_WIDTH_RATIO * 100)} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)}
+        title="Drag to resize · double-click to reset"
+        className="group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none select-none focus-visible:outline-none"
+        onPointerDown={startResize} onKeyDown={nudgeResize} onDoubleClick={resetResize}>
+        <span aria-hidden className={cn('absolute inset-y-0 left-0 transition-[width,background-color] duration-100',
+          dragging ? 'w-0.5 bg-accent' : 'w-px bg-line group-hover:w-0.5 group-hover:bg-accent group-focus-visible:w-0.5 group-focus-visible:bg-accent')} />
+      </div>}
       <div className="flex h-8 shrink-0 items-center gap-2 px-1.5 text-[11px] font-medium text-dim">
         <span className="ml-1 hidden shrink-0 @min-[360px]:block">Browser</span>
         {error
