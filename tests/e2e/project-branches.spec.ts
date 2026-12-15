@@ -73,3 +73,36 @@ test('new worktrees use the selected base without switching the local checkout',
     .toMatchObject({ checkoutMode: 'worktree', startBase: 'refs/heads/main', branchName: expect.stringMatching(/^anvil\//), baseBranch: 'main', cwd: expect.stringMatching(/^\/tmp\/anvil-worktrees\//) })
   expect((await page.evaluate(() => window.anvil.projects.branches('project-1'))).currentBranch).toBe('main')
 })
+
+test('checkout choices stay compact and open below their controls', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/')
+  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'workbench', 'Workbench')
+  const openBelow = async (name: string, label: string) => {
+    const trigger = page.getByRole('button', { name, exact: true })
+    await trigger.click()
+    const picker = page.getByRole('dialog', { name: label })
+    await expect(picker).toBeVisible()
+    const bounds = (await picker.boundingBox())!
+    const anchor = (await trigger.boundingBox())!
+    expect(bounds.y).toBeGreaterThanOrEqual(anchor.y + anchor.height)
+    expect(bounds.width).toBeLessThanOrEqual(320)
+    expect(bounds.height).toBeLessThan(200)
+    await expect(picker.getByRole('searchbox')).toHaveCount(0)
+    return picker
+  }
+  const first = await openBelow('Execution location', 'Choose execution location')
+  await page.getByRole('button', { name: 'Execution location' }).click()
+  await expect(first).toBeHidden()
+  await openBelow('Execution location', 'Choose execution location')
+  const local = await openBelow('Project branch', 'Choose local branch')
+  await expect(local.getByRole('button', { name: 'task-running' })).toBeDisabled()
+  await local.getByRole('button', { name: 'Create branch' }).click()
+  await local.getByRole('textbox', { name: 'New branch name' }).fill('new-feature')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Project branch' })).toContainText('new-feature')
+  const location = await openBelow('Execution location', 'Choose execution location')
+  await location.getByRole('button', { name: 'Isolated worktree' }).click()
+  await openBelow('Project branch', 'Choose worktree base')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Project branch' })).toBeFocused()
+})
