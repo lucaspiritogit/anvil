@@ -313,7 +313,6 @@ export async function expandCodexPrompt(prompt: string, codexHome: string): Prom
 
 export interface AgentCommandSources {
   codexSkills?(agent: AgentDefinition, workspace: WorkspaceExecutionContext, directory: string): Promise<CodexSkill[]>
-  openCodeCommands?(agent: AgentDefinition, workspace: WorkspaceExecutionContext, directory: string): Promise<Array<{ name: string; description?: string }>>
 }
 
 export async function discoverAgentCommands(
@@ -332,15 +331,7 @@ export async function discoverAgentCommands(
         codexHome: workspace.codexHome,
         ...(sources.codexSkills ? { listSkills: () => sources.codexSkills!(agent, workspace, directory) } : {})
       })
-    default: {
-      if (agent.id !== 'opencode' || !sources.openCodeCommands) return []
-      const collector = new CommandCollector()
-      for (const command of (await sources.openCodeCommands(agent, workspace, directory)).slice(0, AGENT_COMMAND_LIMITS.commands)) {
-        const description = describe({ attributes: { description: command.description ?? '' }, body: '' })
-        collector.add({ name: command.name, ...(description ? { description } : {}), source: 'agent', kind: 'command', insertText: slash(command.name) })
-      }
-      return collector.commands
-    }
+    default: return []
   }
 }
 

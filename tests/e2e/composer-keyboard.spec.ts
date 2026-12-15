@@ -74,7 +74,7 @@ test.describe(() => {
       }
     })
     await prompt(page).fill('Wait for models')
-    await chooseProvider(composer(page).getByRole('button', { name: /^(Choose a model|Model:)/ }), 'opencode')
+    await chooseProvider(composer(page).getByRole('button', { name: /^(Choose a model|Model:)/ }), 'claude')
     const options = page.getByRole('group', { name: 'Task options', exact: true })
     if (await options.isVisible()) await page.keyboard.press('Escape')
     await expect(send(page)).toBeDisabled()

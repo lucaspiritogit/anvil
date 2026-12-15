@@ -25,7 +25,6 @@ import type { Project, Task, TaskComment, TaskEvent, TaskTurnUsage, Settings, Ta
 import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_COLOR_PATTERN, isWallpaperId } from '@anvil/protocol/appearance'
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL, isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, normalizeDiffThemes, isDiffThemeName } from '@anvil/protocol/diff-themes'
-import type { Design } from '@anvil/protocol/design'
 import { DEFAULT_CREW_DEFAULTS, normalizeCrewDefaults } from '@anvil/protocol/crews'
 
 const DEFAULT_SETTINGS: Settings = {
@@ -39,10 +38,9 @@ const DEFAULT_SETTINGS: Settings = {
   overviewBackgroundMode: 'color',
   overviewBackgroundColor: DEFAULT_OVERVIEW_COLOR,
   overviewWallpaperId: null,
-  defaultAgentId: 'opencode',
-  defaultModel: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+  defaultAgentId: 'codex',
+  defaultModel: 'gpt-5.6-sol',
   caffeineMode: false,
-  allowOtherDevices: false,
   tailscaleHttps: false,
   tailscaleHttpsPort: 443,
   keybindings: DEFAULT_KEYBINDINGS,
@@ -91,7 +89,6 @@ const SETTING_KEYS = [
   'defaultAgentId',
   'defaultModel',
   'caffeineMode',
-  'allowOtherDevices',
   'tailscaleHttps',
   'tailscaleHttpsPort',
   'keybindings',
@@ -103,7 +100,7 @@ const SETTING_KEYS = [
 ] as const
 
 function encodeSetting(key: keyof Settings, value: Settings[keyof Settings]): string {
-  if (key === 'autoCompactContext' || key === 'caffeineMode' || key === 'memoryEnabled' || key === 'allowOtherDevices' || key === 'tailscaleHttps') return String(value === true)
+  if (key === 'autoCompactContext' || key === 'caffeineMode' || key === 'memoryEnabled' || key === 'tailscaleHttps') return String(value === true)
   if (key === 'keybindings') return JSON.stringify(value)
   if (key === 'diffThemes') return JSON.stringify(value)
   if (key === 'crewDefaults') return JSON.stringify(normalizeCrewDefaults(value))
@@ -174,7 +171,6 @@ function toTask(row: TaskRow): Task {
     checkoutMode: row.checkoutMode,
     ...(row.startBase === null ? {} : { startBase: row.startBase }),
     ...(row.projectId === null ? {} : { projectId: row.projectId }),
-    ...(row.designId === null ? {} : { designId: row.designId }),
     ...(row.crewPattern === null ? {} : { crewPattern: row.crewPattern }),
     workspaceId: row.workspaceId,
     agentId: row.agentId,
@@ -191,6 +187,7 @@ function toTask(row: TaskRow): Task {
     ...(row.endedAt === null ? {} : { endedAt: row.endedAt }),
     ...(row.reviewedAt === null ? {} : { reviewedAt: row.reviewedAt }),
     ...(row.settledAt === null ? {} : { settledAt: row.settledAt }),
+    ...(row.unarchivedAt === null ? {} : { unarchivedAt: row.unarchivedAt }),
     exitCode: row.exitCode,
     ...(row.error === null ? {} : { error: row.error }),
     inputTokens: row.inputTokens,
@@ -304,7 +301,6 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
   return {
     ...withoutDerived(task),
     projectId: task.projectId ?? null,
-    designId: task.designId ?? null,
     crewPattern: task.crewPattern ?? null,
     checkoutMode: task.checkoutMode ?? 'worktree',
     startBase: task.startBase ?? null,
@@ -317,6 +313,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     workingStartedAt: task.workingStartedAt ?? null,
     reviewedAt: task.reviewedAt ?? null,
     settledAt: task.settledAt ?? null,
+    unarchivedAt: task.unarchivedAt ?? null,
     exitCode: task.exitCode ?? null,
     error: task.error ?? null,
     baseBranch: task.baseBranch ?? null,
@@ -653,7 +650,7 @@ export class Store {
       .all()
       .reduce<Settings>(
         (current, row) => {
-          if (row.key === 'autoCompactContext' || row.key === 'caffeineMode' || row.key === 'memoryEnabled' || row.key === 'allowOtherDevices' || row.key === 'tailscaleHttps') current[row.key] = row.value === 'true'
+          if (row.key === 'autoCompactContext' || row.key === 'caffeineMode' || row.key === 'memoryEnabled' || row.key === 'tailscaleHttps') current[row.key] = row.value === 'true'
           else if (row.key === 'chatLinkBrowser') current.chatLinkBrowser = row.value === 'system' ? 'system' : 'anvil'
           else if (row.key === 'overviewBackgroundMode') current.overviewBackgroundMode = row.value === 'image' ? 'image' : 'color'
           else if (row.key === 'overviewBackgroundColor') current.overviewBackgroundColor = OVERVIEW_COLOR_PATTERN.test(row.value) ? row.value : DEFAULT_OVERVIEW_COLOR
@@ -682,7 +679,6 @@ export class Store {
     if (next.autoCompactContext !== undefined && typeof next.autoCompactContext !== 'boolean') throw new Error('Auto-compaction must be a boolean')
     if (next.tailscaleHttps !== undefined && typeof next.tailscaleHttps !== 'boolean') throw new Error('Tailscale HTTPS must be a boolean')
     if (next.tailscaleHttpsPort !== undefined && !isTcpPort(next.tailscaleHttpsPort)) throw new Error('Tailscale HTTPS port must be an integer from 1 to 65535')
-    if (next.allowOtherDevices !== undefined && typeof next.allowOtherDevices !== 'boolean') throw new Error('Allow other devices must be a boolean')
     if (next.contextCompactionThreshold !== undefined && (!Number.isInteger(next.contextCompactionThreshold) || next.contextCompactionThreshold < 1 || next.contextCompactionThreshold > 100)) throw new Error('Context threshold must be an integer from 1 to 100')
     if (next.diffThemes !== undefined && (!next.diffThemes || typeof next.diffThemes !== 'object' || !isDiffThemeName(next.diffThemes.dark) || !isDiffThemeName(next.diffThemes.light))) throw new Error('Diff themes must name a dark and a light theme')
     const rows = SETTING_KEYS.filter((key) => next[key] !== undefined).map((key) => ({
@@ -737,33 +733,6 @@ export class Store {
       workspaceId: notice.workspaceId, projectId: notice.projectId, noticeId: notice.id
     })
     this.activityChanged()
-  }
-
-  getDesigns(workspaceId: string): Design[] {
-    const db = this.workspaceConnection(workspaceId).db
-    return db.select().from(schema.designs).where(eq(schema.designs.workspaceId, workspaceId)).orderBy(asc(schema.designs.createdAt)).all()
-  }
-
-  addDesign(design: Design): Design {
-    this.workspaceConnection(design.workspaceId).db.insert(schema.designs).values(design).run()
-    return design
-  }
-
-  renameDesign(workspaceId: string, id: string, name: string): Design | undefined {
-    const db = this.workspaceConnection(workspaceId).db
-    return db.update(schema.designs).set({ name })
-      .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).returning().get()
-  }
-
-  setDesignProject(workspaceId: string, id: string, projectId: string | null): Design | undefined {
-    const db = this.workspaceConnection(workspaceId).db
-    return db.update(schema.designs).set({ projectId })
-      .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).returning().get()
-  }
-
-  removeDesign(workspaceId: string, id: string): void {
-    this.workspaceConnection(workspaceId).db.delete(schema.designs)
-      .where(and(eq(schema.designs.id, id), eq(schema.designs.workspaceId, workspaceId))).run()
   }
 
   updateProject(
@@ -952,7 +921,7 @@ export class Store {
     const db = this.workspaceConnection(workspaceId).db
     const pullRequests = new Map(db.select().from(schema.taskPullRequests).all().map((link) => [link.taskId, link]))
     const executions = new Map(db.select().from(schema.taskExecutions).all().map((row) => [row.taskId, row.state]))
-    return db.select().from(tasks).orderBy(desc(tasks.startedAt)).all()
+    return db.select().from(tasks).where(isNull(tasks.designId)).orderBy(desc(tasks.startedAt)).all()
       .map((row) => withCurrentPullRequest(withReasoningEffort(toTask(row), executions.get(row.id)), pullRequests.get(row.id)))
   }
 
@@ -1045,7 +1014,7 @@ export class Store {
     }
     const next = {
       ...withoutDerived({ ...current, ...patch }),
-      ...(patch.status === 'running' ? { reviewedAt: undefined, settledAt: undefined } : {})
+      ...(patch.status === 'running' ? { reviewedAt: undefined, settledAt: undefined, unarchivedAt: undefined } : {})
     }
     if ((next.deliveryStatus === 'merge_conflict') !== (next.mergeConflict !== undefined)) {
       throw new Error('Merge conflict tasks require matching ownership metadata')
@@ -1111,6 +1080,13 @@ export class Store {
     return this.updateTask(id, { settledAt: now })!
   }
 
+  unarchiveTask(id: string): Task {
+    const task = this.getTask(id)
+    if (!task) throw new Error('Task not found')
+    if (task.settledAt === undefined) return task
+    return this.updateTask(id, { settledAt: undefined, unarchivedAt: Date.now() })!
+  }
+
   /** Also called on list/load, so time spent with the app closed counts toward the TTL. */
   settleDueTasks(now = Date.now()): Task[] {
     return this.getTasks().flatMap((task) => {
@@ -1122,7 +1098,7 @@ export class Store {
   getTask(id: string): Task | undefined {
     for (const workspace of this.getOpenedWorkspaces()) {
       const db = this.storage.open(workspace.id).db
-      const row = db.select().from(tasks).where(eq(tasks.id, id)).get()
+      const row = db.select().from(tasks).where(and(eq(tasks.id, id), isNull(tasks.designId))).get()
       if (row) {
         const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
         const execution = db.select().from(schema.taskExecutions).where(eq(schema.taskExecutions.taskId, id)).get()?.state

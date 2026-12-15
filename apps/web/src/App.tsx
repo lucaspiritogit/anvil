@@ -20,7 +20,6 @@ import { useComposerPreferences } from './state/composer-preferences'
 import { DEFAULT_KEYBINDINGS, SHORTCUTS } from '@anvil/protocol/keybindings'
 import type { ShortcutId } from '@anvil/protocol/keybindings'
 
-const DesignMode = lazy(async () => ({ default: (await import('./components/design/DesignMode')).DesignMode }))
 
 const SettingsPage = lazy(async () => {
   const { SettingsPage } = await import('./components/SettingsPage')
@@ -45,7 +44,6 @@ export function App(): JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null)
   const mobileNavigationButtonRef = useRef<HTMLButtonElement>(null)
   const mobileNavigationCloseRef = useRef<HTMLButtonElement>(null)
-  const suspendedDialogs = useRef<HTMLDialogElement[]>([])
   const fontSize = useStore((s) => s.settings?.fontSize)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const workspaceId = useStore((s) => s.activeWorkspaceId)
@@ -63,7 +61,6 @@ export function App(): JSX.Element {
   const applyTaskDeleted = useStore((s) => s.applyTaskDeleted)
   const applyTaskResultNoticeChange = useStore((s) => s.applyTaskResultNoticeChange)
   const settingsOpen = useStore((s) => s.settingsOpen)
-  const design = useStore((s) => s.mode === 'design')
   const taskMenu = useStore((s) => s.taskMenu)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
@@ -186,18 +183,6 @@ export function App(): JSX.Element {
   }, [setSettingsOpen])
 
   useLayoutEffect(() => {
-    if (design) {
-      suspendedDialogs.current = [...(workspaceRef.current?.querySelectorAll<HTMLDialogElement>('dialog:modal') ?? [])]
-      for (const dialog of suspendedDialogs.current) dialog.close()
-    } else {
-      for (const dialog of suspendedDialogs.current) {
-        if (dialog.isConnected && !dialog.open) dialog.showModal()
-      }
-      suspendedDialogs.current = []
-    }
-  }, [design, ready])
-
-  useLayoutEffect(() => {
     if (sidebarCollapsed && document.activeElement?.closest('[aria-label="Task sidebar"]')) {
       workspaceRef.current?.focus()
     }
@@ -231,7 +216,7 @@ export function App(): JSX.Element {
       // per press, so only the first event of a hold counts.
       if (event.repeat || useStore.getState().workspaceSwitching) return
       if (commandPaletteOpen) return
-      if (!design && (isTerminalShortcut(event) || (event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Backquote'))) {
+      if (isTerminalShortcut(event) || (event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Backquote')) {
         event.preventDefault()
         setSettingsOpen(false)
         if (terminalOpen) setTerminalOpen(false)
@@ -250,7 +235,7 @@ export function App(): JSX.Element {
         if (!settingsOpen) setSettingsOpen(true)
         return
       }
-      if (settingsOpen || design) return
+      if (settingsOpen) return
       if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey
         && !(event.target as HTMLElement)?.closest('input, textarea, [contenteditable]')) {
         const search = document.querySelector<HTMLInputElement>('input[aria-label="Search tasks"]')
@@ -269,7 +254,7 @@ export function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [keybindings, toggleNavigation, focusTaskComposer, cycleThinking, settingsOpen, design, setSettingsOpen,
+  }, [keybindings, toggleNavigation, focusTaskComposer, cycleThinking, settingsOpen, setSettingsOpen,
     mobileNavigation, mobileNavigationOpen, closeMobileNavigation, commandPaletteOpen, terminalOpen, openTerminal])
 
   useEffect(() => {
@@ -296,15 +281,13 @@ export function App(): JSX.Element {
       <div
         className={cn(
           'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
-          design
-            ? 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1 max-[700px]:grid-rows-[auto_minmax(0,1fr)]'
-            : sidebarCollapsed
+          sidebarCollapsed
               ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
               : 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1'
         )}
       >
         <OverviewBackground />
-        {!design && mobileNavigation && mobileNavigationOpen && (
+        {mobileNavigation && mobileNavigationOpen && (
           <button
             type="button"
             aria-label="Dismiss navigation"
@@ -322,8 +305,8 @@ export function App(): JSX.Element {
           />
         </div>
         <div ref={workspaceRef} tabIndex={-1} aria-hidden={mobileNavigation && mobileNavigationOpen || undefined}
-          className={cn('relative flex min-w-0 min-h-0 flex-col outline-none', design && 'hidden')}
-          inert={design || switching || (mobileNavigation && mobileNavigationOpen)}>
+          className={'relative flex min-w-0 min-h-0 flex-col outline-none'}
+          inert={switching || (mobileNavigation && mobileNavigationOpen)}>
           <div className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} mobileNavigation={mobileNavigation}
             mobileNavigationOpen={mobileNavigationOpen} navigationButtonRef={mobileNavigationButtonRef} onToggleNavigation={toggleNavigation} /></div>
           {terminalCreated && <TerminalDock key={`${workspaceId}:${projectId ?? ''}`} projectId={projectId ?? undefined}
@@ -334,7 +317,6 @@ export function App(): JSX.Element {
             terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
-        {design && <div className="contents" inert={switching}><Suspense fallback={null}><DesignMode key={workspaceId} /></Suspense></div>}
         {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/60 text-sm text-fg">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
       </div>
       {switching && <div role="status" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">Switching workspace…</div>}

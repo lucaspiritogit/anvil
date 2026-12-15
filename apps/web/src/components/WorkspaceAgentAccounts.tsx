@@ -19,7 +19,7 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
   const mounted = useRef(true)
   const accountRef = useRef(account)
   accountRef.current = account
-  const label = agentId === 'codex' ? 'Codex' : agentId === 'claude' ? 'Claude' : agentId === 'antigravity' ? 'Antigravity' : 'OpenCode'
+  const label = agentId === 'codex' ? 'Codex' : agentId === 'claude' ? 'Claude' : 'Antigravity'
   const target = { workspaceId, agentId }
   const refresh = async (): Promise<void> => {
     try {
@@ -119,7 +119,6 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
         {accountType === 'chatgpt' && chatgptSignInFlow === 'browser' && <p className="mt-2 text-xs text-dim">Sign in with ChatGPT in your browser. If Anvil runs on another machine, paste the browser's final address back here to finish.</p>}
         {accountType === 'chatgpt' && chatgptSignInFlow === 'deviceCode' && <p className="mt-2 text-xs text-dim">Open the verification link from any device and enter the one-time code in the terminal panel. This signs Codex in with your ChatGPT subscription.</p>}
       </>}
-      {agentId === 'opencode' && account?.status !== 'connected' && !pending && <p className="mt-2 text-xs text-dim">Choose an API key or subscription in OpenCode's provider prompts.</p>}
       {agentId === 'antigravity' && account?.status !== 'connected' && !pending && <p className="mt-2 text-xs text-dim">Sign in with the personal Google account that holds your Antigravity plan. The login is stored in this workspace only.</p>}
       {agentId === 'antigravity' && pending && account.authAction === 'sign-in' && <p className="mt-2 text-xs text-dim">Open the link from the terminal panel, sign in with the Google account that holds your Antigravity plan, then paste the code below and send it.</p>}
       {agentId === 'antigravity' && pending && account.authAction === 'sign-out' && <p className="mt-2 text-xs text-dim">Antigravity signs out from inside its CLI. Type <code className="font-mono">/logout</code> in the terminal panel, then exit the CLI.</p>}
@@ -148,6 +147,6 @@ export function WorkspaceAgentAccounts(): JSX.Element {
   }, [])
   if (!workspaceId) return <p>Select a workspace to manage accounts.</p>
   return <SettingsPanel title={`Accounts · ${workspaceName}`} aside="Changes apply immediately. Credentials stay in each agent's workspace profile.">
-    {(['codex', 'claude', 'antigravity', 'opencode'] as const).map((agentId) => <AccountRow key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} workspaceName={workspaceName} agentId={agentId} version={versions[agentId]} />)}
+    {(['codex', 'claude', 'antigravity'] as const).map((agentId) => <AccountRow key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} workspaceName={workspaceName} agentId={agentId} version={versions[agentId]} />)}
   </SettingsPanel>
 }

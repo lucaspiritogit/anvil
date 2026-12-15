@@ -1,15 +1,17 @@
 import { expect, test, vi } from 'vitest'
 import { onTestCleanup } from './test-cleanup'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { GitDeliveryManager } from '../apps/server/src/git'
 import { Store } from '../apps/server/src/store'
 import { registerReviewHandlers } from '../apps/server/src/handlers/review'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 import type { Project, Task } from '@anvil/protocol/types'
 
-function setup() {
+function setup(realGit = false) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'anvil-local-delivery-')))
   onTestCleanup(() => rmSync(home, { recursive: true, force: true }))
   const store = new Store(join(home, `${randomUUID()}`, 'config.json'), { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') })
@@ -41,16 +43,19 @@ function setup() {
   }
   const generateText = vi.fn(async () => 'feat: drafted by the agent')
   const registry = createHandlerRegistry()
+  const runSessionTurn = vi.fn(async (_id: string, _input: { prompt: string }) => ({
+    code: 0, result: { output: '```commit\nfix: drafted message\n```' }
+  }))
   registerReviewHandlers(registry, {
     store,
     agentProcesses: { isRunning: () => false, generateText } as never,
-    gitDelivery: gitDelivery as never,
+    gitDelivery: realGit ? new GitDeliveryManager(join(home, 'worktrees')) : gitDelivery as never,
     send: (channel: string, payload: unknown) => {
       if (channel === 'task:updated') updated.push(payload as Task)
     },
     recordSystemEvent: (taskId: string, text: string) => { events.push({ taskId, text }) },
     requireFinishedTask: () => {},
-    runSessionTurn: (() => {}) as never
+    runSessionTurn: runSessionTurn as never
   })
   const events: { taskId: string; text: string }[] = []
   const addLocalTask = (overrides: Partial<Task> = {}): Task => store.addTask({
@@ -62,7 +67,7 @@ function setup() {
     filesChanged: 1, additions: 1, deletions: 0,
     ...overrides
   })
-  return { store, registry, headCommit, pushCalls, updated, events, gitDelivery, generateText, project, addLocalTask }
+  return { store, registry, headCommit, pushCalls, updated, events, gitDelivery, generateText, project, addLocalTask, runSessionTurn }
 }
 
 test('ship commits a local task with an agent-written message and records the shipped commit', async () => {
@@ -85,7 +90,7 @@ test('ship uses the given message without drafting and pushes by default', async
   const shipped = await registry.invoke('tasks:ship', { taskId: task.id, message: 'fix: written by hand' }) as Task
 
   expect(generateText).not.toHaveBeenCalled()
-  expect(gitDelivery.commitPaths).toHaveBeenCalledWith(store.getProjects()[0].path, ['src/local.ts'], 'fix: written by hand')
+  expect(gitDelivery.commitPaths).toHaveBeenCalledWith(store.getProjects()[0].path, ['src/local.ts'], 'fix: written by hand', expect.objectContaining({ startedAt: task.startedAt }))
   expect(shipped).toMatchObject({ shippedCommit: headCommit, pushedCommit: headCommit })
   expect(pushCalls).toHaveLength(1)
 })
@@ -204,4 +209,43 @@ test('pull fast-forwards the checkout and refreshes local task diffs', async () 
   expect(store.getTask(task.id)).toMatchObject({ deliveryStatus: 'reviewable', additions: 7, deletions: 3 })
   expect(store.getTask(sibling.id)).toMatchObject({ deliveryStatus: 'reviewable', additions: 7, deletions: 3 })
   expect(events).toContainEqual({ taskId: task.id, text: 'Pulled main from origin, fast-forwarding 11111111 to 22222222.' })
+})
+
+test.each(['normal', 'during draft', 'before retry', 'unrelated'])('local Ship pushes only a matching commit (%s)', async (scenario) => {
+  const { project, registry, addLocalTask, runSessionTurn, events } = setup(true)
+  const git = (...args: string[]) => execFileSync('git', ['-C', project.path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'Anvil test')
+  git('config', 'user.email', 'anvil-test@example.invalid')
+  git('init', '--bare', 'origin.git')
+  git('remote', 'add', 'origin', join(project.path, 'origin.git'))
+  git('commit', '--allow-empty', '-m', 'Base')
+  git('push', 'origin', 'main')
+  const base = git('rev-parse', 'HEAD')
+  const task = addLocalTask({ reviewPaths: ['file.txt'], sessionId: 'existing-session' })
+  const file = scenario === 'unrelated' ? 'other.txt' : 'file.txt'
+  writeFileSync(join(project.path, file), 'change')
+  const commit = () => {
+    git('add', file)
+    git('commit', '-m', 'fix: already committed')
+  }
+  if (scenario === 'before retry' || scenario === 'unrelated') commit()
+  if (scenario === 'during draft') runSessionTurn.mockImplementationOnce(async () => {
+    commit()
+    return { code: 0, result: { output: '```commit\nfix: draft\n```' } }
+  })
+  const ship = registry.invoke('tasks:ship', { taskId: task.id, push: true })
+  if (scenario === 'unrelated') {
+    await expect(ship).rejects.toThrow('no uncommitted changes')
+    expect(git('--git-dir=origin.git', 'rev-parse', 'main')).toBe(base)
+    return
+  }
+  const shipped = await ship
+  const head = git('rev-parse', 'HEAD')
+  expect(runSessionTurn.mock.calls[0][1].prompt).toContain('Only draft a commit message')
+  expect(git('rev-parse', 'HEAD^')).toBe(base)
+  expect(git('--git-dir=origin.git', 'rev-parse', 'main')).toBe(head)
+  expect(shipped).toMatchObject({ deliveryStatus: 'approved', headCommit: head, shippedCommit: head, pushedCommit: head })
+  const subject = git('log', '-1', '--format=%s')
+  expect(events).toContainEqual({ taskId: task.id, text: `Shipped 1 task file as ${head.slice(0, 8)}: ${subject}` })
 })

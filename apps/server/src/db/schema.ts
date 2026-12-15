@@ -131,6 +131,7 @@ export const tasks = sqliteTable(
     workingStartedAt: integer('working_started_at'),
     reviewedAt: integer('reviewed_at'),
     settledAt: integer('settled_at'),
+    unarchivedAt: integer('unarchived_at'),
     exitCode: integer('exit_code'),
     error: text('error'),
     inputTokens: integer('input_tokens').notNull().default(0),

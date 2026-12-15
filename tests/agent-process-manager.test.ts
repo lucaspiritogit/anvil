@@ -118,7 +118,7 @@ test('captures immutable issue ownership for sequential CLI and server turns', a
       return { taskId: input.taskId, status: 'succeeded', output: '', changedFiles: [] }
     }
   }
-  const manager = new AgentProcessManager(executor, executor)
+  const manager = new AgentProcessManager(executor)
   onTestCleanup(() => manager.close())
   const events: TaskEvent[] = []
   manager.on('event', event => events.push(event))
@@ -164,7 +164,7 @@ test('passes images intact to native server adapters and rejects text-only execu
       return { taskId: input.taskId, status: 'succeeded', output: 'Done', changedFiles: [] }
     }
   }
-  const manager = new AgentProcessManager(executor, executor, () => executor)
+  const manager = new AgentProcessManager(executor, () => executor)
   onTestCleanup(() => manager.close())
   const events: TaskEvent[] = []
   manager.on('event', (event) => events.push(event))
@@ -199,7 +199,7 @@ test('enables task tools for server turns and releases them after success, failu
       return { taskId: input.taskId, status: input.signal?.aborted ? 'cancelled' : 'succeeded', output: '', changedFiles: [] }
     }
   }
-  const manager = new AgentProcessManager(executor, executor, () => executor, undefined, async (taskId) => {
+  const manager = new AgentProcessManager(executor, () => executor, undefined, async (taskId) => {
     active.add(taskId)
     return { mcpServers: [
       { name: 'anvil_issue_tracker', url: 'http://127.0.0.1:1234/mcp', headers: { Authorization: taskId }, required: true },
@@ -237,7 +237,7 @@ test('omits browser guidance when the browser task tool is unavailable', async (
       return { taskId: input.taskId, status: 'succeeded', output: '', changedFiles: [] }
     }
   }
-  const manager = new AgentProcessManager(executor, executor, undefined, undefined, async (taskId) => ({
+  const manager = new AgentProcessManager(executor, undefined, undefined, async (taskId) => ({
     mcpServers: [
       { name: 'anvil_issue_tracker', url: 'http://127.0.0.1:1234/mcp', headers: { Authorization: taskId }, required: true }
     ],
@@ -266,7 +266,7 @@ test('routes live steering to running Claude turns and rejects it once the turn 
   const { getAgent } = await import('../apps/server/src/agents/registry')
   const directory = await mkdtemp(join(tmpdir(), 'anvil-claude-steer-'))
   onTestCleanup(() => rm(directory, { recursive: true, force: true }))
-  const manager = new AgentProcessManager(undefined, undefined, (_agentId, workspace) => new ClaudeCodeClient({ workspace, command: process.execPath,
+  const manager = new AgentProcessManager(undefined, (_agentId, workspace) => new ClaudeCodeClient({ workspace, command: process.execPath,
     args: [resolve('tests/fixtures/claude-code.cjs'), 'steer', join(directory, 'transcript.jsonl')], requestTimeoutMs: 1000 }))
   onTestCleanup(() => manager.close())
   const events: TaskEvent[] = []
@@ -347,7 +347,7 @@ test('runs crew worker sessions side by side inside one task', async () => {
 })
 
 test('reports a turn whose startup throws synchronously as a failed start', () => {
-  const manager = new AgentProcessManager(undefined, undefined, () => { throw new Error('no executor') })
+  const manager = new AgentProcessManager(undefined, () => { throw new Error('no executor') })
   onTestCleanup(() => manager.close())
   const lifecycle: [string, unknown][] = []
   manager.on('turn-start', (info) => lifecycle.push(['turn-start', info]))

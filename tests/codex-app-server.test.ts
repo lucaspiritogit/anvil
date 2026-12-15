@@ -499,7 +499,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
       input: [{ type: 'text', text: 'Adjust validation', text_elements: [] }]
     })
 
-    const steeringManager = new AgentProcessManager(undefined, client('steer'))
+    const steeringManager = new AgentProcessManager(client('steer'))
     onTestCleanup(async () => {
       await steeringManager.close()
       steeringManager.removeAllListeners()
@@ -533,7 +533,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     expect((await client('success').execute({ ...input, cwd: join(directory, 'missing') }, () => {})).status).toBe('failed')
     expect((await client('success').execute({ ...input, cwd: '.' }, () => {})).error!).toMatch(/absolute/)
 
-    const resumedManager = new AgentProcessManager(undefined, client('success'))
+    const resumedManager = new AgentProcessManager(client('success'))
     onTestCleanup(async () => {
       await resumedManager.close()
       resumedManager.removeAllListeners()
@@ -559,7 +559,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     expect((await requests()).slice(beforeGuarded).some((request) => request.method === 'turn/start')).toBe(false)
     expect(resumedManager.isRunning(input.taskId)).toBe(false)
 
-    const manager = new AgentProcessManager(undefined, client('success'))
+    const manager = new AgentProcessManager(client('success'))
     onTestCleanup(async () => {
       await manager.close()
       manager.removeAllListeners()
@@ -575,7 +575,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     expect(exit.result?.output).toBe(expected)
     expect(manager.isRunning(input.taskId)).toBe(false)
     expect(['event', 'session', 'usage'].every((name) => forwarded.includes(name))).toBeTruthy()
-    const cancellation = new AgentProcessManager(undefined, client('cancel-hang'))
+    const cancellation = new AgentProcessManager(client('cancel-hang'))
     onTestCleanup(async () => {
       await cancellation.close()
       cancellation.removeAllListeners()

@@ -6,7 +6,7 @@ import { field } from '../ui'
 /**
  * The models a provider offers are printed as one flat identifier per line,
  * but they read as `provider/lab/model` (`openrouter/z-ai/glm-5`) or
- * `provider/model` (`opencode/gpt-5.4`). Everything before the last segment is
+ * `provider/model` (`openai/gpt-5.4`). Everything before the last segment is
  * the heading the model sits under; the last segment is its name.
  */
 function group(model: string): { heading: string; name: string } {

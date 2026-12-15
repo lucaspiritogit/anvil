@@ -9,8 +9,6 @@ import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import { canSettleTask } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
-import { DesignPdfUnavailableError } from '@anvil/protocol/browser-host'
-import type { Design, DesignCanvas, DesignFrame, DesignFramePatch, DesignSelection } from '@anvil/protocol/design'
 import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
@@ -272,124 +270,10 @@ window.outputTest = {
   release: (fail = false) => { releaseOutput?.(fail); releaseOutput = null }
 }
 
-let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, allowOtherDevices: false, tailscaleHttps: false, tailscaleHttpsPort: 443, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: DEFAULT_CREW_DEFAULTS }
-
-const fixtureDesign: { design: Design; canvas: DesignCanvas; html: Record<string, string> } | null = query.has('design') ? {
-  design: { id: 'design-1', workspaceId: 'default', projectId: null, name: 'Fixture design', createdAt: 0 },
-  canvas: {
-    pages: [{ id: 'page-1', name: 'Page 1' }, ...(query.get('design') === 'transfer' ? [{ id: 'page-2', name: 'Settings page' }] : [])],
-    frames: query.get('design') === 'layout' ? [
-      { id: 'layout', name: 'Layout', page: 'page-1', file: 'frames/layout.html', width: 400, height: 320, x: 0, y: 0 },
-      { id: 'baseline', name: 'Baseline', page: 'page-1', file: 'frames/baseline.html', width: 400, height: 320, x: 480, y: 0, locked: true }
-    ] : query.get('design') === 'editing' ? [
-      { id: 'editor', name: 'Editor', page: 'page-1', file: 'frames/editor.html', width: 400, height: 320, x: 0, y: 0 },
-      { id: 'baseline', name: 'Baseline', page: 'page-1', file: 'frames/baseline.html', width: 400, height: 320, x: 480, y: 0, locked: true }
-    ] : [
-      { id: 'home', name: 'Home', page: 'page-1', file: 'frames/home.html', width: 400, height: 320, x: 0, y: 0 },
-      { id: 'pricing', name: 'Pricing', page: 'page-1', file: 'frames/pricing.html', width: 400, height: 320, x: 480, y: 0 },
-      ...(query.get('design') === 'restricted' ? [{ id: 'baseline', name: 'Baseline', page: 'page-1', file: 'frames/baseline.html', width: 400, height: 200, x: 0, y: 420, locked: true }] : []),
-      ...(query.get('design') === 'transfer' ? [{ id: 'settings', name: 'Settings', page: 'page-2', file: 'frames/app/settings.html', width: 390, height: 600, x: 40, y: -60 }] : [])
-    ]
-  },
-  html: {
-    layout: `<!doctype html>
-<html>
-<head><style>
-  body { margin: 0; padding: 16px; font: 14px sans-serif }
-  #row { display: flex; gap: 8px; padding: 8px; background: #eee }
-  #row > div, #stack > div { width: 80px; height: 40px; background: #9cf }
-  #stack { margin-top: 12px; padding: 8px; background: #ddd }
-  #stage { position: relative; height: 70px; margin: 12px 0; background: #f4f4f4 }
-  #pin { position: absolute; left: 20px; top: 10px; width: 60px; height: 30px; background: #fc9 }
-  #corner { position: absolute; right: 10px; bottom: 10px; width: 40px; height: 20px; background: #c9f }
-  #grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 8px }
-  #grid > div { height: 16px; background: #cfc; font-size: 11px }
-</style></head>
-<body>
-  <div id="row">
-    <div id="one">One</div>
-    <div id="two">Two</div>
-  </div>
-  <div id="stack">
-    <div id="three">Three</div>
-  </div>
-  <div id="stage">
-    <div id="pin">Pin</div>
-    <div id="corner">Corner</div>
-  </div>
-  <anvil-use component="button" id="cta">Buy now</anvil-use>
-  <div id="grid">
-    <div id="g1">G1</div>
-    <div id="g2">G2</div>
-    <div id="g3">G3</div>
-  </div>
-</body>
-</html>
-`,
-    editor: `<!doctype html>
-<html>
-<head><style>body { margin: 0; padding: 16px; font: 14px sans-serif } pre { white-space: pre-wrap }</style></head>
-<body>
-  <h1 id="title">Editable title</h1>
-  <p id="mixed">Plain start <strong id="strong">bold</strong> plain end</p>
-  <pre id="notes">Line one</pre>
-  <section id="actions">
-    <anvil-use component="button" id="cta">Buy now</anvil-use>
-  </section>
-  <script>
-    window.heard = []
-    for (const type of ['keydown', 'keyup', 'input', 'click']) document.addEventListener(type, () => window.heard.push(type))
-  </script>
-</body>
-</html>
-`,
-    home: `<!doctype html><html><head><style>
-      body { margin: 0; font: 14px sans-serif; color: #111 }
-      main { padding: 16px }
-      #counter:hover { background: gold }
-    </style></head><body><main id="app">
-      <h1 id="title">Fixture home</h1>
-      <p id="links"><a id="link" href="pricing.html">Pricing</a> <a id="external" href="https://example.invalid/" target="_blank">External</a> <a id="jump" href="#signup">Jump</a></p>
-      <button id="counter" type="button">Clicked 0</button>
-      <form id="signup" action="/submitted"><input id="email" name="email" value="dev@example.com"><button id="send" type="submit">Send</button></form>
-      <p id="state">idle</p>
-    </main><script>
-      let clicks = 0
-      let submits = 0
-      const counter = document.getElementById('counter')
-      counter.addEventListener('click', () => { clicks += 1; counter.textContent = 'Clicked ' + clicks })
-      document.getElementById('signup').addEventListener('submit', () => { submits += 1; document.getElementById('state').textContent = 'submitted ' + submits })
-    </script></body></html>`,
-    pricing: `<!doctype html><html><head><style>body { margin: 0; padding: 16px; font: 14px sans-serif }</style></head><body>
-      <h1 id="title">Fixture pricing</h1>
-      <p><a id="back" href="home.html">Back home</a></p>
-    </body></html>`,
-    baseline: '<!doctype html><html><body><h1 id="title">Fixture baseline</h1></body></html>',
-    settings: '<!doctype html><html><body><h1 id="title">Fixture settings</h1></body></html>'
-  }
-} : null
-type FixtureDesign = NonNullable<typeof fixtureDesign>
-const fixtureDesigns = new Map<string, FixtureDesign>(fixtureDesign ? [[fixtureDesign.design.id, fixtureDesign]] : [])
-const fixtureDesignById = (designId: string): FixtureDesign => {
-  const entry = fixtureDesigns.get(designId)
-  if (!entry) throw new Error('Designs are unavailable in this fixture')
-  return entry
-}
+let settings: Settings = { memoryEnabled: false, memoryEmbeddingModel: 'mxbai-embed-large', ollamaBaseUrl: 'http://localhost:11434/v1', fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, tailscaleHttps: false, tailscaleHttpsPort: 443, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: DEFAULT_CREW_DEFAULTS }
 
 declare global {
   interface Window {
-    designTest: {
-      selections: DesignSelection[][]
-      frameCalls: Array<{ type: 'update' | 'delete' | 'duplicate'; frameId: string; patch?: DesignFramePatch }>
-      edits: Array<IpcRequests['designs:editElement']>
-      transfers: Array<{ type: 'export' | 'import'; designId?: string }>
-      pdfExports: Array<{ designId: string; pageId?: string; frameIds?: string[] }>
-      releasePdf?: () => void
-      releaseImport?: () => void
-      steps: Array<'undo' | 'redo'>
-      sources: Record<string, string>
-      reload: () => void
-    }
     outputCommits: Record<string, number>
     outputTest: {
       hold: boolean
@@ -422,7 +306,7 @@ declare global {
       failNext: boolean
     }
     connectionsTest: {
-      calls: Array<{ allowOtherDevices: boolean; tailscaleHttps?: boolean; passwordProvided: boolean }>
+      calls: Array<{ tailscaleHttps?: boolean }>
       failNextRequest: boolean
       failNextRebind: boolean
     }
@@ -519,7 +403,7 @@ const analyticsResponse: WorkspaceAnalytics = {
   breakdowns: {
     providers: [
       { key: 'codex', label: 'Codex', taskCount: 14, totalTokens: 421_000, reportedCostUsd: 10.15 },
-      { key: 'opencode', label: 'OpenCode', taskCount: 8, totalTokens: 225_000, reportedCostUsd: 4.5 }
+      { key: 'claude', label: 'Claude', taskCount: 8, totalTokens: 225_000, reportedCostUsd: 4.5 }
     ],
     models: [
       { key: 'openai/gpt-5.2', label: 'openai/gpt-5.2', taskCount: 11, totalTokens: 332_000, reportedCostUsd: 8.4 },
@@ -546,9 +430,7 @@ if (query.has('analyticsEmpty')) {
 }
 window.analyticsTest = { requests: [], response: analyticsResponse, failNext: query.has('analyticsError') }
 let connectionStatus: ConnectionsStatus = {
-  allowOtherDevices: false,
   tailscaleHttps: false,
-  passwordConfigured: query.has('connectionConfigured'),
   pending: false
 }
 window.connectionsTest = { calls: [], failNextRequest: false, failNextRebind: false }
@@ -667,62 +549,6 @@ const fixtureServerUpdate: ServerUpdateState = {
   currentVersion: '0.0.0', latestVersion: null, available: false, installable: false, phase: 'idle', progress: null, error: null, checkedAt: null
 }
 
-const designChangedHandlers = new Set<(change: { designId: string; paths: string[] }) => void>()
-const fixtureFrame = (frameId: string) => {
-  const frame = fixtureDesign?.canvas.frames.find((entry) => entry.id === frameId)
-  if (!frame) throw new Error('Frame not found')
-  return frame
-}
-const designFixture = async (path: 'present' | 'edit', input: object) => {
-  const response = await fetch(`/design-fixture/${path}`, { method: 'POST', body: JSON.stringify(input) })
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error)
-  return result as { html: string; revision: string; source: string; targets: Array<string | null> }
-}
-type FixtureHistoryEntry =
-  | { kind: 'source'; frameId: string; before: string; after: string; beforeTargets: string[]; afterTargets: string[] }
-  | { kind: 'record'; frameId: string; before: DesignFrame; after: DesignFrame }
-  | { kind: 'create' | 'delete'; frameId: string; frame: DesignFrame; html: string; index: number }
-const fixtureHistory: { undo: FixtureHistoryEntry[]; redo: FixtureHistoryEntry[] } = { undo: [], redo: [] }
-const historyState = () => ({ undo: fixtureHistory.undo.length, redo: fixtureHistory.redo.length })
-const recordHistory = (entry: FixtureHistoryEntry) => {
-  fixtureHistory.redo.length = 0
-  fixtureHistory.undo.push(entry)
-  return historyState()
-}
-const stepHistory = async (direction: 'undo' | 'redo') => {
-  window.designTest.steps.push(direction)
-  const [from, to] = direction === 'undo' ? [fixtureHistory.undo, fixtureHistory.redo] : [fixtureHistory.redo, fixtureHistory.undo]
-  const entry = from.pop()
-  if (!entry || !fixtureDesign) return { applied: false, history: historyState() }
-  to.push(entry)
-  const frames = fixtureDesign.canvas.frames
-  const changed = () => { for (const handler of designChangedHandlers) handler({ designId: fixtureDesign.design.id, paths: ['canvas.json'] }) }
-  if (entry.kind === 'source') {
-    const source = direction === 'undo' ? entry.before : entry.after
-    fixtureDesign.html[entry.frameId] = source
-    const { html, revision } = await designFixture('present', { source })
-    return { applied: true, frameId: entry.frameId, history: historyState(), html, revision, targets: direction === 'undo' ? entry.beforeTargets : entry.afterTargets }
-  }
-  if (entry.kind === 'record') {
-    Object.assign(fixtureFrame(entry.frameId), direction === 'undo' ? entry.before : entry.after)
-    changed()
-    return { applied: true, frameId: entry.frameId, history: historyState() }
-  }
-  if ((entry.kind === 'create') === (direction === 'undo')) {
-    fixtureDesign.canvas.frames = frames.filter((frame) => frame.id !== entry.frameId)
-    changed()
-    return { applied: true, frameId: entry.frameId, history: historyState(), removed: true }
-  }
-  frames.splice(entry.index, 0, structuredClone(entry.frame))
-  fixtureDesign.html[entry.frameId] = entry.html
-  changed()
-  return { applied: true, frameId: entry.frameId, history: historyState(), ...await designFixture('present', { source: entry.html }).then(({ html, revision }) => ({ html, revision })) }
-}
-window.designTest = {
-  selections: [], frameCalls: [], edits: [], steps: [], transfers: [], pdfExports: [], sources: fixtureDesign?.html ?? {},
-  reload: () => { for (const handler of designChangedHandlers) handler({ designId: 'design-1', paths: ['canvas.json'] }) }
-}
 window.anvil = {
   terminals: {
     create: async (input) => {
@@ -929,7 +755,7 @@ window.anvil = {
   accounts: fixtureAccounts((id) => workspaceRows.find((workspace) => workspace.id === id)?.name ?? id, query.has('accountBusy')),
   agents: {
     onModelsChanged: () => () => {},
-    versions: async () => ({ opencode: '1.14.2', codex: '0.157.1', claude: '2.1.319' }),
+    versions: async () => ({ codex: '0.157.1', claude: '2.1.319' }),
     commands: async (input: IpcRequests['agents:commands']) => {
       const fixture = window.slashCommandTest
       fixture.calls.push(input)
@@ -945,7 +771,7 @@ window.anvil = {
     },
     list: async () => [
       { id: 'codex', label: 'Codex', description: 'Codex agent', command: 'codex', args: [], defaultModel: 'gpt-5', supportsSteering: true, supportsCompaction: true, executionProtocol: 'codex-app-server' as const },
-      { id: 'opencode', label: 'OpenCode', description: 'OpenCode agent', command: 'opencode', args: [], defaultModel: 'provider/model', supportsSteering: true, supportsCompaction: true, executionProtocol: 'acp' as const },
+      { id: 'claude', label: 'Claude', description: 'Claude agent', command: 'claude', args: [], defaultModel: 'provider/model', supportsSteering: true, supportsCompaction: true, executionProtocol: 'claude-code' as const },
       ...(query.has('antigravity') ? [{ id: 'antigravity', label: 'Antigravity', description: 'Antigravity agent', command: 'agy', args: ['acp'], supportsSteering: true }] : []),
       { id: 'legacy-cli', label: 'Legacy CLI', description: 'Legacy CLI agent', command: 'legacy', args: [], defaultModel: 'legacy-model' }
     ],
@@ -962,7 +788,7 @@ window.anvil = {
       agentId, models: [query.get('composerModel')!], reasoningByModel: {
         [query.get('composerModel')!]: { options: ['low', 'medium', 'high'].map((id) => ({ id, level: id as 'low' | 'medium' | 'high' })) }
       }
-    } : query.has('reasoningModels') && agentId === 'opencode' ? {
+    } : query.has('reasoningModels') && agentId === 'claude' ? {
       agentId,
       models: ['openrouter/deepseek/deepseek-v4', 'provider/reasoner', 'provider/plain'],
       reasoningByModel: {
@@ -975,108 +801,6 @@ window.anvil = {
       reasoningByModel: agentId === 'codex' ? Object.fromEntries(['gpt-5', 'gpt-5-mini'].map((model) => [model, {
         options: [{ id: 'high', level: 'high' }, { id: 'native-max', level: 'max' }], default: 'high'
       }])) : { 'provider/model': { options: [] } }
-    }
-  },
-  designs: {
-    list: async () => [...fixtureDesigns.values()].map((entry) => structuredClone(entry.design)),
-    create: async () => { throw new Error('Designs are unavailable in this fixture') },
-    rename: async () => { throw new Error('Designs are unavailable in this fixture') },
-    remove: async () => {},
-    exportBundle: async (_workspaceId: string, designId: string) => {
-      const { design, canvas, html } = fixtureDesignById(designId)
-      window.designTest.transfers.push({ type: 'export', designId })
-      const response = await fetch('/design-fixture/export', { method: 'POST', body: JSON.stringify({ name: design.name, canvas, html }) })
-      if (!response.ok) throw new Error((await response.json()).error)
-      return { filename: decodeURIComponent(response.headers.get('x-filename') ?? 'design.anvil-design'), blob: await response.blob() }
-    },
-    exportPdf: async (_workspaceId: string, designId: string, scope: { pageId?: string; frameIds?: string[] } = {}) => {
-      const { design, canvas } = fixtureDesignById(designId)
-      window.designTest.pdfExports.push({ designId, ...scope })
-      if (query.get('pdf') === 'timeout') throw new Error('Rendering the PDF timed out')
-      if (query.get('pdf') !== 'render') throw new DesignPdfUnavailableError()
-      await new Promise<void>((resolve) => { window.designTest.releasePdf = resolve })
-      const page = scope.pageId ? canvas.pages.find((entry) => entry.id === scope.pageId)?.name : undefined
-      return { filename: `${design.name}${page ? `-${page}` : ''}.pdf`, pages: 1, blob: new Blob(['%PDF-1.7\n'], { type: 'application/pdf' }) }
-    },
-    importBundle: async (_workspaceId: string, file: Blob) => {
-      window.designTest.transfers.push({ type: 'import' })
-      if (query.has('importHold')) await new Promise<void>((resolve) => { window.designTest.releaseImport = resolve })
-      const taken = [...fixtureDesigns.values()].map((entry) => entry.design.name)
-      const response = await fetch('/design-fixture/import', { method: 'POST', headers: { 'X-Taken-Names': encodeURIComponent(JSON.stringify(taken)) }, body: file })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error)
-      const imported = result as FixtureDesign
-      fixtureDesigns.set(imported.design.id, imported)
-      return structuredClone(imported.design)
-    },
-    open: async (_workspaceId: string, designId: string) => {
-      fixtureDesignById(designId)
-      return `${location.origin}/design-files/fixture/${designId}/`
-    },
-    canvas: async (_workspaceId: string, designId: string) => structuredClone(fixtureDesignById(designId).canvas),
-    frameHtml: async (_workspaceId: string, designId: string, frameId: string) => {
-      const source = fixtureDesigns.get(designId)?.html[frameId]
-      if (source === undefined) throw new Error('Designs are unavailable in this fixture')
-      const { html, revision } = await designFixture('present', { source })
-      return { html, revision }
-    },
-    editElement: async (input: IpcRequests['designs:editElement']) => {
-      window.designTest.edits.push(input)
-      const before = fixtureDesign!.html[input.frameId]
-      const { html, revision, source, targets } = await designFixture('edit', { source: before, revision: input.revision, operations: input.operations })
-      fixtureDesign!.html[input.frameId] = source
-      const history = recordHistory({
-        kind: 'source', frameId: input.frameId, before, after: source,
-        beforeTargets: [...new Set(input.operations.map((operation) => operation.target))],
-        afterTargets: [...new Set(targets.filter((target): target is string => target !== null))]
-      })
-      return { html, revision, targets, history }
-    },
-    updateFrame: async (_workspaceId: string, _designId: string, frameId: string, patch: DesignFramePatch) => {
-      window.designTest.frameCalls.push({ type: 'update', frameId, patch })
-      const before = structuredClone(fixtureFrame(frameId))
-      const frame = structuredClone(Object.assign(fixtureFrame(frameId), patch))
-      return { frame, history: recordHistory({ kind: 'record', frameId, before, after: structuredClone(frame) }) }
-    },
-    deleteFrame: async (_workspaceId: string, _designId: string, frameId: string) => {
-      window.designTest.frameCalls.push({ type: 'delete', frameId })
-      const frame = fixtureFrame(frameId)
-      const index = fixtureDesign!.canvas.frames.indexOf(frame)
-      fixtureDesign!.canvas.frames = fixtureDesign!.canvas.frames.filter((entry) => entry.id !== frameId)
-      return recordHistory({ kind: 'delete', frameId, frame: structuredClone(frame), html: fixtureDesign!.html[frameId], index })
-    },
-    duplicateFrame: async (_workspaceId: string, _designId: string, frameId: string) => {
-      window.designTest.frameCalls.push({ type: 'duplicate', frameId })
-      const frame = fixtureFrame(frameId)
-      const frames = fixtureDesign!.canvas.frames
-      const copy = { ...frame, id: `${frame.id}-copy-${frames.length}`, name: `${frame.name} copy`, x: Math.max(...frames.map((entry) => entry.x + entry.width)) + 80, y: 0 }
-      delete copy.locked
-      fixtureDesign!.html[copy.id] = fixtureDesign!.html[frame.id]
-      frames.push(copy)
-      return { frame: structuredClone(copy), history: recordHistory({ kind: 'create', frameId: copy.id, frame: structuredClone(copy), html: fixtureDesign!.html[copy.id], index: frames.length - 1 }) }
-    },
-    undo: async () => stepHistory('undo'),
-    redo: async () => stepHistory('redo'),
-    history: async () => historyState(),
-    addPage: async () => { throw new Error('Designs are unavailable in this fixture') },
-    renamePage: async () => { throw new Error('Designs are unavailable in this fixture') },
-    deletePage: async () => { throw new Error('Designs are unavailable in this fixture') },
-    viewPage: async () => {},
-    addReferences: async () => { throw new Error('Designs are unavailable in this fixture') },
-    activity: async () => query.get('design') === 'restricted'
-      ? { taskId: 'task-design', agentLabel: 'Claude', status: null, streamingFrameId: 'pricing', drafts: [], targets: [], ghost: null }
-      : query.get('design') === 'working'
-        ? { taskId: 'task-design', agentLabel: 'Claude', status: null, streamingFrameId: null, drafts: [], targets: [{ frameId: 'pricing', selector: 'h1', box: { x: 40, y: 30, width: 200, height: 60 } }], ghost: null }
-        : null,
-    select: async (_workspaceId: string, _designId: string, selection: DesignSelection[], sent?: boolean) => { if (!sent) window.designTest.selections.push(selection) },
-    link: async () => { throw new Error('Designs are unavailable in this fixture') },
-    handoff: async () => { throw new Error('Designs are unavailable in this fixture') },
-    library: async () => ({ tokens: { tokens: { brand: { type: 'color', value: '#2255cc' }, 'space-4': { type: 'spacing', value: '16px' } }, themes: {} }, components: [] }),
-    onFrame: () => () => {},
-    onActivity: () => () => {},
-    onChanged: (handler) => {
-      designChangedHandlers.add(handler)
-      return () => { designChangedHandlers.delete(handler) }
     }
   },
   github: {
@@ -1227,22 +951,16 @@ window.anvil = {
   },
   connections: {
     status: async () => structuredClone(connectionStatus),
-    configure: async ({ allowOtherDevices, tailscaleHttps, password }: ConnectionsConfigure) => {
+    configure: async ({ tailscaleHttps }: ConnectionsConfigure) => {
       window.connectionsTest.calls.push({
-        allowOtherDevices,
         ...(tailscaleHttps !== undefined ? { tailscaleHttps } : {}),
-        passwordProvided: password !== undefined
       })
       if (window.connectionsTest.failNextRequest) {
         window.connectionsTest.failNextRequest = false
         throw new Error('Connection request failed for testing')
       }
-      if (password !== undefined) connectionStatus.passwordConfigured = true
       const nextTailscale = tailscaleHttps ?? connectionStatus.tailscaleHttps
-      if (allowOtherDevices && !connectionStatus.passwordConfigured) {
-        throw new Error('Set a valid server password before enabling LAN access.')
-      }
-      if (allowOtherDevices === connectionStatus.allowOtherDevices && nextTailscale === connectionStatus.tailscaleHttps) {
+      if (nextTailscale === connectionStatus.tailscaleHttps) {
         connectionStatus = { ...connectionStatus, pending: false, error: undefined }
         return structuredClone(connectionStatus)
       }
@@ -1251,9 +969,9 @@ window.anvil = {
       window.setTimeout(() => {
         if (window.connectionsTest.failNextRebind) {
           window.connectionsTest.failNextRebind = false
-          connectionStatus = { ...connectionStatus, allowOtherDevices: false, tailscaleHttps: nextTailscale, pending: false, error: 'Port unavailable for testing' }
+          connectionStatus = { ...connectionStatus, tailscaleHttps: false, pending: false, error: 'Port unavailable for testing' }
         } else {
-          connectionStatus = { ...connectionStatus, allowOtherDevices, tailscaleHttps: nextTailscale, pending: false, error: undefined }
+          connectionStatus = { ...connectionStatus, tailscaleHttps: nextTailscale, pending: false, error: undefined }
         }
         window.dispatchEvent(new CustomEvent('fixture:connections-changed', {
           detail: { workspaceId: selectedWorkspace, status: structuredClone(connectionStatus) }
@@ -1535,6 +1253,10 @@ window.anvil = {
     cancel: async (taskId) => {
       update({ ...tasks.find((task) => task.id === taskId)!, status: 'cancelled' })
       return true
+    },
+    unarchive: async (taskId: string) => {
+      const task = tasks.find((item) => item.id === taskId)!
+      return update({ ...task, settledAt: undefined, unarchivedAt: Date.now() })
     },
     settle: async (taskId: string) => {
       if (query.has('settleFailure')) throw new Error('Settlement failed for testing')

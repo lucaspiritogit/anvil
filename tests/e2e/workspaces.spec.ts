@@ -18,7 +18,7 @@ async function createWorkspace(page: Page, name: string): Promise<void> {
   await dialog.getByRole('button', { name: 'Create workspace', exact: true }).click()
   await expect(page.getByLabel('Settings workspace', { exact: true })).toHaveText(`Workspace: ${name}`)
   await expect(page.getByRole('region', { name: `Codex account for ${name}`, exact: true }).getByRole('status')).toHaveText('Signed out')
-  await expect(page.getByRole('region', { name: `OpenCode account for ${name}`, exact: true }).getByRole('status')).toHaveText('Signed out')
+  await expect(page.getByRole('region', { name: `Claude account for ${name}`, exact: true }).getByRole('status')).toHaveText('Signed out')
 }
 
 async function back(page: Page): Promise<void> {

@@ -17,8 +17,6 @@ import { registerAgentHandlers } from './handlers/agents'
 import { registerAgentCommandHandlers } from './handlers/agent-commands'
 import { createAgentUpdates } from './agents/agent-updates'
 import { registerAnalyticsHandlers } from './handlers/analytics'
-import { registerDesignHandlers } from './handlers/designs'
-import { createDesigns } from './design/designs'
 import { registerGitHubHandlers } from './handlers/github'
 import { GitHubCredentials, type CredentialEncryption } from './github-credentials'
 import { githubCliAgentEnvironment, githubCliToken, githubRemoteGit } from './github-cli'
@@ -34,7 +32,6 @@ import { resolveTaskMedia, TaskMediaTokens } from './task-media-storage'
 import { registerSteeringHandlers } from './handlers/steering'
 import { registerWorkspaceHandlers } from './handlers/workspaces'
 import { registerConnectionsHandlers, registerSettingsHandlers } from './handlers/settings'
-import { ServerAuth } from './server-auth'
 import { createProjectMemory } from './memory/project-memory'
 import { WorkspaceProjectMemory } from './memory/workspace-project-memory'
 import { createTaskMemory } from './memory/task-memory'
@@ -59,13 +56,11 @@ import { IssueToolServer } from './issue-tools/server'
 import { CrewToolServer } from './orchestration/tools'
 import { registerCrewEngine, type CrewEngine } from './orchestration/engine'
 import { registerCrewHandlers } from './handlers/crews'
-import { DesignToolServer, type DesignToolConnection } from './design-tools/server'
 import { PortForwardManager } from './port-forwards'
 import { PortToolServer, type PortToolConnection } from './port-tools/server'
 import { ProjectToolServer, type ProjectToolConnection } from './project-tools/server'
 import { createProjectToolHandler } from './project-tools/actions'
 import { registerPortHandlers } from './handlers/ports'
-import type { DesignCaptureRequest, DesignPdfRequest, DesignPdfResult, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
 import { RemoteBrowserHostTransport } from './remote-browser-host'
 import { createServerUpdates, type ServerInstaller } from './server-update'
@@ -73,9 +68,6 @@ import { version } from '../package.json'
 
 export interface BrowserCapabilityProvider {
   open(taskId: string, title: string): Promise<BrowserCapabilityConnection>
-  render?(taskId: string, request: DesignRenderRequest): Promise<DesignRenderResult>
-  capture?(taskId: string, request: DesignCaptureRequest): Promise<DesignRenderResult>
-  pdf?(taskId: string, request: DesignPdfRequest): Promise<DesignPdfResult>
   close(): void
 }
 
@@ -85,8 +77,6 @@ export interface RuntimeOptions {
   memoryMigrationsDirectory: string
   encryption?: CredentialEncryption
   openUrl?(url: string): Promise<void>
-  rebindHttp?(allowOtherDevices: boolean): Promise<void>
-  serverAuth?: ServerAuth
   tailscale?: TailscaleConnection
   headlessAccess?: HeadlessAccessMode
   browserTools?: BrowserCapabilityProvider
@@ -146,7 +136,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     tailscale: options.tailscale,
     reservedPorts: (): number[] => [
       ...(options.reservedPorts?.() ?? []),
-      ...[issueTools, crewTools, designTools, portTools, projectTools].map((server) => server.port()).filter((port): port is number => port !== undefined)
+      ...[issueTools, crewTools, portTools, projectTools].map((server) => server.port()).filter((port): port is number => port !== undefined)
     ]
   })
   const portTools: PortToolServer = new PortToolServer((taskId, port, label) => portForwards.expose(port, { taskId, createdBy: 'agent', ...(label ? { label } : {}) }))
@@ -196,21 +186,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const openTaskTools = async (taskId: string, selection: { issueTracker: boolean; workerId?: string } = { issueTracker: true }) => {
     if (selection.workerId) return openWorkerTools(taskId, selection.workerId)
     const issueConnection = selection.issueTracker ? await issueTools.open(taskId) : undefined
-    const designTask = store.getTask(taskId)
-    let designConnection: DesignToolConnection | undefined
-    try {
-      designConnection = designTask?.designId ? await designTools.open(taskId) : undefined
-    } catch (error) {
-      issueConnection?.close()
-      throw error
-    }
-    if (designTask && !designTask.designId && designs.list(designTask.workspaceId).length) {
-      try {
-        designConnection = await designTools.open(taskId)
-      } catch (error) {
-        console.warn('Could not open design tools for the agent turn:', error)
-      }
-    }
     let browserConnection: BrowserCapabilityConnection | undefined
     const browserTools = options.browserTools ?? remoteBrowserTools
     if (browserTools) {
@@ -226,7 +201,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     return {
       mcpServers: [
         ...(issueConnection ? [{ name: 'anvil_issue_tracker', url: issueConnection.url, headers: issueConnection.headers, required: true }] : []),
-        ...(designConnection ? [{ name: 'anvil_design', url: designConnection.url, headers: designConnection.headers, required: Boolean(designTask?.designId) }] : []),
         ...(browserConnection ? [{ name: 'anvil_browser', url: browserConnection.url, headers: browserConnection.headers, required: false }] : []),
         ...portServer(portConnection),
         ...projectServer(projectConnection)
@@ -235,7 +209,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         issueConnection?.close()
         portConnection?.close()
         projectConnection?.close()
-        await designConnection?.close()
         await browserConnection?.close()
       }
     }
@@ -253,7 +226,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     void portForwards.stopTask(taskId).catch((error: unknown) => console.warn('Could not stop task port forwards:', error))
   }
   events.on('event', releaseTaskPorts)
-  const agentProcesses = new AgentProcessManager(undefined, undefined, undefined,
+  const agentProcesses = new AgentProcessManager(undefined, undefined,
     (taskId) => resolveTaskWorkspace(store, taskId), openTaskTools,
     (taskId, media) => store.taskMedia.save(taskId, media))
   const worktreeOwners = new Map<string, string>()
@@ -319,8 +292,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const connections = registerConnectionsHandlers(
     ipc,
     store,
-    options.serverAuth ?? new ServerAuth(dataDirectory),
-    options.rebindHttp ?? (async () => {}),
     (workspaceId, status) => broadcast('connections:changed', { workspaceId, status }),
     options.tailscale,
     options.headlessAccess
@@ -382,14 +353,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   registerAgentHandlers(ipc, store, agentUpdates)
   const agentCommands = registerAgentCommandHandlers(ipc, store)
   registerAnalyticsHandlers(ipc, store)
-  const designs = createDesigns(store, broadcast)
-  const renderer = options.browserTools ?? remoteBrowserTools
-  const designTools = new DesignToolServer(store, designs, renderer.render ? (taskId, request) => renderer.render!(taskId, request) : undefined,
-    renderer.capture ? (taskId, request) => renderer.capture!(taskId, request) : undefined)
-  registerDesignHandlers(ipc, designs, {
-    ...(renderer.pdf ? { pdf: (taskId, request) => renderer.pdf!(taskId, request) } : {}),
-    startTask: async (input, context) => await ipc.invoke('tasks:start', input, context) as Task
-  })
   const accounts = new WorkspaceAccounts(store, {
     acquire: (workspaceId) => agentProcesses.acquireAccountChange(workspaceId),
     busy: (workspaceId) => agentProcesses.isWorkspaceBusy(workspaceId),
@@ -530,7 +493,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const close = (): Promise<void> => {
     closing ??= (async () => {
       sessionNaming.close()
-      designs.close()
       stopCaffeineActivity()
       stopAuthWatcher()
       stopPollingUpdates()
@@ -549,7 +511,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => closeModelDiscovery()),
         Promise.resolve().then(() => issueTools.close()),
         Promise.resolve().then(() => crewTools.close()),
-        Promise.resolve().then(() => designTools.close()),
         Promise.resolve().then(() => portTools.close()),
         Promise.resolve().then(() => projectTools.close()),
         Promise.resolve().then(() => portForwards.close()),
@@ -574,9 +535,6 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       return ipc.invoke(channel, input, context)
     },
     channels: ipc.channels,
-    designFile: designs.file,
-    designAuthorized: designs.authorized,
-    designPreview: designs.preview,
     taskMedia: (token: string, taskId: string, mediaId: string) =>
       resolveTaskMedia({ tokens: mediaTokens, storage: store.taskMedia, hasTask: (id) => !!store.getTask(id) }, token, taskId, mediaId),
     portForwards,

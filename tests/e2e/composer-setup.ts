@@ -8,7 +8,7 @@ export async function restoreComposerSelection(page: Page): Promise<void> {
       default: {
         composer: {
           agentId: 'codex',
-          modelsByAgent: { codex: 'gpt-5', opencode: 'provider/model' },
+          modelsByAgent: { codex: 'gpt-5', claude: 'provider/model' },
           reasoningByAgentModel: {}
         },
         lastProjectId: null
@@ -22,7 +22,7 @@ export async function browseProvider(trigger: import('@playwright/test').Locator
   await trigger.click()
   const dialog = trigger.page().getByRole('dialog', { name: 'Choose model', exact: true })
   await dialog.getByRole('navigation', { name: 'Providers' })
-    .getByRole('button', { name: id === 'codex' ? 'Codex' : 'OpenCode', exact: true }).click()
+    .getByRole('button', { name: id === 'codex' ? 'Codex' : 'Claude', exact: true }).click()
   return dialog
 }
 

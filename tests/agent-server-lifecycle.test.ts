@@ -133,7 +133,7 @@ test('reuses and recovers protocol servers and awaits descendant shutdown', asyn
       for (const entry of await recovering.entries()) if (entry.event === 'spawn') await assertExited(entry.pid)
 
       const busy = create()
-      const manager = protocol === 'acp' ? new AgentProcessManager(busy.client) : new AgentProcessManager(undefined, busy.client)
+      const manager = protocol === 'acp' ? new AgentProcessManager(busy.client) : new AgentProcessManager(busy.client)
       onTestCleanup(async () => {
         await manager.close()
         manager.removeAllListeners()

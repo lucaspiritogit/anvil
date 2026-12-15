@@ -25,7 +25,7 @@ export function sidebarTasks({ workspaceId, projects, tasks, query, snapshots, t
   const archived: SidebarTaskItem[] = []
 
   for (const task of tasks) {
-    if (task.workspaceId !== workspaceId || task.designId) continue
+    if (task.workspaceId !== workspaceId) continue
     const project = task.projectId ? projectById.get(task.projectId) : undefined
     if (search) {
       const searchable = [

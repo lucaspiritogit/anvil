@@ -16,7 +16,7 @@ test('composer starts a builder + verifier crew with the verifiers chosen for th
   await dialog.getByRole('group', { name: 'Verifier', exact: true }).getByRole('button', { name: /^Model:/ }).click()
   await page.getByRole('radio', { name: 'max' }).first().click()
   await dialog.getByRole('button', { name: 'Add verifier' }).click()
-  await chooseProvider(dialog.getByRole('group', { name: 'Verifier 2' }).getByRole('button', { name: /^Model:/ }), 'opencode')
+  await chooseProvider(dialog.getByRole('group', { name: 'Verifier 2' }).getByRole('button', { name: /^Model:/ }), 'claude')
   await page.screenshot({ path: testInfo.outputPath('crew-workflow-dialog.png') })
   await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(composer.getByRole('button', { name: 'Workflow: Builder + verifier' })).toBeVisible()
@@ -24,7 +24,7 @@ test('composer starts a builder + verifier crew with the verifiers chosen for th
   await composer.getByRole('button', { name: 'Send', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1)?.crew)).toMatchObject({
     pattern: 'builder-verifier',
-    workflow: { roles: { builder: [{ agentId: 'codex', model: 'gpt-5' }], verifier: [{ agentId: 'codex', model: 'gpt-5', reasoningEffort: 'native-max' }, { agentId: 'opencode' }] }, maxRounds: 1 }
+    workflow: { roles: { builder: [{ agentId: 'codex', model: 'gpt-5' }], verifier: [{ agentId: 'codex', model: 'gpt-5', reasoningEffort: 'native-max' }, { agentId: 'claude' }] }, maxRounds: 1 }
   })
 })
 
@@ -35,7 +35,7 @@ test('Settings → Crews saves default verifiers and limits', async ({ page }, t
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Crews', exact: true }).click()
   await page.getByText('Role defaults', { exact: true }).click()
   await page.getByRole('button', { name: 'Add verifier' }).click()
-  await chooseProvider(page.getByRole('group', { name: 'Verifier', exact: true }).getByRole('button').first(), 'opencode')
+  await chooseProvider(page.getByRole('group', { name: 'Verifier', exact: true }).getByRole('button').first(), 'claude')
   await page.getByText('Execution limits', { exact: false }).first().click()
   await page.getByRole('spinbutton', { name: 'Fix rounds' }).fill('2')
   await page.getByRole('checkbox', { name: 'Ask me before starting the pattern triage picks' }).check()
@@ -127,7 +127,7 @@ test('a saved workflow restores the chosen builder and keeps edits local to one 
   const dialog = page.getByRole('dialog', { name: 'Crew workflow' })
   await dialog.getByRole('button', { name: /Builder \+ verifier/ }).click()
   await composer.getByRole('button', { name: 'Customize workflow' }).click()
-  await chooseProvider(dialog.getByRole('group', { name: 'Builder', exact: true }).getByRole('button').first(), 'opencode')
+  await chooseProvider(dialog.getByRole('group', { name: 'Builder', exact: true }).getByRole('button').first(), 'claude')
   await dialog.getByRole('button', { name: 'Save as workflow' }).click()
   await dialog.getByRole('textbox', { name: 'Workflow name' }).fill('Cross check')
   await dialog.getByRole('button', { name: 'Save workflow' }).click()
@@ -142,8 +142,8 @@ test('a saved workflow restores the chosen builder and keeps edits local to one 
   await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Check the build')
   await composer.getByRole('button', { name: 'Send', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1))).toMatchObject({
-    agentId: 'opencode', model: 'provider/model', crew: { pattern: 'builder-verifier', workflow: {
-      roles: { builder: [{ agentId: 'opencode' }], verifier: [{ agentId: 'codex' }, { agentId: 'codex' }] }
+    agentId: 'claude', model: 'provider/model', crew: { pattern: 'builder-verifier', workflow: {
+      roles: { builder: [{ agentId: 'claude' }], verifier: [{ agentId: 'codex' }, { agentId: 'codex' }] }
     } }
   })
   await expect(trigger).toContainText('Cross check')

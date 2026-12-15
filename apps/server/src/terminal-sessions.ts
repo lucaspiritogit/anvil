@@ -8,7 +8,6 @@ import { spawn, type IPty } from 'node-pty'
 import type { Store } from './store'
 import type { TerminalSnapshot } from '@anvil/protocol/terminal'
 import type { WorkspaceExecutionContext } from './agents/workspace-execution'
-import { openCodeWorkspaceCommand } from './agents/opencode-workspace'
 import { resolveCommand } from './agents/resolve'
 import { claudeAuthEnvironment } from './agents/claude-workspace'
 import { ANTIGRAVITY_ACP_PROFILE, antigravityWorkspaceEnvironment } from './agents/antigravity-acp'
@@ -65,14 +64,6 @@ export class TerminalSessionManager {
     const task = taskId ? this.store.getTask(taskId) : undefined
     if (taskId && task?.projectId !== project.id) throw new Error('Task not found in this project')
     return task && existsSync(task.cwd) ? task.cwd : project.path
-  }
-
-  createOpenCodeAuth(workspace: WorkspaceExecutionContext, logout: boolean, onExit: (exitCode: number) => void): { sessionId: string } {
-    const launch = openCodeWorkspaceCommand(workspace, ['auth', logout ? 'logout' : 'login'])
-    const resolved = resolveCommand(launch.command)
-    if (!resolved || resolved.viaShell) throw new Error('OpenCode requires a directly executable CLI')
-    return this.create('auth', workspace.workspaceId, resolved.command, [...resolved.prefixArgs, ...launch.args],
-      launch.cwd, launch.environment, 80, 10, onExit)
   }
 
   createCodexAuth(workspace: WorkspaceExecutionContext, onExit: (exitCode: number) => void): { sessionId: string } {

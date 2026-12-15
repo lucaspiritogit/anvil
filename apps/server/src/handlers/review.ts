@@ -627,27 +627,31 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       const sync = await gitDelivery.getSyncStatus(project.path)
       check()
       if (sync.behind > 0 && sync.remoteCommit && shipped && !sync.ahead && !sync.overlappingPaths.length) {
-        await gitDelivery.pull(project.path, { branch: sync.branch, localCommit: sync.localCommit, remoteCommit: sync.remoteCommit }, () => {
+        const pulled = await gitDelivery.pull(project.path, { branch: sync.branch, localCommit: sync.localCommit, remoteCommit: sync.remoteCommit }, () => {
           check()
           requireLocalTask(taskId)
         })
         recordSystemEvent(task.id, `Pulled ${sync.branch} from origin before shipping, fast-forwarding ${sync.localCommit.slice(0, 8)} to ${sync.remoteCommit.slice(0, 8)}.`)
-        return undefined
+        return pulled
       }
-      return sync.behind > 0 ? sync : undefined
+      return sync
     }
-    const behind = await requireSynced()
+    const initial = await requireSynced()
+    const behind = initial?.behind ? initial : undefined
     if (behind && !(shipped && agentCanShip(task))) {
       throw new Error(`origin/${behind.branch} has ${behind.behind} new commit${behind.behind === 1 ? '' : 's'}. Pull before committing and pushing.`)
     }
     const message = await resolveMessage(task, project, behind && { sync: behind, keepUncommitted: true })
     check()
     requireLocalTask(taskId)
-    const stillBehind = behind && await requireSynced()
-    if (stillBehind) {
-      throw new Error(`origin/${stillBehind.branch} has ${stillBehind.behind} new commit${stillBehind.behind === 1 ? '' : 's'}. Pull before committing and pushing.`)
+    const sync = behind ? await requireSynced() : initial
+    if (sync?.behind) {
+      throw new Error(`origin/${sync.branch} has ${sync.behind} new commit${sync.behind === 1 ? '' : 's'}. Pull before committing and pushing.`)
     }
-    const headCommit = await gitDelivery.commitPaths(project.path, task.reviewPaths!, message)
+    const result = shipped && sync
+      ? await gitDelivery.commitPaths(project.path, task.reviewPaths!, message, { sync, startedAt: task.startedAt })
+      : await gitDelivery.commitPaths(project.path, task.reviewPaths!, message)
+    const { headCommit, subject } = typeof result === 'string' ? { headCommit: result, subject: subjectLine(message) } : result
     check()
     const committed = store.updateTask(task.id, {
       deliveryStatus: 'approved',
@@ -659,12 +663,12 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     })
     if (!committed) throw new Error('Task was deleted')
     recordSystemEvent(task.id, shipped
-      ? `Shipped ${task.reviewPaths!.length} task file${task.reviewPaths!.length === 1 ? '' : 's'} as ${headCommit.slice(0, 8)}: ${subjectLine(message)}`
+      ? `Shipped ${task.reviewPaths!.length} task file${task.reviewPaths!.length === 1 ? '' : 's'} as ${headCommit.slice(0, 8)}: ${subject}`
       : `Committed ${task.reviewPaths!.length} task file${task.reviewPaths!.length === 1 ? '' : 's'} as ${headCommit.slice(0, 8)}.`)
     send('task:updated', committed)
     await reconcileOverlappingLocalTasks(committed, project, headCommit)
     if (!push) return committed
-    const preview = await gitDelivery.getPushPreview(project.path, undefined, headCommit)
+    const preview = await gitDelivery.getPushPreview(project.path, sync?.branch, headCommit)
     await gitDelivery.push(project.path, preview, headCommit, () => {
       check(committed)
       requireApprovedTask(task.id)

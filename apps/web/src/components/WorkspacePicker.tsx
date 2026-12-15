@@ -84,6 +84,21 @@ function WorkspaceNameDialog({ workspace, onClose, onCreated }: {
   </dialog>
 }
 
+const avatarColors = [
+  'bg-sky-400/15 text-sky-300', 'bg-violet-400/15 text-violet-300',
+  'bg-amber-400/15 text-amber-300', 'bg-teal-400/15 text-teal-300',
+  'bg-rose-400/15 text-rose-300', 'bg-lime-400/15 text-lime-300'
+]
+
+function WorkspaceAvatar({ workspace, large = false }: { workspace: Workspace; large?: boolean }): JSX.Element {
+  let hash = 0
+  for (const char of workspace.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return <span aria-hidden="true" className={cn('grid shrink-0 place-items-center rounded-md font-semibold',
+    large ? 'size-8 text-sm' : 'size-6 text-xs', avatarColors[hash % avatarColors.length])}>
+    {[...workspace.name][0]?.toUpperCase()}
+  </span>
+}
+
 export function WorkspacePicker(): JSX.Element {
   const id = useId()
   const activeRef = useRef<HTMLButtonElement>(null)
@@ -96,13 +111,21 @@ export function WorkspacePicker(): JSX.Element {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Workspace | 'create' | null>(null)
   const [deleting, setDeleting] = useState<Workspace | null>(null)
+  const [query, setQuery] = useState('')
+  const [actions, setActions] = useState<string | null>(null)
+  const actionTrigger = useRef<HTMLButtonElement | null>(null)
+  const matches = workspaces.filter(({ name }) => name.toLowerCase().includes(query.trim().toLowerCase()))
   const selected = workspaces.find((workspace) => workspace.id === value)
 
   useEffect(() => { setOpen(false); setEditing(null) }, [collapsed])
   useEffect(() => { setOpen(false) }, [value])
   useEffect(() => {
-    if (!open) return
-    menuRef.current?.querySelector('button')?.focus()
+    if (!open) {
+      setQuery('')
+      setActions(null)
+      return
+    }
+    menuRef.current?.querySelector<HTMLElement>('input, [aria-current="true"]')?.focus()
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target as Node
       if (!menuRef.current?.contains(target) && !activeRef.current?.contains(target)) setOpen(false)
@@ -110,6 +133,10 @@ export function WorkspacePicker(): JSX.Element {
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [open])
+
+  useEffect(() => {
+    if (actions) menuRef.current?.querySelector<HTMLButtonElement>('[data-actions] button')?.focus()
+  }, [actions])
 
   const restoreFocus = (): void => activeRef.current?.focus()
   const choose = async (workspaceId: string): Promise<void> => {
@@ -125,51 +152,83 @@ export function WorkspacePicker(): JSX.Element {
     }
   }
   const closeDialog = (): void => { flushSync(() => { setEditing(null); setDeleting(null) }); restoreFocus() }
-  const tile = 'grid size-[30px] shrink-0 place-items-center font-mono text-xs font-semibold'
-  const space = 'flex h-8 shrink-0 items-center border border-line-strong text-dim hover:border-dim hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent'
-  const item = 'block w-full px-3 py-1.5 text-left text-xs hover:bg-hover focus:bg-hover focus:outline-none disabled:cursor-not-allowed disabled:opacity-35'
+  const item = 'flex items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-35'
 
-  return <div role="group" aria-label="Workspaces" className="relative flex shrink-0 items-center gap-1.5 border-t border-line bg-void px-2.5 py-2">
-    <button ref={activeRef} type="button" aria-pressed="true" aria-haspopup="menu" aria-expanded={open}
+  return <div role="group" aria-label="Workspaces" className="relative shrink-0 border-t border-line bg-void p-2">
+    <button ref={activeRef} type="button" aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? `${id}-menu` : undefined} title={selected?.name} disabled={!selected}
-      className="flex h-8 min-w-24 flex-1 items-center gap-2 border border-accent bg-overlay pr-2 text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      className={cn('flex w-full items-center gap-2.5 rounded-md p-1.5 text-left text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', open && 'bg-overlay')}
       onClick={() => setOpen(!open)}
-      onKeyDown={(event) => { if (!open && event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) } }}>
-      <span aria-hidden="true" className={cn(tile, 'bg-accent text-canvas')}>{[...(selected?.name ?? '')][0]?.toUpperCase()}</span>
-      <span className="min-w-0 flex-1 truncate text-left text-[12.5px] font-semibold">{selected?.name}</span>
-      <Icon icon="chevrons-up-down" size={14} className="shrink-0 text-dim" aria-hidden="true" />
+      onKeyDown={(event) => { if (event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) } }}>
+      {selected && <WorkspaceAvatar workspace={selected} large />}
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] leading-4 text-dim">Workspace</span>
+        <span className="block truncate text-[13px] font-semibold">{selected?.name}</span>
+      </span>
+      <Icon icon={open ? 'chevron-down' : 'chevron-up'} size={16} className="shrink-0 text-dim" aria-hidden="true" />
     </button>
-    {workspaces.length > 1 && <div className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none]">
-      {workspaces.filter((workspace) => workspace.id !== value).map((workspace) => <button key={workspace.id} type="button"
-        aria-pressed="false" aria-label={workspace.name} title={workspace.name} className={space}
-        onClick={() => void choose(workspace.id)}>
-        <span aria-hidden="true" className={tile}>{[...workspace.name][0]?.toUpperCase()}</span>
-      </button>)}
-    </div>}
-    <button type="button" aria-label="New workspace" title="New workspace" className={cn(space, 'w-8 justify-center border-dashed')}
-      onClick={() => { setOpen(false); setEditing('create') }}>
-      <Icon icon="plus" size={14} aria-hidden="true" />
-    </button>
-    {open && selected && <div ref={menuRef} id={`${id}-menu`} role="menu" aria-label={`Workspace actions: ${selected.name}`}
-      className="absolute inset-x-2.5 bottom-full z-30 border border-line-strong bg-overlay p-1 shadow-[0_0_0_1px_var(--color-void)]"
+    {open && selected && <div ref={menuRef} id={`${id}-menu`} role="dialog" aria-label="Workspaces"
+      className="absolute inset-x-2 bottom-full z-30 flex max-h-[calc(100dvh-76px)] flex-col rounded-lg border border-line-strong bg-overlay p-1.5 text-fg shadow-xl"
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== activeRef.current) setOpen(false)
+      }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' || event.key === 'Tab') {
+        if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
-          setOpen(false)
-          restoreFocus()
+          if (actions) {
+            setActions(null)
+            actionTrigger.current?.focus()
+          } else {
+            setOpen(false)
+            restoreFocus()
+          }
         } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
-          const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+          const items = [...event.currentTarget.querySelectorAll<HTMLElement>('input, button:not(:disabled, [aria-expanded])')]
           const next = items.indexOf(document.activeElement as HTMLElement) + (event.key === 'ArrowDown' ? 1 : -1)
           items[(next + items.length) % items.length]?.focus()
         }
       }}>
-      <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); setEditing(selected) }}>Rename workspace</button>
-      <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); setEditing('create') }}>Create workspace</button>
-      <button type="button" role="menuitem" className={cn(item, 'text-danger')} disabled={workspaces.length === 1}
-        title={workspaces.length === 1 ? 'Anvil must have at least one workspace' : undefined}
-        onClick={() => { setOpen(false); setDeleting(selected) }}>Delete workspace</button>
+      <h2 className="px-2 py-2 text-xs font-medium text-dim">Workspaces</h2>
+      {workspaces.length > 5 && <input type="search" aria-label="Search workspaces" placeholder="Search workspaces"
+        className={cn(field.sized, 'mb-1.5')} value={query}
+        onChange={(event) => { setQuery(event.target.value); setActions(null) }} />}
+      <div className="max-h-72 min-h-0 overflow-y-auto">
+        {matches.map((workspace) => {
+          const current = workspace.id === value
+          const expanded = actions === workspace.id
+          return <div key={workspace.id}>
+            <div className={cn('flex items-center rounded-md hover:bg-hover', current && 'bg-accent/10')}>
+              <button type="button" aria-current={current} title={workspace.name}
+                className={cn(item, 'min-w-0 flex-1 gap-2.5 font-medium focus-visible:-outline-offset-1')}
+                onClick={() => { if (current) { setOpen(false); restoreFocus() } else void choose(workspace.id) }}>
+                <WorkspaceAvatar workspace={workspace} />
+                <span className="flex-1 truncate">{workspace.name}</span>
+                {current && <Icon icon="check" size={15} className="shrink-0 text-accent" aria-hidden="true" />}
+              </button>
+              <button type="button" className={cn(item, 'mr-1 size-7 justify-center text-dim hover:text-fg')}
+                aria-label={`Actions for ${workspace.name}`} aria-expanded={expanded}
+                onClick={(event) => { actionTrigger.current = event.currentTarget; setActions(expanded ? null : workspace.id) }}>
+                <span aria-hidden="true" className="text-lg leading-none">⋯</span>
+              </button>
+            </div>
+            {expanded && <div data-actions className="ml-6 flex flex-col border-l border-line pl-1">
+              <button type="button" className={item} onClick={() => { setOpen(false); setEditing(workspace) }}>Rename workspace</button>
+              <button type="button" className={cn(item, 'text-danger')} disabled={workspaces.length === 1}
+                title={workspaces.length === 1 ? 'Anvil must have at least one workspace' : undefined}
+                onClick={() => { setOpen(false); setDeleting(workspace) }}>Delete workspace</button>
+            </div>}
+          </div>
+        })}
+        {!matches.length && <p role="status" className="p-3 text-center text-xs text-dim">No matching workspaces</p>}
+      </div>
+      <div className="mt-1.5 border-t border-line pt-1.5">
+        <button type="button" className={cn(item, 'w-full gap-2.5 font-medium')} onClick={() => { setOpen(false); setEditing('create') }}>
+          <Icon icon="plus" size={16} className="mx-1 text-dim" aria-hidden="true" />
+          Create workspace
+        </button>
+      </div>
     </div>}
     {editing && <WorkspaceNameDialog workspace={editing === 'create' ? null : editing} onClose={closeDialog}
       onCreated={() => useStore.setState({ settingsOpen: true, settingsSection: 'providers' })} />}

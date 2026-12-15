@@ -16,18 +16,6 @@ export const GIT_SYSTEM_PROMPT = [
 
 export const BUILTIN_AGENTS: AgentDefinition[] = [
   {
-    id: 'opencode',
-    label: 'OpenCode',
-    description: 'Default. ACP server over stdio, auto-approves tool use for each call.',
-    command: 'opencode',
-    args: ['acp'],
-    executionProtocol: 'acp',
-    supportsSteering: true,
-    supportsCompaction: true,
-    defaultModel: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
-    models: { kind: 'adapter', adapterId: 'opencode' }
-  },
-  {
     id: 'codex',
     label: 'Codex',
     description: 'App-server over stdio, unrestricted execution without approval prompts.',

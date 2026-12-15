@@ -12,7 +12,7 @@ const run = promisify(execFile)
 export const SERVER_UPDATE_CACHE_MS = 5 * 60_000
 const MANIFEST_LIMIT = 64 * 1024
 const ARCHIVE_LIMIT = 1024 * 1024 * 1024
-const NATIVE_MODULE_CHECK = "require('argon2'); require('node-pty'); const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(':memory:'); db.prepare('SELECT 1').get(); db.close()"
+const NATIVE_MODULE_CHECK = "require('node-pty'); const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(':memory:'); db.prepare('SELECT 1').get(); db.close()"
 
 type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
 

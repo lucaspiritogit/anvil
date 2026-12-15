@@ -41,16 +41,6 @@ export function localTaskPrompt(task: string): string {
   ].join('\n')
 }
 
-export function designTaskPrompt(request: string): string {
-  if (startsWithAgentInvocation(request)) return request
-  return [
-    'You are designing in Anvil design mode. The current directory is the design: each frame is a standalone HTML/CSS/JS document rendered live on the canvas and preview engine.',
-    'Work only through the anvil_design tools so changes stay synced in headless and desktop sessions: call design_guide once per session, read existing frames with design_frame_get (view: "outline" or slices), create and edit frames with them, fix any inline problems returned on writes, and verify with design_inspect and design_preview. Do not write frame files or canvas.json with other tools.',
-    'Do not commit or push. Report progress with design_status, work quietly, and end with a short summary of what changed and anything the user must know.',
-    `Request: ${request}`
-  ].join('\n')
-}
-
 export function taskFollowupPrompt(state: TaskExecutionState, message: string): string {
   if (startsWithAgentInvocation(message)) return message
   if (!hasIssuePlan(state)) return localTaskPrompt(message)
@@ -63,7 +53,7 @@ export function taskRecoveryPrompt(task: Task, state: TaskExecutionState): strin
   if (!hasIssuePlan(state)) {
     return [
       'Continue after the connection failure. Preserve completed work and follow the latest request.',
-      task.designId ? designTaskPrompt(task.prompt) : localTaskPrompt(task.prompt)
+      localTaskPrompt(task.prompt)
     ].join('\n')
   }
   const work = state.phase === 'planning'
@@ -133,7 +123,9 @@ export interface ShipPull {
 }
 
 export function shipInstructions(pull?: ShipPull): string {
-  const lines = ['Ship this task\'s changes.']
+  const lines = pull
+    ? ['Prepare the checkout for Anvil to ship this task.']
+    : ['Only draft a commit message. Do not use tools, run commands, edit files, stage, commit, or push. Anvil handles Git operations.']
   if (pull) {
     const { branch, behind, overlappingPaths } = pull.sync
     lines.push(
@@ -141,7 +133,7 @@ export function shipInstructions(pull?: ShipPull): string {
       ...(overlappingPaths.length ? [`Incoming changes touch: ${overlappingPaths.join(', ')}`] : []),
       'Merge them and resolve any conflicts so both the incoming code and this task\'s code keep working. Do not rebase or push.',
       pull.keepUncommitted
-        ? 'Leave this task\'s changes uncommitted in the working tree; Anvil commits them after the pull.'
+        ? 'Do not commit this task\'s changes. Leave them in the working tree for Anvil to commit after the pull.'
         : 'Commit the merge; Anvil merges the task branch and pushes after the pull.'
     )
   }

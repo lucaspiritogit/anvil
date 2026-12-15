@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY package.json package-lock.json ./
 # The container runs Node only; skip the root Electron postinstall.
-RUN npm ci --ignore-scripts && npm rebuild node-pty argon2
+RUN npm ci --ignore-scripts && npm rebuild node-pty
 COPY . .
 RUN npm run build
 
@@ -24,5 +24,4 @@ COPY package.json ./package.json
 RUN mkdir -p /home/node/.anvil-composer && chown node:node /home/node/.anvil-composer
 USER node
 ENV ANVIL_PACKAGED=1
-EXPOSE 4780
-CMD ["node", "out/server/index.js", "--headless", "--lan"]
+CMD ["node", "out/server/index.js", "--headless"]

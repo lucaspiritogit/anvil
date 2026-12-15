@@ -10,8 +10,7 @@ import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
 import { SidebarTaskList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
 import { sidebarTasks } from './sidebar-tasks'
-import { AnvilBrand, ModeSwitch, WindowTitlebar } from './WindowTitlebar'
-import { DesignSidebar } from './design/DesignSidebar'
+import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
 
 const ICON_BUTTON = 'grid size-8 shrink-0 place-items-center text-dim hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent'
 
@@ -28,7 +27,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const tasks = useStore((state) => state.tasks)
   const taskSeenAt = useStore((state) => state.taskSeenAt)
   const view = useStore((state) => state.view)
-  const mode = useStore((state) => state.mode)
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
   const showAnalytics = useStore((state) => state.showAnalytics)
   const showShipQueue = useStore((state) => state.showShipQueue)
@@ -71,7 +69,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
     else setArchivedExpanded((previous) => !previous)
   }
 
-  if (mode === 'design') return <DesignSidebar />
   return (
     <aside
       id="task-sidebar"
@@ -111,7 +108,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           <Icon icon={mobileNavigation ? 'x' : 'arrow-left-to-line'} size={18} aria-hidden="true" />
         </button>
       </WindowTitlebar>
-      <ModeSwitch />
 
       <div className="flex shrink-0 flex-col gap-0.5 px-2 pt-2 pb-2">
         <button

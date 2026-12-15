@@ -372,12 +372,11 @@ export interface AgentDefinition {
   defaultModel?: string
   /** How to enumerate this agent's models. Omitted when the CLI takes none. */
   models?: ModelSource
-  /** Omitted for legacy CLI execution. OpenCode uses ACP; Codex uses its own server protocol. */
   executionProtocol?: 'acp' | 'codex-app-server' | 'claude-code'
   /** The adapter can inject user input into an active turn without restarting it. */
   supportsCompaction?: boolean
   supportsSteering?: boolean
-  outputProtocol?: 'opencode-json' | 'codex-json'
+  outputProtocol?: 'codex-json'
 }
 
 export type StreamName = 'stdout' | 'stderr' | 'system'
@@ -482,7 +481,7 @@ export interface WorkspaceSettingsChange {
   settings: Settings
 }
 
-export type HeadlessAccessMode = 'local' | 'lan' | 'tailscale'
+export type HeadlessAccessMode = 'local' | 'tailscale'
 
 export interface ConnectionsStatus {
   headlessAccess?: HeadlessAccessMode
@@ -490,16 +489,12 @@ export interface ConnectionsStatus {
   tailscaleUrl?: string
   tailscalePort?: number
   tailscaleSetupUrl?: string
-  allowOtherDevices: boolean
-  passwordConfigured: boolean
   pending: boolean
   error?: string
 }
 
 export interface ConnectionsConfigure {
   workspaceId: string
-  allowOtherDevices: boolean
-  password?: string
   tailscaleHttps?: boolean
   tailscaleHttpsPort?: number
 }
@@ -518,7 +513,6 @@ export interface Task {
   machineId?: string
   checkoutMode?: TaskCheckoutMode
   startBase?: string
-  designId?: string
   expectedFiles?: string[]
   reviewPaths?: string[]
   /** Set when the task runs as a crew of agent sessions. */
@@ -544,6 +538,7 @@ export interface Task {
   workingStartedAt?: number
   reviewedAt?: number
   settledAt?: number
+  unarchivedAt?: number
   exitCode?: number | null
   error?: string
   inputTokens: number
@@ -761,7 +756,6 @@ export interface Settings {
   /** Keep the system and display awake while tasks are running. */
   caffeineMode: boolean
   /** Allow authenticated HTTP clients on other devices to reach the server. */
-  allowOtherDevices: boolean
   /** Serve Anvil over HTTPS within the connected Tailscale network. */
   tailscaleHttps: boolean
   /** Preferred Tailscale HTTPS port; Anvil falls back to a free port when it is taken. */
@@ -776,7 +770,7 @@ export interface Settings {
 
 export interface AgentAccountTarget {
   workspaceId: string
-  agentId: 'codex' | 'opencode' | 'claude' | 'antigravity'
+  agentId: 'codex' | 'claude' | 'antigravity'
 }
 
 export interface AgentAccountConnect extends AgentAccountTarget {

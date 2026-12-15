@@ -151,7 +151,7 @@ test('keeps concurrent Work and Personal turns, steering and metadata on their o
   const closed: string[] = []
   const steered: string[] = []
   const created: string[] = []
-  const manager = new AgentProcessManager(undefined, undefined, (agentId, workspace) => {
+  const manager = new AgentProcessManager(undefined, (agentId, workspace) => {
     created.push(`${workspace.workspaceId}:${agentId}`)
     return {
       async execute(input): Promise<TaskResult> {
@@ -222,7 +222,7 @@ test('resumes an old session after switching and SQLite restart with its saved o
       return { taskId: input.taskId, status: 'succeeded', output: 'done', changedFiles: [] }
     }
   }
-  const manager = new AgentProcessManager(executor, executor, undefined, (id) => resolveTaskWorkspace(restarted, id))
+  const manager = new AgentProcessManager(executor, undefined, (id) => resolveTaskWorkspace(restarted, id))
   onTestCleanup(() => manager.close())
   const context: TaskContext = { store: restarted, agentProcesses: manager,
     gitDelivery: new GitDeliveryManager() as unknown as TaskContext['gitDelivery'], send: () => {} }
@@ -240,7 +240,7 @@ test('launches separate real protocol processes using each profile environment',
   vi.stubEnv('OPENAI_API_KEY', 'inherited-secret')
   for (const protocol of ['codex', 'acp'] as const) {
     const transcripts = new Map<string, string>()
-    const manager = new AgentProcessManager(undefined, undefined, (_agentId, workspace) => {
+    const manager = new AgentProcessManager(undefined, (_agentId, workspace) => {
       const transcript = join(testHome, `${protocol}-${workspace.workspaceId}.jsonl`)
       transcripts.set(workspace.workspaceId, transcript)
       const options = { command: process.execPath, args: [resolve('tests/fixtures/agent-server-lifecycle.cjs'), protocol, transcript],

@@ -5,8 +5,6 @@ import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
 import { isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
-import { DESIGN_BUNDLE_MAX_BYTES, DESIGN_EDIT_ATTRIBUTES, DESIGN_MOVE_POSITIONS, type DesignElementEdit } from '@anvil/protocol/design'
-import { DESIGN_PDF_MAX_FRAMES } from '@anvil/protocol/browser-host'
 import { CREW_PATTERNS, MAX_CREW_QUESTION_OPTIONS, MAX_CREW_QUESTIONS, isCrewRole, normalizeCrewDefaults, type CrewQuestionAnswer, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
@@ -132,7 +130,6 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
   chatLinkBrowser: optional(oneOf('anvil', 'system')),
   autoCompactContext: optional(boolean), contextCompactionThreshold: optional(number(1, 100, true)),
   caffeineMode: optional(boolean),
-  allowOtherDevices: optional(boolean),
   tailscaleHttps: optional(boolean),
   tailscaleHttpsPort: optional(number(1, 65535, true)),
   crewDefaults: optional((value, field) => {
@@ -165,23 +162,6 @@ const workspaceName = text(80, true, /^[^\x00-\x1f\x7f]+$/)
 const stringRecord: Check<Record<string, string>> = (value, field) => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 2000) invalid(field, 'must be a string record')
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [text(1024, false)(key, field), text(1024, false)(entry, field)]))
-}
-const elementId = text(12, true, /^\d+$/)
-const styleRecord: Check<Record<string, string | null>> = (value, field) => {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length || Object.keys(value).length > 50) invalid(field, 'must map 1 to 50 CSS properties to values')
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [text(64)(key, field), nullable(text(500, false))(entry, `${field}.${key}`)]))
-}
-const elementEdits: { [K in DesignElementEdit['type']]: Check<Extract<DesignElementEdit, { type: K }>> } = {
-  setText: object({ type: oneOf('setText'), target: elementId, text: text(20_000, false), child: optional(number(0, 10_000)), slot: optional(text(64, true, /^[a-z][a-z0-9-]*$/)) }),
-  setStyle: object({ type: oneOf('setStyle'), target: elementId, styles: styleRecord }),
-  setAttribute: object({ type: oneOf('setAttribute'), target: elementId, name: oneOf(...DESIGN_EDIT_ATTRIBUTES), value: nullable(text(2_000, false)) }),
-  move: object({ type: oneOf('move'), target: elementId, reference: elementId, position: oneOf(...DESIGN_MOVE_POSITIONS) }),
-  remove: object({ type: oneOf('remove'), target: elementId }),
-  duplicate: object({ type: oneOf('duplicate'), target: elementId })
-}
-const elementEdit: Check<DesignElementEdit> = (value, field) => {
-  const type = oneOf(...Object.keys(elementEdits) as DesignElementEdit['type'][])((value as { type?: unknown } | null)?.type, `${field}.type`)
-  return elementEdits[type](value, field)
 }
 const composer = object({
   agentId: text(128, false),
@@ -234,53 +214,18 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'workspaces:remove': workspaceId,
   'workspaces:select': workspaceId,
   'workspaces:preferences:get': workspaceId,
-  'designs:list': workspaceId,
-  'designs:create': object({ workspaceId, name: workspaceName }),
-  'designs:rename': object({ workspaceId, designId: id, name: workspaceName }),
-  'designs:delete': object({ workspaceId, designId: id }),
-  'designs:open': object({ workspaceId, designId: id }),
-  'designs:canvas': object({ workspaceId, designId: id }),
-  'designs:activity': object({ workspaceId, designId: id }),
-  'designs:library': object({ workspaceId, designId: id }),
-  'designs:link': object({ workspaceId, designId: id, projectId: nullable(id) }),
-  'designs:handoff': object({ workspaceId, designId: id, projectId: id, prompt: text(100_000),
-    agentId: id, model: optional(text(512, false)), reasoningEffort: optional(identifier) }),
-  'designs:select': object({ workspaceId, designId: id, selection: array(object({
-    frameId: id, frameName: text(200), selector: text(2_000), tag: text(64), text: text(500, false), html: text(4_000, false),
-    box: object({ x: number(-1e6, 1e6, false), y: number(-1e6, 1e6, false), width: number(0, 1e6, false), height: number(0, 1e6, false) }),
-    source: optional(elementId), component: optional(text(200)), inComponent: optional(boolean), textOnly: optional(boolean), offset: optional(boolean)
-  }), 50), sent: optional(boolean) }),
-  'designs:frame': object({ workspaceId, designId: id, frameId: id }),
-  'designs:editElement': object({ workspaceId, designId: id, frameId: id, revision: text(64, true, /^[a-f0-9]+$/), operations: array(elementEdit, 100), coalesce: optional(boolean) }),
-  'designs:updateFrame': object({ workspaceId, designId: id, frameId: id, patch: object({
-    name: optional(text(200, true, /^[^\x00-\x1f\x7f]+$/)), x: optional(number(-1e6, 1e6, false)), y: optional(number(-1e6, 1e6, false)),
-    width: optional(number(1, 20_000, false)), height: optional(number(1, 20_000, false))
-  }), coalesce: optional(boolean) }),
-  'designs:deleteFrame': object({ workspaceId, designId: id, frameId: id }),
-  'designs:undo': object({ workspaceId, designId: id }),
-  'designs:redo': object({ workspaceId, designId: id }),
-  'designs:history': object({ workspaceId, designId: id }),
-  'designs:duplicateFrame': object({ workspaceId, designId: id, frameId: id }),
-  'designs:addPage': object({ workspaceId, designId: id, name: workspaceName }),
-  'designs:renamePage': object({ workspaceId, designId: id, pageId: id, name: workspaceName }),
-  'designs:deletePage': object({ workspaceId, designId: id, pageId: id }),
-  'designs:viewPage': object({ workspaceId, designId: id, pageId: id }),
-  'designs:export': object({ workspaceId, designId: id }),
-  'designs:exportPdf': object({ workspaceId, designId: id, pageId: optional(id), frameIds: optional(array(id, DESIGN_PDF_MAX_FRAMES)) }),
-  'designs:import': object({ workspaceId, bytes: bytes(DESIGN_BUNDLE_MAX_BYTES), name: optional(workspaceName) }),
-  'designs:addReferences': object({ workspaceId, designId: id, images: parseTaskImages, place: boolean }),
   'workspaces:preferences:set': object({ workspaceId, patch: object({ composer: optional(composer), lastProjectId: optional(nullable(id)) }) }),
   'settings:get': optional(workspaceId),
   'settings:set': object({ workspaceId, patch: settingsPatch }),
   'connections:status': optional(workspaceId),
-  'connections:configure': object({ workspaceId, allowOtherDevices: boolean, tailscaleHttps: optional(boolean), tailscaleHttpsPort: optional(number(1, 65535, true)), password: optional(text(1024)) }),
-  'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
+  'connections:configure': object({ workspaceId, tailscaleHttps: optional(boolean), tailscaleHttpsPort: optional(number(1, 65535, true)) }),
+  'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
   'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
-  'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
-  'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), sessionId: id }),
+  'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
+  'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), sessionId: id }),
   'accounts:codex-callback': object({ workspaceId, agentId: oneOf('codex'), sessionId: id, callbackUrl: text(8192) }),
   'accounts:connect': (value, field) => {
-    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
+    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
     if (input.agentId === 'codex'
       ? !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method)
       : input.method !== 'native') invalid(field, 'has an unsupported agent login method')
@@ -351,7 +296,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:usage-turns': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), designId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
@@ -386,6 +331,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:cancel': id,
   'tasks:delete': id,
   'tasks:settle': id,
+  'tasks:unarchive': id,
   'tasks:merge-preview': id,
   'tasks:approve': object({ taskId: id, preview: object(mergePreview) }),
   'tasks:merge-and-push-preview': id,

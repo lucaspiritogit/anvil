@@ -5,24 +5,16 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { compress } from 'hono/compress'
 import { HTTPException } from 'hono/http-exception'
-import { getMimeType } from 'hono/utils/mime'
-import { readFile } from 'node:fs/promises'
 import { connect, type Socket } from 'node:net'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { PORT_FORWARD_PATH, PORT_FORWARD_PROTOCOL } from '@anvil/protocol/ports'
 import { decodeRpcInput } from '@anvil/protocol/rpc-codec'
-import { DESIGN_BUNDLE_MAX_BYTES, type DesignBundleExport } from '@anvil/protocol/design'
 import type { HandlerContext } from './handler-registry'
-import { DESIGN_PREVIEW_PATH } from './design/designs'
-import { FRAME_BOOTSTRAP, FRAME_BOOTSTRAP_PATH } from './design/frame-runtime'
 
 export interface HttpRuntime {
   invoke(channel: string, input?: unknown, context?: HandlerContext): unknown
   subscribeAll(listener: (channel: string, payload: unknown) => void): () => void
-  designFile(token: string, designId: string, path: string): Promise<string | undefined>
-  designAuthorized(token: string, designId: string): boolean
-  designPreview?(token: string, designId: string, frameId?: string): Promise<string | undefined>
   taskMedia?(token: string, taskId: string, mediaId: string): TaskMediaResponse | Promise<TaskMediaResponse>
 }
 
@@ -32,10 +24,6 @@ export interface HttpPortForwards {
   verify(port: number, token: string | undefined): '127.0.0.1' | '::1' | undefined
   has(port: number): boolean
   track(port: number, ...sockets: Socket[]): boolean
-}
-
-export interface HttpServerAuth {
-  verifyPassword(candidate: string): Promise<boolean>
 }
 
 // 20 MiB of images expands to about 27 MiB in base64, plus prompt and metadata.
@@ -124,27 +112,11 @@ export function handlePortForwardUpgrade(request: IncomingMessage, socket: Duple
   socket.once('close', () => { if (upstream.connecting) upstream.destroy() })
 }
 
-async function authorized(header: string | undefined, auth: HttpServerAuth | undefined): Promise<boolean> {
-  const match = /^Basic ([A-Za-z0-9+/]+={0,2})$/.exec(header ?? '')
-  if (!match || !auth) return false
-  let decoded: string
-  try {
-    decoded = Buffer.from(match[1], 'base64').toString('utf8')
-  } catch {
-    return false
-  }
-  const separator = decoded.indexOf(':')
-  return separator !== -1 && decoded.slice(0, separator) === 'anvil'
-    && auth.verifyPassword(decoded.slice(separator + 1))
-}
-
 export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   version: string
   build?: string
   rendererOrigin?: string
   rendererDirectory?: string
-  auth?: HttpServerAuth
-  requireAuthentication?: boolean
   externalOrigin?: string
   portForwards?: HttpPortForwards
   isReady?(): boolean
@@ -153,8 +125,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   const clients = new Set<EventClient>()
   const tunnels = new Set<Duplex>()
   const encoder = new TextEncoder()
-  let boundPort: number | undefined
-  let boundHost: '127.0.0.1' | '0.0.0.0' | undefined
+  let boundHost: '127.0.0.1' | undefined
   let server: ServerType | undefined
   const unsubscribe = runtime.subscribeAll((channel, payload) => {
     const message = encoder.encode(`data: ${JSON.stringify({ channel, payload })}\n\n`)
@@ -176,18 +147,11 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       }
     })
     context.header('Cache-Control', 'no-store')
-    const designFile = context.req.path.startsWith('/design-files/')
-    const tokenInPath = designFile || context.req.path.startsWith('/task-media/')
-    if (!tokenInPath && (options.requireAuthentication || !isLoopbackAddress(getConnInfo(context).remote.address)) &&
-      !await authorized(context.req.header('authorization'), options.auth)) {
-      context.header('WWW-Authenticate', 'Basic realm="Anvil", charset="UTF-8"')
-      throw new HTTPException(401, { message: 'Authentication required' })
-    }
     if (!allowedHost(context.req.header('host'), context.env.incoming.socket, options.externalOrigin)) {
       throw new HTTPException(403, { message: 'Invalid Host header' })
     }
     const origin = context.req.header('origin')
-    if (origin !== undefined && !designFile) {
+    if (origin !== undefined) {
       const sameOrigin = options.externalOrigin ?? new URL(context.req.url).origin
       if (origin !== sameOrigin && (options.externalOrigin || (origin !== 'null' && origin !== options.rendererOrigin))) {
         throw new HTTPException(403, { message: 'Origin not allowed' })
@@ -214,11 +178,6 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   app.options('/project-import/:importId/:index', (context) => {
     context.header('Access-Control-Allow-Methods', 'POST')
     context.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Import-Offset')
-    return context.body(null, 204)
-  })
-  app.options('/design-import/:workspaceId', (context) => {
-    context.header('Access-Control-Allow-Methods', 'POST')
-    context.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Design-Name')
     return context.body(null, 204)
   })
   app.get('/health', (context) => context.json({
@@ -270,46 +229,6 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     context.header('Connection', 'keep-alive')
     context.header('X-Accel-Buffering', 'no')
     return context.body(body)
-  })
-  app.get('/design-files/:token/:designId/*', async (context) => {
-    const [, , token, designId, ...segments] = new URL(context.req.url).pathname.split('/')
-    let path: string[]
-    try {
-      path = segments.map(decodeURIComponent)
-    } catch {
-      throw new HTTPException(404, { message: 'Not found' })
-    }
-    if (!/^[A-Za-z0-9_-]+$/.test(token) || !/^[A-Za-z0-9_-]+$/.test(designId) ||
-      !path.length || path.some((part) => !part || part === '.' || part === '..' || /[\\/\x00-\x1f\x7f]/.test(part))) {
-      throw new HTTPException(404, { message: 'Not found' })
-    }
-    const bootstrap = path.length === 1 && path[0] === FRAME_BOOTSTRAP_PATH
-    const preview = path[0] === DESIGN_PREVIEW_PATH
-    if (preview && path.length > 2) throw new HTTPException(404, { message: 'Not found' })
-    let body: Uint8Array | undefined
-    let contentType = 'text/html; charset=utf-8'
-    if (bootstrap) {
-      body = runtime.designAuthorized(token, designId) ? new TextEncoder().encode(FRAME_BOOTSTRAP) : undefined
-    } else if (preview) {
-      const frameId = path.length === 2 ? path[1] : undefined
-      const html = runtime.designAuthorized(token, designId) ? await runtime.designPreview?.(token, designId, frameId) : undefined
-      body = html !== undefined ? new TextEncoder().encode(html) : undefined
-    } else {
-      const file = await runtime.designFile(token, designId, path.join('/'))
-      body = file ? await readFile(file).catch(() => undefined) : undefined
-      contentType = file ? getMimeType(file) ?? 'application/octet-stream' : 'application/octet-stream'
-    }
-    if (!body) throw new HTTPException(404, { message: 'Not found' })
-    const base = `${options.externalOrigin ?? new URL(context.req.url).origin}/design-files/${token}/${designId}/`
-    context.header('Content-Type', contentType)
-    context.header('Content-Security-Policy', [
-      "default-src 'none'", `script-src ${base} 'unsafe-inline'`, `style-src ${base} 'unsafe-inline'`,
-      `img-src ${base} data: blob:`, `font-src ${base} data:`, `media-src ${base} data: blob:`,
-      `connect-src ${base}`, `frame-src ${base}`, "form-action 'none'", `base-uri ${base}`, 'sandbox allow-scripts'
-    ].join('; '))
-    context.header('Access-Control-Allow-Origin', '*')
-    context.header('X-Content-Type-Options', 'nosniff')
-    return context.body(new Uint8Array(body))
   })
   app.get('/task-media/:token/:taskId/:mediaId', async (context) => {
     const { token, taskId, mediaId } = context.req.param()
@@ -389,39 +308,6 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       }
     }
   )
-  app.get('/design-export/:workspaceId/:designId', async (context) => {
-    const { workspaceId, designId } = context.req.param()
-    const { filename, bytes } = await runtime.invoke('designs:export', { workspaceId, designId }, {
-      deferUntilResponse: () => {}, remoteAddress: getConnInfo(context).remote.address
-    }) as DesignBundleExport
-    context.header('Content-Type', 'application/zip')
-    context.header('Content-Disposition', `attachment; filename="${filename.replace(/["\\]/g, '')}"; filename*=UTF-8''${encodeURIComponent(filename)}`)
-    context.header('X-Content-Type-Options', 'nosniff')
-    return context.body(new Uint8Array(bytes))
-  })
-  app.post('/design-import/:workspaceId',
-    bodyLimit({ maxSize: DESIGN_BUNDLE_MAX_BYTES, onError: (context) => context.json({ error: 'Design bundles can be at most 200 MB' }, 413) }),
-    async (context) => {
-      const type = context.req.header('content-type')
-      if (type !== 'application/octet-stream' && type !== 'application/zip') throw new HTTPException(415, { message: 'Expected application/zip' })
-      const header = context.req.header('x-design-name')
-      let name: string | undefined
-      try {
-        name = header ? decodeURIComponent(header) : undefined
-      } catch {
-        throw new HTTPException(400, { message: 'Invalid X-Design-Name header' })
-      }
-      const bytes = new Uint8Array(await context.req.arrayBuffer())
-      try {
-        const design = await runtime.invoke('designs:import', { workspaceId: context.req.param('workspaceId'), bytes, ...(name ? { name } : {}) }, {
-          deferUntilResponse: () => {}, remoteAddress: getConnInfo(context).remote.address
-        })
-        return context.json(design)
-      } catch (error) {
-        throw new HTTPException(400, { message: error instanceof Error ? error.message : 'Design import failed' })
-      }
-    }
-  )
   if (options.rendererDirectory) {
     app.get('/', serveStatic({ root: options.rendererDirectory, path: 'index.html' }))
     app.get('/closing.html', serveStatic({ root: options.rendererDirectory }))
@@ -439,7 +325,8 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   let operations = Promise.resolve()
   let closed = false
 
-  const start = async (port: number, host: '127.0.0.1' | '0.0.0.0'): Promise<number> => {
+  const start = async (port: number): Promise<number> => {
+    const host = '127.0.0.1'
     await new Promise<void>((resolve, reject) => {
       const failed = (error: Error): void => { reject(error) }
       server = serve({ fetch: app.fetch, port, hostname: host, overrideGlobalObjects: false }, (info) => {
@@ -461,7 +348,6 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     if (!address || typeof address === 'string' || address.address !== host) {
       throw new Error(`Server did not bind to ${host}`)
     }
-    boundPort = address.port
     boundHost = host
     return address.port
   }
@@ -490,29 +376,8 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid server port')
       return serialize(async () => {
         if (closed || boundHost) throw new Error('Server is already listening or closed')
-        const actualPort = await start(port, '127.0.0.1')
+        const actualPort = await start(port)
         return `http://127.0.0.1:${actualPort}`
-      })
-    },
-    async rebind(allowOtherDevices: boolean): Promise<void> {
-      return serialize(async () => {
-        if (closed || boundPort === undefined || boundHost === undefined) throw new Error('Server is not listening')
-        const target = allowOtherDevices ? '0.0.0.0' : '127.0.0.1'
-        if (boundHost === target) return
-        const port = boundPort
-        await stop()
-        try {
-          await start(port, target)
-        } catch (error) {
-          if (target === '0.0.0.0') {
-            try {
-              await start(port, '127.0.0.1')
-            } catch (rollbackError) {
-              throw new AggregateError([error, rollbackError], 'Could not enable LAN access or restore loopback access')
-            }
-          }
-          throw error
-        }
       })
     },
     async close(): Promise<void> {

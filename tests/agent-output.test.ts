@@ -241,7 +241,7 @@ test('stores tool result images as media across Claude, ACP, Codex and crew work
       return { taskId: turn.taskId, status: 'succeeded', output: '', changedFiles: [] }
     }
   }
-  const manager = new AgentProcessManager(undefined, undefined, () => executor, undefined, undefined, (taskId, media) => storage.save(taskId, media))
+  const manager = new AgentProcessManager(undefined, () => executor, undefined, undefined, (taskId, media) => storage.save(taskId, media))
   onTestCleanup(() => manager.close())
   const workerEvents: OutputEvent[] = []
   manager.on('event', (event: OutputEvent) => { workerEvents.push(event) })

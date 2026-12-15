@@ -8,7 +8,7 @@ async function openAccounts(page: Page, query = 'workspaces'): Promise<void> {
 
 const card = (page: Page, provider = 'Codex', workspace = 'Default') => page.getByRole('region', { name: `${provider} account for ${workspace}`, exact: true })
 
-async function renderedTerminalSession(page: Page, provider: 'Codex' | 'OpenCode'): Promise<string> {
+async function renderedTerminalSession(page: Page, provider: 'Codex'): Promise<string> {
   const terminal = card(page, provider).locator('[data-terminal-session]')
   await expect(terminal.locator('canvas')).toBeVisible()
   const sessionId = await terminal.getAttribute('data-terminal-session')
@@ -81,32 +81,6 @@ test('subscription stays with its workspace through switches and can be cancelle
   await complete(page, 'default', false)
   await expect(card(page).getByRole('status')).toContainText('Sign-in failed')
 })
-
-for (const method of ['api', 'subscription']) {
-  test(`OpenCode native ${method} sign-in uses an in-app terminal and can be cancelled`, async ({ page }, testInfo) => {
-    await openAccounts(page)
-    const opencode = card(page, 'OpenCode')
-    await opencode.getByRole('button', { name: 'Connect OpenCode for Default', exact: true }).click()
-    const firstSessionId = await renderedTerminalSession(page, 'OpenCode')
-    await expect(opencode.getByText('Complete sign-in or sign-out in the terminal panel.', { exact: false })).toBeVisible()
-    await expect(opencode.getByRole('button', { name: 'Connect OpenCode for Default', exact: true })).toBeDisabled()
-    await page.screenshot({ path: testInfo.outputPath(`opencode-terminal-${method}.png`) })
-    await page.evaluate((method) => window.dispatchEvent(new CustomEvent('fixture:account-complete', {
-      detail: { workspaceId: 'default', agentId: 'opencode', success: true, method }
-    })), method)
-    await expect(opencode.getByRole('status')).toHaveText(method === 'api' ? 'OpenAI: API key' : 'OpenAI: subscription')
-    await expect(page.locator(`[data-terminal-session="${firstSessionId}"]`)).toHaveCount(0)
-    await expect(opencode.getByRole('button', { name: 'Cancel OpenCode for Default', exact: true })).toHaveCount(0)
-    await opencode.getByRole('button', { name: 'Connect OpenCode for Default', exact: true }).click()
-    const secondSessionId = await renderedTerminalSession(page, 'OpenCode')
-    expect(secondSessionId).not.toBe(firstSessionId)
-    await expect(page.locator(`[data-terminal-session="${firstSessionId}"]`)).toHaveCount(0)
-    await opencode.getByRole('button', { name: 'Cancel OpenCode for Default', exact: true }).click()
-    await expect(opencode.getByRole('status')).toHaveText('Connection cancelled.')
-    await expect(page.locator(`[data-terminal-session="${secondSessionId}"]`)).toHaveCount(0)
-    await openFreshProjectTerminal(page, [firstSessionId, secondSessionId])
-  })
-}
 
 test('Codex ChatGPT device-code sign-in shows the terminal guide and can be cancelled', async ({ page }, testInfo) => {
   await openAccounts(page)

@@ -84,7 +84,15 @@ test('settles eligible tasks at the review TTL and persists manual settlement', 
       expect(store.getTask(id)?.settledAt, `${id} must remain visible regardless of age`).toBe(undefined)
     }
 
+    const restored = call('tasks:unarchive', 'no-changes')
+    expect(restored.settledAt).toBeUndefined()
+    expect(restored.unarchivedAt).toBe(now)
+    now += 1
+    expect(call('tasks:unarchive', 'no-changes').unarchivedAt).toBe(restored.unarchivedAt)
+    call('tasks:list')
     const restarted = new Store(database, options)
+    expect(restarted.getTask('no-changes')?.settledAt).toBeUndefined()
+    expect(restarted.getTask('no-changes')?.unarchivedAt).toBe(restored.unarchivedAt)
     expect(restarted.getTask('manual')?.settledAt).toBe(manual.settledAt)
     expect(restarted.getTask('reviewed')?.reviewedAt).toBe(approved.reviewedAt)
     restarted.close()

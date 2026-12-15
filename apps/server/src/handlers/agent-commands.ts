@@ -2,7 +2,6 @@ import type { HandlerRegistry } from '../handler-registry'
 import type { Store } from '../store'
 import { AgentCommandCache, type AgentCommandSources } from '../agents/agent-commands'
 import { CodexAppServerClient } from '../agents/codex-app-server'
-import { discoverOpenCodeCommands } from '../agents/opencode-sdk'
 import { getAgent } from '../agents/registry'
 import { resolveWorkspaceExecution } from '../agents/workspace-execution'
 
@@ -17,8 +16,6 @@ export const agentCommandSources: AgentCommandSources = {
       await client.close()
     }
   },
-  openCodeCommands: (agent, workspace, directory) =>
-    discoverOpenCodeCommands(agent, workspace, directory, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS))
 }
 
 export function registerAgentCommandHandlers(

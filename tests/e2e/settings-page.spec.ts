@@ -68,7 +68,7 @@ test('memory starts disabled and saves its model and Ollama URL', async ({ page 
   })
 })
 
-test('Connections requires a password only for LAN access', async ({ page }) => {
+test('Connections offers only Tailscale sharing', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const navigation = page.getByRole('navigation', { name: 'Settings sections' })
@@ -79,52 +79,14 @@ test('Connections requires a password only for LAN access', async ({ page }) => 
 
   const toggle = page.getByRole('checkbox', { name: /Allow other devices/ })
   const tailscale = page.getByRole('checkbox', { name: /^Tailscale HTTPS/ })
-  await expect(toggle).not.toBeChecked()
+  await expect(toggle).toHaveCount(0)
   await expect(tailscale).not.toBeChecked()
   await expect(tailscale).toBeEnabled()
   await tailscale.click()
   await expect(tailscale).toBeChecked()
-  await expect(toggle).not.toBeChecked()
   await tailscale.click()
   await expect(tailscale).not.toBeChecked()
-  await expect(page.getByText('Set a server password before enabling LAN access.')).toBeVisible()
-  await expect(page.getByText('Trusted LAN only. Credentials and activity are not encrypted.')).toBeVisible()
-  await toggle.click()
-  const password = page.getByLabel('Server password', { exact: true })
-  await expect(password).toHaveAttribute('type', 'password')
-  await password.fill('fixture-secret')
-  await page.getByRole('button', { name: 'Set password and enable LAN', exact: true }).click()
-  await expect(toggle).toBeChecked()
-  await expect(page.getByText('A server password is configured.')).toBeVisible()
-  await expect(password).toHaveCount(0)
-  expect(await page.evaluate(() => window.connectionsTest.calls)).toEqual([
-    { allowOtherDevices: false, tailscaleHttps: true, passwordProvided: false },
-    { allowOtherDevices: false, tailscaleHttps: false, passwordProvided: false },
-    { allowOtherDevices: true, tailscaleHttps: false, passwordProvided: true }
-  ])
-
-  await toggle.click()
-  await expect(toggle).not.toBeChecked()
-  await tailscale.click()
-  await expect(tailscale).toBeChecked()
-  await expect(toggle).not.toBeChecked()
-  await tailscale.click()
-  await expect(tailscale).not.toBeChecked()
-  await toggle.click()
-  await expect(toggle).toBeChecked()
-  await expect(page.getByLabel('Server password', { exact: true })).toHaveCount(0)
-
-  await page.getByRole('button', { name: 'Replace password', exact: true }).click()
-  const replacement = page.getByLabel('New server password', { exact: true })
-  await replacement.fill('replacement-secret')
-  await page.evaluate(() => { window.connectionsTest.failNextRequest = true })
-  await page.getByRole('button', { name: 'Save new password', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('Connection request failed for testing')
-  await expect(replacement).toHaveValue('')
-  await replacement.fill('replacement-secret-2')
-  await page.getByRole('button', { name: 'Save new password', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Replace password', exact: true })).toBeVisible()
-  await expect(toggle).toBeChecked()
+  await expect(page.getByLabel('Server password')).toHaveCount(0)
 })
 
 test('Electron Connections validates, reconnects, restores, and resets its server target', async ({ page }) => {
@@ -191,10 +153,10 @@ test('Electron Connections validates, reconnects, restores, and resets its serve
 })
 
 test('Connections reflects a failed rebind and recovers on retry', async ({ page }) => {
-  await page.goto(`${fixture}?connectionConfigured`)
+  await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Connections', exact: true }).click()
-  const toggle = page.getByRole('checkbox', { name: /Allow other devices/ })
+  const toggle = page.getByRole('checkbox', { name: /^Tailscale HTTPS/ })
   await page.evaluate(() => { window.connectionsTest.failNextRebind = true })
   await toggle.click()
   await expect(page.getByRole('alert')).toHaveText('Port unavailable for testing')

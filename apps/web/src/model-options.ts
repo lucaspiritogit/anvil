@@ -15,8 +15,8 @@ const companyLabels: Record<string, string> = {
   qwen: 'Qwen', 'x-ai': 'xAI', 'meta-llama': 'Meta'
 }
 const providerLabels: Record<string, string> = {
-  ...companyLabels, openrouter: 'OpenRouter', opencode: 'OpenCode Zen',
-  'opencode-go': 'OpenCode Go', codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity'
+  ...companyLabels, openrouter: 'OpenRouter',
+  codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity'
 }
 
 const modelWordLabels: Record<string, string> = {
@@ -94,7 +94,7 @@ function modelCompany(name: string, segments: string[]): string {
   if (name.startsWith('nemotron-')) return 'NVIDIA'
   const namespace = segments.length > 1 ? segments.at(-2) ?? '' : ''
   // An aggregator is not the model's creator. Unknown creators remain in All companies.
-  if (['openrouter', 'opencode', 'opencode-go'].includes(namespace)) return ''
+  if (namespace === 'openrouter') return ''
   return companyLabels[namespace] ?? namespace
 }
 
@@ -140,20 +140,3 @@ export function groupModelsByProvider(options: ModelOption[]): { providerId: str
   return [...groups.values()]
 }
 
-const subscriptionOrder = ['openrouter', 'opencode-go', 'opencode']
-
-export function groupModelsBySubscription(options: ModelOption[]): { id: string; title: string; models: ModelOption[] }[] {
-  const providerGroups = groupModelsByProvider(options)
-  const groups = subscriptionOrder.map((id) => ({
-    id,
-    title: providerLabels[id],
-    models: providerGroups.find((group) => group.providerId === id)?.models ?? []
-  }))
-  // Keep custom and directly configured routes available without grouping by model company.
-  groups.push({
-    id: 'other',
-    title: 'Other models',
-    models: options.filter((option) => !subscriptionOrder.includes(option.providerId))
-  })
-  return groups.filter((group) => group.models.length > 0)
-}

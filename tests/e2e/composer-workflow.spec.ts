@@ -18,7 +18,7 @@ test('overview submits the selected project, provider, model, image and path ref
   await expect(branch).toHaveAccessibleDescription('feature/composer')
   const nameBox = (await projectName.boundingBox())!
   expect(nameBox.x + nameBox.width).toBeLessThanOrEqual((await branch.boundingBox())!.x)
-  await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'opencode')
+  await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'claude')
   await prompt.fill('Inspect @Only')
   await expect(page.getByRole('option', { name: 'workbench/OnlyHere.ts', exact: true })).toBeVisible()
   await prompt.press('Enter')
@@ -53,7 +53,7 @@ test('overview submits the selected project, provider, model, image and path ref
     ...input, attachments: input.attachments?.map((entry) => ({ ...entry, bytes: Array.from(entry.bytes) }))
   })))
   expect(requests).toEqual([0, 1].map(() => ({
-    workspaceId: 'default', projectId: 'project-1', agentId: 'opencode', model: 'provider/model', prompt: draft.trim(),
+    workspaceId: 'default', projectId: 'project-1', agentId: 'claude', model: 'provider/model', prompt: draft.trim(),
     checkoutMode: 'local',
     fileReferences: ['workbench/OnlyHere.ts'], attachments: [{ ...image, bytes: Array.from(image.bytes) }]
   })))

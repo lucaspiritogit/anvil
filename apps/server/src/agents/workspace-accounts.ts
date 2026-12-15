@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
 import type { Store } from '../store'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,8 +7,6 @@ import type { AgentAccountTarget, AgentAccountConnect, AgentRateLimitTarget, Age
 import { CodexAppServerConnection, type ConnectionHandlers } from './codex-app-server-connection'
 import { codexRateLimits, type CodexAppServerProtocol, type CodexObject } from './codex-app-server-protocol'
 import { resolveWorkspaceExecution, type WorkspaceExecutionContext } from './workspace-execution'
-import { openCodeWorkspaceCommand } from './opencode-workspace'
-import { resolveCommand } from './resolve'
 import { ClaudeCodeConnection } from './claude-code-connection'
 import { readNativeClaudeAccount, type ClaudeAccountStatus } from './claude-account'
 import { parseClaudeRateLimits } from './claude-usage'
@@ -34,12 +31,11 @@ export interface AccountDependencies {
   invalidate(workspaceId: string): Promise<void>
   openBrowser(url: string): Promise<void>
   connection?(workspace: WorkspaceExecutionContext, handlers: ConnectionHandlers): AccountConnection
-  readOpenCode?(workspace: WorkspaceExecutionContext): Promise<string>
   readClaude?(workspace: WorkspaceExecutionContext): Promise<ClaudeAccountStatus>
   readAntigravity?(workspace: WorkspaceExecutionContext): Promise<AntigravityAccountStatus>
   readAntigravityUsage?(workspace: WorkspaceExecutionContext): Promise<AntigravityRateLimits>
   claudeConnection?(workspace: WorkspaceExecutionContext): ClaudeAccountConnection
-  terminals: Pick<TerminalSessionManager, 'createOpenCodeAuth' | 'createCodexAuth' | 'createClaudeAuth' | 'createAntigravityAuth' | 'dispose'>
+  terminals: Pick<TerminalSessionManager, 'createCodexAuth' | 'createClaudeAuth' | 'createAntigravityAuth' | 'dispose'>
   changed?(state: WorkspaceAgentAccount): void
 }
 
@@ -56,26 +52,6 @@ interface PendingAccount {
   timer?: ReturnType<typeof setTimeout>
   finishing?: Promise<WorkspaceAgentAccount>
   earlyNotifications: CodexObject[]
-}
-
-const PROVIDERS = [
-  ['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['openrouter', 'OpenRouter'],
-  ['opencode', 'OpenCode Zen'], ['opencode-go', 'OpenCode Go']
-] as const
-
-/** Return only recognized provider labels and credential kinds, never arbitrary CLI output. */
-export function parseOpenCodeAccounts(output: string): string[] {
-  const plain = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-  const accounts: string[] = []
-  for (const line of plain.split(/\r?\n/)) {
-    for (const [id, label] of PROVIDERS) {
-      if (line.includes(label + ' ') || line.includes(id + ' ')) {
-        const method = /\b(oauth|api)\b/.exec(line)?.[1]
-        if (method) accounts.push(`${label}: ${method === 'oauth' ? 'subscription' : 'API key'}`)
-      }
-    }
-  }
-  return [...new Set(accounts)]
 }
 
 function isHttpLoopbackUrl(url: URL): boolean {
@@ -137,22 +113,6 @@ function antigravityFailure(failure: unknown): string {
   return summary ? `Could not read the Antigravity account: ${summary}` : 'Could not read the Antigravity account. Check that the Antigravity CLI is installed and retry.'
 }
 
-function readNativeOpenCode(workspace: WorkspaceExecutionContext): Promise<string> {
-  const launch = openCodeWorkspaceCommand(workspace, ['auth', 'list'])
-  const resolved = resolveCommand(launch.command)
-  if (!resolved) return Promise.reject(new Error('OpenCode unavailable'))
-  return new Promise((resolve, reject) => {
-    execFile(resolved.command, [...resolved.prefixArgs, ...launch.args], {
-      cwd: launch.cwd, env: { ...launch.environment, NO_COLOR: '1', FORCE_COLOR: '0' },
-      shell: resolved.viaShell, timeout: 20_000, maxBuffer: 128_000, windowsHide: true
-    }, (error, stdout) => {
-      if (error) reject(new Error('OpenCode account status unavailable'))
-      else resolve(stdout)
-    })
-  })
-}
-
-/** Owns native authentication lifetimes independently of the selected renderer workspace. */
 export class WorkspaceAccounts {
   private readonly states = new Map<string, WorkspaceAgentAccount>()
   private readonly pending = new Map<string, PendingAccount>()
@@ -207,10 +167,6 @@ export class WorkspaceAccounts {
 
   private async read(target: AgentAccountTarget): Promise<WorkspaceAgentAccount> {
     const workspace = this.workspace(target)
-    if (target.agentId === 'opencode') {
-      const accounts = parseOpenCodeAccounts(await (this.dependencies.readOpenCode ?? readNativeOpenCode)(workspace))
-      return this.state(target, { status: accounts.length ? 'connected' : 'signed-out', accounts })
-    }
     if (target.agentId === 'claude') {
       const account = await (this.dependencies.readClaude ?? readNativeClaudeAccount)(workspace)
       const accounts = account.subscription
@@ -317,7 +273,6 @@ export class WorkspaceAccounts {
     const target: AgentAccountTarget = { workspaceId: input.workspaceId, agentId: input.agentId }
     const key = this.key(target)
     if (target.agentId === 'codex' && !logout && !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method ?? '')) throw new Error('Unsupported Codex login method')
-    if (target.agentId === 'opencode' && !logout && input.method !== 'native') throw new Error('Use native OpenCode login')
     if (target.agentId === 'claude' && !logout && input.method !== 'native') throw new Error('Use native Claude subscription login')
     if (target.agentId === 'antigravity' && !logout && input.method !== 'native') throw new Error('Use native Antigravity login')
     let release: () => void
@@ -414,35 +369,11 @@ export class WorkspaceAccounts {
           message: logout
             ? 'Antigravity has no sign-out command. Type /logout in the Antigravity CLI in the terminal panel, then exit the CLI. Anvil checks account status when it closes.'
             : 'Complete Antigravity sign-in in the terminal panel: open the link and paste the code. Anvil checks account status when the sign-in exits.' }))
-      } else {
-        const before = parseOpenCodeAccounts(await (this.dependencies.readOpenCode ?? readNativeOpenCode)(workspace))
-        const revision = await this.openCodeAuthRevision(workspace)
-        if (operation.finishing) return operation.finishing
-        if (logout && !before.length) return this.finish(operation)
-        const terminal = this.dependencies.terminals.createOpenCodeAuth(workspace, logout, (exitCode) => {
-          if (!operation.finishing) void this.finish(operation, exitCode === 0 ? undefined : 'OpenCode authentication stopped. Retry the connection.')
-        })
-        operation.terminalSessionId = terminal.sessionId
-        if (operation.finishing) {
-          await this.dependencies.terminals.dispose(terminal.sessionId)
-          return operation.finishing
-        }
-        this.publish(this.state(target, { status: 'pending', sessionId: operation.sessionId,
-          terminalSessionId: terminal.sessionId,
-          message: `Complete ${logout ? 'sign-out' : 'sign-in'} in the terminal panel. Anvil checks account status every 3 seconds.` }))
-        this.pollOpenCode(operation, workspace, before, revision, logout)
       }
       return this.states.get(key)!
     } catch {
       return this.finish(operation, 'Account operation failed. Check the native agent installation and retry.')
     }
-  }
-
-  private async openCodeAuthRevision(workspace: WorkspaceExecutionContext): Promise<string> {
-    try {
-      const file = await stat(join(workspace.directory, 'data', 'opencode', 'auth.json'), { bigint: true })
-      return `${file.ino}:${file.mtimeNs}:${file.ctimeNs}:${file.size}`
-    } catch { return '' }
   }
 
   private async claudeAuthRevision(workspace: WorkspaceExecutionContext): Promise<string> {
@@ -468,26 +399,6 @@ export class WorkspaceAccounts {
           if (complete) { void this.finish(operation); return }
         } catch {}
         if (active()) this.pollClaude(operation, workspace, before, revision, logout)
-      })()
-    }, 3000)
-  }
-
-  private pollOpenCode(operation: PendingAccount, workspace: WorkspaceExecutionContext, before: string[], revision: string, logout: boolean): void {
-    const active = (): boolean => this.pending.get(this.key(operation.target)) === operation && !operation.finishing
-    operation.pollTimer = setTimeout(() => {
-      void (async () => {
-        if (!active()) return
-        try {
-          const accounts = parseOpenCodeAccounts(await (this.dependencies.readOpenCode ?? readNativeOpenCode)(workspace))
-          const changed = await this.openCodeAuthRevision(workspace) !== revision
-          if (!active()) return
-          // Existing credentials alone do not complete a new login. File metadata
-          // also detects signing in again with the same provider and method.
-          const complete = logout ? before.some((account) => !accounts.includes(account))
-            : accounts.length > 0 && (changed || accounts.some((account) => !before.includes(account)))
-          if (complete) { void this.finish(operation); return }
-        } catch { /* The CLI can briefly fail while credentials are being written. */ }
-        if (active()) this.pollOpenCode(operation, workspace, before, revision, logout)
       })()
     }, 3000)
   }

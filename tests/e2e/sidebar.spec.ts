@@ -339,3 +339,15 @@ test('task cards render GitHub repo avatars with monogram fallback and show the 
   await expect(outputRow.locator('canvas[data-dither-bg="true"]')).toHaveCount(0)
   await expect(sidebar.locator('canvas[data-dither-bg="true"]')).toHaveCount(1)
 })
+
+test('unarchiving an open session returns it to the active sidebar', async ({ page }) => {
+  await page.goto(fixture)
+  const sidebar = page.getByRole('complementary', { name: 'Task sidebar' })
+  await sidebar.getByRole('button', { name: /Archived/ }).click()
+  const session = sidebar.getByRole('button', { name: 'Open task: Clean up old logs' })
+  await session.click()
+  await page.getByRole('button', { name: 'Unarchive', exact: true }).click()
+  await expect(sidebar.locator('#sidebar-archived-tasks [data-task-id="settled"]')).toHaveCount(0)
+  await expect(session).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.getByRole('button', { name: 'Archive task: Clean up old logs' })).toBeAttached()
+})

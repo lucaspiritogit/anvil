@@ -18,7 +18,7 @@ export interface WorkspaceExecutionContext {
 // Start with runtime variables, rather than trying to enumerate every provider's
 // credentials. In particular, do not inherit API keys, config overrides, cloud
 // credential chains, NODE_OPTIONS, or an external agent's session pointers.
-const RUNTIME_VARIABLE = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|LANG|LANGUAGE|LC_[A-Z_]+|TZ|TERM|COLORTERM|USER|USERNAME|LOGNAME|SHELL|SSH_AUTH_SOCK|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|CODEX_CA_CERTIFICATE|OPENCODE_GIT_BASH_PATH|GIT_AUTHOR_NAME|GIT_AUTHOR_EMAIL|GIT_COMMITTER_NAME|GIT_COMMITTER_EMAIL)$/i
+const RUNTIME_VARIABLE = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|LANG|LANGUAGE|LC_[A-Z_]+|TZ|TERM|COLORTERM|USER|USERNAME|LOGNAME|SHELL|SSH_AUTH_SOCK|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|CODEX_CA_CERTIFICATE|GIT_AUTHOR_NAME|GIT_AUTHOR_EMAIL|GIT_COMMITTER_NAME|GIT_COMMITTER_EMAIL)$/i
 
 let credentialEnvironment: (workspaceId: string) => NodeJS.ProcessEnv = () => ({})
 
@@ -75,7 +75,6 @@ export function resolveWorkspaceExecution(
     XDG_STATE_HOME: join(directory, 'state'),
     APPDATA: join(directory, 'config'),
     LOCALAPPDATA: join(directory, 'data'),
-    OPENCODE_DISABLE_AUTOUPDATE: 'true',
     ...sharedToolCaches(inherited)
   }, credentialEnvironment(workspaceId))
   for (const path of [home, codexHome, claudeHome, environment.XDG_CONFIG_HOME!, environment.XDG_DATA_HOME!, environment.XDG_CACHE_HOME!, environment.XDG_STATE_HOME!]) {
@@ -107,12 +106,10 @@ export function resolveTaskWorkspace(store: Store, taskId: string): WorkspaceExe
 
 export function resolveProjectlessTaskDirectory(
   store: Pick<Store, 'getWorkspaceDirectory'>,
-  task: Pick<Task, 'id' | 'workspaceId' | 'designId'>
+  task: Pick<Task, 'id' | 'workspaceId'>
 ): string {
-  if (!/^[a-zA-Z0-9_-]+$/.test(task.designId ?? task.id)) throw new Error('Invalid task directory identifier')
-  const directory = task.designId
-    ? join(store.getWorkspaceDirectory(task.workspaceId), 'designs', task.designId)
-    : join(store.getWorkspaceDirectory(task.workspaceId), 'tasks', task.id)
+  if (!/^[a-zA-Z0-9_-]+$/.test(task.id)) throw new Error('Invalid task directory identifier')
+  const directory = join(store.getWorkspaceDirectory(task.workspaceId), 'tasks', task.id)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   return directory
 }

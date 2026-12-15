@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { BrowserHostRequest, BrowserHostResponse, BrowserToolConnectionData, DesignCaptureRequest, DesignPdfRequest, DesignPdfResult, DesignRenderRequest, DesignRenderResult } from '@anvil/protocol/browser-host'
-import { designPdfTimeoutMs, isBrowserHostResponse } from '@anvil/protocol/browser-host'
+import type { BrowserHostRequest, BrowserHostResponse, BrowserToolConnectionData } from '@anvil/protocol/browser-host'
+import { isBrowserHostResponse } from '@anvil/protocol/browser-host'
 
 export interface BrowserHostTransport {
   connected?: boolean
@@ -22,9 +22,6 @@ interface PendingRequest {
 type BrowserHostRequestInput =
   | { operation: 'open'; taskId: string; title: string }
   | { operation: 'release'; taskId: string }
-  | { operation: 'render'; taskId: string; render: DesignRenderRequest }
-  | { operation: 'capture'; taskId: string; capture: DesignCaptureRequest }
-  | { operation: 'pdf'; taskId: string; pdf: DesignPdfRequest }
 
 export class BrowserHostClient {
   private readonly pending = new Map<string, PendingRequest>()
@@ -83,24 +80,6 @@ export class BrowserHostClient {
         await this.request({ operation: 'release', taskId }).then(() => {}, () => {})
       }
     }
-  }
-
-  async render(taskId: string, render: DesignRenderRequest): Promise<DesignRenderResult> {
-    const response = await this.request({ operation: 'render', taskId, render }, 30_000)
-    if (!response.ok || !response.render) throw new Error('The desktop browser host returned no render')
-    return response.render
-  }
-
-  async capture(taskId: string, capture: DesignCaptureRequest): Promise<DesignRenderResult> {
-    const response = await this.request({ operation: 'capture', taskId, capture }, 45_000)
-    if (!response.ok || !response.render) throw new Error('The desktop browser host returned no capture')
-    return response.render
-  }
-
-  async pdf(taskId: string, pdf: DesignPdfRequest): Promise<DesignPdfResult> {
-    const response = await this.request({ operation: 'pdf', taskId, pdf }, designPdfTimeoutMs(pdf.frames.length) + 5_000)
-    if (!response.ok || !response.pdf) throw new Error('The desktop browser host returned no PDF')
-    return response.pdf
   }
 
   close(): void {

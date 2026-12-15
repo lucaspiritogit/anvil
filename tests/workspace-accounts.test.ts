@@ -478,7 +478,7 @@ test('process manager locks tasks and PR drafting and invalidates only idle work
   const execute = vi.fn(() => new Promise<{ status: 'succeeded'; output: string; taskId: string; changedFiles: [] }>((resolve) => { finish = resolve }))
   const workClient = { execute, close: vi.fn(async () => {}) }
   const personalClient = { execute: vi.fn(async () => ({ status: 'succeeded' as const, output: 'done', taskId: 'fixture', changedFiles: [] })), close: vi.fn(async () => {}) }
-  const manager = new AgentProcessManager(undefined, undefined, (_agent, workspace) => workspace.workspaceId === 'work' ? workClient : personalClient)
+  const manager = new AgentProcessManager(undefined, (_agent, workspace) => workspace.workspaceId === 'work' ? workClient : personalClient)
   onTestCleanup(() => manager.close())
   const agent = getAgent('codex')!
   const options = { agent, workspace: testWorkspace('work'), taskId: 'task-work', cwd: '/tmp', prompt: 'fixture' }

@@ -9,7 +9,6 @@ import { Store } from '../apps/server/src/store'
 import { WallpaperLibrary } from '../apps/server/src/wallpapers'
 import { registerConnectionsHandlers, registerSettingsHandlers } from '../apps/server/src/handlers/settings'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
-import { ServerAuth } from '../apps/server/src/server-auth'
 import type { TailscaleConnection } from '../apps/server/src/tailscale'
 import { rendererEvent, rendererIpc } from './renderer-fixture'
 import { handlers } from './issue-tracker-doubles'
@@ -92,7 +91,7 @@ test('rejects invalid wallpaper and settings payloads', () => {
 })
 
 test('persists settings and wallpaper selection across restarts', async () => {
-  call('settings:set', { fontSize: 16, memoryEnabled: true, memoryEmbeddingModel: 'custom-model', ollamaBaseUrl: 'http://127.0.0.1:11434/v1', allowOtherDevices: true, diffThemes: { dark: 'github-dark', light: 'github-light' } })
+  call('settings:set', { fontSize: 16, memoryEnabled: true, memoryEmbeddingModel: 'custom-model', ollamaBaseUrl: 'http://127.0.0.1:11434/v1', diffThemes: { dark: 'github-dark', light: 'github-light' } })
   writeFileSync(join(root, 'wallpaper', 'test.png'), imageFixture())
   expect(await call('wallpapers:list')).toStrictEqual([{ id: 'test.png', name: 'test.png', width: 4, height: 3 }])
   expect(await call('wallpapers:read', 'test.png')).toMatch(/^data:image\/png;base64,/)
@@ -111,7 +110,6 @@ test('persists settings and wallpaper selection across restarts', async () => {
   expect(store.getSettings().overviewBackgroundColor).toBe('#123456')
   expect(store.getSettings().overviewWallpaperId).toBe('test.png')
   expect(store.getSettings().caffeineMode, 'Existing settings survive').toBe(true)
-  expect(store.getSettings().allowOtherDevices).toBe(true)
   expect(store.getSettings().diffThemes).toEqual({ dark: 'github-dark', light: 'github-light' })
   store.setSettings({ overviewWallpaperId: null })
   store.close()
@@ -143,81 +141,6 @@ test('recovers corrupt and legacy settings while preserving other preferences', 
   expect(store.getSettings().caffeineMode).toBe(true)
 })
 
-test('configures authenticated connections after the response and rolls back failed transitions', async () => {
-  const ipc = createHandlerRegistry()
-  const deferred: Array<() => void | Promise<void>> = []
-  const modes: boolean[] = []
-  const statuses: unknown[] = []
-  let fail = false
-  registerConnectionsHandlers(ipc, store, new ServerAuth(root), async (enabled) => {
-    modes.push(enabled)
-    if (fail) throw new Error('Port unavailable')
-  }, (_workspaceId, status) => statuses.push(status))
-  const invoke = (channel: 'connections:status' | 'connections:configure', input: unknown) => ipc.invoke(channel, input, {
-    deferUntilResponse: (action) => deferred.push(action)
-  })
-
-  await expect(invoke('connections:configure', { workspaceId: 'default', allowOtherDevices: true })).rejects.toThrow(/password/)
-  const enabling = await invoke('connections:configure', { workspaceId: 'default', allowOtherDevices: true, password: 'LAN secret' })
-  expect(enabling).toEqual({ allowOtherDevices: false, tailscaleHttps: false, passwordConfigured: true, pending: true })
-  expect(JSON.stringify(enabling)).not.toContain('LAN secret')
-  expect(modes).toEqual([])
-  await deferred.shift()!()
-  expect(await invoke('connections:status', 'default')).toEqual({ allowOtherDevices: true, tailscaleHttps: false, passwordConfigured: true, pending: false })
-  expect(store.getSettings().allowOtherDevices).toBe(true)
-
-  await invoke('connections:configure', { workspaceId: 'default', allowOtherDevices: false })
-  fail = true
-  await deferred.shift()!()
-  expect(modes).toEqual([true, false])
-  expect(await invoke('connections:status', 'default')).toMatchObject({ allowOtherDevices: false, passwordConfigured: true, pending: false, error: 'Port unavailable' })
-  expect(store.getSettings().allowOtherDevices).toBe(false)
-  expect(JSON.stringify(statuses)).not.toContain('LAN secret')
-})
-
-test('configures LAN and Tailscale independently', async () => {
-  const ipc = createHandlerRegistry()
-  const deferred: Array<() => void | Promise<void>> = []
-  const lanModes: boolean[] = []
-  const tailscaleModes: boolean[] = []
-  let tailscaleEnabled = false
-  const tailscale: TailscaleConnection = {
-    status: () => ({ tailscaleHttps: tailscaleEnabled }),
-    async configure(enabled) {
-      tailscaleModes.push(enabled)
-      tailscaleEnabled = enabled
-    },
-    onStopped: () => () => {},
-    async close() {}
-  }
-  registerConnectionsHandlers(ipc, store, new ServerAuth(root), async (enabled) => {
-    lanModes.push(enabled)
-  }, undefined, tailscale)
-  const invoke = (input: unknown) => ipc.invoke('connections:configure', input, {
-    deferUntilResponse: (action) => deferred.push(action)
-  })
-
-  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true })
-  await deferred.shift()!()
-  expect(lanModes).toEqual([])
-  expect(tailscaleModes).toEqual([true])
-  expect(await ipc.invoke('connections:status', 'default')).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
-  expect(store.getSettings()).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
-
-  await expect(invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true })).rejects.toThrow('password')
-  await invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true, password: 'remote secret' })
-  await deferred.shift()!()
-  expect(lanModes).toEqual([true])
-  expect(tailscaleModes).toEqual([true])
-
-  await invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: false })
-  await deferred.shift()!()
-  expect(lanModes).toEqual([true])
-  expect(tailscaleModes).toEqual([true, false])
-  expect(await ipc.invoke('connections:status', 'default')).toMatchObject({ allowOtherDevices: true, tailscaleHttps: false })
-  expect(store.getSettings()).toMatchObject({ allowOtherDevices: true, tailscaleHttps: false })
-})
-
 test('changing the Tailscale HTTPS port restarts Tailscale on the new port', async () => {
   const ipc = createHandlerRegistry()
   const deferred: Array<() => void | Promise<void>> = []
@@ -232,49 +155,16 @@ test('changing the Tailscale HTTPS port restarts Tailscale on the new port', asy
     onStopped: () => () => {},
     async close() {}
   }
-  registerConnectionsHandlers(ipc, store, new ServerAuth(root), async () => {}, undefined, tailscale)
+  registerConnectionsHandlers(ipc, store, undefined, tailscale)
   const invoke = (input: unknown) => ipc.invoke('connections:configure', input, {
     deferUntilResponse: (action) => deferred.push(action)
   })
 
-  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true, password: 'remote secret' })
+  await invoke({ workspaceId: 'default', tailscaleHttps: true })
   await deferred.shift()!()
-  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true, tailscaleHttpsPort: 9443 })
+  await invoke({ workspaceId: 'default', tailscaleHttps: true, tailscaleHttpsPort: 9443 })
   await deferred.shift()!()
   expect(calls).toEqual([[true, 443], [true, 9443]])
   expect(store.getSettings()).toMatchObject({ tailscaleHttps: true, tailscaleHttpsPort: 9443 })
 })
 
-test('startup preserves Tailscale when a missing password disables LAN', async () => {
-  store.setSettings({ allowOtherDevices: true, tailscaleHttps: true })
-  let enabled = false
-  const connections = registerConnectionsHandlers(createHandlerRegistry(), store, new ServerAuth(root), async () => {}, undefined, {
-    status: () => ({ tailscaleHttps: enabled }),
-    async configure(requested) { enabled = requested },
-    onStopped: () => () => {},
-    async close() {}
-  })
-  expect(await connections.initialize()).toMatchObject({
-    allowOtherDevices: false, tailscaleHttps: true, passwordConfigured: false, error: expect.stringContaining('LAN access was disabled')
-  })
-  expect(store.getSettings()).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
-})
-
-test('startup enables LAN only when both persisted intent and valid authentication exist', async () => {
-  store.setSettings({ allowOtherDevices: true })
-  const missingAuthModes: boolean[] = []
-  const missingAuth = registerConnectionsHandlers(createHandlerRegistry(), store, new ServerAuth(root), async (enabled) => {
-    missingAuthModes.push(enabled)
-  })
-  expect(await missingAuth.initialize()).toMatchObject({ allowOtherDevices: false, passwordConfigured: false, error: expect.stringContaining('disabled') })
-  expect(store.getSettings().allowOtherDevices).toBe(false)
-  expect(missingAuthModes).toEqual([])
-
-  const auth = new ServerAuth(root)
-  await auth.setPassword('startup secret')
-  store.setSettings({ allowOtherDevices: true })
-  const modes: boolean[] = []
-  const configured = registerConnectionsHandlers(createHandlerRegistry(), store, auth, async (enabled) => { modes.push(enabled) })
-  expect(await configured.initialize()).toEqual({ allowOtherDevices: true, tailscaleHttps: false, passwordConfigured: true, pending: false })
-  expect(modes).toEqual([true])
-})

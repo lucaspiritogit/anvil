@@ -245,8 +245,6 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
 
 function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): JSX.Element {
   const [status, setStatus] = useState<ConnectionsStatus | null>(null)
-  const [password, setPassword] = useState('')
-  const [passwordPurpose, setPasswordPurpose] = useState<'lan' | 'replace' | null>(null)
   const [requestError, setRequestError] = useState('')
   const savedTailscalePort = useStore((s) => s.settings?.tailscaleHttpsPort ?? 443)
   const [tailscalePort, setTailscalePort] = useState(savedTailscalePort)
@@ -262,8 +260,6 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
   useEffect(() => {
     let active = true
     setStatus(null)
-    setPassword('')
-    setPasswordPurpose(null)
     setRequestError('')
     if (!workspaceId) return
     statusRevision.current += 1
@@ -322,7 +318,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     }
   }, [workspaceId, status?.pending])
 
-  const configure = async (allowOtherDevices: boolean, nextPassword?: string, tailscaleHttps?: boolean, tailscaleHttpsPort?: number): Promise<void> => {
+  const configure = async (tailscaleHttps?: boolean, tailscaleHttpsPort?: number): Promise<void> => {
     if (!workspaceId || !status || requestInFlight.current) return
     requestInFlight.current = true
     const revision = ++statusRevision.current
@@ -332,14 +328,11 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     try {
       const next = await window.anvil.connections.configure({
         workspaceId,
-        allowOtherDevices,
         ...(tailscaleHttps !== undefined ? { tailscaleHttps } : {}),
         ...(tailscaleHttpsPort !== undefined ? { tailscaleHttpsPort } : {}),
-        ...(nextPassword !== undefined ? { password: nextPassword } : {})
       })
       // A completion event can arrive before the configure response.
       if (revision === statusRevision.current) setStatus(next)
-      if (nextPassword !== undefined) setPasswordPurpose(null)
     } catch (error) {
       if (revision === statusRevision.current) {
         setStatus({ ...previous, pending: false })
@@ -347,21 +340,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       }
     } finally {
       requestInFlight.current = false
-      if (nextPassword !== undefined) setPassword('')
     }
-  }
-
-  const submitPassword = (): void => {
-    if (!password) {
-      setRequestError('Enter a password before continuing.')
-      return
-    }
-    if (!status) return
-    void configure(
-      passwordPurpose === 'lan' ? true : status.allowOtherDevices,
-      password,
-      status.tailscaleHttps
-    )
   }
 
   const submitTailscalePort = (): void => {
@@ -372,11 +351,10 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     }
     if (!status) return
     setTailscalePort(port)
-    void configure(status.allowOtherDevices, undefined, status.tailscaleHttps, port)
+    void configure(status.tailscaleHttps, port)
   }
 
   const pending = status?.pending ?? false
-  const showPasswordForm = status !== null && !status.headlessAccess && (!status.passwordConfigured || passwordPurpose !== null)
   return (
     <div>
       <DesktopServerConnectionSettings />
@@ -385,28 +363,11 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       <p className="border-b border-line px-4 py-3 text-xs text-dim">Configure how other devices can reach the server currently shown above.</p>
       <div className="divide-y divide-line">
       <ToggleRow
-        title="Allow other devices"
-        description={<>Make Anvil available over HTTP on port 4780 to devices on this local network. Remote requests require the username <code>anvil</code> and your password.</>}
-        checked={status?.allowOtherDevices ?? false}
-        disabled={!status || Boolean(status.headlessAccess) || pending}
-        onChange={(checked) => {
-          if (checked && !status?.passwordConfigured) {
-            setPasswordPurpose('lan')
-            setRequestError('')
-          } else {
-            void configure(checked)
-          }
-        }}
-      >
-        <small className="mt-2 block text-xs text-warn">Trusted LAN only. Credentials and activity are not encrypted. Use Tailscale HTTPS on shared or remote networks.</small>
-      </ToggleRow>
-
-      <ToggleRow
         title="Tailscale HTTPS"
         description="Anyone allowed to reach this server through Tailscale has full access to Anvil without a server password."
         checked={status?.tailscaleHttps ?? false}
         disabled={!status || Boolean(status.headlessAccess) || pending}
-        onChange={(checked) => void configure(status?.allowOtherDevices ?? false, undefined, checked)}
+        onChange={(checked) => void configure(checked)}
       >
         {status?.headlessAccess && <small className="mt-2 block text-xs text-dim">Connection access is managed by the server startup command.</small>}
       </ToggleRow>
@@ -442,49 +403,6 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       )}
 
       {!status && !requestError && <p role="status" className="text-xs text-dim">Loading connection settings…</p>}
-      {status && !status.headlessAccess && <div className="flex items-center justify-between gap-3 text-xs text-dim">
-        <p>{status.passwordConfigured ? 'A server password is configured.' : 'Set a server password before enabling LAN access.'}</p>
-        {status.passwordConfigured && passwordPurpose === null && (
-          <button className={cn(btn.ghost, 'flex-none')} disabled={pending} onClick={() => {
-            setPassword('')
-            setPasswordPurpose('replace')
-            setRequestError('')
-          }}>Replace password</button>
-        )}
-      </div>}
-
-      {showPasswordForm && (
-        <form className="mt-5 border-t border-line pt-5" onSubmit={(event) => { event.preventDefault(); submitPassword() }}>
-          <label className={field.wrap}>
-            <span className={field.label}>{status.passwordConfigured ? 'New server password' : 'Server password'}</span>
-            <input
-              aria-label={status.passwordConfigured ? 'New server password' : 'Server password'}
-              className={field.sized}
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              disabled={pending}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            <small className={field.hint}>Stored only as an Argon2id hash. Anvil never saves the plaintext password.</small>
-          </label>
-          <div className="flex items-center gap-3">
-            <button className={btn.primary} type="submit" disabled={pending || password.length === 0}>
-              {status.passwordConfigured
-                ? 'Save new password'
-                : passwordPurpose === 'lan'
-                  ? 'Set password and enable LAN'
-                  : 'Set server password'}
-            </button>
-            {status.passwordConfigured && <button className={btn.ghost} type="button" disabled={pending} onClick={() => {
-              setPassword('')
-              setPasswordPurpose(null)
-              setRequestError('')
-            }}>Cancel</button>}
-          </div>
-        </form>
-      )}
-
       {status?.tailscaleSetupUrl && (
         <label className={field.wrap}>
           <span className={field.label}>Tailscale setup link</span>

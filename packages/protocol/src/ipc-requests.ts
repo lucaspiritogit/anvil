@@ -32,33 +32,6 @@ export interface IpcRequests {
   'workspaces:select': string
   'workspaces:preferences:get': string
   'workspaces:preferences:set': { workspaceId: string; patch: Partial<WorkspacePreferences> }
-  'designs:list': string
-  'designs:create': { workspaceId: string; name: string }
-  'designs:rename': { workspaceId: string; designId: string; name: string }
-  'designs:delete': { workspaceId: string; designId: string }
-  'designs:open': { workspaceId: string; designId: string }
-  'designs:canvas': { workspaceId: string; designId: string }
-  'designs:activity': { workspaceId: string; designId: string }
-  'designs:library': { workspaceId: string; designId: string }
-  'designs:link': { workspaceId: string; designId: string; projectId: string | null }
-  'designs:handoff': { workspaceId: string; designId: string; projectId: string; prompt: string; agentId: string; model?: string; reasoningEffort?: string }
-  'designs:select': { workspaceId: string; designId: string; selection: import('./design').DesignSelection[]; sent?: boolean }
-  'designs:frame': { workspaceId: string; designId: string; frameId: string }
-  'designs:editElement': { workspaceId: string; designId: string; frameId: string; revision: string; operations: import('./design').DesignElementEdit[]; coalesce?: boolean }
-  'designs:updateFrame': { workspaceId: string; designId: string; frameId: string; patch: import('./design').DesignFramePatch; coalesce?: boolean }
-  'designs:deleteFrame': { workspaceId: string; designId: string; frameId: string }
-  'designs:duplicateFrame': { workspaceId: string; designId: string; frameId: string }
-  'designs:undo': { workspaceId: string; designId: string }
-  'designs:redo': { workspaceId: string; designId: string }
-  'designs:history': { workspaceId: string; designId: string }
-  'designs:addPage': { workspaceId: string; designId: string; name: string }
-  'designs:renamePage': { workspaceId: string; designId: string; pageId: string; name: string }
-  'designs:deletePage': { workspaceId: string; designId: string; pageId: string }
-  'designs:viewPage': { workspaceId: string; designId: string; pageId: string }
-  'designs:export': { workspaceId: string; designId: string }
-  'designs:exportPdf': { workspaceId: string; designId: string; pageId?: string; frameIds?: string[] }
-  'designs:import': { workspaceId: string; bytes: Uint8Array; name?: string }
-  'designs:addReferences': { workspaceId: string; designId: string; images: import('./types').TaskImageAttachment[]; place: boolean }
   'accounts:status': AgentAccountTarget
   'accounts:rate-limits': AgentRateLimitTarget
   'accounts:connect': AgentAccountConnect
@@ -110,7 +83,7 @@ export interface IpcRequests {
   'tasks:diff': string
   'tasks:usage-turns': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; designId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
+  'tasks:start': { checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
   'crews:get': string
   'crews:message': import('./crews').CrewMessageInput
   'crews:answer': import('./crews').CrewAnswerInput
@@ -127,6 +100,7 @@ export interface IpcRequests {
   'tasks:cancel': string
   'tasks:delete': string
   'tasks:settle': string
+  'tasks:unarchive': string
   'tasks:merge-preview': string
   'tasks:approve': { taskId: string; preview: TaskMergePreview }
   'tasks:merge-and-push-preview': string

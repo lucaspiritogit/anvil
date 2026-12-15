@@ -2,7 +2,6 @@ import type { JSX } from 'react'
 import { Icon } from '../icons'
 import openaiMark from '@public/providers/openai.svg'
 import openrouterMark from '@public/providers/openrouter.svg'
-import opencodeMark from '@public/agents/opencode.svg'
 import deepseekMark from '@public/providers/deepseek.svg'
 import kimiMark from '@public/providers/kimi.svg'
 import grokMark from '@public/providers/grok.svg'
@@ -11,8 +10,6 @@ import googleMark from '@public/providers/google.svg'
 import antigravityMark from '@public/providers/antigravity.svg'
 
 const COLOR_MARKS: Record<string, string> = {
-  'OpenCode Go': opencodeMark,
-  'OpenCode Zen': opencodeMark,
   Anthropic: claudeMark,
   Claude: claudeMark,
   Antigravity: antigravityMark,

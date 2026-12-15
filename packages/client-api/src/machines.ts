@@ -220,7 +220,7 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
       local: (channel: 'projects:origin-url' | 'projects:list', input?: string) => Promise<unknown>
     ): Promise<Task> {
       const remote = client(machineId)
-      const { workspaceId: _workspaceId, designId: _designId, projectId: localProjectId, ...rest } = input
+      const { workspaceId: _workspaceId, projectId: localProjectId, ...rest } = input
       let projectId: string | undefined
       if (localProjectId) {
         const projects = await local('projects:list') as Project[]

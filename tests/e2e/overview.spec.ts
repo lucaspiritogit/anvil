@@ -11,7 +11,7 @@ for (const modifier of ['Meta', 'Control']) {
     await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
     const composer = page.getByRole('form', { name: 'Start a task' })
     const prompt = composer.getByRole('textbox')
-    await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'opencode')
+    await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'claude')
     await prompt.fill('Build search')
     await prompt.press('Shift+Enter')
     await expect(prompt).toHaveValue('Build search\n')
@@ -23,7 +23,7 @@ for (const modifier of ['Meta', 'Control']) {
     await expect(page.getByRole('button', { name: 'Open task: Build search', exact: true })).toHaveCount(1)
     const startedTasks = await page.evaluate(async () => (await window.anvil.tasks.list()).filter((task) => task.id.startsWith('started-')))
     expect(startedTasks).toHaveLength(1)
-    expect(startedTasks[0]).toMatchObject({ projectId: 'project-1', agentId: 'opencode', model: 'provider/model' })
+    expect(startedTasks[0]).toMatchObject({ projectId: 'project-1', agentId: 'claude', model: 'provider/model' })
   })
 }
 

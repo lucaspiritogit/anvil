@@ -496,6 +496,36 @@ function ResizeHandle({ containerRef, width, onResize }: {
   />
 }
 
+function ArchivedSession({ taskId }: { taskId: string }): JSX.Element {
+  const unarchiveTask = useStore((state) => state.unarchiveTask)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const unarchive = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await unarchiveTask(taskId)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-line bg-canvas px-4 py-3 text-sm">
+      <span className="flex items-center gap-2 text-dim">
+        <Icon icon="archive" size={16} aria-hidden="true" />
+        This session is archived
+      </span>
+      <button className={btn.ghost} disabled={busy} onClick={() => void unarchive()}>
+        {busy ? 'Unarchiving…' : 'Unarchive'}
+      </button>
+      {error && <p role="alert" className="basis-full text-center text-xs text-danger-text">{error}</p>}
+    </div>
+  )
+}
+
 export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element {
   const worktree = !isLocalTask(task)
   const { snapshot } = useTaskIssues(task.id, worktree)
@@ -774,7 +804,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           hint="The agent shares this browser through anvil_browser." />}
       </div>
 
-      {!isTaskSettled(task) && <TaskSteeringComposer
+      {isTaskSettled(task) ? <ArchivedSession key={task.id} taskId={task.id} /> : <TaskSteeringComposer
         key={`composer-${task.id}`}
         task={task}
         workers={crewTask ? crew.snapshot?.workers : undefined}

@@ -50,7 +50,7 @@ test('compaction locks out coding and steering, waits before resuming, and never
   const compact = vi.fn(async () => { await new Promise<void>((resolve) => { finish = resolve }); return result() })
   const execute = vi.fn(async (turn: TaskInput) => { turn.onStarted?.(); return result() })
   const client: AgentExecutor = { compact, execute, steer: vi.fn() }
-  const manager = new AgentProcessManager(undefined, client)
+  const manager = new AgentProcessManager(client)
   onTestCleanup(() => manager.close())
   const opts = { ...input(), agent: getAgent('codex')!, resumeSessionId: 'session' }
   const manualExit = vi.fn()
@@ -77,7 +77,7 @@ test('compaction locks out coding and steering, waits before resuming, and never
 
 test('failed compaction prevents a coding turn and releases its lock', async () => {
   const execute = vi.fn()
-  const manager = new AgentProcessManager(undefined, { execute, compact: async () => ({ ...result(), status: 'failed', error: 'Context failed' }) })
+  const manager = new AgentProcessManager({ execute, compact: async () => ({ ...result(), status: 'failed', error: 'Context failed' }) })
   onTestCleanup(() => manager.close())
   const events: unknown[] = []
   manager.on('compaction', (event) => events.push(event))
@@ -89,7 +89,7 @@ test('failed compaction prevents a coding turn and releases its lock', async () 
 
 test('manual compaction cannot interrupt a coding turn and fresh sessions skip automatic compaction', async () => {
   const compact = vi.fn()
-  const manager = new AgentProcessManager(undefined, {
+  const manager = new AgentProcessManager({
     compact,
     execute: async (turn) => {
       turn.onStarted?.()
@@ -109,7 +109,7 @@ test('manual compaction cannot interrupt a coding turn and fresh sessions skip a
 
 test('automatic compaction preserves explicit missing-session recovery', async () => {
   const execute = vi.fn(async (turn: TaskInput) => { turn.onStarted?.(); return result() })
-  const manager = new AgentProcessManager(undefined, {
+  const manager = new AgentProcessManager({
     execute,
     compact: async () => ({ ...result(), status: 'failed', error: 'no rollout found for thread id missing' })
   })

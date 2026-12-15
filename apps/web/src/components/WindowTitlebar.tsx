@@ -1,6 +1,5 @@
 import type { JSX, ReactNode } from 'react'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
-import { Icon } from '../icons'
 import { IS_MAC } from '../keys'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
@@ -31,33 +30,6 @@ export function WindowTitlebar({ children, className }: {
         {children}
       </div>
     </header>
-  )
-}
-
-const MODES = [
-  { id: 'code', label: 'Code', icon: 'code' },
-  { id: 'design', label: 'Design', icon: 'frame' }
-] as const
-
-export function ModeSwitch({ className }: { className?: string }): JSX.Element {
-  const mode = useStore((state) => state.mode)
-  const setMode = useStore((state) => state.setMode)
-  return (
-    <div role="group" aria-label="Mode" className={cn('mx-2.5 grid shrink-0 grid-cols-2 border border-line-strong bg-void', className)}>
-      {MODES.map(({ id, label, icon }) => (
-        <button key={id} type="button" aria-pressed={mode === id}
-          className={cn(
-            'relative flex h-8 items-center justify-center gap-2 text-xs focus-visible:outline focus-visible:outline-accent [&+&]:border-l [&+&]:border-line-strong',
-            mode === id
-              ? "bg-overlay font-semibold text-fg after:absolute after:-inset-x-px after:-bottom-px after:h-0.5 after:bg-accent after:content-['']"
-              : 'font-medium text-dim hover:text-fg'
-          )}
-          onClick={() => setMode(id)}>
-          <Icon icon={icon} size={14} className={mode === id ? 'text-accent' : undefined} />
-          {label}
-        </button>
-      ))}
-    </div>
   )
 }
 

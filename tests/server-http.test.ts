@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request } from 'node:http'
-import { hostname, networkInterfaces } from 'node:os'
+import { hostname } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { createAnvilHttpServer, isLoopbackAddress, RPC_BODY_LIMIT } from '../apps/server/src/http'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
@@ -80,60 +80,6 @@ test('HTTP rejects foreign origins, DNS rebinding, malformed JSON and oversized 
   for (const address of ['0.0.0.0', '192.168.1.2', undefined]) expect(isLoopbackAddress(address)).toBe(false)
 })
 
-const lanAddress = Object.values(networkInterfaces()).flat().find((address) => address?.family === 'IPv4' && !address.internal)?.address
-
-test.skipIf(!lanAddress)('LAN mode authenticates every non-loopback route and keeps loopback compatible', async () => {
-  const http = createAnvilHttpServer(registerTestIpc(), {
-    version: 'test',
-    rendererOrigin: 'http://localhost:5173',
-    auth: { verifyPassword: async (candidate) => candidate === 'secret' }
-  })
-  const loopbackUrl = await http.listen(0)
-  onTestCleanup(() => http.close())
-  await http.rebind(true)
-  const port = new URL(loopbackUrl).port
-  const remoteUrl = `http://${lanAddress}:${port}`
-  const credentials = `Basic ${Buffer.from('anvil:secret').toString('base64')}`
-
-  for (const [path, init] of [
-    ['/health', undefined],
-    ['/events', undefined],
-    ['/rpc', { method: 'OPTIONS' }],
-    ['/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }],
-    ['/missing', undefined]
-  ] as const) {
-    const response = await fetch(`${remoteUrl}${path}`, init)
-    expect(response.status).toBe(401)
-    expect(response.headers.get('www-authenticate')).toContain('Basic realm="Anvil"')
-  }
-  expect((await fetch(`${remoteUrl}/health`, { headers: { Authorization: 'Basic broken' } })).status).toBe(401)
-  expect((await fetch(`${remoteUrl}/health`, { headers: { Authorization: `Basic ${Buffer.from('other:secret').toString('base64')}` } })).status).toBe(401)
-  expect((await fetch(`${remoteUrl}/health`, { headers: { Authorization: credentials } })).status).toBe(200)
-  expect((await fetch(`${loopbackUrl}/health`)).status).toBe(200)
-
-  const rejectedHost = await new Promise<number | undefined>((resolve, reject) => {
-    const probe = request(`${remoteUrl}/health`, { headers: { Authorization: credentials, Host: 'evil.example' } }, (response) => {
-      response.resume()
-      response.on('end', () => resolve(response.statusCode))
-    })
-    probe.on('error', reject)
-    probe.end()
-  })
-  expect(rejectedHost).toBe(403)
-  const missing = await fetch(`${remoteUrl}/missing`, { headers: { Authorization: credentials } })
-  expect(missing.status).toBe(404)
-  const preflight = await fetch(`${remoteUrl}/rpc`, { method: 'OPTIONS', headers: { Authorization: credentials } })
-  expect(preflight.status).toBe(204)
-  expect(preflight.headers.get('access-control-allow-headers')).toContain('Authorization')
-
-  const events = await fetch(`${remoteUrl}/events`, { headers: { Authorization: credentials } })
-  expect(events.status).toBe(200)
-  await events.body?.cancel()
-  await http.rebind(false)
-  await expect(fetch(`${remoteUrl}/health`)).rejects.toThrow()
-  expect((await fetch(`${loopbackUrl}/health`)).status).toBe(200)
-})
-
 test('SSE receives runtime broadcasts and disconnects cleanly', async () => {
   const runtime = registerTestIpc()
   const { url, rpc } = await serve(runtime)
@@ -180,7 +126,7 @@ test('HTTP keeps exact routes, JSON errors and empty RPC results', async () => {
       return undefined
     },
     subscribeAll: () => () => {},
-    designFile: async () => undefined, designAuthorized: () => false
+    
   }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
@@ -227,7 +173,7 @@ test('HTTP shutdown closes active event streams and unsubscribes from runtime ev
   const http = createAnvilHttpServer({
     invoke: () => undefined,
     subscribeAll: () => () => { unsubscribed = true },
-    designFile: async () => undefined, designAuthorized: () => false
+    
   }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
@@ -248,7 +194,7 @@ test('HTTP decodes base64 before validation, including the complete 20 MiB image
   const http = createAnvilHttpServer({ invoke: registry.invoke, subscribeAll: (listener) => {
     events.on('event', listener)
     return () => { events.off('event', listener) }
-  }, designFile: async () => undefined, designAuthorized: () => false }, { version: 'test' })
+  },  }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
   const bytes = new Uint8Array(TASK_IMAGE_LIMITS.perImageBytes).fill(253)
@@ -278,7 +224,7 @@ test('HTTP decodes base64 task file attachments up to the 20 MiB budget', async 
   const http = createAnvilHttpServer({ invoke: registry.invoke, subscribeAll: (listener) => {
     events.on('event', listener)
     return () => { events.off('event', listener) }
-  }, designFile: async () => undefined, designAuthorized: () => false }, { version: 'test' })
+  },  }, { version: 'test' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
   const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
@@ -316,54 +262,6 @@ test('server credential encryption persists a private key and authenticates ciph
   expect(() => encryption.decryptString(ciphertext)).toThrow()
 })
 
-test.skipIf(!lanAddress)('remote clients get compressed responses and cacheable hashed assets', async () => {
-  const rendererDirectory = mkdtempSync(join(testHome, 'renderer-'))
-  const script = `export const value = ${JSON.stringify('x'.repeat(4096))}\n`
-  writeFileSync(join(rendererDirectory, 'index.html'), '<!doctype html><title>Anvil</title>')
-  mkdirSync(join(rendererDirectory, 'assets'))
-  writeFileSync(join(rendererDirectory, 'assets', 'index-abc123.js'), script)
-  const http = createAnvilHttpServer(registerTestIpc(), {
-    version: 'test',
-    rendererDirectory,
-    auth: { verifyPassword: async (candidate) => candidate === 'secret' }
-  })
-  const loopbackUrl = await http.listen(0)
-  onTestCleanup(() => http.close())
-  await http.rebind(true)
-  const remoteUrl = `http://${lanAddress}:${new URL(loopbackUrl).port}`
-  const headers = { Authorization: `Basic ${Buffer.from('anvil:secret').toString('base64')}`, 'Accept-Encoding': 'gzip' }
-
-  const remoteAsset = await fetch(`${remoteUrl}/assets/index-abc123.js`, { headers })
-  expect(remoteAsset.status).toBe(200)
-  expect(remoteAsset.headers.get('content-encoding')).toBe('gzip')
-  expect(remoteAsset.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
-  expect(await remoteAsset.text()).toBe(script)
-
-  const missingAsset = await fetch(`${remoteUrl}/assets/missing.js`, { headers })
-  expect(missingAsset.status).toBe(404)
-  expect(missingAsset.headers.get('cache-control')).toBe('no-store')
-
-  const remoteIndex = await fetch(`${remoteUrl}/`, { headers })
-  expect(remoteIndex.headers.get('cache-control')).toBe('no-store')
-
-  const remoteRpc = await fetch(`${remoteUrl}/rpc`, {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ channel: 'workspaces:snapshot' })
-  })
-  expect(remoteRpc.status).toBe(200)
-  expect(remoteRpc.headers.get('content-encoding')).toBe('gzip')
-  expect(await remoteRpc.json()).toMatchObject({ workspaces: expect.any(Array) })
-
-  const events = await fetch(`${remoteUrl}/events`, { headers })
-  expect(events.headers.get('content-encoding')).toBeNull()
-  await events.body?.cancel()
-
-  const loopbackAsset = await fetch(`${loopbackUrl}/assets/index-abc123.js`, { headers: { 'Accept-Encoding': 'gzip' } })
-  expect(loopbackAsset.headers.get('content-encoding')).toBeNull()
-  expect(loopbackAsset.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
-  expect(await loopbackAsset.text()).toBe(script)
-})
-
 test('loopback proxies with an external origin, such as Tailscale Serve, still get compressed responses', async () => {
   const rendererDirectory = mkdtempSync(join(testHome, 'renderer-'))
   const script = `export const value = ${JSON.stringify('y'.repeat(4096))}\n`
@@ -372,14 +270,12 @@ test('loopback proxies with an external origin, such as Tailscale Serve, still g
   writeFileSync(join(rendererDirectory, 'assets', 'index-def456.js'), script)
   const http = createAnvilHttpServer(registerTestIpc(), {
     version: 'test', rendererDirectory, externalOrigin: 'https://anvil.tailnet.ts.net',
-    auth: { verifyPassword: async (candidate) => candidate === 'secret' }
   })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
   const encoding = await new Promise<string | undefined>((resolve, reject) => {
     const probe = request(`${url}/assets/index-def456.js`, { headers: {
       Host: 'anvil.tailnet.ts.net', 'Accept-Encoding': 'gzip',
-      Authorization: `Basic ${Buffer.from('anvil:secret').toString('base64')}`
     } }, (response) => {
       response.resume()
       response.on('end', () => resolve(response.headers['content-encoding']))

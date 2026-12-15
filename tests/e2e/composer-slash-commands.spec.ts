@@ -11,7 +11,7 @@ async function openComposer(page: Page) {
         { name: 'review', description: 'Review the current diff for bugs and regressions in every changed file', source: 'project', kind: 'skill', insertText: '$review' },
         { name: 'deploy', description: 'Ship to staging', source: 'user', kind: 'command', insertText: '/prompts:deploy' }
       ],
-      opencode: [{ name: 'explain', description: 'Explain code', source: 'agent', kind: 'command', insertText: '/explain' }]
+      claude: [{ name: 'explain', description: 'Explain code', source: 'agent', kind: 'command', insertText: '/explain' }]
     }
   })
   await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
@@ -43,11 +43,11 @@ test('slash picker lists settings and agent skills, filters and inserts a skill'
   await expect(list).toHaveCount(0)
   await prompt.fill('')
 
-  await chooseProvider(composer.getByRole('button', { name: /^Model:/ }), 'opencode')
+  await chooseProvider(composer.getByRole('button', { name: /^Model:/ }), 'claude')
   await prompt.pressSequentially('/expl')
   await expect(list.getByRole('option', { name: '/explain', exact: true })).toBeVisible()
   await expect(list.getByRole('option', { name: '$review' })).toHaveCount(0)
-  expect(await page.evaluate(() => window.slashCommandTest.calls.at(-1)?.agentId)).toBe('opencode')
+  expect(await page.evaluate(() => window.slashCommandTest.calls.at(-1)?.agentId)).toBe('claude')
 })
 
 test('slash picker settings change composer state and remove the typed token', async ({ page }) => {

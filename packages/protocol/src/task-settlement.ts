@@ -21,6 +21,6 @@ export function canSettleTask(task: Task): boolean {
 export function settlementDeadline(task: Task): number | undefined {
   if (!canSettleTask(task)) return undefined
   // Older approved tasks predate reviewedAt, so use their completion time.
-  const eligibleAt = task.deliveryStatus === 'approved' ? task.reviewedAt ?? task.endedAt : task.endedAt
+  const eligibleAt = task.unarchivedAt ?? (task.deliveryStatus === 'approved' ? task.reviewedAt ?? task.endedAt : task.endedAt)
   return eligibleAt === undefined ? undefined : eligibleAt + TASK_SETTLE_TTL_MS
 }

@@ -7,9 +7,6 @@ import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
 import { queueApi } from './queue-api'
 import type { SettingsSectionId } from '../settings-sections'
-import { DESIGN_BUNDLE_EXTENSION, type AppMode, type Design, type DesignActivity, type DesignCanvas, type DesignSelection } from '@anvil/protocol/design'
-import { isDesignBundleFile } from './design-bundle-file'
-import { downloadBlob } from './download'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -117,27 +114,6 @@ const sortTaskResultNotices = (notices: TaskResultNotice[]): TaskResultNotice[] 
 )
 
 const TASK_SEEN_STORAGE_KEY = 'anvil-task-seen-at'
-const DESIGN_PROJECT_DISMISSED_STORAGE_KEY = 'anvil-design-project-dismissed'
-const MODE_STORAGE_KEY = 'anvil-mode'
-
-const loadDesignProjectDismissals = (): Record<string, true> => {
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(DESIGN_PROJECT_DISMISSED_STORAGE_KEY) ?? '{}')
-    if (typeof stored !== 'object' || stored === null) return {}
-    return Object.fromEntries(Object.entries(stored).filter((entry): entry is [string, true] => entry[1] === true))
-  } catch {
-    return {}
-  }
-}
-
-const saveDesignProjectDismissals = (dismissed: Record<string, true>): void => {
-  try { window.localStorage.setItem(DESIGN_PROJECT_DISMISSED_STORAGE_KEY, JSON.stringify(dismissed)) } catch {}
-}
-
-const loadMode = (): AppMode => {
-  try { return window.localStorage.getItem(MODE_STORAGE_KEY) === 'design' ? 'design' : 'code' } catch { return 'code' }
-}
-
 const loadTaskSeenAt = (): Record<string, number> => {
   try {
     const stored: unknown = JSON.parse(window.localStorage.getItem(TASK_SEEN_STORAGE_KEY) ?? '{}')
@@ -209,41 +185,11 @@ interface AnvilState {
   setSettingsSection: (section: SettingsSectionId) => void
   setSettingsProject: (id: string) => void
   sidebarCollapsed: boolean
-  mode: AppMode
-  setMode: (mode: AppMode) => void
-  activeDesignId: string | null
-  setActiveDesign: (designId: string | null) => void
-  designs: Design[]
-  setDesigns: (designs: Design[] | ((current: Design[]) => Design[])) => void
-  linkDesign: (designId: string, projectId: string | null) => Promise<Design>
-  designProjectPromptsDismissed: Record<string, true>
-  dismissDesignProjectPrompt: (designId: string) => void
-  designProjectFocusRequest: number
-  focusDesignProject: () => void
-  designSelection: DesignSelection[]
-  setDesignSelection: (selection: DesignSelection[]) => void
-  designFrameId: string | null
-  setDesignFrameId: (frameId: string | null) => void
-  designCanvas: DesignCanvas | null
-  setDesignCanvas: (canvas: DesignCanvas | null) => void
-  designPageId: string | null
-  setDesignPage: (pageId: string) => void
-  designActivity: DesignActivity | null
-  setDesignActivity: (activity: DesignActivity | null) => void
-  designTransfer: { busy: 'importing' | 'exporting' | null; error: string | null }
-  exportDesign: (designId: string) => Promise<void>
-  importDesign: (file: File) => Promise<void>
-  dismissDesignTransferError: () => void
-  designFocus: { frameId: string; nonce: number } | null
-  focusDesignFrame: (frameId: string) => void
-  designHtml: Record<string, string>
-  setDesignHtml: (html: Record<string, string>) => void
-  designInspectorSlot: HTMLElement | null
-  setDesignInspectorSlot: (slot: HTMLElement | null) => void
   taskMenu: { taskId: string; x: number; y: number } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
   settleTask: (taskId: string) => Promise<void>
+  unarchiveTask: (taskId: string) => Promise<void>
 
   load: () => Promise<void>
   importProject: (onProgress: (done: number, total: number) => void) => Promise<Project | null>
@@ -377,7 +323,6 @@ export const useStore = create<AnvilState>((set, get) => ({
         eventsByTask: {}, diffsByTask: {}, diffErrorsByTask: {},
         commentsByTask: {}, sendingComments: null, commentError: null,
         gitStatusByProject: {}, gitInitPending: null, gitInitError: null,
-        designs: []
       } : {})
     })
     if (changed) taskEventCache.clear()
@@ -545,104 +490,6 @@ export const useStore = create<AnvilState>((set, get) => ({
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setSettingsProject: (settingsProjectId) => set({ settingsProjectId }),
   sidebarCollapsed: false,
-  mode: loadMode(),
-  setMode: (mode) => {
-    try { window.localStorage.setItem(MODE_STORAGE_KEY, mode) } catch {}
-    const view = get().view
-    set({ mode, settingsOpen: false })
-    if (mode === 'code' && view.kind === 'task' && get().tasks.find((task) => task.id === view.taskId)?.designId) get().showHome()
-  },
-  activeDesignId: null,
-  setActiveDesign: (activeDesignId) => set({ activeDesignId, designSelection: [], designFrameId: null, designCanvas: null, designPageId: null, designActivity: null, designFocus: null, designHtml: {} }),
-  designs: [],
-  setDesigns: (update) => set((state) => ({ designs: typeof update === 'function' ? update(state.designs) : update })),
-  linkDesign: async (designId, projectId) => {
-    const workspaceId = get().activeWorkspaceId
-    if (!workspaceId) throw new Error('Workspace is still loading')
-    const design = await window.anvil.designs.link(workspaceId, designId, projectId)
-    set((state) => {
-      const designProjectPromptsDismissed: Record<string, true> = { ...state.designProjectPromptsDismissed, [designId]: true }
-      saveDesignProjectDismissals(designProjectPromptsDismissed)
-      return {
-        designs: state.designs.map((entry) => entry.id === design.id ? design : entry),
-        designProjectPromptsDismissed
-      }
-    })
-    return design
-  },
-  designProjectPromptsDismissed: loadDesignProjectDismissals(),
-  dismissDesignProjectPrompt: (designId) => set((state) => {
-    const designProjectPromptsDismissed: Record<string, true> = { ...state.designProjectPromptsDismissed, [designId]: true }
-    saveDesignProjectDismissals(designProjectPromptsDismissed)
-    return { designProjectPromptsDismissed }
-  }),
-  designProjectFocusRequest: 0,
-  focusDesignProject: () => set((state) => ({ designProjectFocusRequest: state.designProjectFocusRequest + 1 })),
-  designFrameId: null,
-  setDesignFrameId: (designFrameId) => set({ designFrameId }),
-  designSelection: [],
-  setDesignSelection: (designSelection) => {
-    const { activeWorkspaceId, activeDesignId } = get()
-    set({ designSelection })
-    if (activeWorkspaceId && activeDesignId) void window.anvil.designs.select(activeWorkspaceId, activeDesignId, designSelection).catch(() => {})
-  },
-  designCanvas: null,
-  setDesignCanvas: (designCanvas) => {
-    const { designPageId } = get()
-    const pageId = !designCanvas || designCanvas.pages.some((page) => page.id === designPageId) ? designPageId : designCanvas.pages[0]?.id ?? null
-    set({ designCanvas })
-    if (pageId !== designPageId && pageId) get().setDesignPage(pageId)
-  },
-  designPageId: null,
-  setDesignPage: (designPageId) => {
-    const { activeWorkspaceId, activeDesignId } = get()
-    if (get().designPageId === designPageId) return
-    set({ designPageId })
-    if (activeWorkspaceId && activeDesignId) void window.anvil.designs.viewPage(activeWorkspaceId, activeDesignId, designPageId).catch(() => {})
-  },
-  designActivity: null,
-  setDesignActivity: (designActivity) => set({ designActivity }),
-  designTransfer: { busy: null, error: null },
-  exportDesign: async (designId) => {
-    const { activeWorkspaceId: workspaceId, designs, designTransfer } = get()
-    const design = designs.find((entry) => entry.id === designId)
-    if (!workspaceId || !design || designTransfer.busy) return
-    set({ designTransfer: { busy: 'exporting', error: null } })
-    try {
-      const { filename, blob } = await window.anvil.designs.exportBundle(workspaceId, designId)
-      downloadBlob(blob, filename)
-      set({ designTransfer: { busy: null, error: null } })
-    } catch (cause) {
-      set({ designTransfer: { busy: null, error: `Could not export ${design.name}: ${cause instanceof Error ? cause.message : String(cause)}` } })
-    }
-  },
-  importDesign: async (file) => {
-    const { activeWorkspaceId: workspaceId, designTransfer } = get()
-    if (!workspaceId || designTransfer.busy) return
-    if (!isDesignBundleFile(file)) {
-      set({ designTransfer: { busy: null, error: `${file.name} is not a design bundle. Choose an ${DESIGN_BUNDLE_EXTENSION} file.` } })
-      return
-    }
-    set({ designTransfer: { busy: 'importing', error: null } })
-    try {
-      const design = await window.anvil.designs.importBundle(workspaceId, file)
-      const list = await window.anvil.designs.list(workspaceId).catch(() => [...get().designs.filter((entry) => entry.id !== design.id), design])
-      if (get().activeWorkspaceId === workspaceId) {
-        set({ designs: list.some((entry) => entry.id === design.id) ? list : [...list, design] })
-        get().setActiveDesign(design.id)
-      }
-      set({ designTransfer: { busy: null, error: null } })
-    } catch (cause) {
-      set({ designTransfer: { busy: null, error: `Could not import ${file.name}: ${cause instanceof Error ? cause.message : String(cause)}` } })
-    }
-  },
-  dismissDesignTransferError: () => set((state) => ({ designTransfer: { ...state.designTransfer, error: null } })),
-  designFocus: null,
-  focusDesignFrame: (frameId) => set((state) => ({ designFocus: { frameId, nonce: (state.designFocus?.nonce ?? 0) + 1 } })),
-  designHtml: {},
-  setDesignHtml: (designHtml) => set({ designHtml }),
-  designInspectorSlot: null,
-  setDesignInspectorSlot: (designInspectorSlot) => set({ designInspectorSlot }),
   taskMenu: null,
   setTaskMenu: (taskMenu) => set({ taskMenu }),
 
@@ -874,6 +721,11 @@ export const useStore = create<AnvilState>((set, get) => ({
 
   settleTask: async (taskId) => {
     const task = await window.anvil.tasks.settle(taskId)
+    get().applyTaskUpdate(task)
+  },
+
+  unarchiveTask: async (taskId) => {
+    const task = await window.anvil.tasks.unarchive(taskId)
     get().applyTaskUpdate(task)
   },
 

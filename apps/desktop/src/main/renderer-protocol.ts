@@ -7,7 +7,7 @@ export const RENDERER_ORIGIN = `${RENDERER_SCHEME}://app`
 export const RENDERER_URL = `${RENDERER_ORIGIN}/`
 
 const SERVER_PATHS = ['/rpc', '/events', '/health']
-const SERVER_PREFIXES = ['/design-files/', '/task-media/', '/project-import/', '/design-import/', '/design-export/']
+const SERVER_PREFIXES = ['/task-media/', '/project-import/']
 const STATIC_FILES = new Set(['/closing.html'])
 const STRIPPED_REQUEST_HEADERS = ['host', 'cookie', 'connection', 'content-length']
 
@@ -38,10 +38,6 @@ export function staticFilePath(directory: string, pathname: string): string | un
   const root = normalize(directory)
   const resolved = normalize(join(root, decoded))
   return resolved.startsWith(`${root}${sep}`) ? resolved : undefined
-}
-
-export function rewriteDesignPolicy(policy: string, serverUrl: string, publicBase: string = RENDERER_ORIGIN): string {
-  return policy.split(`${serverUrl}/design-files/`).join(`${publicBase}/design-files/`)
 }
 
 export interface RendererProtocolOptions {
@@ -121,10 +117,6 @@ export class RendererProtocol {
       return Response.json({ error: error instanceof Error && !controller.signal.aborted ? `${message}: ${error.message}` : message }, { status: 502 })
     }
     const responseHeaders = new Headers(upstream.headers)
-    const policy = responseHeaders.get('content-security-policy')
-    if (policy && pathname.startsWith('/design-files/')) {
-      responseHeaders.set('content-security-policy', rewriteDesignPolicy(policy, serverUrl, publicBase))
-    }
     responseHeaders.delete('content-encoding')
     responseHeaders.delete('content-length')
     responseHeaders.delete('transfer-encoding')

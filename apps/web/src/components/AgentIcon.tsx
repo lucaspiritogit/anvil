@@ -1,5 +1,4 @@
 import type { JSX } from 'react'
-import opencodeMark from '@public/agents/opencode.svg'
 import { ProviderIcon } from './ProviderIcon'
 
 /**
@@ -8,7 +7,6 @@ import { ProviderIcon } from './ProviderIcon'
  * monogram, so a new agent never renders a broken image.
  */
 const MARKS: Record<string, string> = {
-  opencode: opencodeMark
 }
 
 export function AgentIcon({

@@ -83,24 +83,12 @@ export async function openExternalLink(value: unknown): Promise<void> {
   }
 }
 
-export function isDesignFileUrl(value: string, serverUrl: string): boolean {
-  try {
-    const url = new URL(value)
-    const server = new URL(serverUrl)
-    return url.protocol === server.protocol && url.host === server.host && !url.username && !url.password &&
-      /^(?:\/machines\/[a-f0-9]{16})?\/design-files\//.test(url.pathname)
-  } catch {
-    return false
-  }
-}
-
 export function protectRendererWindow(window: BrowserWindow, rendererUrl: string, serverUrl?: string): void {
   const contents = window.webContents
   contents.on('will-navigate', (event, url) => {
     if (!isRendererUrl(url, rendererUrl)) event.preventDefault()
   })
   contents.on('will-frame-navigate', (event) => {
-    if (!event.isMainFrame && serverUrl && isDesignFileUrl(event.url, serverUrl)) return
     if (!event.isMainFrame || !isRendererUrl(event.url, rendererUrl)) event.preventDefault()
   })
   contents.on('will-redirect', (event, url, _inPlace, isMainFrame) => {

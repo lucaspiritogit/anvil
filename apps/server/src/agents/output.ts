@@ -70,50 +70,6 @@ function toolSummary(name: string | undefined, input: unknown): string | undefin
   return `${name} · ${flat.length > 160 ? `${flat.slice(0, 159)}…` : flat}`
 }
 
-function parseOpenCode(event: JsonObject): ParsedAgentLine {
-  const eventPart = object(event.part)
-  if (event.type === 'text') return line(string(eventPart?.text), 'message')
-  if (event.type === 'reasoning') return line(string(eventPart?.text), 'thinking')
-  if (event.type === 'tool_use') {
-    const state = object(eventPart?.state)
-    const title = string(state?.title) ?? string(eventPart?.tool)
-    const failed = state?.status === 'error'
-    if (failed) return line(title ? `Failed ${title}` : undefined, 'error', 'stderr')
-    return line(title, 'tool_use')
-  }
-  if (event.type === 'tool_result') {
-    const state = object(eventPart?.state)
-    return line(string(state?.output) ?? string(eventPart?.output), 'tool_result')
-  }
-  if (event.type === 'error') {
-    const error = object(event.error)
-    const data = object(error?.data)
-    return line(
-      string(data?.message) ?? string(error?.message) ?? 'OpenCode failed',
-      'error',
-      'stderr'
-    )
-  }
-  if (event.type !== 'step_finish') return NOTHING
-
-  const tokens = object(eventPart?.tokens)
-  const cache = object(tokens?.cache)
-  const inputTokens = number(tokens?.input)
-  const outputTokens = number(tokens?.output) + number(tokens?.reasoning)
-  const cachedTokens = number(cache?.read) + number(cache?.write)
-  return {
-    parts: [],
-    usageMode: 'add',
-    usage: {
-      inputTokens,
-      outputTokens,
-      cachedTokens,
-      totalTokens: number(tokens?.total) || inputTokens + outputTokens + cachedTokens,
-      costUsd: number(eventPart?.cost)
-    }
-  }
-}
-
 function parseCodex(event: JsonObject): ParsedAgentLine {
   if (event.type === 'item.completed') {
     const item = object(event.item)
@@ -161,7 +117,6 @@ const SESSION_KEYS = ['sessionID', 'session_id', 'sessionId']
 
 /**
  * Pulls the agent's session id out of an event, wherever the protocol puts it.
- * Agents spell and nest it differently (opencode `part.sessionID`, Codex
  * `session_id` at the top level), so this walks a couple of levels rather than
  * encoding one shape per protocol.
  */
@@ -193,7 +148,7 @@ export function parseAgentLine(
     return line(rawLine, 'message')
   }
 
-  const parsed = protocol === 'opencode-json' ? parseOpenCode(event) : parseCodex(event)
+  const parsed = parseCodex(event)
 
   const sessionId = findSessionId(event)
   return sessionId ? { ...parsed, sessionId } : parsed

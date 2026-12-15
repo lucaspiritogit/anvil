@@ -2,10 +2,7 @@ import type { WorkspaceExecutionContext } from './workspace-execution'
 import type { AgentDefinition, ProviderModelList } from '@anvil/protocol/types'
 import type { AgentExecutor } from './agent-executor'
 import { CodexAppServerClient } from './codex-app-server'
-import { OpenCodeAcpClient } from './opencode-acp'
 import { ClaudeCodeClient } from './claude-code'
-import { discoverOpenCodeModels } from './opencode-sdk'
-import { isWorkspaceOpenCodeModel } from './opencode-workspace'
 import { AntigravityAcpClient, discoverAntigravityModels } from './antigravity-acp'
 
 export type AgentModelCatalogue = Pick<ProviderModelList, 'models' | 'displayByModel' | 'reasoningByModel' | 'capabilitiesByModel' | 'error'>
@@ -29,26 +26,6 @@ export class AgentAdapterRegistry {
     const adapter = this.adapters.get(id)
     if (!adapter) throw new Error(`Unknown agent adapter: ${id}`)
     return adapter
-  }
-}
-
-export const openCodeAdapter: AgentAdapter = {
-  id: 'opencode',
-  createExecutor: (workspace, catalogue) => new OpenCodeAcpClient({ workspace, catalogue }),
-  async listModels(agent, workspace, signal) {
-    const discovered = await discoverOpenCodeModels(agent, workspace, signal)
-    const models = discovered.models.filter(isWorkspaceOpenCodeModel)
-    const included = new Set(models)
-    const displayByModel = Object.fromEntries(
-      Object.entries(discovered.displayByModel ?? {}).filter(([model]) => included.has(model))
-    )
-    const reasoningByModel = Object.fromEntries(
-      Object.entries(discovered.reasoningByModel ?? {}).filter(([model]) => included.has(model))
-    )
-    const capabilitiesByModel = Object.fromEntries(
-      Object.entries(discovered.capabilitiesByModel ?? {}).filter(([model]) => included.has(model))
-    )
-    return { models, displayByModel, reasoningByModel, capabilitiesByModel }
   }
 }
 
@@ -93,7 +70,6 @@ export const antigravityAdapter: AgentAdapter = {
 }
 
 const registry = new AgentAdapterRegistry()
-registry.register(openCodeAdapter)
 registry.register(codexAdapter)
 registry.register(claudeAdapter)
 registry.register(antigravityAdapter)

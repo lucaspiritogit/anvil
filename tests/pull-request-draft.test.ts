@@ -28,7 +28,7 @@ test('drafts isolated read-only PR fields with validation, cleanup and real ACP 
     },
     async close() { closed += 1 }
   }
-  const manager = new AgentProcessManager(executor, executor)
+  const manager = new AgentProcessManager(executor)
   onTestCleanup(() => manager.close())
   let lifecycleEvents = 0
   for (const name of ['event', 'exit', 'session', 'usage']) manager.on(name, () => { lifecycleEvents += 1 })

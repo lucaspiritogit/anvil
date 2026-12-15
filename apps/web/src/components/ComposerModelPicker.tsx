@@ -11,7 +11,7 @@ import { AgentIcon } from './AgentIcon'
 import { ProviderIcon } from './ProviderIcon'
 import { BAYER, CELL } from './dither-kit/dither-paint'
 
-import { catalogueModelOptions, describeModel, groupModelsBySubscription, modelMatchesQuery, type ModelOption } from '../model-options'
+import { catalogueModelOptions, describeModel, modelMatchesQuery, type ModelOption } from '../model-options'
 
 /** Thinking levels, picked on the reasoning slider of the model in the details panel. */
 export interface ModelEffortChoice {
@@ -135,7 +135,6 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   }
   const search = query.trim()
   const filtered = options.filter((option) => modelMatchesQuery(option, search))
-  const subscriptionGroups = groupModelsBySubscription(filtered)
   const preview = options.find((option) => option.id === previewId) ?? options.find((option) => option.id === value) ?? filtered[0]
   const previewLevels = preview ? levelsOf(preview.id) : []
   const previewSelected = Boolean(preview) && providerId === agentId && preview?.id === value
@@ -237,12 +236,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               buttons[nextIndex]?.focus()
             }}
           >
-            {providerId === 'opencode' ? subscriptionGroups.map((group) => (
-              <div key={group.id} role="group" aria-label={group.id === 'other' ? group.title : `${group.title} models`} className="border-t border-line pb-1 first:border-t-0 last:pb-0">
-                <h3 className="px-2.5 pb-1 pt-2.5 text-[11px] font-medium text-faint">{group.title}</h3>
-                {group.models.map((option) => <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} onPreview={setPreviewId} />)}
-              </div>
-            )) : filtered.map((option) => <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} onPreview={setPreviewId} />)}
+            {filtered.map((option) => <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} onPreview={setPreviewId} />)}
             {loading && <p role="status" className="px-3 py-4 text-xs text-dim">Loading models…</p>}
             {signInRequired && (
               <div role="status" className="flex flex-col items-center gap-3 px-3 py-6 text-center text-xs text-dim">

@@ -225,8 +225,7 @@ export class AgentProcessManager extends EventEmitter {
   private readonly clients = new Map<string, AgentExecutor>()
 
   constructor(
-    private readonly openCodeClient?: AgentExecutor,
-    private readonly codexClient?: AgentExecutor,
+    private readonly injectedClient?: AgentExecutor,
     private readonly createExecutor = (agentId: string, workspace: WorkspaceExecutionContext, catalogue?: () => Promise<ProviderModelList>): AgentExecutor => getAgentAdapter(agentId).createExecutor(workspace, catalogue),
     private readonly taskWorkspace?: (taskId: string) => WorkspaceExecutionContext,
     private readonly openTaskTools?: (taskId: string, selection: TaskToolSelection) => Promise<TaskToolConnection>,
@@ -239,8 +238,7 @@ export class AgentProcessManager extends EventEmitter {
     const key = JSON.stringify([workspace.workspaceId, agent.id])
     let client = this.clients.get(key)
     if (!client) {
-      const injected = agent.executionProtocol === 'codex-app-server' ? this.codexClient : agent.id === 'opencode' ? this.openCodeClient : undefined
-      client = injected ?? this.createExecutor(agent.id, workspace, () => listModels(agent, workspace))
+      client = this.injectedClient ?? this.createExecutor(agent.id, workspace, () => listModels(agent, workspace))
       this.clients.set(key, client)
     }
     return client
@@ -759,7 +757,7 @@ export class AgentProcessManager extends EventEmitter {
       for (const execution of this.serverExecutions.values()) execution.abort()
       await Promise.all([
         ...processes, ...this.completions,
-        ...[...new Set([...this.clients.values(), this.openCodeClient, this.codexClient])].map((client) => client?.close?.())
+        ...[...new Set([...this.clients.values(), this.injectedClient])].map((client) => client?.close?.())
       ])
     })
     return this.shutdown

@@ -2,12 +2,11 @@ import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import { createHttpClient, createRpcInvoker } from './http-client'
 import { createMachineRouter, type MachinesHost } from './machines'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
-import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol/types'
+import type { WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
 import { createEventLatch } from '@anvil/protocol/event-latch'
 import type { IpcArgs, IpcInvokeChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { AgentCommandList } from '@anvil/protocol/agent-commands'
-import { DesignPdfUnavailableError, isDesignPdfUnavailable } from '@anvil/protocol/browser-host'
 import type { BrowserNavigationRequest, BrowserObservationLayout, BrowserObservationState, BrowserViewportRequest } from '@anvil/protocol/browser-observation'
 import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
@@ -16,7 +15,6 @@ import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { PortExposeRequest, PortForward, PortForwardGrant } from '@anvil/protocol/ports'
 import type { DesktopPortForward } from '@anvil/protocol/desktop-requests'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
-import type { Design, DesignActivity, DesignActivityChanged, DesignCanvas, DesignChanged, DesignElementEditResult, DesignFrameContent, DesignFrameEditResult, DesignFrameHtml, DesignFramePatch, DesignHistoryResult, DesignHistoryState, DesignLibrary, DesignPdfExport, DesignSelection } from '@anvil/protocol/design'
 import type {
   Workspace,
   WorkspaceSnapshot,
@@ -371,51 +369,6 @@ export function createAnvilApi(url: string, host: ClientHost) {
       onSelected: (handler: (snapshot: WorkspaceSnapshot) => void): (() => void) => subscribe('workspaces:selected', handler),
       onPreferencesChanged: (handler: (change: { workspaceId: string; preferences: WorkspacePreferences }) => void): (() => void) => subscribe('workspaces:preferences:changed', handler)
     },
-    designs: {
-      list: (workspaceId: string): Promise<Design[]> => invoke('designs:list', workspaceId),
-      create: (workspaceId: string, name: string): Promise<Design> => invoke('designs:create', { workspaceId, name }),
-      rename: (workspaceId: string, designId: string, name: string): Promise<Design> => invoke('designs:rename', { workspaceId, designId, name }),
-      remove: (workspaceId: string, designId: string): Promise<void> => invoke('designs:delete', { workspaceId, designId }),
-      open: async (workspaceId: string, designId: string): Promise<string> => {
-        const token: string = await invoke('designs:open', { workspaceId, designId })
-        return `${url}/design-files/${token}/${designId}/`
-      },
-      canvas: (workspaceId: string, designId: string): Promise<DesignCanvas> => invoke('designs:canvas', { workspaceId, designId }),
-      addPage: (workspaceId: string, designId: string, name: string): Promise<DesignCanvas> => invoke('designs:addPage', { workspaceId, designId, name }),
-      renamePage: (workspaceId: string, designId: string, pageId: string, name: string): Promise<DesignCanvas> => invoke('designs:renamePage', { workspaceId, designId, pageId, name }),
-      deletePage: (workspaceId: string, designId: string, pageId: string): Promise<DesignCanvas> => invoke('designs:deletePage', { workspaceId, designId, pageId }),
-      viewPage: (workspaceId: string, designId: string, pageId: string): Promise<void> => invoke('designs:viewPage', { workspaceId, designId, pageId }),
-      exportBundle: (workspaceId: string, designId: string): Promise<{ filename: string; blob: Blob }> => client.downloadDesignBundle(workspaceId, designId),
-      importBundle: (workspaceId: string, file: Blob, name?: string): Promise<Design> => client.uploadDesignBundle(workspaceId, file, name),
-      exportPdf: async (workspaceId: string, designId: string, scope: { pageId?: string; frameIds?: string[] } = {}): Promise<{ filename: string; blob: Blob; pages: number }> => {
-        let result: DesignPdfExport
-        try {
-          result = await invoke('designs:exportPdf', { workspaceId, designId, ...scope })
-        } catch (error) {
-          if (isDesignPdfUnavailable(error)) throw new DesignPdfUnavailableError()
-          throw error
-        }
-        const binary = atob(result.pdf)
-        return { filename: result.filename, pages: result.pages, blob: new Blob([Uint8Array.from(binary, (character) => character.charCodeAt(0))], { type: 'application/pdf' }) }
-      },
-      addReferences: (workspaceId: string, designId: string, images: TaskImageAttachment[], place: boolean): Promise<{ files: string[]; frameIds: string[] }> => invoke('designs:addReferences', { workspaceId, designId, images, place }),
-      frameHtml: (workspaceId: string, designId: string, frameId: string): Promise<DesignFrameContent> => invoke('designs:frame', { workspaceId, designId, frameId }),
-      editElement: (input: IpcRequests['designs:editElement']): Promise<DesignElementEditResult> => invoke('designs:editElement', input),
-      updateFrame: (workspaceId: string, designId: string, frameId: string, patch: DesignFramePatch, coalesce?: boolean): Promise<DesignFrameEditResult> => invoke('designs:updateFrame', { workspaceId, designId, frameId, patch, ...(coalesce ? { coalesce } : {}) }),
-      deleteFrame: (workspaceId: string, designId: string, frameId: string): Promise<DesignHistoryState> => invoke('designs:deleteFrame', { workspaceId, designId, frameId }),
-      duplicateFrame: (workspaceId: string, designId: string, frameId: string): Promise<DesignFrameEditResult> => invoke('designs:duplicateFrame', { workspaceId, designId, frameId }),
-      undo: (workspaceId: string, designId: string): Promise<DesignHistoryResult> => invoke('designs:undo', { workspaceId, designId }),
-      redo: (workspaceId: string, designId: string): Promise<DesignHistoryResult> => invoke('designs:redo', { workspaceId, designId }),
-      history: (workspaceId: string, designId: string): Promise<DesignHistoryState> => invoke('designs:history', { workspaceId, designId }),
-      select: (workspaceId: string, designId: string, selection: DesignSelection[], sent?: boolean): Promise<void> => invoke('designs:select', { workspaceId, designId, selection, ...(sent ? { sent } : {}) }),
-      handoff: (input: IpcRequests['designs:handoff']): Promise<Task> => invoke('designs:handoff', input),
-      link: (workspaceId: string, designId: string, projectId: string | null): Promise<Design> => invoke('designs:link', { workspaceId, designId, projectId }),
-      library: (workspaceId: string, designId: string): Promise<DesignLibrary> => invoke('designs:library', { workspaceId, designId }),
-      activity: (workspaceId: string, designId: string): Promise<DesignActivity | null> => invoke('designs:activity', { workspaceId, designId }),
-      onFrame: (handler: (frame: DesignFrameHtml) => void): (() => void) => subscribe('design:frame', handler),
-      onActivity: (handler: (change: DesignActivityChanged) => void): (() => void) => subscribe('design:activity', handler),
-      onChanged: (handler: (change: DesignChanged) => void): (() => void) => subscribe('design:changed', handler)
-    },
     github: {
       credentialStatus: (): Promise<GitHubCredentialStatus> => invoke('github:credential-status'),
       setToken: (token: string): Promise<GitHubCredentialStatus> => invoke('github:set-token', token),
@@ -512,6 +465,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       cancel: (taskId: string): Promise<boolean> => invoke('tasks:cancel', taskId),
       delete: (taskId: string): Promise<void> => invoke('tasks:delete', taskId),
       settle: (taskId: string): Promise<Task> => invoke('tasks:settle', taskId),
+      unarchive: (taskId: string): Promise<Task> => invoke('tasks:unarchive', taskId),
       mergePreview: (taskId: string): Promise<TaskMergePreview> => invoke('tasks:merge-preview', taskId),
       approve: (input: IpcRequests['tasks:approve']): Promise<Task> => invoke('tasks:approve', input),
       mergeAndPushPreview: (taskId: string): Promise<TaskMergeAndPushPreview> => invoke('tasks:merge-and-push-preview', taskId),

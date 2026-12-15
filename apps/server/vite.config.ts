@@ -38,9 +38,7 @@ export default defineConfig({
   plugins: [forbidElectron, copyRuntimeAssets],
   publicDir: false,
   ssr: {
-    // The OpenCode SDK and parse5 only publish ESM exports, and fflate is not a root dependency. Bundle them so this server's
-    // CommonJS output never asks Node or Electron to require the packages.
-    noExternal: ['@anvil/app-data', '@anvil/protocol', '@opencode-ai/sdk', 'parse5', 'entities', 'fflate']
+    noExternal: ['@anvil/app-data', '@anvil/protocol']
   },
   build: {
     ssr: resolve(import.meta.dirname, 'src/index.ts'),

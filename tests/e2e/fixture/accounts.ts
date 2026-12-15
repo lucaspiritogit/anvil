@@ -61,7 +61,7 @@ export function fixtureAccounts(name: (id: string) => string, busy: boolean): An
       }
       const sessionId = crypto.randomUUID()
       const deviceAuth = input.agentId === 'codex' && input.method === 'deviceAuth'
-      return publish({ ...state, status: 'pending', sessionId, terminalSessionId: input.agentId === 'opencode' || input.agentId === 'claude' || input.agentId === 'antigravity' || deviceAuth ? `auth-${sessionId}` : undefined,
+      return publish({ ...state, status: 'pending', sessionId, terminalSessionId: input.agentId === 'claude' || input.agentId === 'antigravity' || deviceAuth ? `auth-${sessionId}` : undefined,
         ...(input.agentId === 'antigravity' ? { authAction: 'sign-in' as const } : {}),
         ...(input.agentId === 'codex' && input.method === 'chatgpt' ? { authUrl: 'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=fixture' } : {}),
         message: deviceAuth ? 'Complete Codex sign-in in the terminal panel: open the link and enter the one-time code.' : 'Complete the native sign-in for this workspace.' })
