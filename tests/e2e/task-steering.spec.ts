@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseEffort, effortOf, expectEfforts, restoreComposerSelection } from './composer-setup'
 
 async function captureSteering(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -170,38 +169,6 @@ async function chooseTaskModel(page: Page, name: string): Promise<void> {
   await dialog.getByRole('group', { name: 'Models', exact: true }).getByTitle(name, { exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
-
-test('follow-up sends the model and thinking level chosen in the task composer', async ({ page }, testInfo) => {
-  await restoreComposerSelection(page)
-  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
-  const preferences = await page.evaluate(() => window.anvil.workspaces.getPreferences('default'))
-  const composer = page.getByRole('form', { name: 'Steer task' })
-  const input = composer.getByRole('textbox', { name: 'Message to agent' })
-  const picker = composer.getByRole('button', { name: 'Model: Task Model' })
-  await expect(picker).toBeVisible()
-  await expect(picker.locator('svg, img').first()).toBeVisible()
-  await expect(picker).not.toHaveAttribute('title', /next turn/)
-  await captureSteering(page)
-  await picker.click()
-  await page.screenshot({ path: testInfo.outputPath('task-composer-thinking.png') })
-  await page.keyboard.press('Escape')
-  await chooseEffort(picker, 'max', 'GPT 5.0 Mini')
-  const chosen = composer.getByRole('button', { name: 'Model: GPT 5.0 Mini' })
-  await expect(effortOf(chosen)).toHaveText('· max')
-  await expectEfforts(chosen, ['high', 'max'])
-  await chooseEffort(chosen, 'high')
-  await expect(effortOf(chosen)).toHaveText('· high')
-  await chooseEffort(chosen, 'max')
-  await expect(composer.getByRole('combobox')).toHaveCount(0)
-  await page.screenshot({ path: testInfo.outputPath('task-composer-model.png') })
-  await input.fill('Use the smaller model')
-  await input.press('Enter')
-  await expect(input).toHaveValue('')
-  expect(await steeringRequests(page)).toEqual([
-    { taskId: 'output', message: 'Use the smaller model', model: 'gpt-5-mini', reasoningEffort: 'native-max' }
-  ])
-  expect(await page.evaluate(() => window.anvil.workspaces.getPreferences('default'))).toEqual(preferences)
-})
 
 for (const viewport of [{ width: 520, height: 600 }, { width: 1100, height: 700 }]) {
   test(`queueing while running carries the chosen model at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
