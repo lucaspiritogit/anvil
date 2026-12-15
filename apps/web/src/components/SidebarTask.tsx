@@ -28,8 +28,8 @@ const TASK_INDICATORS = {
   openPullRequest: { glyph: 'done', icon: 'git-branch', label: 'Open PR', tone: 'text-ok', meta: 'text-ok-text' },
   resolving: { glyph: 'running', label: 'Resolving conflicts', tone: 'text-run', meta: 'text-run-text' },
   shipping: { glyph: 'running', icon: 'arrow-big-up', label: 'Shipping', tone: 'text-run animate-breathe', meta: 'text-run-text', quiet: true },
-  reviewable: { glyph: 'review', label: 'Ready to ship', tone: 'text-review', meta: 'text-review-text' },
-  failed: { glyph: 'failed', label: 'Failed', tone: 'text-danger', meta: 'text-danger-text' }
+  reviewable: { glyph: 'review', label: 'Ready to ship', tone: 'text-review', meta: 'text-review-text', quiet: true },
+  failed: { glyph: 'failed', label: 'Failed', tone: 'text-danger', meta: 'text-danger-text', quiet: true }
 } as const satisfies Record<string, { glyph: StatusGlyphName; icon?: IconName; label: string; tone: string; meta: string; quiet?: boolean }>
 
 
@@ -59,13 +59,11 @@ function taskIssueIndicator(presentation: NonNullable<ReturnType<typeof taskIssu
     case 'working':
       return { ...TASK_INDICATORS.running, label: presentation.label }
     case 'blocked':
-      return { ...TASK_INDICATORS.failed, label: presentation.label }
+      return { ...TASK_INDICATORS.failed, label: presentation.label, quiet: false }
     case 'complete':
       return { ...TASK_INDICATORS.done, label: presentation.label }
   }
 }
-
-const expandedSubtasks = new Set<string>()
 
 function relativeAge(timestamp: number, now: number): string {
   const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000))
@@ -79,6 +77,7 @@ const LANDING_MS = 2000
 
 interface SidebarTaskProps {
   task: Task
+  machineName: string
   snapshot?: TaskIssueSnapshot | null
   project?: Project
   now: number
@@ -104,7 +103,7 @@ function sameSidebarTaskProps(previous: SidebarTaskProps, next: SidebarTaskProps
     : Object.is(a, b))
 }
 
-export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, now, active, compact = false, rowProps, onNavigate }: SidebarTaskProps): JSX.Element {
+export const SidebarTask = memo(function SidebarTask({ task, machineName, snapshot, project, now, active, compact = false, rowProps, onNavigate }: SidebarTaskProps): JSX.Element {
   const openTask = useStore((state) => state.openTask)
   const settleTask = useStore((state) => state.settleTask)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
@@ -113,16 +112,6 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
   const shipping = useStore((state) => Boolean(state.shippingTaskIds[task.id]))
   const [settling, setSettling] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [expanded, setExpanded] = useState(() => expandedSubtasks.has(task.id))
-  const toggleExpanded = (): void => {
-    const next = !expanded
-    setExpanded(next)
-    if (next) expandedSubtasks.add(task.id)
-    else expandedSubtasks.delete(task.id)
-  }
-  const childCount = snapshot?.children.length ?? 0
-  const hasChildren = childCount > 0
-  const showChildren = compact || expanded
   const eligible = canSettleTask(task)
   const deadline = settlementDeadline(task)
   const presentation = taskIssuePresentation(task, snapshot)
@@ -167,7 +156,15 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
     }
   }
 
+  const machine = (
+    <span className="flex max-w-[38%] shrink-0 items-center gap-1 font-mono text-[11px] text-dim" title={`Server: ${machineName}`}>
+      <Icon icon="pc-case" size={12} className="shrink-0" aria-hidden="true" />
+      <span className="truncate">{machineName}</span>
+    </span>
+  )
+
   const title = [
+    `Server: ${machineName}`,
     ...(project ? [project.name] : []),
     task.prompt,
     ...(task.pullRequest ? [task.pullRequest.url, `${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`] : [])
@@ -192,18 +189,7 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
       <article
         className={cn(
           'group relative overflow-hidden transition-colors duration-[120ms]',
-          compact
-            ? active
-              ? 'bg-ember-950 shadow-[inset_2px_0_0_var(--color-accent)]'
-              : 'hover:bg-hover'
-            : cn(
-                'border',
-                active
-                  ? 'border-ember-800 bg-ember-950 shadow-[inset_2px_0_0_var(--color-accent)]'
-                  : finishedUnseen
-                    ? 'border-line-strong bg-raised hover:bg-hover'
-                    : 'border-line bg-raised hover:border-line-strong hover:bg-hover'
-              ),
+          active ? 'bg-ember-950 shadow-[inset_2px_0_0_var(--color-accent)]' : 'hover:bg-hover',
           landing && 'sidebar-task-landed'
         )}
       >
@@ -213,7 +199,7 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
           aria-current={active ? 'page' : undefined}
           className={cn(
             'relative z-10 flex w-full min-w-0 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent',
-            compact ? 'items-center gap-2 px-3.5 py-2' : 'flex-col gap-1.5 px-3 py-2.5'
+            compact ? 'items-center gap-2 px-3.5 py-2' : 'flex-col gap-0.5 px-3.5 py-2'
           )}
           onClick={open}
           onPointerEnter={active ? undefined : () => intendToOpenTask(task.id)}
@@ -229,6 +215,7 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
               <span className={cn('min-w-0 flex-1 truncate text-xs', active ? 'font-medium text-fg' : 'text-dim')}>
                 <SessionTitle task={task} />
               </span>
+              {machine}
               <span className={cn('shrink-0 font-mono text-[11px]', active ? 'text-soft' : 'text-dim')}>
                 {relativeAge(task.settledAt ?? task.startedAt, now)}
               </span>
@@ -254,39 +241,24 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
                   {relativeAge(task.endedAt ?? task.startedAt, now)}
                 </span>
               </span>
-              {(project || showStatusLabel) && (
-                <span className="flex w-full min-w-0 items-center gap-2 font-mono text-[11px] leading-4">
-                  {project ? (
-                    <span className="flex w-[18px] shrink-0 justify-center">
-                      <ProjectAvatar project={project} size={18} />
-                    </span>
-                  ) : (
-                    <span aria-hidden="true" className="w-[18px] shrink-0" />
-                  )}
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {project && (
-                      <span className={cn('min-w-0 truncate', active ? 'text-soft' : 'text-dim')}>
-                        {project.name}
-                      </span>
-                    )}
-                    {project && showStatusLabel && (
-                      <span aria-hidden="true" className="shrink-0 text-faint">·</span>
-                    )}
-                    {showStatusLabel && indicator && (
-                      <span className={cn('shrink-0 lowercase', indicator.meta)}>
-                        {indicator.label}
-                      </span>
-                    )}
-                  </span>
-                </span>
-              )}
               <span className="flex w-full min-w-0 items-center gap-2 font-mono text-[11px] leading-4">
-                <span aria-hidden="true" className="flex w-[18px] shrink-0 justify-center">
-                  <Icon icon="git-branch" size={12} className={active ? 'text-dim' : 'text-faint'} aria-hidden="true" />
+                <span className="flex w-[18px] shrink-0 justify-center">
+                  {project && <ProjectAvatar project={project} size={18} />}
                 </span>
-                <span className={cn('min-w-0 flex-1 truncate', active ? 'text-soft' : 'text-dim')}>
-                  {task.branchName ?? 'no branch'}
+                <span className={cn('flex min-w-0 flex-1 items-center gap-1.5', active ? 'text-soft' : 'text-dim')}>
+                  {project && <span className="truncate">{project.name}</span>}
+                  {task.branchName && (
+                    <span className="min-w-0 flex-1 truncate text-faint" title={task.branchName}>
+                      {project && '· '}{task.branchName}
+                    </span>
+                  )}
+                  {showStatusLabel && indicator && (
+                    <span className={cn('shrink-0 lowercase', indicator.meta)}>
+                      {indicator.label}
+                    </span>
+                  )}
                 </span>
+                {machine}
                 <span
                   className="flex shrink-0 items-center"
                   title={task.model ? `${task.agentLabel} · ${describeModel(task.model, task.agentId).name}` : task.agentLabel}
@@ -313,41 +285,7 @@ export const SidebarTask = memo(function SidebarTask({ task, snapshot, project, 
             {error}
           </p>
         )}
-        {!compact && hasChildren && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-controls={`subtasks-${task.id}`}
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} subtasks: ${taskName(task)}`}
-            className="relative z-10 flex w-full items-center justify-between gap-2 border-t border-line/70 px-3 py-1.5 font-mono text-[11px] text-dim hover:bg-white/5 hover:text-fg focus-visible:outline focus-visible:outline-accent"
-            onClick={toggleExpanded}
-          >
-            <span>{childCount} {childCount === 1 ? 'subtask' : 'subtasks'}</span>
-            <Icon icon="chevron-down" size={14} className={cn('transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
-          </button>
-        )}
       </article>
-      {hasChildren && showChildren && (
-        <ol
-          id={`subtasks-${task.id}`}
-          aria-label={`Subtasks of ${taskName(task)}`}
-          className={cn(
-            'border-l border-line space-y-0.5',
-            compact ? 'ml-9 mr-3.5 mt-0.5 mb-1.5 pl-2' : 'ml-4 mr-0.5 mt-1 mb-0.5 pl-2.5'
-          )}
-        >
-          {snapshot?.children.map((issue) => (
-            <li key={issue.id}>
-              <div
-                className="flex w-full min-w-0 items-center gap-2 min-h-7 px-2 py-1 text-left font-mono text-[11px] text-dim"
-                title={issue.title}
-              >
-                <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
     </li>
   )
 }, sameSidebarTaskProps)

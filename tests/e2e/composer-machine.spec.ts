@@ -13,7 +13,7 @@ test('the composer machine picker is hidden outside the desktop app', async ({ p
 test('the composer machine picker picks where the next session runs without switching servers', async ({ page }) => {
   await page.goto(`${fixture}?electron`)
   const trigger = page.getByRole('button', { name: 'Machine', exact: true })
-  await expect(trigger).toHaveText('Local')
+  await expect(trigger).toHaveText('Studio')
   await expect(page.getByRole('form', { name: 'Start a task' }).getByRole('button', { name: 'Machine', exact: true })).toHaveCount(0)
   expect((await trigger.boundingBox())!.y).toBeLessThan((await page.getByRole('form', { name: 'Start a task' }).boundingBox())!.y)
 
@@ -30,16 +30,16 @@ test('the composer machine picker picks where the next session runs without swit
   await url.fill('https://Builder.Example:443/')
   await url.press('Enter')
   await expect(dialog).toHaveCount(0)
-  await expect(trigger).toHaveText('builder.example')
+  await expect(trigger).toHaveText('Build-PC')
   expect(await page.evaluate(() => window.desktopServerTest.calls)).toEqual([])
   expect(await page.evaluate(() => window.desktopServerTest.reconnects)).toBe(0)
 
   await page.reload()
-  await expect(trigger).toHaveText('builder.example')
+  await expect(trigger).toHaveText('Build-PC')
   await trigger.click()
-  await expect(machines.getByRole('button', { name: /builder\.example/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(machines.getByRole('button', { name: /Build-PC/ })).toHaveAttribute('aria-pressed', 'true')
   await machines.getByRole('button', { name: /This computer/ }).click()
-  await expect(trigger).toHaveText('Local')
+  await expect(trigger).toHaveText('Studio')
   expect(await page.evaluate(() => window.desktopServerTest.calls)).toEqual([])
 })
 
@@ -49,13 +49,13 @@ test('choosing this computer while the home server is remote starts the session 
   })
   await page.goto(`${fixture}?electron`)
   const trigger = page.getByRole('button', { name: 'Machine', exact: true })
-  await expect(trigger).toHaveText('home.example')
+  await expect(trigger).toHaveText('Home-PC')
 
   await trigger.click()
   const machines = page.getByRole('dialog', { name: 'Choose machine' }).getByRole('list', { name: 'Machines' })
-  await expect(machines.getByRole('button', { name: /home\.example/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(machines.getByRole('button', { name: /Home-PC/ })).toHaveAttribute('aria-pressed', 'true')
   await machines.getByRole('button', { name: /This computer/ }).click()
-  await expect(trigger).toHaveText('Local')
+  await expect(trigger).toHaveText('Studio')
 
   await page.getByRole('button', { name: 'Project', exact: true }).click()
   await page.getByRole('dialog', { name: 'Choose project' }).getByRole('button', { name: /^Anvil/ }).first().click()
@@ -65,4 +65,14 @@ test('choosing this computer while the home server is remote starts the session 
   await composer.getByRole('button', { name: 'Send', exact: true }).click()
   const localId = Array.from('http://127.0.0.1:4780', (character) => character.charCodeAt(0).toString(16)).join('').slice(0, 16)
   await expect.poll(() => page.evaluate(() => window.desktopServerTest.machineStarts.map((start) => start.machineId))).toEqual([localId])
+})
+
+test('sidebar identifies the execution computer for active and archived tasks', async ({ page }) => {
+  await page.goto(`${fixture}?electron&machineNames`)
+  const sidebar = page.locator('#task-sidebar')
+  await expect(sidebar.locator('[data-task-id="review"]')).toContainText('Studio')
+  await expect(sidebar.locator('[data-task-id="running"]')).toContainText('Build-PC')
+  await sidebar.getByRole('button', { name: /Archived/ }).click()
+  await expect(sidebar.locator('[data-task-id="settled"]')).toContainText('Build-PC')
+  await expect(sidebar).not.toContainText('build.example.com')
 })

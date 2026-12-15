@@ -188,6 +188,7 @@ const composer = object({
 })
 
 const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
+  'app:machine-name': none,
   'app:caffeine': none,
   'app:update-state': none,
   'app:update-check': optional(object({ force: optional(boolean) })),

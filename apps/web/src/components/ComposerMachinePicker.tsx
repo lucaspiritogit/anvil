@@ -1,3 +1,4 @@
+import { useMachines, useMachineNames } from '../hooks/use-machine-names'
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import { serverAddress } from '@anvil/protocol/server-address'
@@ -9,36 +10,6 @@ const STORAGE_KEY = 'anvil.composer-machine'
 
 function failure(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
-}
-
-export function useMachines(): DesktopMachine[] {
-  const api = window.anvil.machines
-  const [machines, setMachines] = useState<DesktopMachine[]>(() => api?.list() ?? [])
-  useEffect(() => {
-    if (!api) return
-    setMachines(api.list())
-    return api.onChanged(setMachines)
-  }, [api])
-  return machines
-}
-
-function useHomeServer(): string | null {
-  const connection = window.anvil.serverConnection
-  const [home, setHome] = useState<string | null>(null)
-  useEffect(() => {
-    if (!connection) return
-    let active = true
-    void connection.get().then((state) => {
-      if (active) setHome(state.target.mode === 'remote' ? state.url : null)
-    }, () => {})
-    const stop = connection.onChanged((state) => setHome(state.target.mode === 'remote' ? state.url : null))
-    return () => { active = false; stop() }
-  }, [connection])
-  return home
-}
-
-function hostOf(url: string): string {
-  try { return new URL(url).host } catch { return url }
 }
 
 export function useComposerMachine(): [string | null, (machineId: string | null) => void] {
@@ -63,18 +34,16 @@ export function ComposerMachinePicker({ value, onChange, disabled = false }: {
   disabled?: boolean
 }): JSX.Element | null {
   const api = window.anvil.machines
-  const machines = useMachines()
-  const home = useHomeServer()
+  const { machines, home, homeLabel } = useMachineNames()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
 
   if (!api) return null
 
   const selected = machines.find((machine) => machine.id === value)
-  const homeLabel = home ? hostOf(home) : 'Local'
-  const label = selected ? (selected.local ? 'Local' : selected.label) : homeLabel
-  const description = selected ? (selected.local ? 'This computer' : `Remote server ${selected.url}`) : home ? `Home server ${home}` : 'This computer'
-  const title = selected ? (selected.local ? 'New sessions run on this computer' : `New sessions run on ${selected.url}`) : home ? `New sessions run on ${home}` : 'New sessions run on this computer'
+  const label = selected?.label ?? homeLabel
+  const description = selected ? (selected.local ? 'This computer' : `Remote server ${label}`) : home ? `Home server ${label}` : 'This computer'
+  const title = `New sessions run on ${label}`
 
   return (
     <>
@@ -99,6 +68,7 @@ export function ComposerMachinePicker({ value, onChange, disabled = false }: {
         anchorRef={triggerRef}
         machines={machines}
         home={home}
+        homeLabel={homeLabel}
         value={selected?.id ?? null}
         add={api.add}
         onChange={onChange}
@@ -108,10 +78,11 @@ export function ComposerMachinePicker({ value, onChange, disabled = false }: {
   )
 }
 
-function MachinePickerDialog({ anchorRef, machines, home, value, add, onChange, onClose }: {
+function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add, onChange, onClose }: {
   anchorRef: RefObject<HTMLButtonElement | null>
   machines: DesktopMachine[]
   home: string | null
+  homeLabel: string
   value: string | null
   add: (url: string) => Promise<DesktopMachine[]>
   onChange: (machineId: string | null) => void
@@ -182,9 +153,9 @@ function MachinePickerDialog({ anchorRef, machines, home, value, add, onChange, 
         </header>
         <ul aria-label="Machines" className="min-h-0 flex-1 overflow-y-auto py-1">
           {home
-            ? row('home', value === null, 'server', hostOf(home), 'Home server this window uses', null)
-            : row('local', value === null, 'pc-case', 'This computer', 'Anvil server this window uses', null)}
-          {machines.map((machine) => row(machine.id, value === machine.id, machine.local ? 'pc-case' : 'server', machine.label, machine.local ? 'Local Anvil server' : machine.url, machine.id))}
+            ? row('home', value === null, 'server', homeLabel, 'Home server this window uses', null)
+            : row('local', value === null, 'pc-case', homeLabel, 'This computer', null)}
+          {machines.map((machine) => row(machine.id, value === machine.id, machine.local ? 'pc-case' : 'server', machine.label, machine.local ? 'This computer' : 'Remote server', machine.id))}
         </ul>
         <div className="border-t border-line p-2">
           {adding ? (

@@ -5,6 +5,7 @@ import type { PortExposeRequest } from './ports'
 
 /** Shared domain request contracts for the runtime and HTTP clients. */
 export interface IpcRequests {
+  'app:machine-name': undefined
   'app:caffeine': undefined
   'app:update-state': undefined
   'app:update-check': { force?: boolean } | undefined

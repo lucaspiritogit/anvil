@@ -573,6 +573,11 @@ let desktopServerState: DesktopServerConnectionState = savedDesktopTarget?.mode 
 const desktopRemotes: string[] = JSON.parse(localStorage.getItem('fixture:desktop-remotes') ?? 'null') ?? (savedDesktopTarget?.mode === 'remote' ? [savedDesktopTarget.url] : [])
 desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
 const desktopMachine = (url: string): DesktopMachine => ({ id: Array.from(url, (character) => character.charCodeAt(0).toString(16)).join('').padEnd(16, '0').slice(0, 16), url, label: new URL(url).host })
+if (query.has('machineNames')) {
+  const url = 'https://build.example.com:4780'
+  desktopRemotes.push(url)
+  tasks = tasks.map((task) => ['running', 'settled'].includes(task.id) ? { ...task, machineId: desktopMachine(url).id } : task)
+}
 const machineListeners = new Set<(machines: DesktopMachine[]) => void>()
 const fixtureMachines = (): DesktopMachine[] => desktopServerState.target.mode === 'remote'
   ? [{ ...desktopMachine('http://127.0.0.1:4780'), label: 'This computer', local: true }, ...desktopRemotes.filter((url) => url !== desktopServerState.url).map(desktopMachine)]
@@ -736,6 +741,10 @@ window.anvil = {
   },
   platform: query.get('platform') === 'darwin' ? 'darwin' : query.get('platform') === 'win32' ? 'win32' : 'linux',
   app: {
+    machineName: async (id?: string) => {
+      if (id) return fixtureMachines().find((machine) => machine.id === id)?.local ? 'Studio' : 'Build-PC'
+      return desktopServerState.target.mode === 'remote' ? 'Home-PC' : 'Studio'
+    },
     onReady: (handler: () => void) => subscribeReadiness((value) => { if (value.ok) handler() }),
     onInitFailed: (handler: (message: string) => void) => subscribeReadiness((value) => { if (!value.ok) handler(value.message) }),
     openRepositoryUrl: async () => {},

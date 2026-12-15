@@ -1,4 +1,5 @@
 import { createCaffeineActivity } from './caffeine-activity'
+import { hostname } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { createHandlerRegistry, type HandlerContext } from './handler-registry'
 import { createCredentialEncryption } from './credential-encryption'
@@ -114,6 +115,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     broadcast('task-result-notice:changed', change)
   })
   const caffeineActivity = createCaffeineActivity(store)
+  ipc.handle('app:machine-name', () => hostname().split('.')[0])
   ipc.handle('app:caffeine', () => caffeineActivity.snapshot())
   const stopCaffeineActivity = caffeineActivity.subscribe((state) => broadcast('app:caffeine', state))
   const serverUpdates = createServerUpdates({

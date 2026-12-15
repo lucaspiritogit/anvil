@@ -1,5 +1,5 @@
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
-import { createHttpClient } from './http-client'
+import { createHttpClient, createRpcInvoker } from './http-client'
 import { createMachineRouter, type MachinesHost } from './machines'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
 import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol/types'
@@ -258,6 +258,12 @@ export function createAnvilApi(url: string, host: ClientHost) {
     /** Drives the platform-dependent half of the keyboard shortcuts. */
     platform: host.platform,
     app: {
+      machineName: async (machineId?: string): Promise<string> => {
+        if (!machineId) return invoke('app:machine-name')
+        const machine = router.machines().find((entry) => entry.id === machineId)
+        if (!machine) throw new Error('Unknown machine')
+        return createRpcInvoker(`${url}/machines/${machine.id}`)('app:machine-name', undefined)
+      },
       onReady: (handler: () => void): (() => void) =>
         appReadiness.subscribe((readiness) => { if (readiness.ok) handler() }),
       onInitFailed: (handler: (message: string) => void): (() => void) =>
