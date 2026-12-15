@@ -488,6 +488,7 @@ export interface ConnectionsStatus {
   headlessAccess?: HeadlessAccessMode
   tailscaleHttps: boolean
   tailscaleUrl?: string
+  tailscalePort?: number
   tailscaleSetupUrl?: string
   allowOtherDevices: boolean
   passwordConfigured: boolean
@@ -500,6 +501,7 @@ export interface ConnectionsConfigure {
   allowOtherDevices: boolean
   password?: string
   tailscaleHttps?: boolean
+  tailscaleHttpsPort?: number
 }
 
 export interface ConnectionsStatusChange {
@@ -762,6 +764,8 @@ export interface Settings {
   allowOtherDevices: boolean
   /** Serve Anvil over HTTPS within the connected Tailscale network. */
   tailscaleHttps: boolean
+  /** Preferred Tailscale HTTPS port; Anvil falls back to a free port when it is taken. */
+  tailscaleHttpsPort: number
   /** Accelerator per shortcut, e.g. `{ toggleSidebar: 'Mod+B' }`. */
   keybindings: Keybindings
   /** Shiki themes used to highlight diffs, one per colour scheme. */

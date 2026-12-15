@@ -248,8 +248,16 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
   const [password, setPassword] = useState('')
   const [passwordPurpose, setPasswordPurpose] = useState<'lan' | 'replace' | null>(null)
   const [requestError, setRequestError] = useState('')
+  const savedTailscalePort = useStore((s) => s.settings?.tailscaleHttpsPort ?? 443)
+  const [tailscalePort, setTailscalePort] = useState(savedTailscalePort)
+  const [tailscalePortDraft, setTailscalePortDraft] = useState(String(savedTailscalePort))
   const statusRevision = useRef(0)
   const requestInFlight = useRef(false)
+
+  useEffect(() => {
+    setTailscalePort(savedTailscalePort)
+    setTailscalePortDraft(String(savedTailscalePort))
+  }, [savedTailscalePort, workspaceId])
 
   useEffect(() => {
     let active = true
@@ -314,7 +322,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     }
   }, [workspaceId, status?.pending])
 
-  const configure = async (allowOtherDevices: boolean, nextPassword?: string, tailscaleHttps?: boolean): Promise<void> => {
+  const configure = async (allowOtherDevices: boolean, nextPassword?: string, tailscaleHttps?: boolean, tailscaleHttpsPort?: number): Promise<void> => {
     if (!workspaceId || !status || requestInFlight.current) return
     requestInFlight.current = true
     const revision = ++statusRevision.current
@@ -326,6 +334,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
         workspaceId,
         allowOtherDevices,
         ...(tailscaleHttps !== undefined ? { tailscaleHttps } : {}),
+        ...(tailscaleHttpsPort !== undefined ? { tailscaleHttpsPort } : {}),
         ...(nextPassword !== undefined ? { password: nextPassword } : {})
       })
       // A completion event can arrive before the configure response.
@@ -353,6 +362,17 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       password,
       status.tailscaleHttps
     )
+  }
+
+  const submitTailscalePort = (): void => {
+    const port = Number(tailscalePortDraft)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setRequestError('Enter a Tailscale HTTPS port from 1 to 65535.')
+      return
+    }
+    if (!status) return
+    setTailscalePort(port)
+    void configure(status.allowOtherDevices, undefined, status.tailscaleHttps, port)
   }
 
   const pending = status?.pending ?? false
@@ -392,6 +412,27 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       </ToggleRow>
       </div>
       <div className="border-t border-line px-4 py-3.5 empty:hidden">
+      {status && !status.headlessAccess && (
+        <form className="mb-3 flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); submitTailscalePort() }}>
+          <label className="block">
+            <span className={field.label}>Tailscale HTTPS port</span>
+            <input
+              aria-label="Tailscale HTTPS port"
+              className={cn(field.sized, 'w-28')}
+              type="number"
+              min={1}
+              max={65535}
+              value={tailscalePortDraft}
+              disabled={pending}
+              onChange={(event) => setTailscalePortDraft(event.target.value)}
+            />
+          </label>
+          <button type="submit" className={btn.ghost} disabled={pending || tailscalePortDraft === String(tailscalePort)}>Apply</button>
+        </form>
+      )}
+      {status?.tailscalePort !== undefined && status.tailscalePort !== tailscalePort && (
+        <small className="mb-3 block text-xs text-warn">Port {tailscalePort} is used by another application, so Anvil is using port {status.tailscalePort}.</small>
+      )}
       {status?.tailscaleUrl && (
         <label className={field.wrap}>
           <span className={field.label}>Tailscale HTTPS address</span>
