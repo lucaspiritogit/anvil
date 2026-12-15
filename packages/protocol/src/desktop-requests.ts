@@ -22,6 +22,7 @@ export interface DesktopRequests {
   'desktop:read-project-file': { token: string; index: number; offset: number; length: number }
   'desktop:release-project-folder': string
   'desktop:open-path': string
+  'desktop:open-chat-url': string
   'desktop:open-pr-url': string
   'desktop:open-login-url': string
   'desktop:open-anvil-url': string

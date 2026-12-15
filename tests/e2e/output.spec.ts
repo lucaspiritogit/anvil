@@ -103,6 +103,34 @@ test('agent messages render markdown, start expanded and toggle on click', async
   await expect(row).toHaveAttribute('aria-expanded', 'true')
 })
 
+test('chat links reveal the task browser and respect the system browser setting', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&running=1')
+  const output = page.getByRole('log', { name: 'Task output' })
+  await expect(output).toHaveAttribute('aria-busy', 'false')
+  await page.evaluate(() => {
+    window.anvil.browser.navigate = async ({ taskId, url }) => {
+      document.body.dataset.navigation = taskId + ' ' + url
+      return { taskId, open: true, viewport: 'desktop' }
+    }
+    window.anvil.browser.openExternal = async (url) => { document.body.dataset.external = url }
+    window.dispatchEvent(new CustomEvent('fixture:output', { detail: {
+      id: 'chat-links', taskId: 'output', ts: Date.now(), stream: 'stdout', kind: 'output', category: 'message',
+      text: '[Docs](https://example.com/docs?q=one#two) and https://example.com/help'
+    } }))
+  })
+  await output.getByRole('link', { name: 'Docs' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-navigation', 'output https://example.com/docs?q=one#two')
+  await expect(page.getByRole('region', { name: 'Browser' })).toBeVisible()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const browser = page.getByLabel('Open chat links in')
+  await expect(browser).toHaveValue('anvil')
+  await browser.selectOption('system')
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Back to workspace' }).click()
+  await output.getByRole('link', { name: 'https://example.com/help' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-external', 'https://example.com/help')
+})
+
 test('file links render as file badges with icons and copy their path on click', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/tests/e2e/fixture/?scenario=output&running=1')

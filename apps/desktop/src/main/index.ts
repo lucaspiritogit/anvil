@@ -16,7 +16,7 @@ import { serverAddress } from '@anvil/protocol/server-address'
 import { connectToServer, type ServerConnection } from './server-process'
 import { resolveAppDataDirectory } from '@anvil/app-data'
 import type { ServerTarget } from '@anvil/protocol/server-address'
-import { BrowserSessionManager } from './browser-sessions'
+import { BrowserSessionManager, webUrl } from './browser-sessions'
 import { BrowserToolServer } from './browser-tools'
 import { pickProjectFolder, readProjectFile, releaseProjectFolder } from './project-folder'
 import { DesktopUpdates, desktopUpdatesSupported } from './desktop-updates'
@@ -442,6 +442,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:read-project-file', readProjectFile)
     desktop.handle('desktop:release-project-folder', releaseProjectFolder)
     desktop.handle('desktop:open-path', (path) => shell.openPath(path))
+    desktop.handle('desktop:open-chat-url', (value) => shell.openExternal(webUrl(value)))
     desktop.handle('desktop:open-pr-url', openExternalPullRequest)
     desktop.handle('desktop:open-login-url', openExternalCodexLogin)
     desktop.handle('desktop:open-anvil-url', openExternalAnvilUrl)

@@ -67,6 +67,7 @@ export interface ClientHost {
   pickWallpaper(): Promise<string | null>
   pickProjectFolder?(): Promise<ProjectFolderSelection | null>
   openPath(path: string): Promise<string>
+  openChatUrl?(url: string): Promise<void>
   openPullRequest(url: string): Promise<void>
   openLoginUrl(url: string): Promise<void>
   openAnvilUrl(url: string): Promise<void>
@@ -277,6 +278,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       }
     },
     browser: {
+      ...(host.openChatUrl ? { openExternal: host.openChatUrl } : {}),
       state: host.browserState,
       layout: host.browserLayout,
       viewport: host.browserViewport,

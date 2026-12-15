@@ -50,6 +50,7 @@ const api = createAnvilApi('anvil://app', {
     }
   },
   openPath: (path) => ipcRenderer.invoke('desktop:open-path', path),
+  openChatUrl: (value) => ipcRenderer.invoke('desktop:open-chat-url', value),
   openPullRequest: (value) => ipcRenderer.invoke('desktop:open-pr-url', value),
   openLoginUrl: (value) => ipcRenderer.invoke('desktop:open-login-url', value),
   openAnvilUrl: (value) => ipcRenderer.invoke('desktop:open-anvil-url', value),

@@ -10,7 +10,8 @@ import { cn } from '../../ui'
 import { useComposerImages } from '../../state/composer-images'
 import { ComposerModelPicker } from '../ComposerModelPicker'
 import { MenuSelect } from '../MenuSelect'
-import { MessageMarkdown } from '../MessageMarkdown'
+import { BrowserPane, useTaskBrowser } from '../TaskBrowser'
+import { ChatBrowser, MessageMarkdown } from '../MessageMarkdown'
 import { ProviderIcon } from '../ProviderIcon'
 import { StatusGlyph, type StatusGlyphName } from '../StatusGlyph'
 import { DesignHandoffDialog } from './DesignHandoffDialog'
@@ -167,6 +168,13 @@ function SendButton({ label, title, disabled, busy }: { label: string; title: st
       {busy ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↑</span>}
     </button>
   )
+}
+
+function DesignBrowser({ taskId, onClose }: { taskId: string; onClose: () => void }): JSX.Element {
+  const state = useTaskBrowser(taskId)
+  return <div className="pointer-events-none absolute inset-0 z-20 flex justify-end [&>section]:pointer-events-auto">
+    <BrowserPane state={state} visible onClose={onClose} />
+  </div>
 }
 
 export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAnchor | null }): JSX.Element {
@@ -365,9 +373,11 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
   const frameSendTitle = frameParallel ? 'Start a new agent on the selection' : frameRunning ? (frameCanSteer ? 'Steer the running turn' : 'Send after this turn') : 'Send (Enter)'
   const stopMode = running && !hasContent
   const frameWidth = anchor ? Math.min(Math.max(anchor.right - anchor.left, 320), 560) : 0
+  const [browserTask, setBrowserTask] = useState<string | null>(null)
   const threadOpen = Boolean(anchor && openThreads[anchor.id])
   return (
     <>
+      {browserTask && <DesignBrowser key={browserTask} taskId={browserTask} onClose={() => setBrowserTask(null)} />}
       {designId && workspaceId && <div className="absolute top-3 right-3 z-10 flex max-w-[60%] flex-col items-end gap-1.5">
         <div className="flex max-w-full items-center gap-2">
           <div className="flex h-8 min-w-0 items-center border border-line-strong bg-canvas px-1 shadow-[0_4px_16px_rgb(0_0_0/0.35)]">
@@ -404,8 +414,10 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
               <button type="button" aria-label="Collapse thread" title="Collapse" className={ICON_BUTTON}
                 onClick={() => setOpenThreads((previous) => ({ ...previous, [anchor.id]: false }))}><Icon icon="x" size={12} aria-hidden="true" /></button>
             </header>
-            <Thread key={frameTarget.id} task={frameTarget} entries={frameEntries} status={frameStatus} label={`${anchor.name} thread`} className="px-3"
-              {...(frameTask ? { loaded: frameFeed.loaded } : {})} />
+            <ChatBrowser.Provider value={{ taskId: frameTarget.id, show: () => setBrowserTask(frameTarget.id) }}>
+              <Thread key={frameTarget.id} task={frameTarget} entries={frameEntries} status={frameStatus} label={`${anchor.name} thread`} className="px-3"
+                {...(frameTask ? { loaded: frameFeed.loaded } : {})} />
+            </ChatBrowser.Provider>
           </section>
         ) : (
           <button type="button" aria-expanded="false" title={`Open the thread on ${anchor.name}`}
@@ -449,7 +461,11 @@ export const DesignDock = memo(function DesignDock({ anchor }: { anchor: FrameAn
                   ))}
                 </ul>
               </nav>
-            ) : viewingTask ? <Thread key={task.id} task={task} entries={entries} status={status} label="Design chat" /> : <div className="h-24" />}
+            ) : viewingTask ? (
+              <ChatBrowser.Provider value={{ taskId: task.id, show: () => setBrowserTask(task.id) }}>
+                <Thread key={task.id} task={task} entries={entries} status={status} label="Design chat" />
+              </ChatBrowser.Provider>
+            ) : <div className="h-24" />}
           </div>}
 
           {tasks.length > 0 && <div className="flex min-w-0 items-center gap-2">

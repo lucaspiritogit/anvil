@@ -129,6 +129,7 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
   overviewBackgroundColor: optional(text(7, true, OVERVIEW_COLOR_PATTERN)),
   overviewWallpaperId: optional(nullable(text(255, true, WALLPAPER_ID_PATTERN))),
   defaultAgentId: optional(id), defaultModel: optional(text(512, false)),
+  chatLinkBrowser: optional(oneOf('anvil', 'system')),
   autoCompactContext: optional(boolean), contextCompactionThreshold: optional(number(1, 100, true)),
   caffeineMode: optional(boolean),
   allowOtherDevices: optional(boolean),

@@ -29,6 +29,7 @@ import type { Design } from '@anvil/protocol/design'
 import { DEFAULT_CREW_DEFAULTS, normalizeCrewDefaults } from '@anvil/protocol/crews'
 
 const DEFAULT_SETTINGS: Settings = {
+  chatLinkBrowser: 'anvil',
   autoCompactContext: true,
   contextCompactionThreshold: 75,
   memoryEnabled: false,
@@ -75,6 +76,7 @@ function emptyAnalyticsStatusCounts(): Record<TaskStatus, number> {
 
 /** The settings table stores text, so non-string values are encoded here. */
 const SETTING_KEYS = [
+  'chatLinkBrowser',
   'autoCompactContext',
   'contextCompactionThreshold',
   'memoryEnabled',
@@ -646,6 +648,7 @@ export class Store {
       .reduce<Settings>(
         (current, row) => {
           if (row.key === 'autoCompactContext' || row.key === 'caffeineMode' || row.key === 'memoryEnabled' || row.key === 'allowOtherDevices' || row.key === 'tailscaleHttps') current[row.key] = row.value === 'true'
+          else if (row.key === 'chatLinkBrowser') current.chatLinkBrowser = row.value === 'system' ? 'system' : 'anvil'
           else if (row.key === 'overviewBackgroundMode') current.overviewBackgroundMode = row.value === 'image' ? 'image' : 'color'
           else if (row.key === 'overviewBackgroundColor') current.overviewBackgroundColor = OVERVIEW_COLOR_PATTERN.test(row.value) ? row.value : DEFAULT_OVERVIEW_COLOR
           else if (row.key === 'overviewWallpaperId') current.overviewWallpaperId = isWallpaperId(row.value) ? row.value : null
@@ -668,6 +671,7 @@ export class Store {
   setSettings(next: Partial<Settings>, workspaceId = this.getActiveWorkspace().id): Settings {
     const db = this.workspaceConnection(workspaceId).db
     this.requireWorkspace(workspaceId)
+    if (next.chatLinkBrowser !== undefined && next.chatLinkBrowser !== 'anvil' && next.chatLinkBrowser !== 'system') throw new Error('Invalid browser for chat links')
     if (next.autoCompactContext !== undefined && typeof next.autoCompactContext !== 'boolean') throw new Error('Auto-compaction must be a boolean')
     if (next.tailscaleHttps !== undefined && typeof next.tailscaleHttps !== 'boolean') throw new Error('Tailscale HTTPS must be a boolean')
     if (next.allowOtherDevices !== undefined && typeof next.allowOtherDevices !== 'boolean') throw new Error('Allow other devices must be a boolean')

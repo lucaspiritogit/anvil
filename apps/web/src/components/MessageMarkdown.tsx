@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
+import { createContext, memo, useContext, useEffect, useRef, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import { parseFileLink, type ParsedFileLink } from './file-links'
 import { localhostLink, openPortOnThisComputer } from '../state/ports'
+import { useStore } from '../state/store'
 import { showToast } from '../state/toasts'
 
 type Block =
@@ -149,20 +150,39 @@ function safeHref(url: string): string | null {
   return /^(https?:|mailto:)/i.test(url) ? url : null
 }
 
-function openLocalhost(href: string): ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined {
-  if (!window.anvil.ports.remote()) return undefined
-  const link = localhostLink(href)
-  if (!link) return undefined
-  return (event) => {
+export const ChatBrowser = createContext<{ taskId: string; show: () => void } | null>(null)
+
+function ChatLink({ href, children }: { href: string; children: ReactNode }): JSX.Element {
+  const browser = useContext(ChatBrowser)
+  const open = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.defaultPrevented || !/^https?:/i.test(href)) return
+    const { navigate, openExternal } = window.anvil.browser
+    const taskId = browser?.taskId
+    const internal = browser && navigate && useStore.getState().settings?.chatLinkBrowser !== 'system'
+    const local = localhostLink(href)
+    const forward = local && window.anvil.ports.remote(taskId)
+    if (!internal && !forward && !openExternal) return
     event.preventDefault()
-    void openPortOnThisComputer(link.port, { path: link.path }).catch((error: unknown) => {
+    const visit = async (): Promise<void> => {
+      if (internal) {
+        browser.show()
+        await navigate({ taskId: browser.taskId, action: 'open', url: href })
+      } else if (forward) {
+        await openPortOnThisComputer(local.port, { taskId, path: local.path })
+      } else {
+        await openExternal?.(href)
+      }
+    }
+    void visit().catch((error: unknown) => {
       showToast({
-        id: `port-${link.port}`,
-        title: `Could not open port ${link.port}`,
+        id: 'chat-link',
+        title: 'Could not open link',
         body: error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(error)
       })
     })
   }
+  return <a href={href} target="_blank" rel="noreferrer" onClick={open}
+    className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{children}</a>
 }
 
 function FileBadge({ file }: { file: ParsedFileLink }): JSX.Element {
@@ -222,14 +242,14 @@ function renderInline(text: string, keyPrefix = 'i', cwd?: string): ReactNode[] 
       if (file) nodes.push(<FileBadge key={key} file={file} />)
       else {
         const href = safeHref(url)
-        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" onClick={openLocalhost(href)} className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300">{renderInline(label, key, cwd)}</a> : match[0])
+        nodes.push(href ? <ChatLink key={key} href={href}>{renderInline(label, key, cwd)}</ChatLink> : match[0])
       }
     } else if (autolink) {
       const file = parseFileLink(autolink, undefined, cwd)
       if (file) nodes.push(<FileBadge key={key} file={file} />)
       else {
         const href = safeHref(autolink)
-        nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" onClick={openLocalhost(href)} className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{autolink}</a> : match[0])
+        nodes.push(href ? <ChatLink key={key} href={href}>{autolink}</ChatLink> : match[0])
       }
     }
     else if (escaped) nodes.push(escaped)

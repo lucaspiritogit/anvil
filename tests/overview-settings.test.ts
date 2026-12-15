@@ -31,6 +31,15 @@ beforeEach(() => {
   registerSettingsHandlers(rendererIpc, store, wallpapers)
 })
 
+test('chat links default to Anvil and save the browser choice per workspace', () => {
+  const other = store.createWorkspace('Other')
+  expect(store.getSettings('default').chatLinkBrowser).toBe('anvil')
+  call('settings:set', { chatLinkBrowser: 'system' })
+  expect(store.getSettings('default').chatLinkBrowser).toBe('system')
+  expect(store.getSettings(other.id).chatLinkBrowser).toBe('anvil')
+  expect(() => call('settings:set', { chatLinkBrowser: 'unknown' })).toThrow(/Invalid IPC request/)
+})
+
 test('wallpaper IPC reads the requested workspace even when another workspace is selected', async () => {
   const work = store.createWorkspace('Work')
   registerSettingsHandlers(rendererIpc, store, (workspaceId) => new WallpaperLibrary(store.getWorkspaceDirectory(workspaceId)))

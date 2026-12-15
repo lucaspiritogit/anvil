@@ -17,6 +17,7 @@ import { useCrew } from '../hooks/use-crew'
 import { taskName } from '../task-name'
 import { SessionTitle } from './SessionTitle'
 import { useTaskIssues } from '../hooks/use-task-issues'
+import { ChatBrowser } from './MessageMarkdown'
 import { TaskOutput } from './TaskOutput'
 import { useComposerScreenshots } from '../state/composer-screenshots'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
@@ -764,8 +765,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
         {!split && changesSection}
 
-        <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
-          crew={outputCrew} />
+        <ChatBrowser.Provider value={{ taskId: task.id, show: () => browser.setShown(true) }}>
+          <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
+            crew={outputCrew} />
+        </ChatBrowser.Provider>
 
         {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)}
           hint="The agent shares this browser through anvil_browser." />}
