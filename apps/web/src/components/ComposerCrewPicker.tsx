@@ -50,8 +50,8 @@ export function ComposerCrewPicker({ pattern, selection, defaults, onSelect, wor
     <button type="button" ref={trigger} aria-haspopup="dialog" aria-expanded={!!view} aria-label={`Workflow: ${label}`}
       onClick={() => setView('list')}
       className="flex h-[30px] min-w-0 items-center gap-2 px-2 font-mono text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
-      <Icon icon="users" size={14} className="shrink-0 text-accent" />
-      <span className="truncate">{label}</span>
+      <WorkflowMark pattern={pattern} size={14} />
+      <span className="max-w-36 truncate">{label}</span>
       {modified && <span title="Customized for this task" className="size-1.5 shrink-0 bg-accent" />}
       <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" />
     </button>
@@ -63,15 +63,15 @@ export function ComposerCrewPicker({ pattern, selection, defaults, onSelect, wor
       {single && seats.length > 1 && <span>+{seats.length - 1}</span>}
       <Icon icon="pencil" size={13} />
     </button>}
-    {view && <PickerDialog anchorRef={trigger} label="Crew workflow" onClose={close} wide>
-      <div className="flex h-full flex-col">
+    {view && <PickerDialog anchorRef={trigger} label="Crew workflow" onClose={close} compact={view === 'list'} wide={view === 'edit'}>
+      <div className={cn('flex flex-col', view === 'list' ? 'max-h-[min(400px,calc(100dvh-18px))]' : 'h-full')}>
         <header className="flex items-center gap-2 border-b border-line bg-raised px-4 py-2">
           {view === 'edit' && <WorkflowMark pattern={pattern} />}
           <h3 className="min-w-0 flex-1 truncate font-mono text-xs font-semibold">{view === 'list' ? 'Choose workflow' : label + ' \u00b7 This task'}</h3>
           <button type="button" aria-label="Close" className={btn.icon} onClick={close}><Icon icon="x" size={14} /></button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {view === 'list' ? <WorkflowList defaults={defaults} selected={selection} onPick={(key) => {
+          {view === 'list' ? <WorkflowList compact defaults={defaults} selected={selection} onPick={(key) => {
             if (key !== selection) onSelect(key)
             close()
           }} /> : <div className="p-4">
@@ -80,7 +80,7 @@ export function ComposerCrewPicker({ pattern, selection, defaults, onSelect, wor
           </div>}
         </div>
         <footer className="flex flex-wrap items-center gap-2 border-t border-line p-2 text-xs">
-          {view === 'list' ? <button type="button" className={btn.ghost} onClick={() => setView('edit')}>Customize current workflow</button>
+          {view === 'list' ? <button type="button" className={cn(btn.ghost, 'flex w-full items-center justify-center gap-2')} onClick={() => setView('edit')}><Icon icon="pencil" size={13} />Customize workflow</button>
             : name !== null ? <>
               <input aria-label="Workflow name" maxLength={60} className={cn(field.control, 'min-w-0 flex-1 px-2 py-1.5')} placeholder="Workflow name" value={name}
                 onChange={(event) => { setName(event.target.value); setError('') }} />

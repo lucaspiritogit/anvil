@@ -1,10 +1,11 @@
 import type { JSX, ReactNode } from 'react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
-export function ComposerOptionTooltip({ title, description, disabled = false, children }: {
+export function ComposerOptionTooltip({ title, description, disabled = false, side = false, children }: {
   title: string
   description: string
   disabled?: boolean
+  side?: boolean
   children: (tooltipId: string) => ReactNode
 }): JSX.Element {
   const tooltipId = useId()
@@ -67,9 +68,11 @@ export function ComposerOptionTooltip({ title, description, disabled = false, ch
       const zoom = measuredPanel.width / layoutWidth || 1
       tooltip.style.maxWidth = `${Math.max(0, window.innerWidth - 16) / zoom}px`
       const panel = tooltip.getBoundingClientRect()
+      const sideLeft = bounds.right + panel.width + 16 <= window.innerWidth ? bounds.right + 8 : bounds.left - panel.width - 8
+      const beside = side && sideLeft >= 8
       const above = bounds.top - panel.height - 8
-      const top = above >= 8 ? above : bounds.bottom + 8
-      const left = Math.max(8, Math.min(bounds.left, window.innerWidth - panel.width - 8))
+      const top = beside ? bounds.top + (bounds.height - panel.height) / 2 : above >= 8 ? above : bounds.bottom + 8
+      const left = beside ? sideLeft : Math.max(8, Math.min(bounds.left, window.innerWidth - panel.width - 8))
       const clampedTop = Math.max(8, Math.min(top, window.innerHeight - panel.height - 8))
       tooltip.style.left = `${left / zoom}px`
       tooltip.style.top = `${clampedTop / zoom}px`
@@ -95,7 +98,7 @@ export function ComposerOptionTooltip({ title, description, disabled = false, ch
       window.removeEventListener('keydown', dismiss, true)
       tooltip.hidePopover()
     }
-  }, [open])
+  }, [open, side])
 
   return (
     <div
