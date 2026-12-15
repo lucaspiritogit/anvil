@@ -1236,8 +1236,8 @@ window.anvil = {
       }
       if (password !== undefined) connectionStatus.passwordConfigured = true
       const nextTailscale = tailscaleHttps ?? connectionStatus.tailscaleHttps
-      if ((allowOtherDevices || nextTailscale) && !connectionStatus.passwordConfigured) {
-        throw new Error('Set a valid server password before enabling LAN or Tailscale access.')
+      if (allowOtherDevices && !connectionStatus.passwordConfigured) {
+        throw new Error('Set a valid server password before enabling LAN access.')
       }
       if (allowOtherDevices === connectionStatus.allowOtherDevices && nextTailscale === connectionStatus.tailscaleHttps) {
         connectionStatus = { ...connectionStatus, pending: false, error: undefined }

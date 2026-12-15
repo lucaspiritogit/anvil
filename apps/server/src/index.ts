@@ -79,7 +79,6 @@ async function main(): Promise<void> {
       tailscaleHttp = createAnvilHttpServer(httpRuntime, {
         ...httpOptions,
         // Tailscale connects to this loopback listener after enforcing tailnet access.
-        requireAuthentication: !tailscaleOnly,
         externalOrigin: origin
       })
       const target = await tailscaleHttp.listen(0)

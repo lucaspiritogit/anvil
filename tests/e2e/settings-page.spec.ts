@@ -68,7 +68,7 @@ test('memory starts disabled and saves its model and Ollama URL', async ({ page 
   })
 })
 
-test('Connections gates first enablement on a password and keeps LAN and Tailscale independent', async ({ page }) => {
+test('Connections requires a password only for LAN access', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const navigation = page.getByRole('navigation', { name: 'Settings sections' })
@@ -82,7 +82,12 @@ test('Connections gates first enablement on a password and keeps LAN and Tailsca
   await expect(toggle).not.toBeChecked()
   await expect(tailscale).not.toBeChecked()
   await expect(tailscale).toBeEnabled()
-  await expect(page.getByText('Set a server password before enabling LAN or Tailscale access.')).toBeVisible()
+  await tailscale.click()
+  await expect(tailscale).toBeChecked()
+  await expect(toggle).not.toBeChecked()
+  await tailscale.click()
+  await expect(tailscale).not.toBeChecked()
+  await expect(page.getByText('Set a server password before enabling LAN access.')).toBeVisible()
   await expect(page.getByText('Trusted LAN only. Credentials and activity are not encrypted.')).toBeVisible()
   await toggle.click()
   const password = page.getByLabel('Server password', { exact: true })
@@ -93,6 +98,8 @@ test('Connections gates first enablement on a password and keeps LAN and Tailsca
   await expect(page.getByText('A server password is configured.')).toBeVisible()
   await expect(password).toHaveCount(0)
   expect(await page.evaluate(() => window.connectionsTest.calls)).toEqual([
+    { allowOtherDevices: false, tailscaleHttps: true, passwordProvided: false },
+    { allowOtherDevices: false, tailscaleHttps: false, passwordProvided: false },
     { allowOtherDevices: true, tailscaleHttps: false, passwordProvided: true }
   ])
 

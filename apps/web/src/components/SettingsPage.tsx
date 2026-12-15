@@ -246,7 +246,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
 function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): JSX.Element {
   const [status, setStatus] = useState<ConnectionsStatus | null>(null)
   const [password, setPassword] = useState('')
-  const [passwordPurpose, setPasswordPurpose] = useState<'lan' | 'tailscale' | 'replace' | null>(null)
+  const [passwordPurpose, setPasswordPurpose] = useState<'lan' | 'replace' | null>(null)
   const [requestError, setRequestError] = useState('')
   const statusRevision = useRef(0)
   const requestInFlight = useRef(false)
@@ -351,12 +351,11 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     void configure(
       passwordPurpose === 'lan' ? true : status.allowOtherDevices,
       password,
-      passwordPurpose === 'tailscale' ? true : status.tailscaleHttps
+      status.tailscaleHttps
     )
   }
 
   const pending = status?.pending ?? false
-  const tailscaleOnly = status?.headlessAccess === 'tailscale'
   const showPasswordForm = status !== null && !status.headlessAccess && (!status.passwordConfigured || passwordPurpose !== null)
   return (
     <div>
@@ -384,19 +383,10 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
 
       <ToggleRow
         title="Tailscale HTTPS"
-        description={tailscaleOnly
-          ? 'Access is managed by Tailscale. No Anvil username or password is required.'
-          : 'Access Anvil from another network using Tailscale. Install and connect Tailscale on this computer and your phone. Your Anvil password is still required.'}
+        description="Anyone allowed to reach this server through Tailscale has full access to Anvil without a server password."
         checked={status?.tailscaleHttps ?? false}
         disabled={!status || Boolean(status.headlessAccess) || pending}
-        onChange={(checked) => {
-          if (checked && !status?.passwordConfigured) {
-            setPasswordPurpose('tailscale')
-            setRequestError('')
-          } else {
-            void configure(status?.allowOtherDevices ?? false, undefined, checked)
-          }
-        }}
+        onChange={(checked) => void configure(status?.allowOtherDevices ?? false, undefined, checked)}
       >
         {status?.headlessAccess && <small className="mt-2 block text-xs text-dim">Connection access is managed by the server startup command.</small>}
       </ToggleRow>
@@ -412,7 +402,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
 
       {!status && !requestError && <p role="status" className="text-xs text-dim">Loading connection settings…</p>}
       {status && !status.headlessAccess && <div className="flex items-center justify-between gap-3 text-xs text-dim">
-        <p>{status.passwordConfigured ? 'A server password is configured.' : 'Set a server password before enabling LAN or Tailscale access.'}</p>
+        <p>{status.passwordConfigured ? 'A server password is configured.' : 'Set a server password before enabling LAN access.'}</p>
         {status.passwordConfigured && passwordPurpose === null && (
           <button className={cn(btn.ghost, 'flex-none')} disabled={pending} onClick={() => {
             setPassword('')
@@ -443,9 +433,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
                 ? 'Save new password'
                 : passwordPurpose === 'lan'
                   ? 'Set password and enable LAN'
-                  : passwordPurpose === 'tailscale'
-                    ? 'Set password and enable Tailscale'
-                    : 'Set server password'}
+                  : 'Set server password'}
             </button>
             {status.passwordConfigured && <button className={btn.ghost} type="button" disabled={pending} onClick={() => {
               setPassword('')

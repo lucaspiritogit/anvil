@@ -144,7 +144,9 @@ is only the initial fallback when no desktop choice has been saved. Choosing
 
 Enable **Tailscale HTTPS** to access the desktop server from another network.
 Install and connect Tailscale on both devices, then open the HTTPS address shown
-by Anvil. Desktop Tailscale access still requires the Anvil username and password.
+by Anvil. Tailscale controls access without an Anvil password. Anyone who can
+reach this address has full access to Anvil. Restrict access to trusted devices
+and users in your tailnet policy. LAN access still requires a password.
 
 See [SECURITY.md](SECURITY.md) for agent permissions, password handling, and
 network exposure details.

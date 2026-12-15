@@ -188,14 +188,15 @@ test('configures LAN and Tailscale independently', async () => {
     deferUntilResponse: (action) => deferred.push(action)
   })
 
-  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true, password: 'remote secret' })
+  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true })
   await deferred.shift()!()
   expect(lanModes).toEqual([])
   expect(tailscaleModes).toEqual([true])
   expect(await ipc.invoke('connections:status', 'default')).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
   expect(store.getSettings()).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
 
-  await invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true })
+  await expect(invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true })).rejects.toThrow('password')
+  await invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true, password: 'remote secret' })
   await deferred.shift()!()
   expect(lanModes).toEqual([true])
   expect(tailscaleModes).toEqual([true])
@@ -206,6 +207,21 @@ test('configures LAN and Tailscale independently', async () => {
   expect(tailscaleModes).toEqual([true, false])
   expect(await ipc.invoke('connections:status', 'default')).toMatchObject({ allowOtherDevices: true, tailscaleHttps: false })
   expect(store.getSettings()).toMatchObject({ allowOtherDevices: true, tailscaleHttps: false })
+})
+
+test('startup preserves Tailscale when a missing password disables LAN', async () => {
+  store.setSettings({ allowOtherDevices: true, tailscaleHttps: true })
+  let enabled = false
+  const connections = registerConnectionsHandlers(createHandlerRegistry(), store, new ServerAuth(root), async () => {}, undefined, {
+    status: () => ({ tailscaleHttps: enabled }),
+    async configure(requested) { enabled = requested },
+    onStopped: () => () => {},
+    async close() {}
+  })
+  expect(await connections.initialize()).toMatchObject({
+    allowOtherDevices: false, tailscaleHttps: true, passwordConfigured: false, error: expect.stringContaining('LAN access was disabled')
+  })
+  expect(store.getSettings()).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
 })
 
 test('startup enables LAN only when both persisted intent and valid authentication exist', async () => {
