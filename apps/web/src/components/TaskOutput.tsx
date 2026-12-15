@@ -17,6 +17,11 @@ import { MediaGroupView } from './media/MediaGroupView'
 import { MediaLightbox } from './media/MediaLightbox'
 import { MediaActionsProvider, useScreenshotAsk, type MediaActions } from './media/media-actions'
 import { finishOutputJump, useComposerScreenshots } from '../state/composer-screenshots'
+import {
+  buildRows, finalResultId, firstLine, foldContaining, foldStream, isMcpTool, isToolResult, rawLines, rawText, rowContains, rowHead, rowId,
+  rowStepKind, rowStepType, STEP_TYPE_LABEL, STEP_TYPES, tailLines, toolKind,
+  type OutputMode, type RawLine, type Permission, type Row, type StepKind, type StepType, type StreamItem
+} from './output-steps'
 
 const JUMP_MAX_PAGES = 80
 const JUMP_HIGHLIGHT = 'bg-accent/10 shadow-[inset_2px_0_0_0_var(--color-accent)]'
@@ -61,69 +66,11 @@ function sameProps(previous: TaskOutputProps, next: TaskOutputProps): boolean {
   return keys.length === Object.keys(previous).length && keys.every((key) => previous[key] === next[key])
 }
 
-type Permission = 'allowed' | 'cancelled'
-
-type Row =
-  | { kind: 'event'; event: TaskEvent; permission?: Permission; permissionId?: string }
-  | { kind: 'tool'; use: TaskEvent; result: TaskEvent; permission?: Permission; permissionId?: string }
-
-const PERMISSION_EVENT = /^(Allowed|Cancelled) tool permission: (.*)$/
-const PERMISSION_LOOKBACK = 6
-
-const MCP_TOOL_NAME = /^[^\S\n]*(?:anvil_issue_tracker|anvil_browser|anvil_crew)(?:[/_]|[^\S\n]*(?:\n|$))/
 type OutputFilterCategory = TaskEventCategory | 'mcp_tool'
 const OUTPUT_FILTER_CATEGORIES: OutputFilterCategory[] = [...TASK_EVENT_CATEGORIES, 'mcp_tool']
-function isMcpTool(event: TaskEvent): boolean {
-  return event.category === 'tool_use' && MCP_TOOL_NAME.test(event.text)
-}
 
 function outputFilterCategory(event: TaskEvent): OutputFilterCategory {
   return isMcpTool(event) ? 'mcp_tool' : event.category
-}
-
-/* A tool call and the result snapshot that follows it form one row: the result
- * nests under its call instead of doubling the stream's row count. */
-function buildRows(events: TaskEvent[] | undefined): Row[] {
-  if (!events) return []
-  const rows: Row[] = []
-  for (let index = 0; index < events.length; index++) {
-    const event = events[index]
-    const next = events[index + 1]
-    const permission = event.category === 'system' ? PERMISSION_EVENT.exec(event.text) : null
-    const owner = permission ? permissionOwner(rows, event, permission[2]) : undefined
-    if (owner && permission) {
-      owner.permission = permission[1] === 'Allowed' ? 'allowed' : 'cancelled'
-      owner.permissionId = event.id
-      continue
-    }
-    if (event.category === 'tool_use' && next && (next.category === 'tool_result' || next.id.startsWith('tool-result:'))) {
-      rows.push({ kind: 'tool', use: event, result: next })
-      index++
-    } else {
-      rows.push({ kind: 'event', event })
-    }
-  }
-  return rows
-}
-
-function permissionOwner(rows: Row[], event: TaskEvent, title: string): Row | undefined {
-  let nearest: Row | undefined
-  for (let index = rows.length - 1; index >= Math.max(0, rows.length - PERMISSION_LOOKBACK); index--) {
-    const row = rows[index]
-    const use = row.kind === 'tool' ? row.use : row.event.category === 'tool_use' ? row.event : null
-    if (!use || row.permission || use.workerId !== event.workerId) continue
-    if (use.text.includes(title) || use.title === title) return row
-    nearest ??= row
-  }
-  return nearest
-}
-
-function rowId(row: Row): string {
-  return row.kind === 'tool' ? row.use.id : row.event.id
-}
-
-function rowContains(row: Row, id: string): boolean {
-  return row.permissionId === id || (row.kind === 'tool' ? row.use.id === id || row.result.id === id : row.event.id === id)
 }
 
 const OUTPUT_DETAILS_KEY = 'anvil:output-details'
@@ -135,10 +82,6 @@ function storedOutputDetails(): { edits: boolean; results: boolean } {
   } catch {
     return { edits: true, results: false }
   }
-}
-
-function isToolResult(event: TaskEvent): boolean {
-  return event.category === 'tool_result' || event.id.startsWith('tool-result:')
 }
 
 function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, embedded }: {
@@ -232,52 +175,44 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (event.category === 'message') return !toggled
     return toggled
   }
+  const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<StepType>>(new Set())
   const normalizedQuery = query.trim().toLowerCase()
   const workerFilter = crew?.workerId ?? null
-  const filtering = silentCategories.size > 0 || normalizedQuery.length > 0 || workerFilter !== null
+  const filtering = silentCategories.size > 0 || hiddenTypes.size > 0 || normalizedQuery.length > 0 || workerFilter !== null
   const eventHidden = useCallback((event: TaskEvent): boolean => {
     if (workerFilter !== null && event.workerId !== workerFilter) return true
     if (silentCategories.has(outputFilterCategory(event))) return true
     return normalizedQuery.length > 0 && !event.text.toLowerCase().includes(normalizedQuery)
   }, [silentCategories, normalizedQuery, workerFilter])
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [fullTrace, setFullTrace] = useState(false)
-  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set())
-  const matchedRows = useMemo(() => rows.filter((row) => !eventHidden(row.kind === 'tool' ? row.use : row.event)), [rows, eventHidden])
-  const { displayedRows, groups } = useMemo(() => {
-    const groups = new Map<Row, { count: number; summary: string }>()
-    if (fullTrace || details.results || normalizedQuery || silentCategories.size) return { displayedRows: matchedRows, groups }
-    const displayedRows: Row[] = []
-    const routine = (row: Row): row is Extract<Row, { kind: 'tool' }> =>
-      row.kind === 'tool' && row.result.category === 'tool_result' && !!row.result.text &&
-      !row.permission && !row.result.media?.length && !row.use.media?.length && !row.use.edits?.length &&
-      ['read', 'search', 'shell'].includes(rowStepKind(row))
-    for (let index = 0; index < matchedRows.length;) {
-      const first = matchedRows[index]
-      let end = index + 1
-      if (routine(first)) {
-        while (end < matchedRows.length) {
-          const next = matchedRows[end]
-          if (!routine(next) || next.use.workerId !== first.use.workerId) break
-          end++
-        }
-      }
-      const grouped = end - index >= 3
-      if (grouped) {
-        const counts = new Map<StepKind, number>()
-        for (let i = index; i < end; i++) {
-          const kind = rowStepKind(matchedRows[i])
-          counts.set(kind, (counts.get(kind) ?? 0) + 1)
-        }
-        const summary = [...counts].map(([kind, count]) => `${STEP_STYLE[kind].label} ×${count}`).join('  ')
-        groups.set(first, { count: end - index, summary })
-      }
-      if (grouped && !openGroups.has(rowId(first))) displayedRows.push(first)
-      else for (let i = index; i < end; i++) displayedRows.push(matchedRows[i])
-      index = end
+  const [mode, setMode] = useState<OutputMode>('focus')
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set())
+  const running = task.status === 'running'
+  const workerRows = useMemo(() => workerFilter === null ? rows : rows.filter((row) => rowHead(row).workerId === workerFilter), [rows, workerFilter])
+  const typeCounts = useMemo(() => {
+    const counts = new Map<StepType, number>()
+    for (const row of workerRows) {
+      const type = rowStepType(row)
+      counts.set(type, (counts.get(type) ?? 0) + 1)
     }
-    return { displayedRows, groups }
-  }, [matchedRows, fullTrace, openGroups, details.results, normalizedQuery, silentCategories])
+    return counts
+  }, [workerRows])
+  const matchedRows = useMemo(() => rows.filter((row) => !eventHidden(rowHead(row)) && !hiddenTypes.has(rowStepType(row))), [rows, eventHidden, hiddenTypes])
+  const items = useMemo<StreamItem[]>(() => {
+    if (mode === 'raw') return []
+    return foldStream(matchedRows, { mode: normalizedQuery ? 'all' : mode, open: openFolds, live: running })
+  }, [matchedRows, mode, normalizedQuery, openFolds, running])
+  const displayedRows = useMemo(() => items.flatMap((item) => item.type === 'row' ? [item.row] : []), [items])
+  const resultId = useMemo(() => finalResultId(matchedRows, running), [matchedRows, running])
+  const raw = useMemo(() => mode === 'raw' ? rawLines(matchedRows.flatMap((row) => row.kind === 'tool' ? [row.use, row.result] : [row.event])) : [], [mode, matchedRows])
+  const toggleFold = useCallback((key: string): void => {
+    setOpenFolds((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
   const visibleCount = useMemo(() =>
     matchedRows.reduce((count, row) => count + (row.kind === 'tool' && !eventHidden(row.result) ? 2 : 1), 0),
   [matchedRows, eventHidden])
@@ -352,9 +287,9 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   }, [visible])
   const getItemKey = useCallback((index: number) => {
     if (index === 0) return 'output-header'
-    if (index === displayedRows.length + 1) return 'output-footer'
-    return rowId(displayedRows[index - 1])
-  }, [displayedRows])
+    if (index === items.length + 1) return 'output-footer'
+    return items[index - 1].key
+  }, [items])
   const [opening, setOpening] = useState(true)
   const tailFirst = opening && history?.loaded === true && !history.loading && !history.error
   const rangeExtractor = useCallback((range: Range): number[] => {
@@ -363,13 +298,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     return Array.from({ length: span + 1 }, (_, index) => range.count - 1 - span + index)
   }, [tailFirst])
   const virtualizer = useVirtualizer({
-    count: displayedRows.length + 2,
+    count: items.length + 2,
     enabled: visible,
     getScrollElement: () => outputRef.current,
     getItemKey,
     rangeExtractor,
     scrollMargin: headHeight,
-    estimateSize: (index) => index === 0 ? 150 : index === displayedRows.length + 1 ? 80 : isStepRow(displayedRows[index - 1]) ? 38 : 50,
+    estimateSize: (index) => index === 0 ? 150 : index === items.length + 1 ? 80 : estimateItem(items[index - 1]),
     overscan: 8
   })
 
@@ -478,7 +413,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       const row = output.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(anchor.current.id)}"]`)
       if (row) output.scrollTop += row.getBoundingClientRect().top - output.getBoundingClientRect().top - anchor.current.offset
       else if (completed && !history?.error) {
-        const index = displayedRows.findIndex((candidate) => rowContains(candidate, anchor.current!.id))
+        const index = itemIndex(items, anchor.current.id)
         if (index >= 0) {
           const saved = anchor.current
           restoringAnchor.current = true
@@ -517,7 +452,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (completed) pending.current = null
     if (jump || (follow && history?.followingLatest)) anchor.current = null
     else captureAnchor()
-  }, [events, history, follow, visible, task.id, task.status, task.deliveryStatus, presentation, displayedRows, loadTaskEvents])
+  }, [events, history, follow, visible, task.id, task.status, task.deliveryStatus, presentation, items, loadTaskEvents])
 
   const totalSize = virtualizer.getTotalSize()
   useLayoutEffect(() => {
@@ -565,12 +500,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       jumpTimer.current = window.setTimeout(() => setJumpNotice(null), 4200)
     }
     if (history.error) return fail()
-    if (groups.size) {
-      setFullTrace(true)
+    if (mode === 'raw') {
+      setMode('all')
       return
     }
-    const index = displayedRows.findIndex((row) => rowContains(row, id))
-    const row = displayedRows[index]
+    const fold = foldContaining(items, id)
+    if (fold) {
+      setOpenFolds((current) => new Set(current).add(fold))
+      return
+    }
+    const index = itemIndex(items, id)
+    const item = items[index]
+    const row = item?.type === 'row' ? item.row : undefined
     if (row && !(row.kind === 'tool' && row.result.id === id && eventHidden(row.result))) {
       const output = outputRef.current
       if (!output) return
@@ -612,9 +553,10 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       return
     }
     if (rows.some((candidate) => rowContains(candidate, id))) {
-      const clearable = silentCategories.size > 0 || normalizedQuery.length > 0 || (workerFilter !== null && !embedded)
+      const clearable = silentCategories.size > 0 || hiddenTypes.size > 0 || normalizedQuery.length > 0 || (workerFilter !== null && !embedded)
       if (!clearable) return fail()
       setSilentCategories(new Set())
+      setHiddenTypes(new Set())
       setQuery('')
       if (!embedded) crew?.onChange(null)
       return
@@ -626,7 +568,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (sequence !== undefined && newest !== undefined && sequence > newest && history.hasNewer) load('latest')
     else if (history.hasOlder && (sequence === undefined || oldest === undefined || sequence < oldest)) load('older')
     else fail()
-  }, [jumpTarget, visible, opening, history, displayedRows, rows, eventHidden])
+  }, [jumpTarget, visible, opening, history, items, mode, rows, eventHidden])
 
   const scrollToTail = (): void => {
     const output = outputRef.current
@@ -659,31 +601,58 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       }}>
       {visible && <div className="flex flex-1 min-h-0 min-w-0 flex-col">
         <div role="toolbar" aria-label="Output filters" className="shrink-0 border-b border-line">
-          <div className="flex flex-wrap items-center gap-3 px-5 py-2">
-            <div className="flex border border-line-strong">
-              {[{ label: 'Focus', all: false }, { label: 'All steps', all: true }].map(({ label, all }) => (
-                <button key={label} aria-pressed={fullTrace === all} onClick={() => setFullTrace(all)}
-                  className={cn('px-2.5 py-1 font-mono text-[11px]', fullTrace === all ? 'bg-hover text-fg shadow-[inset_0_-2px_var(--color-accent)]' : 'text-dim hover:text-fg')}>
+          <div className="flex min-w-0 items-center gap-3 px-5 py-2">
+            <div role="group" aria-label="Output mode" className="flex shrink-0 border border-line-strong">
+              {OUTPUT_MODES.map(({ value, label }) => (
+                <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}
+                  className={cn('px-2.5 py-1 text-[12.5px] leading-[18px]', mode === value ? 'bg-hover text-fg shadow-[inset_0_-2px_var(--color-accent)]' : 'text-dim hover:text-fg')}>
                   {label}
                 </button>
               ))}
             </div>
-            <nav aria-label="Output history" className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-              <span role="status" className="text-dim">{history?.loading ? 'Loading output…' : history?.loaded ? `${filtering ? `${visibleCount} of ` : ''}${events?.length ?? 0} events · ${history.followingLatest ? 'Latest' : 'History'}` : ''}</span>
-              {jumpNotice && <span role="status" className="text-warn">{jumpNotice}</span>}
-            </nav>
-            <label className="ml-auto flex items-center gap-2 border-b border-line-strong py-1 text-dim focus-within:border-accent">
-              <Icon icon="search" size={12} aria-hidden="true" />
-              <input type="text" value={query} aria-label="Filter output" placeholder="Filter output…"
+            <div role="group" aria-label="Step types" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {STEP_TYPES.filter((type) => typeCounts.get(type)).map((type) => {
+                const hidden = hiddenTypes.has(type)
+                const count = typeCounts.get(type) ?? 0
+                return <button key={type} aria-pressed={!hidden} aria-label={`${STEP_TYPE_LABEL[type]}, ${count} step${count === 1 ? '' : 's'}`}
+                  title={`${hidden ? 'Show' : 'Hide'} ${STEP_TYPE_LABEL[type].toLowerCase()}`}
+                  onClick={() => setHiddenTypes((current) => {
+                    const next = new Set(current)
+                    if (next.has(type)) next.delete(type)
+                    else next.add(type)
+                    return next
+                  })}
+                  style={stepColor(TYPE_KIND[type])}
+                  className={cn('flex shrink-0 items-center gap-1.5 px-1.5 py-1 text-[12.5px] leading-[18px] transition-colors hover:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
+                    hidden ? 'text-faint line-through' : 'text-soft hover:text-fg')}>
+                  <Icon icon={STEP_STYLE[TYPE_KIND[type]].icon} size={12} aria-hidden="true" className={hidden ? undefined : '[color:var(--step-color)]'} />
+                  <span className="max-[1100px]:hidden">{STEP_TYPE_LABEL[type]}</span>
+                  <span aria-hidden="true" className="font-mono text-[11px] text-dim">{count}</span>
+                </button>
+              })}
+            </div>
+            <label title="Filter steps" className="flex shrink-0 items-center gap-2 py-1 text-dim focus-within:text-fg">
+              <Icon icon="search" size={13} aria-hidden="true" />
+              <input type="text" value={query} aria-label="Filter output" placeholder="Filter steps"
                 onChange={(event) => setQuery(event.target.value)}
-                className="w-28 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-dim" />
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && query) {
+                    event.preventDefault()
+                    setQuery('')
+                  }
+                }}
+                className="w-24 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-faint focus:w-36 transition-[width]" />
             </label>
-            <button aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
-              className={cn('flex items-center gap-2 px-2 py-1 font-mono text-xs hover:bg-hover', filtersOpen || silentCategories.size || workerFilter ? 'text-accent' : 'text-soft')}>
-              Filters {silentCategories.size > 0 && `(${silentCategories.size} hidden)`}
-              <Icon icon="chevron-down" size={12} className={cn(filtersOpen && 'rotate-180')} />
+            <button aria-expanded={filtersOpen} aria-label="Filters" title="Event filters and defaults" onClick={() => setFiltersOpen(!filtersOpen)}
+              className={cn('relative flex size-7 shrink-0 items-center justify-center hover:bg-hover', filtersOpen || silentCategories.size || workerFilter ? 'text-accent' : 'text-dim hover:text-fg')}>
+              <Icon icon="layers" size={14} aria-hidden="true" />
+              {silentCategories.size > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 bg-accent" />}
             </button>
           </div>
+          <nav aria-label="Output history" className={cn('flex flex-wrap items-center gap-2 px-5 pb-1.5 font-mono text-[11px]', !history?.loading && !jumpNotice && 'sr-only')}>
+            <span role="status" className="text-dim">{history?.loading ? 'Loading output…' : history?.loaded ? `${filtering ? `${visibleCount} of ` : ''}${events?.length ?? 0} events · ${history.followingLatest ? 'Latest' : 'History'}` : ''}</span>
+            {jumpNotice && <span role="status" className="text-warn">{jumpNotice}</span>}
+          </nav>
           {filtersOpen && <div className="max-h-[30vh] overflow-y-auto bg-raised">
             <div className="flex flex-wrap items-center gap-1.5 px-5 py-2">
               {OUTPUT_FILTER_CATEGORIES.map((category) => {
@@ -754,16 +723,15 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             </div>
             <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
-                const row = item.index > 0 && item.index <= displayedRows.length ? displayedRows[item.index - 1] : null
-                const grouped = row && groups.get(row)
-                const groupOpen = row && openGroups.has(rowId(row))
+                const entry = item.index > 0 && item.index <= items.length ? items[item.index - 1] : null
+                const row = entry?.type === 'row' ? entry.row : null
                 const railStart = item.index === 1
-                const railEnd = item.index === displayedRows.length
+                const railEnd = item.index === items.length
                 const use = row?.kind === 'tool' ? row.use : row?.event.category === 'tool_use' ? row.event : null
                 const result = row?.kind === 'tool' ? row.result : undefined
                 const mediaGroup = row ? media.groups.get(result?.id ?? rowId(row)) : undefined
                 return <div key={item.key} ref={virtualizer.measureElement} data-index={item.index}
-                  className={cn('absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pt-1.5' : item.index === displayedRows.length + 1 && 'pt-2')} style={{ transform: `translateY(${item.start - headHeight}px)` }}>
+                  className={cn('absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pt-1.5' : item.index === items.length + 1 && 'pt-2')} style={{ transform: `translateY(${item.start - headHeight}px)` }}>
                   {item.index === 0 ? <>
                     {!history?.loaded && !history?.error && <div role="status" aria-label="Loading output" className="space-y-2.5 py-6">
                       {[72, 88, 54, 80, 63].map((width) => (
@@ -776,42 +744,25 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                         {history.loading === 'older' ? 'Loading earlier…' : 'Load earlier events'}
                       </button>
                     </div>}
-                  </> : item.index === displayedRows.length + 1 ? <>
+                    {mode === 'raw' && history?.loaded && <RawLog lines={raw} copied={copiedId === RAW_COPY_ID} onCopy={() => copyEvent(RAW_COPY_ID, rawText(raw))} />}
+                  </> : item.index === items.length + 1 ? <>
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
                     <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined} className="mb-2" />
-                  </> : row && <>
-                    {grouped && <button aria-expanded={!!groupOpen} data-event-id={groupOpen ? undefined : rowId(row)}
-                      onClick={() => setOpenGroups((current) => {
-                        const next = new Set(current)
-                        if (groupOpen) next.delete(rowId(row))
-                        else next.add(rowId(row))
-                        return next
-                      })}
-                      className="group flex w-full items-center gap-3 py-3 text-left font-mono text-xs text-dim hover:text-fg">
-                      <span className="grid size-6 place-items-center border border-line-strong bg-raised text-accent">
-                        <Icon icon={groupOpen ? "chevron-down" : "chevron-right"} size={14} />
-                      </span>
-                      <span className="shrink-0 text-soft">{grouped.count} tool calls</span>
-                      <span className="truncate whitespace-pre">{grouped.summary}</span>
-                      <span className="h-px flex-1 bg-line" />
-                      <span className="text-[11px] group-hover:text-accent">{groupOpen ? 'Collapse' : 'Expand'}</span>
-                    </button>}
-                    {(!grouped || groupOpen) && <div>
-                      {use
-                        ? <ToolRow use={use} result={result} permission={row.permission} railStart={railStart} railEnd={railEnd} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
-                          open={result && !use.edits?.length ? isExpanded(result) : isExpanded(use)} resultOpen={!!result && isExpanded(result)}
-                          resultHidden={!!result && eventHidden(result)}
-                          useCopied={copiedId === use.id} resultCopied={!!result && copiedId === result.id}
-                          animate={fresh.has(use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
-                          highlight={highlightId !== null && rowContains(row, highlightId)}
-                          media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />
-                        : row.kind === 'event' && <EventRow event={row.event} railStart={railStart} railEnd={railEnd} expanded={isExpanded(row.event)} cwd={task.cwd}
-                          copied={copiedId === row.event.id} thinking={thinkingLabels.get(row.event.id) === 'Thinking…' && !(live && history?.followingLatest) ? 'Thought' : thinkingLabels.get(row.event.id)}
-                          animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
-                          highlight={highlightId === row.event.id}
-                          media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />}
-                    </div>}
-                  </>}
+                  </> : entry?.type === 'fold' ? <FoldRow fold={entry} railStart={railStart} railEnd={railEnd} onToggle={toggleFold} />
+                  : row && (use
+                    ? <ToolRow use={use} result={result} permission={row.permission} railStart={railStart} railEnd={railEnd} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
+                      open={result && !use.edits?.length ? isExpanded(result) : isExpanded(use)} resultOpen={!!result && isExpanded(result)}
+                      resultHidden={!!result && eventHidden(result)}
+                      useCopied={copiedId === use.id} resultCopied={!!result && copiedId === result.id}
+                      animate={fresh.has(use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
+                      highlight={highlightId !== null && rowContains(row, highlightId)}
+                      media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />
+                    : row.kind === 'event' && <EventRow event={row.event} railStart={railStart} railEnd={railEnd} expanded={isExpanded(row.event)} cwd={task.cwd}
+                      copied={copiedId === row.event.id} thinking={thinkingLabels.get(row.event.id) === 'Thinking…' && !(live && history?.followingLatest) ? 'Thought' : thinkingLabels.get(row.event.id)}
+                      result={row.event.id === resultId}
+                      animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
+                      highlight={highlightId === row.event.id}
+                      media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />)}
                 </div>
               })}
             </div>
@@ -937,8 +888,25 @@ const KIND_ICON: Record<TaskEventCategory, IconName> = {
 }
 
 const MCP_ICON: IconName = 'plug'
-const READ_TOOL = /^read\b/i
 
+const OUTPUT_MODES: { value: OutputMode; label: string }[] = [
+  { value: 'focus', label: 'Focus' },
+  { value: 'all', label: 'All steps' },
+  { value: 'raw', label: 'Raw' }
+]
+
+const TYPE_KIND: Record<StepType, StepKind> = {
+  command: 'shell',
+  edit: 'edit',
+  read: 'read',
+  search: 'search',
+  thought: 'think',
+  tool: 'tool',
+  mcp: 'mcp',
+  message: 'msg',
+  system: 'system',
+  error: 'error'
+}
 const CLAMP_LINES: Record<TaskEventCategory, number> = {
   message: 15,
   thinking: 6,
@@ -965,6 +933,15 @@ const ROW_FOCUS = 'outline-none focus-visible:outline focus-visible:outline-1 fo
 
 function isStepRow(row: Row): boolean {
   return row.kind === 'tool' || row.event.category === 'tool_use' || isToolResult(row.event)
+}
+
+function estimateItem(item: StreamItem): number {
+  if (item.type === 'fold') return 30
+  return isStepRow(item.row) ? 38 : 50
+}
+
+function itemIndex(items: readonly StreamItem[], id: string): number {
+  return items.findIndex((item) => item.type === 'row' && rowContains(item.row, id))
 }
 
 function toggleFromClick(event: ReactMouseEvent<HTMLElement>, onToggle: () => void): void {
@@ -1203,8 +1180,6 @@ function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
   )
 }
 
-type StepKind = 'think' | 'search' | 'read' | 'edit' | 'shell' | 'msg' | 'tool' | 'mcp' | 'system' | 'error' | 'note' | 'result'
-
 const STEP_STYLE: Record<StepKind, { label: string; color: string; icon: IconName }> = {
   think: { label: 'Think', color: 'var(--color-review)', icon: 'brain' },
   search: { label: 'Search', color: 'var(--color-cyan)', icon: 'search' },
@@ -1220,39 +1195,9 @@ const STEP_STYLE: Record<StepKind, { label: string; color: string; icon: IconNam
   result: { label: 'Result', color: 'var(--color-cyan)', icon: 'check' }
 }
 
-const SEARCH_TOOL = /^(?:grep|glob|search|find|ls|list|web ?search|web ?fetch|fetch|codebase_search|rg|ripgrep)\b/i
-const SHELL_TOOL = /^(?:bash|shell|terminal|exec|execute|run|command|powershell|sh)\b/i
-const EDIT_TOOL = /^(?:edit|multi_?edit|write|notebook_?edit|apply_?patch|str_replace|create)/i
 const RAIL_ROW = 'step-rail relative grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 py-[7px]'
 const STEP_LABEL = 'w-[7ch] shrink-0 font-mono text-[11px] font-semibold uppercase leading-6 tracking-[.08em]'
 const STEP_META = 'ml-auto flex shrink-0 items-center gap-3 font-mono text-[11px] text-dim'
-
-function toolKind(verb: string, mcp: boolean, edits: boolean): StepKind {
-  if (mcp) return 'mcp'
-  if (edits) return 'edit'
-  const name = verb.replace(/^mcp__.+?__/, '')
-  if (READ_TOOL.test(name) || /^view\b/i.test(name)) return 'read'
-  if (EDIT_TOOL.test(name)) return 'edit'
-  if (SHELL_TOOL.test(name)) return 'shell'
-  if (SEARCH_TOOL.test(name)) return 'search'
-  return 'tool'
-}
-
-function toolUseKind(use: TaskEvent): StepKind {
-  return toolKind(firstLine(use.text), isMcpTool(use), !!use.edits?.length)
-}
-
-function rowStepKind(row: Row): StepKind {
-  if (row.kind === 'tool') return toolUseKind(row.use)
-  const event = row.event
-  if (event.category === 'tool_use') return toolUseKind(event)
-  if (isToolResult(event)) return event.category === 'error' ? 'error' : 'result'
-  if (event.kind === 'did_not_commit') return 'note'
-  if (event.category === 'message') return 'msg'
-  if (event.category === 'thinking') return 'think'
-  if (event.category === 'error') return 'error'
-  return 'system'
-}
 
 function stepColor(kind: StepKind, failed = false): CSSProperties {
   return { '--step-color': failed ? 'var(--color-danger)' : STEP_STYLE[kind].color } as CSSProperties
@@ -1287,10 +1232,6 @@ function PermissionBadge({ permission }: { permission: Permission }): JSX.Elemen
 
 function basename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1) || path
-}
-
-function firstLine(text: string): string {
-  return text.split('\n', 1)[0].trim()
 }
 
 function StepPath({ path }: { path: string }): JSX.Element {
@@ -1344,7 +1285,10 @@ const ToolRow = memo(function ToolRow({ use, result, permission, cwd, live, onOp
   const pending = !failed && !result?.text && !result?.media?.length
   const running = pending && live
   const lineCount = useMemo(() => countLines(result?.text ?? ''), [result?.text])
-  const input = kind !== 'edit' && kind !== 'read' && (description.includes('\n') || description.length > 120) ? description : undefined
+  const shell = kind === 'shell'
+  const input = shell ? (description.trim() ? `$ ${description}` : undefined)
+    : kind !== 'edit' && kind !== 'read' && (description.includes('\n') || description.length > 120) ? description : undefined
+  const tail = useMemo(() => shell && result?.text && !failed ? tailLines(result.text, COMMAND_TAIL_LINES) : null, [shell, result?.text, failed])
   const toggleId = edits || !result ? use.id : result.id
   const expandable = !!(edits || result || input)
   const label = mcpTool ? 'mcp_tool' : edits ? 'edit' : 'tool_use'
@@ -1360,7 +1304,8 @@ const ToolRow = memo(function ToolRow({ use, result, permission, cwd, live, onOp
         <div className="flex min-h-6 min-w-0 items-center gap-2.5">
           <span className="sr-only">{label}</span>
           <span title={verb} className={cn(STEP_LABEL, failed ? 'text-danger-text' : '[color:var(--step-color)]')}>{STEP_STYLE[kind].label}</span>
-          <span title={step.title} className={cn('min-w-0 truncate', step.mono ? 'font-mono text-xs text-soft' : 'text-[13.5px] text-fg')}>{step.title}</span>
+          {shell && step.mono && <span aria-hidden="true" className="-mr-1 shrink-0 font-mono text-[12.5px] text-ember-400">$</span>}
+          <span title={step.title} className={cn('min-w-0 truncate', step.mono ? 'font-mono text-[12.5px] text-soft' : 'text-[13.5px] text-fg', shell && step.mono && 'text-fg')}>{step.title}</span>
           <span className={STEP_META}>
             {permission && <PermissionBadge permission={permission} />}
             <span className={cn('flex shrink-0 gap-1.5', failed ? 'text-danger-text' : running && 'text-warn')}>
@@ -1372,7 +1317,12 @@ const ToolRow = memo(function ToolRow({ use, result, permission, cwd, live, onOp
           </span>
         </div>
         {!diffOpen && (step.command || paths.length === 1) && <div className={cn(STEP_INDENT, 'mt-0.5 min-w-0 truncate font-mono text-xs leading-[18px] text-dim')}>
-          {step.command ?? <StepPath path={paths[0]} />}
+          {shell && step.command && <span aria-hidden="true" className="mr-2 text-ember-400">$</span>}{step.command ? <span>{step.command}</span> : <StepPath path={paths[0]} />}
+        </div>}
+        {tail && tail.lines.length > 0 && !resultOpen && !resultHidden && <div aria-label="Latest output" title="Show full output"
+          className={cn(STEP_INDENT, 'mt-1 border-l border-line-strong pl-3 font-mono text-xs leading-5 text-dim whitespace-pre-wrap break-words [overflow-wrap:anywhere] group-hover:text-soft')}>
+          {tail.hidden > 0 && <span className="block text-faint">… {tail.hidden} earlier line{tail.hidden === 1 ? '' : 's'}</span>}
+          {tail.lines.join('\n')}
         </div>}
         {!diffOpen && paths.length > 1 && <div className={cn(STEP_INDENT, 'mt-1.5 flex flex-wrap gap-1.5')}>
           {paths.map((path) => <span key={path} title={path} className="step-chip inline-flex h-6 max-w-full items-center truncate bg-raised px-2 font-mono text-xs text-soft">{basename(path)}</span>)}
@@ -1397,8 +1347,9 @@ function EditCounts({ edits }: { edits: TaskEventEdit[] }): JSX.Element {
   </>
 }
 
-const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate, highlight, thinking, railStart, railEnd, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
+const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate, highlight, thinking, result = false, railStart, railEnd, onToggle, onCopy, media, mediaAnimate, onOpenMedia }: {
   event: TaskEvent
+  result?: boolean
   expanded: boolean
   cwd: string
   copied: boolean
@@ -1444,12 +1395,24 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
             ? <div className={cn(STEP_INDENT, 'mt-1 pr-7 font-sans text-[13px] leading-[21px] text-dim')}><ClampedText text={event.text} lines={lines} expanded markdown cwd={cwd} onTruncated={onTruncated} /></div>
             : <div hidden>{headLines(event.text, lines, lines * PREVIEW_CHARS_PER_LINE)}</div>}
         </>
-          : category === 'message' && !uncommitted ? <div className="border-l-2 border-accent bg-raised py-3 pl-4 pr-8">
-            <ClampedText text={event.text} lines={lines} expanded={expanded}
-              className="font-sans text-sm leading-[22px] text-fg [&_code]:bg-raised [&_code]:text-ember-300"
-              markdown cwd={cwd} showMoreLink onToggle={toggle} onTruncated={onTruncated} />
-            <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
-          </div>
+          : category === 'message' && !uncommitted ? result
+            ? <section aria-label="Result" className="relative border-l-2 border-accent bg-raised py-3 pl-4 pr-8">
+              <div className="mb-1.5 flex items-center gap-2 text-[12px] text-dim">
+                <Icon icon="bot" size={12} aria-hidden="true" className="text-accent" />
+                <span>Result</span>
+                <StepTimeLabel ts={event.ts} />
+              </div>
+              <ClampedText text={event.text} lines={lines} expanded={expanded}
+                className="font-sans text-[14.5px] leading-[23px] text-fg [&_code]:bg-overlay [&_code]:text-ember-300"
+                markdown cwd={cwd} showMoreLink onToggle={toggle} onTruncated={onTruncated} />
+              <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
+            </section>
+            : <div className="relative pr-8 pt-0.5">
+              <ClampedText text={event.text} lines={lines} expanded={expanded}
+                className="font-sans text-[14px] leading-[22px] text-fg [&_code]:bg-raised [&_code]:text-ember-300"
+                markdown cwd={cwd} showMoreLink onToggle={toggle} onTruncated={onTruncated} />
+              <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
+            </div>
           : <div className="flex min-w-0 items-start gap-2.5 pr-7">
             <span className={cn(STEP_LABEL, category === 'error' ? 'text-danger-text' : '[color:var(--step-color)]')}>{STEP_STYLE[kind].label}</span>
             <div className={cn('min-w-0 flex-1 pt-0.5', toolResult && 'bg-raised px-3 py-0.5 step-chip')}>
@@ -1464,3 +1427,60 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
     </div>
   )
 })
+
+const COMMAND_TAIL_LINES = 3
+const RAW_COPY_ID = 'output:raw'
+
+function FoldRow({ fold, railStart, railEnd, onToggle }: {
+  fold: Extract<StreamItem, { type: 'fold' }>
+  railStart: boolean
+  railEnd: boolean
+  onToggle: (key: string) => void
+}): JSX.Element {
+  const head = rowId(fold.rows[0])
+  return (
+    <div {...railProps('system', false, railStart, railEnd)} className={cn(RAIL_ROW, 'py-0.5')}>
+      <span aria-hidden="true" className="relative z-[1] grid h-6 w-6 place-items-center bg-canvas font-mono text-[12px] leading-none tracking-[1px] text-faint">···</span>
+      <button type="button" aria-expanded={fold.open} data-event-id={fold.open ? undefined : head}
+        title={fold.open ? 'Fold these steps' : 'Show these steps'}
+        onClick={() => onToggle(fold.key)}
+        className="group flex min-h-6 w-full min-w-0 items-center gap-2.5 text-left text-[13px] text-dim hover:text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent">
+        <span className="min-w-0 truncate">{fold.label}</span>
+        <Icon icon="chevron-right" size={12} aria-hidden="true" className={cn('shrink-0 text-faint transition-transform duration-150 group-hover:text-dim', fold.open && 'rotate-90')} />
+      </button>
+    </div>
+  )
+}
+
+const rawTimeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+
+function RawLog({ lines, copied, onCopy }: { lines: RawLine[]; copied: boolean; onCopy: () => void }): JSX.Element {
+  return (
+    <section aria-label="Raw output" className="pb-3 pt-2">
+      <div className="mb-1.5 flex items-center gap-3 text-[12px] text-dim">
+        <span>{lines.length} event{lines.length === 1 ? '' : 's'}</span>
+        <button type="button" onClick={onCopy} className="ml-auto flex items-center gap-1.5 hover:text-fg">
+          <Icon icon={copied ? 'check' : 'copy'} size={12} aria-hidden="true" className={copied ? 'text-ok' : undefined} />
+          {copied ? 'Copied' : 'Copy log'}
+        </button>
+      </div>
+      <div className="border-t border-line pt-1.5 font-mono text-[12.5px] leading-5">
+        {lines.map((line) => <div key={line.id} data-raw-id={line.id} className="grid grid-cols-[8ch_14ch_minmax(0,1fr)] gap-x-3 px-1 hover:bg-hover max-[700px]:grid-cols-[12ch_minmax(0,1fr)]">
+          <time dateTime={new Date(line.ts).toISOString()} className="select-none tabular-nums text-faint max-[700px]:hidden">{rawTimeFormat.format(line.ts)}</time>
+          <span className={cn('truncate', RAW_TONE[line.label.split('.')[0]] ?? 'text-dim')}>{line.label}</span>
+          <span className="whitespace-pre-wrap break-words text-soft [overflow-wrap:anywhere]">{line.text || ' '}</span>
+        </div>)}
+      </div>
+    </section>
+  )
+}
+
+const RAW_TONE: Record<string, string> = {
+  message: 'text-accent',
+  thinking: 'text-review',
+  tool_use: 'text-cyan',
+  tool_result: 'text-dim',
+  mcp_tool: 'text-warn',
+  system: 'text-ok',
+  error: 'text-danger-text'
+}

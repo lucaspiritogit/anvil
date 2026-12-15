@@ -39,6 +39,7 @@ const unitSuites = [
   'tests/server-update.test.ts',
   'tests/http-client.test.ts',
   'tests/sidebar-grouping.test.ts',
+  'tests/output-steps.test.ts',
   'tests/task-duration.test.ts',
   'tests/task-header.test.ts',
   'tests/update-check.test.ts',

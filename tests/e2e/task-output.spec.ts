@@ -525,7 +525,7 @@ test('Focus groups routine calls while keeping messages and failures visible', a
     await emit(page, 'tool-result:' + index, 'contents', 'output', 'tool_result')
   }
   await emit(page, 'failure', 'Export test failed', 'output', 'error')
-  const group = output(page).getByRole('button', { name: /3 tool calls/ })
+  const group = output(page).getByRole('button', { name: '3 reads' })
   await expect(group).toHaveAttribute('aria-expanded', 'false')
   await expect(output(page).getByText('Export test failed')).toBeVisible()
   await expect(output(page).getByText('I will check the export route and its tests.')).toBeVisible()
