@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from 'react'
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DiffLineAnnotation } from '@pierre/diffs/react'
 import type { DiffThemes } from '@anvil/protocol/diff-themes'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
@@ -8,8 +8,10 @@ import type { Task, TaskComment, TaskDiff } from '@anvil/protocol/types'
 import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
+import { MessageMarkdown } from '../MessageMarkdown'
 import { RiskFlags } from '../RiskFlags'
-import { reviewProgress } from './review-state'
+import { ChangeKindMarker, ChangesFileList, FilePath, LineStats, ReviewProgress, VIEWED_CHECKBOX, type ChangedFile } from './ChangesFileList'
+import { fileChangeKind, fileLineStats, jumpToFile, loadViewed, patchKey, reviewProgress, saveViewed, withMember } from './review-state'
 
 type NoteMetadata = { comment: TaskComment; draft?: undefined } | { comment?: undefined; draft: CommentDraft }
 
@@ -20,10 +22,12 @@ export interface CommentDraft {
 }
 
 interface PatchFilesProps {
+  taskId: string
   patch: string
   comments: TaskComment[]
   draft: CommentDraft | null
   themes: DiffThemes
+  note?: ReactNode
   trailing?: ReactNode
   onSelectLine: (draft: CommentDraft | null) => void
   onSubmit: (draft: CommentDraft, body: string) => void
@@ -56,12 +60,14 @@ const PatchFiles = lazy(async () => {
   type ParsedFile = ReturnType<typeof parsePatchFiles>[number]['files'][number]
 
   const PatchFileSection = memo(function PatchFileSection({
-    file, viewed, collapsed, pendingRender, annotations, draft, themes,
+    file, summary, viewed, collapsed, flashing, pendingRender, annotations, draft, themes,
     onToggleCollapsed, onMarkViewed, onSelectLine, onSubmit, onRemove
   }: {
     file: ParsedFile
+    summary: ChangedFile
     viewed: boolean
     collapsed: boolean
+    flashing: boolean
     pendingRender: boolean
     annotations: DiffLineAnnotation<NoteMetadata>[]
     draft: CommentDraft | null
@@ -100,22 +106,28 @@ const PatchFiles = lazy(async () => {
       ), [onRemove, onSelectLine, onSubmit])
     return (
       <section aria-label={name} data-diff-file={name} className="border-b border-line">
-        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-raised px-4 py-1.5 text-xs">
+        <div className={cn(
+          'sticky top-0 z-10 flex h-9 items-center gap-2.5 border-b border-line bg-raised pr-4 pl-3 text-xs',
+          flashing && 'diff-file-flash'
+        )}>
           <button
             type="button"
             aria-expanded={!collapsed}
+            aria-label={name}
             title={collapsed ? 'Expand file' : 'Collapse file'}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-fg"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => onToggleCollapsed(name)}
           >
             <Icon icon="chevron-right" size={12} aria-hidden="true"
-              className={cn('shrink-0 text-dim transition-transform duration-150', !collapsed && 'rotate-90')} />
-            <span className={cn('min-w-0 truncate font-mono', viewed && 'text-dim')}>{name}</span>
+              className={cn('shrink-0 text-dim transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
+            <ChangeKindMarker kind={summary.kind} />
+            <FilePath name={name} dimmed={viewed} className="flex-1" />
           </button>
-          <label className="flex shrink-0 items-center gap-1.5 text-dim hover:text-fg">
+          <LineStats additions={summary.additions} deletions={summary.deletions} />
+          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-dim hover:text-fg">
             <input
               type="checkbox"
-              className="accent-accent"
+              className={VIEWED_CHECKBOX}
               checked={viewed}
               onChange={(event) => onMarkViewed(name, event.target.checked)}
             />
@@ -139,10 +151,12 @@ const PatchFiles = lazy(async () => {
 
   return {
     default: memo(function PatchFiles({
+      taskId,
       patch,
       comments,
       draft,
       themes,
+      note,
       trailing,
       onSelectLine,
       onSubmit,
@@ -152,38 +166,77 @@ const PatchFiles = lazy(async () => {
         () => parsePatchFiles(patch).flatMap((parsed) => parsed.files),
         [patch]
       )
-      const [viewed, setViewed] = useState<Set<string>>(() => new Set())
-      const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+      const summaries = useMemo(() => files.map((file): ChangedFile => ({
+        name: file.name,
+        kind: fileChangeKind(file),
+        ...fileLineStats(file)
+      })), [files])
+      const totals = useMemo(() => summaries.reduce(
+        (sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }),
+        { additions: 0, deletions: 0 }
+      ), [summaries])
+      const storageKey = useMemo(() => patchKey(patch), [patch])
+      const [viewed, setViewed] = useState<ReadonlySet<string>>(() => loadViewed(taskId, storageKey))
+      const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(viewed))
       const [rendered, setRendered] = useState(DIFF_FILES_FIRST_BATCH)
+      const [jump, setJump] = useState<{ name: string; at: number } | null>(null)
+      const [flash, setFlash] = useState<{ name: string; at: number } | null>(null)
+      const scrollerRef = useRef<HTMLDivElement>(null)
+      const stateRef = useRef({ rendered, collapsed, viewed })
+      stateRef.current = { rendered, collapsed, viewed }
+
       useEffect(() => {
         if (rendered >= files.length) return
         return whenIdle(() => setRendered((count) => count + DIFF_FILES_BATCH), 200)
       }, [files.length, rendered])
+
+      useEffect(() => saveViewed(taskId, storageKey, viewed), [storageKey, taskId, viewed])
+
+      useEffect(() => {
+        if (!jump) return
+        const scroller = scrollerRef.current
+        const target = scroller
+          ? [...scroller.querySelectorAll<HTMLElement>('[data-diff-file]')].find((element) => element.dataset.diffFile === jump.name)
+          : undefined
+        if (!scroller || !target) return
+        const align = (): void => {
+          scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        }
+        align()
+        const frame = window.requestAnimationFrame(align)
+        setFlash(jump)
+        return () => window.cancelAnimationFrame(frame)
+      }, [jump])
+
+      useEffect(() => {
+        if (!flash) return
+        const timer = window.setTimeout(() => setFlash((current) => current === flash ? null : current), 1100)
+        return () => window.clearTimeout(timer)
+      }, [flash])
+
       const progress = reviewProgress(files, viewed)
+      const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(file.name))
 
       const toggleCollapsed = useCallback((name: string): void => {
-        setCollapsed((previous) => {
-          const next = new Set(previous)
-          if (next.has(name)) next.delete(name)
-          else next.add(name)
-          return next
-        })
+        setCollapsed((previous) => withMember(previous, name, !previous.has(name)))
       }, [])
 
       const markViewed = useCallback((name: string, checked: boolean): void => {
-        setViewed((previous) => {
-          const next = new Set(previous)
-          if (checked) next.add(name)
-          else next.delete(name)
-          return next
-        })
-        setCollapsed((previous) => {
-          const next = new Set(previous)
-          if (checked) next.add(name)
-          else next.delete(name)
-          return next
-        })
+        setViewed((previous) => withMember(previous, name, checked))
+        setCollapsed((previous) => withMember(previous, name, checked))
       }, [])
+
+      const jumpTo = useCallback((name: string): void => {
+        const next = jumpToFile(files, name, stateRef.current)
+        if (!next) return
+        setRendered(next.rendered)
+        setCollapsed(next.collapsed)
+        setJump({ name, at: Date.now() })
+      }, [files])
+
+      const toggleAll = useCallback((): void => {
+        setCollapsed(allCollapsed ? new Set() : new Set(files.map((file) => file.name)))
+      }, [allCollapsed, files])
 
       const annotationsByFile = useMemo(() => {
         const byFile = new Map<string, DiffLineAnnotation<NoteMetadata>[]>()
@@ -200,34 +253,82 @@ const PatchFiles = lazy(async () => {
       if (files.length === 0) return <p className="p-5 text-sm text-dim">No file changes in this range.</p>
       return (
         <div className="flex flex-1 flex-col min-h-0 min-w-0">
-          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-b border-line text-xs text-dim">
+          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-2 text-xs text-dim">
+            <span className="flex items-center gap-2">
+              <span className="font-medium text-fg">{files.length} file{files.length === 1 ? '' : 's'}</span>
+              <LineStats additions={totals.additions} deletions={totals.deletions} />
+            </span>
+            <ReviewProgress viewed={progress.viewed} total={progress.total} />
             {trailing}
-            <span className="ml-auto tabular-nums">{progress.viewed} of {progress.total} viewed</span>
+            <button
+              type="button"
+              className="ml-auto flex h-7 items-center gap-1.5 rounded-[8px] border border-line-strong px-2.5 text-xs text-soft transition-colors duration-[120ms] hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              onClick={toggleAll}
+            >
+              <Icon icon="chevrons-up-down" size={12} aria-hidden="true" />
+              {allCollapsed ? 'Expand all' : 'Collapse all'}
+            </button>
           </div>
-          <div data-diff-scroller className="flex-1 min-h-0 overflow-auto overscroll-contain">
-            {files.map((file, index) => (
-              <PatchFileSection
-                key={file.name}
-                file={file}
-                viewed={viewed.has(file.name)}
-                collapsed={collapsed.has(file.name)}
-                pendingRender={index >= rendered}
-                annotations={annotationsByFile.get(file.name) ?? NO_ANNOTATIONS}
-                draft={draft && draft.file === file.name ? draft : null}
-                themes={themes}
-                onToggleCollapsed={toggleCollapsed}
-                onMarkViewed={markViewed}
-                onSelectLine={onSelectLine}
-                onSubmit={onSubmit}
-                onRemove={onRemove}
-              />
-            ))}
+          <div className="flex min-h-0 flex-1 flex-col @min-[900px]/changes:flex-row">
+            <ChangesFileList files={summaries} viewed={viewed} active={flash?.name ?? null} onJump={jumpTo} onMarkViewed={markViewed} />
+            <div ref={scrollerRef} data-diff-scroller className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
+              {note}
+              {files.map((file, index) => (
+                <PatchFileSection
+                  key={file.name}
+                  file={file}
+                  summary={summaries[index]}
+                  viewed={viewed.has(file.name)}
+                  collapsed={collapsed.has(file.name)}
+                  flashing={flash?.name === file.name}
+                  pendingRender={index >= rendered}
+                  annotations={annotationsByFile.get(file.name) ?? NO_ANNOTATIONS}
+                  draft={draft && draft.file === file.name ? draft : null}
+                  themes={themes}
+                  onToggleCollapsed={toggleCollapsed}
+                  onMarkViewed={markViewed}
+                  onSelectLine={onSelectLine}
+                  onSubmit={onSubmit}
+                  onRemove={onRemove}
+                />
+              ))}
+            </div>
           </div>
         </div>
       )
     })
   }
 })
+
+function AgentNote({ text, cwd, final }: { text: string; cwd?: string; final: boolean }): JSX.Element {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [clamped, setClamped] = useState(false)
+  useLayoutEffect(() => {
+    const element = bodyRef.current
+    if (!element || expanded) return
+    setClamped(element.scrollHeight > element.clientHeight + 1)
+  }, [expanded, text])
+  return (
+    <div className="border-b border-line px-4 py-3">
+      <div className="mb-1.5 flex items-center gap-1.5 text-xs text-dim">
+        <Icon icon="bot" size={13} aria-hidden="true" className="text-accent" />
+        {final ? 'Agent summary' : 'Latest from agent'}
+      </div>
+      <div ref={bodyRef} className={cn('min-w-0 break-words text-[13.5px] leading-[21px] text-soft [overflow-wrap:anywhere] [&>*+*]:mt-2', !expanded && 'line-clamp-4')}>
+        <MessageMarkdown text={text} cwd={cwd} />
+      </div>
+      {(clamped || expanded) && <button
+        type="button"
+        aria-expanded={expanded}
+        className="mt-1 text-xs text-dim hover:text-fg"
+        onClick={() => setExpanded((value) => !value)}
+      >
+        {expanded ? 'Show less' : 'Show more'}
+      </button>}
+    </div>
+  )
+}
 
 function CommentNote({
   comment,
@@ -328,8 +429,13 @@ export function ChangesPanel({
     ? `${pendingCount} note${pendingCount === 1 ? '' : 's'} waiting in the message box`
     : 'Select a line to leave a note for the agent'}</span>, [pendingCount, readOnlyDiff])
 
+  const lastMessage = task.lastMessage?.trim()
+  const agentNote = useMemo(() => lastMessage
+    ? <AgentNote text={lastMessage} cwd={task.cwd} final={task.status !== 'running'} />
+    : null, [lastMessage, task.cwd, task.status])
+
   return (
-    <section id="task-panel-changes" aria-label="Code changes" className={cn('flex flex-col min-h-0 min-w-0 flex-1', hidden && 'hidden')}>
+    <section id="task-panel-changes" aria-label="Code changes" className={cn('@container/changes flex flex-col min-h-0 min-w-0 flex-1', hidden && 'hidden')}>
       {showsDiff ? <>
         {(!diff || !opened) && !diffError && <p className="p-5 text-sm text-dim">Loading code changes…</p>}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
@@ -339,11 +445,13 @@ export function ChangesPanel({
         {diff && opened && <Suspense fallback={<p className="p-5 text-sm text-dim">Loading diff renderer…</p>}>
           {!approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
           <PatchFiles
-            key={diff.patch}
+            key={`${task.id}:${diff.patch}`}
+            taskId={task.id}
             patch={diff.patch}
             comments={comments ?? NO_COMMENTS}
             draft={draft}
             themes={themes ?? DEFAULT_DIFF_THEMES}
+            note={agentNote}
             trailing={diffTrailing}
             onSelectLine={selectLine}
             onSubmit={submitComment}

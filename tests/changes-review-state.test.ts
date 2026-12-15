@@ -5,10 +5,13 @@ import {
   changesEmptyState,
   fileChangeKind,
   fileLineStats,
+  jumpToFile,
   loadViewed,
   patchKey,
   reviewProgress,
   saveViewed,
+  splitPath,
+  withMember,
   type ViewedStorage
 } from '../apps/web/src/components/changes/review-state'
 
@@ -169,5 +172,42 @@ describe('viewed persistence', () => {
     expect(loadViewed('task-1', 'k', storage).size).toBe(0)
     expect(loadViewed('task-1', 'k', null).size).toBe(0)
     expect(() => saveViewed('task-1', 'k', new Set(['a']), null)).not.toThrow()
+  })
+})
+
+describe('file list helpers', () => {
+  test('splits a path into a dimmed directory and a basename', () => {
+    expect(splitPath('src/components/App.tsx')).toEqual({ dir: 'src/components/', base: 'App.tsx' })
+    expect(splitPath('README.md')).toEqual({ dir: '', base: 'README.md' })
+  })
+
+  test('adds and removes set members without mutating', () => {
+    const start = new Set(['a'])
+    expect([...withMember(start, 'b', true)]).toEqual(['a', 'b'])
+    expect([...withMember(start, 'a', false)]).toEqual([])
+    expect([...start]).toEqual(['a'])
+  })
+})
+
+describe('jumpToFile', () => {
+  const list = [{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }, { name: 'e' }]
+
+  test('renders up to the target file', () => {
+    expect(jumpToFile(list, 'e', { rendered: 2, collapsed: new Set(), viewed: new Set() })?.rendered).toBe(5)
+    expect(jumpToFile(list, 'a', { rendered: 3, collapsed: new Set(), viewed: new Set() })?.rendered).toBe(3)
+  })
+
+  test('expands a collapsed file that is not viewed', () => {
+    const collapsed = new Set(['b', 'c'])
+    expect([...jumpToFile(list, 'b', { rendered: 5, collapsed, viewed: new Set() })!.collapsed]).toEqual(['c'])
+  })
+
+  test('keeps viewed files collapsed', () => {
+    const collapsed = new Set(['b'])
+    expect(jumpToFile(list, 'b', { rendered: 5, collapsed, viewed: new Set(['b']) })!.collapsed).toBe(collapsed)
+  })
+
+  test('ignores files outside the diff', () => {
+    expect(jumpToFile(list, 'z', { rendered: 1, collapsed: new Set(), viewed: new Set() })).toBeNull()
   })
 })

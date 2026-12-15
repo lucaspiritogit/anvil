@@ -64,6 +64,11 @@ if (query.has('usage')) {
     ? { ...task, startedAt: now, inputTokens: 126268, outputTokens: 1759, totalTokens: 128027, costUsd: 12.34 }
     : task)
 }
+if (query.has('agentNote')) {
+  tasks = tasks.map((task) => task.id === 'review'
+    ? { ...task, lastMessage: 'Tightened the sidebar spacing to `12px` and documented the review step in the README.\n\n- Kept the existing keyboard shortcuts.\n- The task list stays readable at narrow widths.\n- No new dependencies.\n- Typecheck passes.' }
+    : task)
+}
 if (query.has('contextUsage')) {
   tasks = tasks.map((task) => ({ ...task, sessionId: 'fixture-session', contextUsed: 142000, contextSize: 213000 }))
 }

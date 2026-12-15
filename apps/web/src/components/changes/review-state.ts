@@ -83,3 +83,29 @@ export function loadViewed(taskId: string, key: string, storage: ViewedStorage |
 export function saveViewed(taskId: string, key: string, viewed: ReadonlySet<string>, storage: ViewedStorage | null = defaultStorage()): void {
   try { storage?.setItem(VIEWED_KEY_PREFIX + taskId, JSON.stringify({ patch: key, files: [...viewed] })) } catch {}
 }
+
+export function splitPath(path: string): { dir: string; base: string } {
+  const index = path.lastIndexOf('/')
+  return index < 0 ? { dir: '', base: path } : { dir: path.slice(0, index + 1), base: path.slice(index + 1) }
+}
+
+export function withMember(set: ReadonlySet<string>, name: string, member: boolean): Set<string> {
+  const next = new Set(set)
+  if (member) next.add(name)
+  else next.delete(name)
+  return next
+}
+
+export function jumpToFile(
+  files: readonly Pick<FileDiffMetadata, 'name'>[],
+  name: string,
+  state: { rendered: number; collapsed: ReadonlySet<string>; viewed: ReadonlySet<string> }
+): { rendered: number; collapsed: ReadonlySet<string> } | null {
+  const index = files.findIndex((file) => file.name === name)
+  if (index < 0) return null
+  const expand = state.collapsed.has(name) && !state.viewed.has(name)
+  return {
+    rendered: Math.max(state.rendered, index + 1),
+    collapsed: expand ? withMember(state.collapsed, name, false) : state.collapsed
+  }
+}

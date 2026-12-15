@@ -437,4 +437,22 @@
       1px 10px,
       10px 1px;
   }
+
+  .diff-file-flash {
+    animation: diff-file-flash 1s ease-out;
+  }
+
+  @keyframes diff-file-flash {
+    from {
+      background-color: color-mix(in srgb, var(--color-accent) 22%, var(--color-raised));
+      box-shadow: inset 2px 0 0 var(--color-accent);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .diff-file-flash {
+      animation: none;
+      box-shadow: inset 2px 0 0 var(--color-accent);
+    }
+  }
 }
