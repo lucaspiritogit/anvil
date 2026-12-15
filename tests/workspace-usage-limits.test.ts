@@ -125,6 +125,20 @@ test('renders missing Claude and Antigravity windows as unavailable rather than 
   })).toEqual([])
 })
 
+test('omits the Claude five-hour row for plans without that window but keeps it while unknown', () => {
+  const labels = (claude: ClaudeRateLimits | null): string[] => workspaceUsageProviders({
+    codex: null, codexConnected: false, claude, claudeConnected: true, antigravity: null, antigravityConnected: false
+  })[0].rows[0].limits.map((limit) => limit.label)
+  expect(labels({ ...claudeLimits, fiveHour: null, noFiveHourWindow: true })).toEqual(['Current week (all models)', 'Current week (Fable)'])
+  expect(labels({ ...claudeLimits, fiveHour: null })).toEqual(['5 hours', 'Current week (all models)', 'Current week (Fable)'])
+  expect(labels(null)).toEqual(['5 hours', 'Current week (all models)', 'Current week (Fable)'])
+  const markup = renderToStaticMarkup(createElement(ProviderLimits, { providers: workspaceUsageProviders({
+    codex: null, codexConnected: false, claude: { ...claudeLimits, fiveHour: null, noFiveHourWindow: true }, claudeConnected: true, antigravity: null, antigravityConnected: false
+  }) }))
+  expect(markup).not.toContain('5 hours')
+  expect(markup).not.toContain('Unavailable')
+})
+
 test('bounds percentages and rejects malformed usage without hiding other windows', () => {
   const providers = workspaceUsageProviders({
     codex: null, codexConnected: false, claudeConnected: true,

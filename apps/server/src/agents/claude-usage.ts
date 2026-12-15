@@ -39,9 +39,13 @@ export function parseClaudeRateLimits(value: unknown): ClaudeRateLimits {
     const model = (entry.scope as Record<string, unknown>).model
     return !!model && typeof model === 'object' && fable((model as Record<string, unknown>).display_name)
   })
-  return {
-    fiveHour: window(limits.five_hour ?? entries.find((entry) => entry.kind === 'session')),
-    weeklyAll: window(limits.seven_day ?? entries.find((entry) => entry.kind === 'weekly_all')),
+  const fiveHourLimit = limits.five_hour ?? entries.find((entry) => entry.kind === 'session')
+  const weeklyLimit = limits.seven_day ?? entries.find((entry) => entry.kind === 'weekly_all')
+  const parsed: ClaudeRateLimits = {
+    fiveHour: window(fiveHourLimit),
+    weeklyAll: window(weeklyLimit),
     weeklyFable: window(fableLimit)
   }
+  if ((fiveHourLimit === undefined || fiveHourLimit === null) && (parsed.weeklyAll || parsed.weeklyFable)) parsed.noFiveHourWindow = true
+  return parsed
 }

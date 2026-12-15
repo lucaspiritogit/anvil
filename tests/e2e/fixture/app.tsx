@@ -798,7 +798,7 @@ window.anvil = {
       return structuredClone(Object.assign(projects.find((project) => project.id === id)!, patch))
     }
   },
-  accounts: fixtureAccounts((id) => workspaceRows.find((workspace) => workspace.id === id)?.name ?? id, query.has('accountBusy')),
+  accounts: fixtureAccounts((id) => workspaceRows.find((workspace) => workspace.id === id)?.name ?? id, query.has('accountBusy'), query.has('claudeWeeklyOnly')),
   agents: {
     onModelsChanged: () => () => {},
     versions: async () => ({ codex: '0.157.1', claude: '2.1.319' }),

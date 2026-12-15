@@ -826,6 +826,7 @@ export interface ClaudeRateLimits {
   fiveHour: ClaudeRateLimitWindow | null
   weeklyAll: ClaudeRateLimitWindow | null
   weeklyFable: ClaudeRateLimitWindow | null
+  noFiveHourWindow?: boolean
 }
 
 export interface AntigravityRateLimitWindow {

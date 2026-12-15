@@ -1,12 +1,15 @@
 import type { AnvilApi } from '@anvil/client-api'
 import type { AgentAccountTarget, AgentRateLimitTarget, AgentRateLimitsByAgent, WorkspaceAgentAccount } from '@anvil/protocol/types'
 
-export function fixtureAccounts(name: (id: string) => string, busy: boolean): AnvilApi['accounts'] {
+export function fixtureAccounts(name: (id: string) => string, busy: boolean, claudeWeeklyOnly = false): AnvilApi['accounts'] {
   const states = new Map<string, WorkspaceAgentAccount>()
   const listeners = new Set<(state: WorkspaceAgentAccount) => void>()
   const key = (target: AgentAccountTarget): string => JSON.stringify([target.workspaceId, target.agentId])
   const current = (target: AgentAccountTarget): WorkspaceAgentAccount => states.get(key(target)) ?? {
-    workspaceId: target.workspaceId, agentId: target.agentId, workspaceName: name(target.workspaceId), status: 'signed-out', accounts: [], busy
+    workspaceId: target.workspaceId, agentId: target.agentId, workspaceName: name(target.workspaceId), busy,
+    ...(claudeWeeklyOnly && target.agentId === 'claude'
+      ? { status: 'connected' as const, accounts: ['Claude: fixture@example.test (pro)'] }
+      : { status: 'signed-out' as const, accounts: [] })
   }
   const publish = (state: WorkspaceAgentAccount): WorkspaceAgentAccount => {
     states.set(key(state), state)
@@ -33,7 +36,12 @@ export function fixtureAccounts(name: (id: string) => string, busy: boolean): An
             rateLimitReachedType: null
           }
         },
-        claude: {
+        claude: claudeWeeklyOnly ? {
+          fiveHour: null,
+          weeklyAll: { usedPercent: 26, resetsAt: resetsAt + 86_400 },
+          weeklyFable: { usedPercent: 12, resetsAt: resetsAt + 86_400 },
+          noFiveHourWindow: true
+        } : {
           fiveHour: { usedPercent: 18, resetsAt: resetsAt + 3600 },
           weeklyAll: { usedPercent: 26, resetsAt: resetsAt + 86_400 },
           weeklyFable: { usedPercent: 12, resetsAt: resetsAt + 86_400 }

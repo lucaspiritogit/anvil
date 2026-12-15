@@ -55,7 +55,7 @@ export function workspaceUsageProviders(snapshot: WorkspaceUsageSnapshot, now: n
       rows: [{
         id: 'default',
         limits: [
-          limitRow('5 hours', '5h', snapshot.claude?.fiveHour ?? null, now),
+          ...(snapshot.claude?.noFiveHourWindow ? [] : [limitRow('5 hours', '5h', snapshot.claude?.fiveHour ?? null, now)]),
           limitRow('Current week (all models)', 'week', snapshot.claude?.weeklyAll ?? null, now),
           limitRow('Current week (Fable)', 'fable', snapshot.claude?.weeklyFable ?? null, now)
         ]

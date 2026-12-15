@@ -65,12 +65,28 @@ test('Claude usage accepts native limits arrays and clamps reported percentages'
   })
 })
 
+test('Claude usage marks plans without a five-hour window only when other windows loaded', () => {
+  const weekly = { usedPercent: 10, resetsAt: null }
+  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { seven_day: { utilization: 10 } } })).toEqual({
+    fiveHour: null, weeklyAll: weekly, weeklyFable: null, noFiveHourWindow: true
+  })
+  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { five_hour: null, seven_day: { utilization: 10 } } })).toEqual({
+    fiveHour: null, weeklyAll: weekly, weeklyFable: null, noFiveHourWindow: true
+  })
+  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { limits: [{ kind: 'weekly_all', percent: 10 }] } })).toEqual({
+    fiveHour: null, weeklyAll: weekly, weeklyFable: null, noFiveHourWindow: true
+  })
+  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { seven_day: { utilization: null } } })).not.toHaveProperty('noFiveHourWindow')
+  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: {} })).not.toHaveProperty('noFiveHourWindow')
+  expect(parseClaudeRateLimits({ rate_limits_available: false })).not.toHaveProperty('noFiveHourWindow')
+})
+
 test('Claude usage leaves absent and unavailable windows unknown without substituting another model', () => {
   const empty = { fiveHour: null, weeklyAll: null, weeklyFable: null }
   expect(parseClaudeRateLimits({ rate_limits_available: false })).toEqual(empty)
   expect(parseClaudeRateLimits({ rate_limits: null })).toEqual(empty)
   expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { model_scoped: [{ display_name: 'Sonnet', utilization: 80 }] } })).toEqual(empty)
-  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { seven_day: { utilization: 10 } } })).toEqual({
+  expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: { five_hour: { utilization: null }, seven_day: { utilization: 10 } } })).toEqual({
     ...empty, weeklyAll: { usedPercent: 10, resetsAt: null }
   })
   expect(parseClaudeRateLimits({ rate_limits_available: true, rate_limits: {
