@@ -1,0 +1,70 @@
+import { expect, test } from '@playwright/test'
+import { restoreComposerSelection } from './composer-setup'
+
+const fixture = '/tests/e2e/fixture/'
+
+test('C opens the new task dialog and the card lands in its column with its priority', async ({ page }) => {
+  await page.goto(fixture)
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  await page.locator('body').click({ position: { x: 600, y: 20 } })
+  await page.keyboard.press('c')
+  const dialog = page.getByRole('dialog', { name: 'New task' })
+  const title = dialog.getByRole('textbox', { name: 'Task title' })
+  await expect(title).toBeFocused()
+  await title.fill('Write release notes')
+  await dialog.getByRole('combobox', { name: 'Status' }).selectOption('backlog')
+  await dialog.getByRole('combobox', { name: 'Priority' }).selectOption('high')
+  await title.press('Control+Enter')
+  await expect(dialog).toHaveCount(0)
+  const backlog = page.getByRole('region', { name: 'Backlog' })
+  const card = backlog.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Edit card: Write release notes', exact: true }) })
+  await expect(card).toContainText('High priority')
+})
+
+test('starting a card dispatches it with the composer selection and moves it to In Progress', async ({ page }) => {
+  await restoreComposerSelection(page)
+  await page.goto(fixture)
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  await page.getByRole('button', { name: 'New task in Todo', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New task' })
+  await dialog.getByRole('textbox', { name: 'Task title' }).fill('Add board filters')
+  await dialog.getByRole('textbox', { name: 'Description' }).fill('Filter by project.')
+  await dialog.getByRole('button', { name: 'Create & start', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'In Progress' }).getByRole('button', { name: /^Open task: Add board filters/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit card: Add board filters', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.composerTest.starts.map(({ agentId, model, prompt }) => ({ agentId, model, prompt }))))
+    .toEqual([{ agentId: 'codex', model: 'gpt-5', prompt: 'Add board filters\n\nFilter by project.' }])
+})
+
+test('the task menu archives a finished task and its view unarchives it', async ({ page }) => {
+  await page.goto(fixture)
+  const board = page.getByRole('button', { name: 'Board', exact: true })
+  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
+  const archive = page.getByRole('menuitem', { name: 'Archive', exact: true })
+  await board.click()
+  await task.click({ button: 'right' })
+  await archive.click()
+  await expect(page.getByRole('menu', { name: 'Task actions' })).toHaveCount(0)
+  await task.click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeFocused()
+  await expect(archive).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await task.click()
+  await page.getByRole('button', { name: 'Unarchive', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Unarchive', exact: true })).toHaveCount(0)
+  await board.click()
+  await task.click({ button: 'right' })
+  await expect(archive).toBeFocused()
+})
+
+test('a failed archive keeps the task and reports the error', async ({ page }) => {
+  await page.goto(`${fixture}?settleFailure=1`)
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
+  await task.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Notifications' })).toContainText('Settlement failed for testing')
+  await expect(task).toBeVisible()
+})

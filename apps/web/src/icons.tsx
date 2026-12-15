@@ -43,6 +43,7 @@ import search from './icons/search.svg?raw'
 import settings from './icons/settings.svg?raw'
 import chartNoAxesCombined from './icons/chart-no-axes-combined.svg?raw'
 import sparkles from './icons/sparkles.svg?raw'
+import squareKanban from './icons/square-kanban.svg?raw'
 import terminal from './icons/terminal.svg?raw'
 import shieldCheck from './icons/shield-check.svg?raw'
 import trash from './icons/trash.svg?raw'
@@ -118,6 +119,8 @@ const artwork = {
   settings: body(settings),
   'chart-no-axes-combined': body(chartNoAxesCombined),
   sparkles: body(sparkles),
+  'square-kanban': body(squareKanban),
+  play: '<path stroke="currentColor" d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
   terminal: body(terminal),
   trash: body(trash),
   upload: body(upload),

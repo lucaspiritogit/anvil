@@ -107,7 +107,7 @@ const taskDiffRevision = (task?: Task): string => JSON.stringify(task ? [
 type CaffeineSave = { value: boolean; status: 'pending' | 'error' }
 type TaskResultNoticeError = { workspaceId: string; projectId?: string; message: string }
 export type TaskPanel = 'output' | 'changes' | 'issues' | 'crew'
-export type CenterView = { kind: 'home' } | { kind: 'analytics' } | { kind: 'ship-queue' } | { kind: 'task'; taskId: string; panel?: TaskPanel }
+export type CenterView = { kind: 'home' } | { kind: 'analytics' } | { kind: 'board'; sessionId?: string } | { kind: 'ship-queue' } | { kind: 'task'; taskId: string; panel?: TaskPanel }
 
 const sortTaskResultNotices = (notices: TaskResultNotice[]): TaskResultNotice[] => [...notices].sort(
   (a, b) => b.createdAt - a.createdAt || b.resultVersion - a.resultVersion || a.id.localeCompare(b.id)
@@ -236,6 +236,7 @@ interface AnvilState {
   prefetchTaskEvents: (taskId: string) => void
   showHome: () => void
   showAnalytics: () => void
+  showBoard: (sessionId?: string) => void
   showShipQueue: () => void
   focusTaskComposer: (kind?: TaskKind) => void
   setTaskComposerKind: (kind: TaskKind) => void
@@ -675,7 +676,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
-    if (get().activeProjectId !== projectId) throw new Error('The selected project changed. Review the task and try again.')
+    if (projectId && !get().projects.some((project) => project.id === projectId)) throw new Error('The project was removed. Review the task and try again.')
     const workspaceId = get().activeWorkspaceId ?? undefined
     const input = {
       workspaceId,
@@ -1007,6 +1008,7 @@ export const useStore = create<AnvilState>((set, get) => ({
 
   showHome: () => set({ ...evictTaskEvents(), view: { kind: 'home' } }),
   showAnalytics: () => set({ ...evictTaskEvents(), view: { kind: 'analytics' } }),
+  showBoard: (sessionId) => set({ ...evictTaskEvents(), view: sessionId ? { kind: 'board', sessionId } : { kind: 'board' } }),
   showShipQueue: () => set({ ...evictTaskEvents(), view: { kind: 'ship-queue' } }),
   focusTaskComposer: (kind) => set((state) => {
     if (!state.activeWorkspaceId || state.workspaceSwitching || state.settingsOpen || state.taskMenu) return state

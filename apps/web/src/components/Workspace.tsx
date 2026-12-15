@@ -7,6 +7,7 @@ import { TaskView } from './TaskView'
 import { ProjectOverview } from './ProjectOverview'
 const AnalyticsPage = lazy(async () => ({ default: (await import('./AnalyticsPage')).AnalyticsPage }))
 import { ShipQueue } from './ShipQueue'
+import { BoardPage } from './BoardPage'
 import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
 
 export function Workspace({ mobileNavigation, mobileNavigationOpen, navigationButtonRef, onToggleNavigation }: {
@@ -42,6 +43,7 @@ export function Workspace({ mobileNavigation, mobileNavigationOpen, navigationBu
           <ProjectOverview project={project} />
         )}
         {view.kind === 'analytics' && <Suspense fallback={null}><AnalyticsPage /></Suspense>}
+        {view.kind === 'board' && <BoardPage sessionId={view.sessionId} />}
         {view.kind === 'ship-queue' && <ShipQueue />}
         {activeTask && <TaskView key={`${activeTask.id}:${view.kind === 'task' ? view.panel ?? 'default' : 'default'}`} task={activeTask}
           initialPanel={view.kind === 'task' ? view.panel : undefined} />}

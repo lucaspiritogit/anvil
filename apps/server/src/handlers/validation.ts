@@ -5,6 +5,7 @@ import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
 import { isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
+import { BOARD_CARD_PRIORITIES, BOARD_CARD_STATUSES } from '@anvil/protocol/board'
 import { CREW_PATTERNS, MAX_CREW_QUESTION_OPTIONS, MAX_CREW_QUESTIONS, isCrewRole, normalizeCrewDefaults, type CrewQuestionAnswer, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
 
 // Contracts only check representation. Existence, ownership and task state belong to handlers.
@@ -245,6 +246,16 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     if (range.endAt <= range.startAt) invalid(field, 'must have an endAt after startAt')
     return range
   },
+  'board:list': workspaceId,
+  'board:create': object({
+    workspaceId, projectId: optional(id), title: text(500), description: optional(text(20_000, false)),
+    status: oneOf(...BOARD_CARD_STATUSES), priority: oneOf(...BOARD_CARD_PRIORITIES)
+  }),
+  'board:update': object({
+    workspaceId, id, projectId: optional(nullable(id)), title: optional(text(500)), description: optional(text(20_000, false)),
+    status: optional(oneOf(...BOARD_CARD_STATUSES)), priority: optional(oneOf(...BOARD_CARD_PRIORITIES))
+  }),
+  'board:delete': object({ workspaceId, id }),
   'projects:list': none,
   'projects:add': object({ path: text(4096), workspaceId: optional(workspaceId) }),
   'projects:browse': object({ path: optional(text(4096)) }),

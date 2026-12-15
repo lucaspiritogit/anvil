@@ -1,4 +1,5 @@
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
+import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
 import { createHttpClient, createRpcInvoker } from './http-client'
 import { createMachineRouter, type MachinesHost } from './machines'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
@@ -408,6 +409,13 @@ export function createAnvilApi(url: string, host: ClientHost) {
     },
     analytics: {
       get: (range: AnalyticsRange): Promise<WorkspaceAnalytics> => invoke('analytics:get', range)
+    },
+    board: {
+      list: (workspaceId: string): Promise<BoardCard[]> => invoke('board:list', workspaceId),
+      create: (input: IpcRequests['board:create']): Promise<BoardCard> => invoke('board:create', input),
+      update: (input: IpcRequests['board:update']): Promise<BoardCard> => invoke('board:update', input),
+      delete: (input: IpcRequests['board:delete']): Promise<void> => invoke('board:delete', input),
+      onChanged: (handler: (change: BoardCardChange) => void): (() => void) => subscribe('board:changed', handler)
     },
     projects: {
       onChanged: (handler: (projects: Project[]) => void): (() => void) => subscribe('projects:changed', handler),

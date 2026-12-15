@@ -9,6 +9,7 @@ import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import { canSettleTask } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
+import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
 import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
@@ -558,6 +559,9 @@ window.composerTest = {
   overview: () => useStore.setState({ view: { kind: 'home' } })
 }
 
+let boardCards: BoardCard[] = []
+const publishBoardChange = (change: BoardCardChange): void => { window.dispatchEvent(new CustomEvent('fixture:board-changed', { detail: change })) }
+
 let projectTerminalSequence = 0
 window.terminalTest = { creates: [], attaches: [], disposes: [] }
 const fixtureServerUpdate: ServerUpdateState = {
@@ -676,6 +680,33 @@ window.anvil = {
       const receive = (event: Event): void => listener((event as CustomEvent<import('@anvil/protocol/crews').CrewSnapshot>).detail)
       window.addEventListener('fixture:crew-updated', receive)
       return () => window.removeEventListener('fixture:crew-updated', receive)
+    }
+  },
+  board: {
+    list: async () => boardCards,
+    create: async ({ description = '', ...input }) => {
+      const card = { ...input, description, id: `card-${boardCards.length + 1}`, createdAt: Date.now() }
+      boardCards = [card, ...boardCards]
+      publishBoardChange({ workspaceId: card.workspaceId, id: card.id, card })
+      return card
+    },
+    update: async ({ workspaceId, id, projectId, ...patch }) => {
+      const current = boardCards.find((card) => card.id === id)
+      if (!current) throw new Error('Board card not found')
+      const { projectId: _previous, ...rest } = current
+      const card = { ...rest, ...patch, ...(projectId === null ? {} : { projectId: projectId ?? current.projectId }) }
+      boardCards = boardCards.map((entry) => entry.id === id ? card : entry)
+      publishBoardChange({ workspaceId, id, card })
+      return card
+    },
+    delete: async ({ workspaceId, id }) => {
+      boardCards = boardCards.filter((card) => card.id !== id)
+      publishBoardChange({ workspaceId, id })
+    },
+    onChanged: (listener) => {
+      const receive = (event: Event): void => listener((event as CustomEvent<BoardCardChange>).detail)
+      window.addEventListener('fixture:board-changed', receive)
+      return () => window.removeEventListener('fixture:board-changed', receive)
     }
   },
   analytics: {

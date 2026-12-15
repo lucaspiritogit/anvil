@@ -1,7 +1,9 @@
 import type { JSX, MouseEvent } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { canSettleTask } from '@anvil/protocol/task-settlement'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
+import { useToasts } from '../state/toasts'
 import { taskName } from '../task-name'
 import { btn, cn, modal } from '../ui'
 
@@ -22,6 +24,7 @@ export function TaskContextMenu(): JSX.Element | null {
   const task = useStore((state) => state.tasks.find((item) => item.id === menu?.taskId))
   const setTaskMenu = useStore((state) => state.setTaskMenu)
   const deleteTask = useStore((state) => state.deleteTask)
+  const settleTask = useStore((state) => state.settleTask)
   const previousFocus = useRef(document.activeElement)
   const menuRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -59,6 +62,12 @@ export function TaskContextMenu(): JSX.Element | null {
         event.preventDefault()
         setTaskMenu(null)
       }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+        const index = items.indexOf(document.activeElement as HTMLElement)
+        items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
+      }
     }
     const close = (): void => setTaskMenu(null)
     document.addEventListener('pointerdown', onPointerDown)
@@ -84,6 +93,13 @@ export function TaskContextMenu(): JSX.Element | null {
   }
 
   if (!menu || !task) return null
+
+  const archive = (): void => {
+    setTaskMenu(null)
+    settleTask(task.id).catch((cause: unknown) => {
+      useToasts.getState().show({ id: `archive-${task.id}`, title: `Could not archive ${taskName(task)}`, body: cause instanceof Error ? cause.message : String(cause) })
+    })
+  }
 
   if (confirming) {
     return (
@@ -135,6 +151,14 @@ export function TaskContextMenu(): JSX.Element | null {
       className="fixed z-[110] min-w-36 p-1 bg-overlay border border-line-strong shadow-[0_0_0_1px_var(--color-void)]"
       style={{ left: menu.x, top: menu.y }}
     >
+      {canSettleTask(task) && <button
+        role="menuitem"
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-soft hover:bg-hover focus:bg-hover focus:outline-none"
+        onClick={archive}
+      >
+        <Icon icon="archive" size={16} className="shrink-0" aria-hidden="true" />
+        Archive
+      </button>}
       <button
         role="menuitem"
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-danger hover:bg-hover focus:bg-hover focus:outline-none"

@@ -4,6 +4,8 @@ import type { ComposerPreferences, TaskCheckoutMode, TaskKind } from '@anvil/pro
 
 type TaskReviewPolicy = 'review_each_issue' | 'review_at_task_end'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
+import { BOARD_CARD_PRIORITIES, BOARD_CARD_STATUSES } from '@anvil/protocol/board'
+import type { BoardCardPriority, BoardCardStatus } from '@anvil/protocol/board'
 import { type AnySQLiteColumn, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type {
@@ -388,6 +390,21 @@ export const issueDependencies = sqliteTable('issue_dependencies', {
   index('issue_dependencies_target_idx').on(table.dependencyId),
   check('issue_dependencies_position_valid', sql`${table.position} >= 0`),
   check('issue_dependencies_not_self', sql`${table.issueId} <> ${table.dependencyId}`)
+])
+
+export const boardCards = sqliteTable('board_cards', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  status: text('status').$type<BoardCardStatus>().notNull(),
+  priority: text('priority').$type<BoardCardPriority>().notNull(),
+  createdAt: integer('created_at').notNull()
+}, (table) => [
+  index('board_cards_workspace_created_idx').on(table.workspaceId, table.createdAt),
+  check('board_cards_status_valid', oneOf(table.status, BOARD_CARD_STATUSES)),
+  check('board_cards_priority_valid', oneOf(table.priority, BOARD_CARD_PRIORITIES))
 ])
 
 export const crews = sqliteTable('crews', {

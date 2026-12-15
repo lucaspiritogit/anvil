@@ -212,6 +212,7 @@ test('a long history opens at the tail without mounting its first rows', async (
       }
     }).observe(document.body, { childList: true, subtree: true })
   })
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
   await page.getByRole('button', { name: 'Open task: Layout test task' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Layout test task')
   await eventTotal(page, 500)

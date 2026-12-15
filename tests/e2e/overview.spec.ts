@@ -20,6 +20,7 @@ for (const modifier of ['Meta', 'Control']) {
     await page.keyboard.press(`${modifier}+Enter`)
     await expect(page.getByTestId('project-overview')).toBeVisible()
     await expect(composer).toBeVisible()
+    await page.getByRole('button', { name: 'Board', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Open task: Build search', exact: true })).toHaveCount(1)
     const startedTasks = await page.evaluate(async () => (await window.anvil.tasks.list()).filter((task) => task.id.startsWith('started-')))
     expect(startedTasks).toHaveLength(1)
@@ -39,6 +40,7 @@ test('a dispatch failure keeps the draft and lets the user retry', async ({ page
 
 test('the composer shortcut does not steal focus from a deletion confirmation', async ({ page }) => {
   await page.goto(fixture)
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
   await page.getByRole('button', { name: 'Open task: Polish task cards', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete task?' })

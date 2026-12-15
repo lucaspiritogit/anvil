@@ -17,6 +17,7 @@ import { registerAgentHandlers } from './handlers/agents'
 import { registerAgentCommandHandlers } from './handlers/agent-commands'
 import { createAgentUpdates } from './agents/agent-updates'
 import { registerAnalyticsHandlers } from './handlers/analytics'
+import { registerBoardHandlers } from './handlers/board'
 import { registerGitHubHandlers } from './handlers/github'
 import { GitHubCredentials, type CredentialEncryption } from './github-credentials'
 import { githubCliAgentEnvironment, githubCliToken, githubRemoteGit } from './github-cli'
@@ -356,6 +357,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   registerAgentHandlers(ipc, store, agentUpdates)
   const agentCommands = registerAgentCommandHandlers(ipc, store)
   registerAnalyticsHandlers(ipc, store)
+  registerBoardHandlers(ipc, store, broadcast)
   const accounts = new WorkspaceAccounts(store, {
     acquire: (workspaceId) => agentProcesses.acquireAccountChange(workspaceId),
     busy: (workspaceId) => agentProcesses.isWorkspaceBusy(workspaceId),

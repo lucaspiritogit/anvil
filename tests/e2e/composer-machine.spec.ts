@@ -67,12 +67,12 @@ test('choosing this computer while the home server is remote starts the session 
   await expect.poll(() => page.evaluate(() => window.desktopServerTest.machineStarts.map((start) => start.machineId))).toEqual([localId])
 })
 
-test('sidebar identifies the execution computer for active and archived tasks', async ({ page }) => {
+test('board cards identify the execution computer for active and archived tasks', async ({ page }) => {
   await page.goto(`${fixture}?electron&machineNames`)
-  const sidebar = page.locator('#task-sidebar')
-  await expect(sidebar.locator('[data-task-id="review"]')).toContainText('Studio')
-  await expect(sidebar.locator('[data-task-id="running"]')).toContainText('Build-PC')
-  await sidebar.getByRole('button', { name: /Archived/ }).click()
-  await expect(sidebar.locator('[data-task-id="settled"]')).toContainText('Build-PC')
-  await expect(sidebar).not.toContainText('build.example.com')
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  const card = (title: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Open task: ${title}`, exact: true }) })
+  await expect(card('Review sidebar changes')).toContainText('Studio')
+  await expect(card('Build streaming support')).toContainText('Build-PC')
+  await expect(card('Clean up old logs')).toContainText('Build-PC')
+  await expect(page.getByRole('main')).not.toContainText('build.example.com')
 })

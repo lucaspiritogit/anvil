@@ -28,6 +28,7 @@ import { DEFAULT_FONT_SIZE, normalizeFontSize, DEFAULT_OVERVIEW_COLOR, OVERVIEW_
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_EMBEDDING_MODEL, isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, normalizeDiffThemes, isDiffThemeName } from '@anvil/protocol/diff-themes'
 import { DEFAULT_CREW_DEFAULTS, normalizeCrewDefaults } from '@anvil/protocol/crews'
+import type { BoardCard } from '@anvil/protocol/board'
 
 const DEFAULT_SETTINGS: Settings = {
   chatLinkBrowser: 'anvil',
@@ -237,6 +238,11 @@ function toTaskResultNotice(row: TaskResultNoticeRow): TaskResultNotice {
     ...(row.seenAt === null ? {} : { seenAt: row.seenAt }),
     ...(row.dismissedAt === null ? {} : { dismissedAt: row.dismissedAt })
   }
+}
+
+function toBoardCard(row: typeof schema.boardCards.$inferSelect): BoardCard {
+  const { projectId, ...card } = row
+  return { ...card, ...(projectId === null ? {} : { projectId }) }
 }
 
 function taskResult(task: Task): { kind: TaskResultNoticeKind; headCommit?: string } | undefined {
@@ -981,6 +987,33 @@ export class Store {
     const notice = toTaskResultNotice({ ...row, seenAt: now })
     this.taskResultNoticeChanged({ workspaceId, projectId: notice.projectId, noticeId: id, notice })
     return notice
+  }
+
+  getBoardCards(workspaceId: string): BoardCard[] {
+    const db = this.workspaceConnection(workspaceId).db
+    return db.select().from(schema.boardCards).where(eq(schema.boardCards.workspaceId, workspaceId))
+      .orderBy(desc(schema.boardCards.createdAt)).all().map(toBoardCard)
+  }
+
+  createBoardCard(input: Omit<BoardCard, 'id' | 'createdAt'>): BoardCard {
+    const db = this.workspaceConnection(input.workspaceId).db
+    const row = { ...input, id: randomUUID(), projectId: input.projectId ?? null, createdAt: Date.now() }
+    db.insert(schema.boardCards).values(row).run()
+    return toBoardCard(row)
+  }
+
+  updateBoardCard(workspaceId: string, id: string, patch: Partial<Pick<BoardCard, 'title' | 'description' | 'status' | 'priority'>> & { projectId?: string | null }): BoardCard {
+    const db = this.workspaceConnection(workspaceId).db
+    const where = and(eq(schema.boardCards.id, id), eq(schema.boardCards.workspaceId, workspaceId))
+    if (Object.keys(patch).length) db.update(schema.boardCards).set(patch).where(where).run()
+    const row = db.select().from(schema.boardCards).where(where).get()
+    if (!row) throw new Error('Board card not found')
+    return toBoardCard(row)
+  }
+
+  deleteBoardCard(workspaceId: string, id: string): void {
+    const db = this.workspaceConnection(workspaceId).db
+    db.delete(schema.boardCards).where(and(eq(schema.boardCards.id, id), eq(schema.boardCards.workspaceId, workspaceId))).run()
   }
 
   dismissTaskResultNotice(id: string, workspaceId = this.getActiveWorkspace().id, now = Date.now()): TaskResultNotice {

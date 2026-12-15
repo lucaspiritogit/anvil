@@ -2,6 +2,7 @@ import type { UpdatableAgentId } from './agent-updates'
 import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskFileAttachment, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskKind, TaskSteerMode } from './types'
 import type { BrowserHostResponse } from './browser-host'
 import type { PortExposeRequest } from './ports'
+import type { BoardCardPriority, BoardCardStatus } from './board'
 
 /** Shared domain request contracts for the runtime and HTTP clients. */
 export interface IpcRequests {
@@ -46,6 +47,10 @@ export interface IpcRequests {
   'agents:update-check': { force?: boolean } | undefined
   'agents:update-install': { agentId: UpdatableAgentId }
   'analytics:get': AnalyticsRange
+  'board:list': string
+  'board:create': { workspaceId: string; projectId?: string; title: string; description?: string; status: BoardCardStatus; priority: BoardCardPriority }
+  'board:update': { workspaceId: string; id: string; projectId?: string | null; title?: string; description?: string; status?: BoardCardStatus; priority?: BoardCardPriority }
+  'board:delete': { workspaceId: string; id: string }
   'projects:list': undefined
   'projects:add': { path: string; workspaceId?: string }
   'projects:browse': { path?: string }

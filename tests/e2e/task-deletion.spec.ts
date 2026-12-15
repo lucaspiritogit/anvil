@@ -2,12 +2,14 @@ import { expect, test } from '@playwright/test'
 
 const fixture = '/tests/e2e/fixture/'
 
-test('right-click deletion requires confirmation and removes the selected task', async ({ page }) => {
+test('right-click deletion requires confirmation and removes the task', async ({ page }) => {
   await page.goto(fixture)
-  const task = page.getByRole('complementary').getByRole('button', { name: 'Open task: Polish task cards', exact: true })
-  await task.click()
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
   await task.click({ button: 'right' })
   const deletion = page.getByRole('menuitem', { name: 'Delete', exact: true })
+  await expect(page.getByRole('menuitem', { name: 'Archive', exact: true })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
   await expect(deletion).toBeFocused()
   await expect(deletion).toHaveClass(/text-danger/)
   await deletion.click()
@@ -29,12 +31,12 @@ test('right-click deletion requires confirmation and removes the selected task',
   await dialog.getByRole('button', { name: 'Delete task', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(task).toHaveCount(0)
-  await expect(page.getByRole('form', { name: 'Start a task' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open task: Build streaming support', exact: true })).toBeVisible()
 })
 
 test('failed deletion keeps the task and shows the error', async ({ page }) => {
   await page.goto(`${fixture}?deleteFailure=1`)
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
   const task = page.getByRole('button', { name: 'Open task: Polish task cards', exact: true })
   await task.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete' }).click()

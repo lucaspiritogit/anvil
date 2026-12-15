@@ -1,17 +1,14 @@
 import type { JSX, ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { TaskKind } from '@anvil/protocol/types'
-import { DEFAULT_KEYBINDINGS, formatAccelerator, parseAccelerator } from '@anvil/protocol/keybindings'
-import { Icon } from '../icons'
-import { IS_MAC } from '../keys'
+import { Icon, type IconName } from '../icons'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
-import { SidebarSessionList, SidebarTaskList } from './SidebarTaskList'
+import { SidebarSessionList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
 import { sidebarTasks } from './sidebar-tasks'
-import { taskName } from '../task-name'
 import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
 
 const ICON_BUTTON = 'grid size-8 shrink-0 place-items-center text-dim hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent'
@@ -62,15 +59,12 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const view = useStore((state) => state.view)
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
   const showAnalytics = useStore((state) => state.showAnalytics)
+  const showBoard = useStore((state) => state.showBoard)
   const showShipQueue = useStore((state) => state.showShipQueue)
   const focusTaskComposer = useStore((state) => state.focusTaskComposer)
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useStore((state) => state.toggleSidebar)
-  const newTaskShortcut = useStore((state) => state.settings?.keybindings.focusTaskComposer) ?? DEFAULT_KEYBINDINGS.focusTaskComposer
   const [search, setSearch] = useState('')
-  const [scope, setScope] = useState<string | null>(null)
-  const [archivedExpanded, setArchivedExpanded] = useState(false)
-  const [archivedCollapsedInSearch, setArchivedCollapsedInSearch] = useState(false)
   const [now, setNow] = useState(Date.now())
 
   useEffect(() => {
@@ -80,36 +74,28 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
 
   useEffect(() => {
     setSearch('')
-    setScope(null)
-    setArchivedExpanded(false)
-    setArchivedCollapsedInSearch(false)
   }, [workspaceId])
 
   const query = search.trim().toLowerCase()
 
-  useEffect(() => {
-    setArchivedCollapsedInSearch(false)
-  }, [query])
-
-  const isArchivedExpanded = query ? !archivedCollapsedInSearch : archivedExpanded
-  const snapshots = useSidebarIssueSnapshots(Boolean(query) || isArchivedExpanded)
-  const scopeSession = useMemo(() => tasks.find((task) => task.id === scope && task.workspaceId === workspaceId && task.settledAt === undefined), [tasks, scope, workspaceId])
-  const activeScope = scopeSession?.id ?? null
-  const { sessions, needsYou, working, done, archived } = useMemo(() => sidebarTasks({
-    workspaceId, projects, tasks, query, snapshots, taskSeenAt, scope: activeScope
-  }), [workspaceId, projects, tasks, query, snapshots, taskSeenAt, activeScope])
+  const snapshots = useSidebarIssueSnapshots(Boolean(query))
+  const { sessions } = useMemo(() => sidebarTasks({
+    workspaceId, projects, tasks, query, snapshots, taskSeenAt
+  }), [workspaceId, projects, tasks, query, snapshots, taskSeenAt])
   const reviewCount = useMemo(() => tasks.filter(isShipQueueTask).length, [tasks])
-  const listKey = JSON.stringify([workspaceId, search, activeScope])
-  const toggleScope = useCallback((taskId: string) => setScope((current) => current === taskId ? null : taskId), [])
-  const compose = (kind: TaskKind): void => {
-    focusTaskComposer(kind)
+  const scope = view.kind === 'board' ? view.sessionId ?? null : null
+  const navigate = (show: () => void): void => {
+    show()
     if (mobileNavigation) onNavigate()
   }
+  const toggleScope = (taskId: string): void => navigate(() => showBoard(scope === taskId ? undefined : taskId))
+  const compose = (kind: TaskKind): void => navigate(() => focusTaskComposer(kind))
   const sidebarHidden = mobileNavigation ? !mobileNavigationOpen : sidebarCollapsed
-  const toggleArchived = (): void => {
-    if (query) setArchivedCollapsedInSearch((previous) => !previous)
-    else setArchivedExpanded((previous) => !previous)
-  }
+  const pages: { label: string; icon: IconName; current: boolean; open: () => void }[] = [
+    { label: 'Board', icon: 'square-kanban', current: view.kind === 'board', open: () => navigate(() => showBoard()) },
+    { label: 'Analytics', icon: 'chart-no-axes-combined', current: view.kind === 'analytics', open: () => navigate(showAnalytics) },
+    { label: 'Settings', icon: 'settings', current: false, open: () => navigate(() => setSettingsOpen(true)) }
+  ]
 
   return (
     <aside
@@ -173,7 +159,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         </div>
       </div>
 
-      <nav aria-label="Sessions" className="flex max-h-[38%] min-h-0 shrink-0 flex-col">
+      <nav aria-label="Sessions" className="flex min-h-0 flex-1 flex-col">
         <SectionHeader
           label="Sessions"
           count={sessions.length}
@@ -184,7 +170,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         <SidebarSessionList
           sessions={sessions}
           hasSearch={Boolean(query)}
-          scope={activeScope}
+          scope={scope}
           onToggleScope={toggleScope}
           now={now}
           view={view}
@@ -192,62 +178,21 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         />
       </nav>
 
-      <nav aria-label="Tasks" className="flex flex-1 min-h-0 flex-col border-t border-line">
-        <SectionHeader
-          label="Tasks"
-          count={needsYou.length + working.length + done.length}
-          newLabel="New task"
-          shortcut={!scopeSession && parseAccelerator(newTaskShortcut) ? formatAccelerator(newTaskShortcut, IS_MAC) : undefined}
-          disabled={!workspaceId}
-          onNew={() => compose('task')}
-        >
-          {scopeSession && (
-            <button
-              type="button"
-              aria-label={`Showing tasks started by ${taskName(scopeSession)}. Show all tasks.`}
-              title="Show all tasks"
-              className="flex h-[18px] min-w-0 items-center gap-1 border border-line-strong px-1.5 font-mono text-[11px] text-dim hover:border-accent/60 hover:text-fg focus-visible:outline focus-visible:outline-accent"
-              onClick={() => setScope(null)}
-            >
-              <span className="truncate">from {taskName(scopeSession)}</span>
-              <Icon icon="x" size={11} className="shrink-0" aria-hidden="true" />
-            </button>
-          )}
-        </SectionHeader>
-        <SidebarTaskList
-          key={listKey}
-          needsYou={needsYou}
-          working={working}
-          done={done}
-          archived={archived}
-          hasSearch={Boolean(query)}
-          scoped={Boolean(activeScope)}
-          archivedExpanded={isArchivedExpanded}
-          onToggleArchived={toggleArchived}
-          snapshots={snapshots}
-          now={now}
-          view={view}
-          onNavigate={mobileNavigation ? onNavigate : undefined}
-        />
-      </nav>
-
       <div className="mx-2.5 mb-1.5 flex shrink-0 gap-1 border-t border-line pt-2">
-        <button
-          aria-current={view.kind === 'analytics' ? 'page' : undefined}
-          className={cn('flex h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs hover:bg-hover focus-visible:outline focus-visible:outline-accent',
-            view.kind === 'analytics' ? 'row-selected text-fg' : 'text-dim hover:text-fg')}
-          onClick={() => { showAnalytics(); if (mobileNavigation) onNavigate() }}
-        >
-          <Icon icon="chart-no-axes-combined" size={16} className="shrink-0" aria-hidden="true" />
-          <span className="truncate">Analytics</span>
-        </button>
-        <button
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
-          onClick={() => { if (mobileNavigation) onNavigate(); setSettingsOpen(true) }}
-        >
-          <Icon icon="settings" size={16} className="shrink-0" aria-hidden="true" />
-          <span className="truncate">Settings</span>
-        </button>
+        {pages.map((page) => (
+          <button
+            key={page.label}
+            type="button"
+            aria-label={page.label}
+            title={page.label}
+            aria-current={page.current ? 'page' : undefined}
+            className={cn('grid size-8 shrink-0 place-items-center hover:bg-hover focus-visible:outline focus-visible:outline-accent',
+              page.current ? 'row-selected text-fg' : 'text-dim hover:text-fg', page.label === 'Settings' && 'ml-auto')}
+            onClick={page.open}
+          >
+            <Icon icon={page.icon} size={16} aria-hidden="true" />
+          </button>
+        ))}
       </div>
       <WorkspacePicker />
     </aside>

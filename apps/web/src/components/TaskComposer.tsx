@@ -27,7 +27,7 @@ const maxStamps = 2
 interface CreatedStamp { id: string; title: string; project: string }
 const CHECKOUT_MODE_KEY = 'anvil.composerCheckoutMode'
 
-function readCheckoutMode(): TaskCheckoutMode {
+export function readCheckoutMode(): TaskCheckoutMode {
   try { return window.localStorage.getItem(CHECKOUT_MODE_KEY) === 'local' ? 'local' : 'worktree' } catch { return 'worktree' }
 }
 
