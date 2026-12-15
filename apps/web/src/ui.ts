@@ -59,6 +59,15 @@ export const ISSUE_STATUS: Record<Issue['status'], { label: string; tone: string
   complete: { label: 'Finished', tone: 'text-ok' }
 }
 
+const toolbarButton =
+  'inline-flex h-6 shrink-0 items-center justify-center gap-1.5 rounded-md text-dim transition-colors duration-100 enabled:hover:bg-hover enabled:hover:text-fg aria-pressed:bg-overlay aria-pressed:text-accent aria-expanded:bg-overlay aria-expanded:text-accent focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40'
+
+export const toolbar = {
+  icon: `${toolbarButton} w-6`,
+  action: `${toolbarButton} px-2 text-[11px] font-medium`,
+  toggle: `${toolbarButton} px-2 font-mono text-[11px]`
+}
+
 export const btn = {
   primary:
     'px-3.5 py-[7px] font-semibold whitespace-nowrap bg-accent text-canvas transition-[filter,background-color] duration-[120ms] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-overlay disabled:text-faint disabled:cursor-not-allowed',

@@ -129,6 +129,7 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
   overviewBackgroundColor: optional(text(7, true, OVERVIEW_COLOR_PATTERN)),
   overviewWallpaperId: optional(nullable(text(255, true, WALLPAPER_ID_PATTERN))),
   defaultAgentId: optional(id), defaultModel: optional(text(512, false)),
+  chatLinkBrowser: optional(oneOf('anvil', 'system')),
   autoCompactContext: optional(boolean), contextCompactionThreshold: optional(number(1, 100, true)),
   caffeineMode: optional(boolean),
   allowOtherDevices: optional(boolean),
@@ -189,6 +190,7 @@ const composer = object({
 })
 
 const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
+  'app:machine-name': none,
   'app:caffeine': none,
   'app:update-state': none,
   'app:update-check': optional(object({ force: optional(boolean) })),
@@ -324,6 +326,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'projects:git-init': id,
   'projects:branches': id,
   'projects:github-owner': id,
+  'projects:origin-url': id,
   'projects:files': object({ projectId: id }),
   'projects:checkout': object({ projectId: id, branchName: text(1024) }),
   'projects:create-branch': object({ projectId: id, branchName: text(1024) }),

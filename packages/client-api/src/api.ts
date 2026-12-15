@@ -1,14 +1,15 @@
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
-import { createHttpClient } from './http-client'
+import { createHttpClient, createRpcInvoker } from './http-client'
+import { createMachineRouter, type MachinesHost } from './machines'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
 import type { TaskImageAttachment, WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
 import { createEventLatch } from '@anvil/protocol/event-latch'
-import type { IpcRequests } from '@anvil/protocol/ipc-requests'
+import type { IpcArgs, IpcInvokeChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { AgentCommandList } from '@anvil/protocol/agent-commands'
 import { DesignPdfUnavailableError, isDesignPdfUnavailable } from '@anvil/protocol/browser-host'
 import type { BrowserNavigationRequest, BrowserObservationLayout, BrowserObservationState, BrowserViewportRequest } from '@anvil/protocol/browser-observation'
-import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
+import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import type { ServerTarget } from '@anvil/protocol/server-address'
@@ -66,29 +67,33 @@ export interface ClientHost {
   pickWallpaper(): Promise<string | null>
   pickProjectFolder?(): Promise<ProjectFolderSelection | null>
   openPath(path: string): Promise<string>
+  openChatUrl?(url: string): Promise<void>
   openPullRequest(url: string): Promise<void>
   openLoginUrl(url: string): Promise<void>
   openAnvilUrl(url: string): Promise<void>
   browserState(taskId: string): Promise<BrowserObservationState>
   browserLayout(layout: BrowserObservationLayout): Promise<void>
+  browserCapture?(taskId: string): Promise<string | null>
   browserViewport(input: BrowserViewportRequest): Promise<BrowserObservationState>
   browserNavigate?(input: BrowserNavigationRequest): Promise<BrowserObservationState>
   onBrowserChanged(handler: (state: BrowserObservationState) => void): () => void
   serverTarget?(): Promise<DesktopServerConnectionState>
   setServerTarget?(target: ServerTarget): Promise<DesktopServerConnectionState>
+  onServerChanged?(handler: (state: DesktopServerConnectionState) => void): () => void
+  machines?: MachinesHost
   desktopUpdates?: DesktopUpdatesHost
   ports?: DesktopPortsHost
 }
 
 export interface DesktopPortsHost {
-  remote: boolean
+  remote(): boolean
   forward(input: DesktopPortForward): Promise<{ localPort: number }>
-  stop(input: { port: number }): Promise<void>
+  stop(input: { port: number; machineId?: string }): Promise<void>
   openExternal(input: DesktopPortForward & { path?: string }): Promise<{ localPort: number }>
 }
 
 export interface DesktopUpdatesHost {
-  managesServer: boolean
+  managesServer(): boolean
   state(): Promise<DesktopUpdateState>
   check(): Promise<DesktopUpdateState>
   install(): Promise<void>
@@ -141,13 +146,68 @@ export function createAnvilApi(url: string, host: ClientHost) {
     () => appReadiness.deliver({ ok: true }),
     (message) => appReadiness.deliver({ ok: false, message }),
     () => window.location.reload())
-  const { invoke, subscribe } = client
+  const router = createMachineRouter(url, host.machines, typeof localStorage === 'undefined' ? undefined : localStorage)
+  const SNAPSHOT_CHANNELS = new Set<string>(['workspaces:snapshot', 'workspaces:select', 'workspaces:remove'])
+  const invoke = <C extends IpcInvokeChannel, T>(channel: C, ...args: IpcArgs<C>): Promise<T> => {
+    const machineId = router.machineOf(args[0], channel)
+    if (!machineId) {
+      const result = client.invoke<C, T>(channel, ...args)
+      if (SNAPSHOT_CHANNELS.has(channel)) return result.then((snapshot) => router.withRemoteTasks(snapshot as WorkspaceSnapshot) as T)
+      if (channel === 'terminals:create') {
+        const origin = router.taskOrigin((args[0] as { taskId?: string }).taskId ?? '')
+        if (origin) return result.then((value) => { router.trackSession((value as { sessionId: string }).sessionId, origin); return value })
+        return result
+      }
+      if (typeof args[0] !== 'string' || !router.tracks(args[0])) return result
+      return result.then((value) => {
+        if (channel === 'tasks:delete') router.forget(args[0] as string)
+        return router.adopt(value)
+      })
+    }
+    return router.clientFor(machineId).invoke<C, T>(channel, ...args).then((result) => {
+      if (channel === 'terminals:create') router.trackSession((result as { sessionId: string }).sessionId, machineId)
+      if (channel === 'tasks:delete' && typeof args[0] === 'string') router.forget(args[0])
+      return router.adopt(result)
+    })
+  }
+  const subscribe = <T>(channel: string, listener: (payload: T) => void): (() => void) => {
+    const receive = channel === 'workspaces:selected'
+      ? (payload: T) => listener(router.withRemoteTasks(payload as WorkspaceSnapshot) as T)
+      : channel === 'task:updated'
+        ? (payload: T) => listener(router.adopt(payload))
+        : channel === 'task:deleted'
+          ? (payload: T) => { if (typeof payload === 'string') router.forget(payload); listener(payload) }
+          : listener
+    const off = client.subscribe<T>(channel, receive)
+    if (!router.isForwarded(channel)) return off
+    const offRemote = router.subscribe(channel, (payload) => listener(payload as T))
+    return () => { off(); offRemote() }
+  }
   subscribe<string>('open-url', (value) => {
     void host.openLoginUrl(value).catch((error) => console.error('Could not open sign-in:', error))
   })
-  window.addEventListener('unload', () => client.close())
+  window.addEventListener('unload', () => { client.close(); router.close() })
 
-  const mediaUrl = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
+  let homeMedia = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
+  const machineMedia = new Map<string, ReturnType<typeof createTaskMediaUrls>>()
+  const mediaUrl: ReturnType<typeof createTaskMediaUrls> = (taskId, media, options) => {
+    const machineId = router.taskMachine(taskId)
+    if (!machineId) return homeMedia(taskId, media, options)
+    let urls = machineMedia.get(machineId)
+    if (!urls) {
+      urls = createTaskMediaUrls(`${url}/machines/${machineId}`, (id) => invoke('tasks:media-token', id))
+      machineMedia.set(machineId, urls)
+    }
+    return urls(taskId, media, options)
+  }
+  const withMachine = <T extends DesktopPortForward>(input: T, taskId?: string): T => {
+    const machineId = taskId ? router.taskMachine(taskId) : undefined
+    return machineId ? { ...input, machineId } : input
+  }
+  host.onServerChanged?.(() => {
+    homeMedia = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
+    client.reconnect()
+  })
 
   const importProjectFromDisk = async (
     workspaceId: string,
@@ -200,6 +260,12 @@ export function createAnvilApi(url: string, host: ClientHost) {
     /** Drives the platform-dependent half of the keyboard shortcuts. */
     platform: host.platform,
     app: {
+      machineName: async (machineId?: string): Promise<string> => {
+        if (!machineId) return invoke('app:machine-name')
+        const machine = router.machines().find((entry) => entry.id === machineId)
+        if (!machine) throw new Error('Unknown machine')
+        return createRpcInvoker(`${url}/machines/${machine.id}`)('app:machine-name', undefined)
+      },
       onReady: (handler: () => void): (() => void) =>
         appReadiness.subscribe((readiness) => { if (readiness.ok) handler() }),
       onInitFailed: (handler: (message: string) => void): (() => void) =>
@@ -213,27 +279,54 @@ export function createAnvilApi(url: string, host: ClientHost) {
       }
     },
     browser: {
+      ...(host.openChatUrl ? { openExternal: host.openChatUrl } : {}),
       state: host.browserState,
       layout: host.browserLayout,
+      ...(host.browserCapture ? { capture: host.browserCapture } : {}),
       viewport: host.browserViewport,
-      ...(host.browserNavigate ? { navigate: host.browserNavigate } : {}),
+      ...(host.browserNavigate ? { navigate: (input: BrowserNavigationRequest): Promise<BrowserObservationState> => {
+        const machineId = router.taskMachine(input.taskId)
+        return host.browserNavigate!(machineId ? { ...input, machineId } : input)
+      } } : {}),
       onChanged: host.onBrowserChanged
     },
     ...(host.serverTarget && host.setServerTarget ? { serverConnection: {
       get: host.serverTarget,
-      set: host.setServerTarget
+      set: host.setServerTarget,
+      onChanged: (handler: (state: DesktopServerConnectionState) => void): (() => void) => host.onServerChanged?.(handler) ?? (() => {})
+    } } : {}),
+    ...(host.machines ? { machines: {
+      list: (): DesktopMachine[] => router.machines(),
+      add: async (value: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.add(value)),
+      remove: async (id: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.remove(id)),
+      onChanged: (handler: (machines: DesktopMachine[]) => void): (() => void) => router.onMachinesChanged(handler)
     } } : {}),
     ...(host.desktopUpdates ? { desktopUpdates: host.desktopUpdates } : {}),
     ports: {
-      remote: host.ports ? host.ports.remote : !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname),
-      list: (): Promise<PortForward[]> => invoke('ports:list'),
-      expose: (input: PortExposeRequest): Promise<PortForwardGrant> => invoke('ports:expose', input),
-      stop: async (port: number): Promise<void> => {
-        await invoke('ports:stop', { port })
-        await host.ports?.stop({ port }).catch(() => {})
+      machine: (taskId?: string): string | undefined => taskId ? router.taskMachine(taskId) : undefined,
+      remote: (taskId?: string): boolean => {
+        const machineId = taskId ? router.taskMachine(taskId) : undefined
+        if (machineId) return !router.isLocal(machineId)
+        return host.ports ? host.ports.remote() : !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)
       },
-      onChanged: (handler: (ports: PortForward[]) => void): (() => void) => subscribe('ports:changed', handler),
-      ...(host.ports ? { desktop: { forward: host.ports.forward, openExternal: host.ports.openExternal } } : {})
+      list: (taskId?: string): Promise<PortForward[]> => {
+        const machineId = taskId ? router.taskMachine(taskId) : undefined
+        return machineId ? router.clientFor(machineId).invoke('ports:list') : invoke('ports:list')
+      },
+      expose: (input: PortExposeRequest): Promise<PortForwardGrant> => invoke('ports:expose', input),
+      stop: async (port: number, taskId?: string): Promise<void> => {
+        const machineId = taskId ? router.taskMachine(taskId) : undefined
+        await (machineId ? router.clientFor(machineId).invoke('ports:stop', { port }) : invoke('ports:stop', { port }))
+        await host.ports?.stop({ port, ...(machineId ? { machineId } : {}) }).catch(() => {})
+      },
+      onChanged: (handler: (ports: PortForward[]) => void, taskId?: string): (() => void) => {
+        const machineId = taskId ? router.taskMachine(taskId) : undefined
+        return machineId ? router.onPortsChanged(machineId, (payload) => handler(payload as PortForward[])) : subscribe('ports:changed', handler)
+      },
+      ...(host.ports ? { desktop: {
+        forward: (input: DesktopPortForward, taskId?: string) => host.ports!.forward(withMachine(input, taskId)),
+        openExternal: (input: DesktopPortForward & { path?: string }, taskId?: string) => host.ports!.openExternal(withMachine(input, taskId))
+      } } : {})
     },
     terminals: {
       create: (input: IpcRequests['terminals:create']): Promise<{ sessionId: string }> => invoke('terminals:create', input),
@@ -409,6 +502,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       usageTurns: (taskId: string): Promise<TaskTurnUsage[]> => invoke('tasks:usage-turns', taskId),
       issueDiff: (input: IpcRequests['tasks:issue-diff']): Promise<TaskDiff> => invoke('tasks:issue-diff', input),
       start: (input: IpcRequests['tasks:start']): Promise<Task> => invoke('tasks:start', input),
+      startOnMachine: (machineId: string, workspaceId: string, input: IpcRequests['tasks:start']): Promise<Task> =>
+        router.start(machineId, input, workspaceId, (channel, value) => client.invoke(channel, ...([value] as IpcArgs<typeof channel>))),
       steer: (input: IpcRequests['tasks:steer']): Promise<void> => invoke('tasks:steer', input),
       removeQueued: (input: IpcRequests['tasks:queue:remove']): Promise<void> => invoke('tasks:queue:remove', input),
       editQueued: (input: IpcRequests['tasks:queue:edit']): Promise<void> => invoke('tasks:queue:edit', input),

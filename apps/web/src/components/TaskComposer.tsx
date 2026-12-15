@@ -15,7 +15,7 @@ import { useComposerAttachments } from '../state/composer-attachments'
 import { cn } from '../ui'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
-import { ComposerMachinePicker } from './ComposerMachinePicker'
+import { ComposerMachinePicker, useComposerMachine } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
 import { CREW_PATTERN_LABEL, CREW_PROMPT_PREFIXES, DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, normalizeCrewWorkflow, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
 import { ComposerCrewPicker } from './ComposerCrewPicker'
@@ -74,6 +74,7 @@ export function TaskComposer(): JSX.Element {
 function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: string | null; workspaceId: string | null; draftKey: string }): JSX.Element {
   const agents = useStore((state) => state.agents)
   const startTask = useStore((state) => state.startTask)
+  const [machineId, setMachineId] = useComposerMachine()
   const taskComposerFocusRequest = useStore((state) => state.taskComposerFocusRequest)
   const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
   const promptRef = useRef<HTMLTextAreaElement>(null)
@@ -219,6 +220,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     try {
       const task = await startTask({
         projectId,
+        ...(machineId ? { machineId } : {}),
         agentId: primary.agentId,
         checkoutMode: projectId ? checkoutMode : 'local',
         ...(isolated && startBase ? { startBase } : {}),
@@ -274,7 +276,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         disabled={busy}
         onStartBaseChange={setStartBase}
         onTransitioning={setSwitchingBranch}
-        leading={<ComposerMachinePicker disabled={busy} />}
+        leading={<ComposerMachinePicker value={machineId} onChange={setMachineId} disabled={busy} />}
       />
       <div className="corner-marks p-1.5">
       <form

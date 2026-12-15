@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request } from 'node:http'
-import { networkInterfaces } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { createAnvilHttpServer, isLoopbackAddress, RPC_BODY_LIMIT } from '../apps/server/src/http'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
@@ -27,6 +27,7 @@ async function serve(runtime = registerTestIpc()) {
 test('HTTP exposes health, snapshots and validated domain handlers on loopback', async () => {
   const { url, rpc } = await serve()
   expect(await (await fetch(`${url}/health`)).json()).toEqual({ ok: true, service: 'anvil', version: 'test', build: 'test', ready: true })
+  expect(await (await rpc('app:machine-name')).json()).toBe(hostname().split('.')[0])
   expect(await (await rpc('workspaces:snapshot')).json()).toMatchObject({ workspaces: expect.any(Array) })
   const invalid = await rpc('workspaces:rename', { workspaceId: '../outside', name: 'invalid' })
   expect(invalid.status).toBe(400)

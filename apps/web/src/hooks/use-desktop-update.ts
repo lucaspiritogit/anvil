@@ -42,7 +42,7 @@ export function desktopUpdatesActive(state: DesktopUpdateState | null | undefine
 }
 
 export function desktopUpdatesCoverServer(state: DesktopUpdateState | null | undefined): boolean {
-  return desktopUpdatesActive(state) && window.anvil.desktopUpdates?.managesServer === true
+  return desktopUpdatesActive(state) && window.anvil.desktopUpdates?.managesServer() === true
 }
 
 export function useDesktopUpdate(): DesktopUpdateState | null | undefined {

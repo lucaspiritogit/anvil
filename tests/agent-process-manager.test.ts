@@ -184,12 +184,13 @@ test('passes images intact to native server adapters and rejects text-only execu
 
 test('enables task tools for server turns and releases them after success, failure or cancellation', async () => {
   const active = new Set<string>()
+  const received: import('../apps/server/src/agents/agent-executor').TaskInput[] = []
   const executor: import('../apps/server/src/agents/agent-executor').AgentExecutor = {
     async execute(input) {
       expect(active.has(input.taskId)).toBe(true)
       expect(input.mcpServers?.[0].headers.Authorization).toBe(input.taskId)
       expect(input.mcpServers?.[1]).toMatchObject({ name: 'anvil_browser', required: false })
-      expect(input.prompt).toContain('Prefer anvil_browser to render UI changes for the user.')
+      received.push(input)
       input.onStarted?.()
       if (input.prompt.startsWith('fail')) throw new Error('Transport failed')
       if (input.prompt.startsWith('cancel')) {
@@ -210,12 +211,20 @@ test('enables task tools for server turns and releases them after success, failu
     for (const prompt of ['success', 'fail', 'cancel']) {
       const taskId = `${executionProtocol}-${prompt}`
       const exited = once(manager, 'exit')
-      manager.start({ workspace: testWorkspace(), taskId, prompt, cwd: process.cwd(),
+      manager.start({ workspace: testWorkspace(), taskId, prompt, resumeFallbackPrompt: 'Recover', cwd: process.cwd(),
         agent: { id: 'test', label: 'Test', description: '', command: 'unused', args: [], executionProtocol },
         onStarted: () => { if (prompt === 'cancel') queueMicrotask(() => manager.cancel(taskId)) }
       })
       await exited
       expect(active.size).toBe(0)
+      const input = received.pop()
+      for (const message of [input?.prompt, input?.resumeFallbackPrompt]) {
+        expect(message).toContain('Only when you make a user-visible UI change, attach screenshots')
+        expect(message).toContain('browser_snapshot before acting')
+        expect(message).toContain('browser_open')
+        expect(message).toContain('browser_screenshot')
+        expect(message).toContain('leave the page open and the server running')
+      }
     }
   }
 })
@@ -242,7 +251,8 @@ test('omits browser guidance when the browser task tool is unavailable', async (
     agent: { id: 'test', label: 'Test', description: '', command: 'unused', args: [], executionProtocol: 'codex-app-server' }
   })
   await exited
-  expect(received[0]?.prompt).toBe(prompt)
+  expect(received[0]?.prompt).toContain(prompt)
+  expect(received[0]?.prompt).toContain('Markdown images with absolute file paths')
   expect(received[0]?.prompt).toContain('Use anvil_issue_tracker tools.')
   expect(received[0]?.prompt).not.toContain('anvil_browser')
   expect(received[0]?.mcpServers?.map((server) => server.name)).toEqual(['anvil_issue_tracker'])

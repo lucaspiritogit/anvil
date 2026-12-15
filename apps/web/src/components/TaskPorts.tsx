@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PortForward } from '@anvil/protocol/ports'
 import { confirmPublish, openPortOnThisComputer, TAILSCALE_HINT, usePortForwards } from '../state/ports'
-import { btn, cn } from '../ui'
+import { cn, toolbar } from '../ui'
 import { Icon } from '../icons'
 
 function message(error: unknown): string {
@@ -34,7 +34,7 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
   const openHere = (): Promise<void> => run(async () => {
     if (desktop) {
       const grant = await window.anvil.ports.expose({ port: forward.port, createdBy: 'user', taskId })
-      const opened = await desktop.openExternal({ port: forward.port, token: grant.token })
+      const opened = await desktop.openExternal({ port: forward.port, token: grant.token }, taskId)
       setLocalPort(opened.localPort)
       return
     }
@@ -60,17 +60,17 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
     </div>
     {forward.privateUrl && <p className="truncate font-mono text-[11px] text-soft" title={forward.privateUrl}>{forward.privateUrl}</p>}
     <div className="flex flex-wrap gap-1.5">
-      {onOpenBrowser && <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
+      {onOpenBrowser && <button type="button" className={toolbar.action} disabled={busy}
         onClick={() => onOpenBrowser(`http://localhost:${forward.port}/`)}>Open in task browser</button>}
-      <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
+      <button type="button" className={toolbar.action} disabled={busy}
         onClick={() => void openHere()}>Open on this computer</button>
       {forward.privateUrl
-        ? <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
+        ? <button type="button" className={toolbar.action} disabled={busy}
           onClick={() => void copy()}>{copied ? 'Copied' : 'Copy private URL'}</button>
-        : <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
+        : <button type="button" className={toolbar.action} disabled={busy}
           onClick={() => void publish()}>Create private URL</button>}
-      <button type="button" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy}
-        onClick={() => void run(() => window.anvil.ports.stop(forward.port))}>Stop</button>
+      <button type="button" className={toolbar.action} disabled={busy}
+        onClick={() => void run(() => window.anvil.ports.stop(forward.port, taskId))}>Stop</button>
     </div>
     {forward.privateUrl && <p className="text-[11px] text-faint">Anyone on your tailnet can open this.</p>}
     {!forward.privateUrl && forward.privateUrlError && <p className="text-[11px] text-dim">{forward.privateUrlError}</p>}
@@ -79,7 +79,7 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
 }
 
 export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string; onOpenBrowser?: (url: string) => void; className?: string }): JSX.Element | null {
-  const ports = usePortForwards()
+  const ports = usePortForwards(taskId)
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -88,7 +88,7 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
   const [port, setPort] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const remote = window.anvil.ports.remote
+  const remote = window.anvil.ports.remote(taskId)
 
   useEffect(() => {
     if (!open) return
@@ -151,22 +151,22 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
     <button
       ref={buttonRef}
       type="button"
-      className={cn(btn.ghost, 'flex items-center gap-1.5 px-2 py-1 font-mono text-[11px]', open && 'text-fg')}
+      className={toolbar.toggle}
       aria-haspopup="dialog"
       aria-expanded={open}
       title="Ports forwarded from the Anvil server"
       onClick={() => setOpen((value) => !value)}
     >
-      <Icon icon="frame" size={12} aria-hidden="true" />
+      <Icon icon="plug" size={14} aria-hidden="true" />
       Ports
-      {taskPorts.length > 0 && <span className="tabular-nums text-dim">{taskPorts.length}</span>}
+      {taskPorts.length > 0 && <span className="tabular-nums text-accent">{taskPorts.length}</span>}
     </button>
     {open && createPortal(<div
       ref={popoverRef}
       role="dialog"
       aria-label="Forwarded ports"
       style={position}
-      className="z-40 flex flex-col gap-2 border border-line-strong bg-overlay p-3 text-fg shadow-[0_0_0_1px_var(--color-void)]"
+      className="z-40 flex flex-col gap-2 rounded-lg border border-line bg-overlay p-3 text-fg shadow-[0_0_0_1px_var(--color-void)]"
     >
       {taskPorts.length
         ? <ul className="flex flex-col">
@@ -178,11 +178,11 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
           aria-label="Port to forward"
           inputMode="numeric"
           placeholder="Port, e.g. 5173"
-          className="min-w-0 flex-1 border border-line-strong bg-canvas px-2 py-1 font-mono text-xs text-fg focus-visible:outline-2 focus-visible:outline-accent"
+          className="min-w-0 flex-1 rounded-md border border-line-strong bg-canvas px-2 py-1 font-mono text-xs text-fg focus-visible:outline-2 focus-visible:outline-accent"
           value={port}
           onChange={(event) => setPort(event.target.value.replace(/[^0-9]/g, '').slice(0, 5))}
         />
-        <button type="submit" className={cn(btn.ghost, 'px-2 py-1 text-[11px]')} disabled={busy || !port}>{busy ? 'Forwarding…' : 'Forward'}</button>
+        <button type="submit" className={cn(toolbar.action, 'self-center bg-hover')} disabled={busy || !port}>{busy ? 'Forwarding…' : 'Forward'}</button>
       </form>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </div>, document.body)}

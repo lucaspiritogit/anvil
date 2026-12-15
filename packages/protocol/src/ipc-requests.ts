@@ -5,6 +5,7 @@ import type { PortExposeRequest } from './ports'
 
 /** Shared domain request contracts for the runtime and HTTP clients. */
 export interface IpcRequests {
+  'app:machine-name': undefined
   'app:caffeine': undefined
   'app:update-state': undefined
   'app:update-check': { force?: boolean } | undefined
@@ -93,6 +94,7 @@ export interface IpcRequests {
   'projects:git-init': string
   'projects:branches': string
   'projects:github-owner': string
+  'projects:origin-url': string
   'projects:files': { projectId: string }
   'projects:checkout': { projectId: string; branchName: string }
   'projects:create-branch': { projectId: string; branchName: string }

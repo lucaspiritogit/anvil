@@ -68,7 +68,7 @@ test('memory starts disabled and saves its model and Ollama URL', async ({ page 
   })
 })
 
-test('Connections gates first enablement on a password and keeps LAN and Tailscale independent', async ({ page }) => {
+test('Connections requires a password only for LAN access', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const navigation = page.getByRole('navigation', { name: 'Settings sections' })
@@ -82,7 +82,12 @@ test('Connections gates first enablement on a password and keeps LAN and Tailsca
   await expect(toggle).not.toBeChecked()
   await expect(tailscale).not.toBeChecked()
   await expect(tailscale).toBeEnabled()
-  await expect(page.getByText('Set a server password before enabling LAN or Tailscale access.')).toBeVisible()
+  await tailscale.click()
+  await expect(tailscale).toBeChecked()
+  await expect(toggle).not.toBeChecked()
+  await tailscale.click()
+  await expect(tailscale).not.toBeChecked()
+  await expect(page.getByText('Set a server password before enabling LAN access.')).toBeVisible()
   await expect(page.getByText('Trusted LAN only. Credentials and activity are not encrypted.')).toBeVisible()
   await toggle.click()
   const password = page.getByLabel('Server password', { exact: true })
@@ -93,6 +98,8 @@ test('Connections gates first enablement on a password and keeps LAN and Tailsca
   await expect(page.getByText('A server password is configured.')).toBeVisible()
   await expect(password).toHaveCount(0)
   expect(await page.evaluate(() => window.connectionsTest.calls)).toEqual([
+    { allowOtherDevices: false, tailscaleHttps: true, passwordProvided: false },
+    { allowOtherDevices: false, tailscaleHttps: false, passwordProvided: false },
     { allowOtherDevices: true, tailscaleHttps: false, passwordProvided: true }
   ])
 
@@ -159,7 +166,7 @@ test('Electron Connections validates, reconnects, restores, and resets its serve
     { mode: 'remote', url: 'https://remote.example' }
   ])
   await page.evaluate(() => window.desktopServerTest.release())
-  await expect(page.getByText('Server ready. Reloading Anvil…', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server ready. Anvil is now using it.', { exact: true })).toBeVisible()
   await expect(page.getByText('https://remote.example', { exact: true }).first()).toBeVisible()
   expect(await page.evaluate(() => window.desktopServerTest.reconnects)).toBe(1)
 
@@ -172,7 +179,7 @@ test('Electron Connections validates, reconnects, restores, and resets its serve
 
   await page.getByRole('radio', { name: /Built-in local server/ }).click()
   await page.getByRole('button', { name: 'Use built-in local server', exact: true }).click()
-  await expect(page.getByText('Server ready. Reloading Anvil…', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server ready. Anvil is now using it.', { exact: true })).toBeVisible()
   await expect(page.getByText('http://127.0.0.1:4780', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.desktopServerTest.calls)).toEqual([{ mode: 'local' }])
 
@@ -303,4 +310,15 @@ test('Settings floats over the workspace and fits narrow windows', async ({ page
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.mouse.click(3, 3)
   await expect(dialog).toBeHidden()
+})
+
+test('Settings hides the native task browser until dismissed', async ({ page }) => {
+  await page.goto(`${fixture}?scenario=output&electron&browser`)
+  const body = page.locator('body')
+  await expect(body).toHaveAttribute('data-browser-visible', 'true')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
+  await expect(body).toHaveAttribute('data-browser-visible', 'false')
+  await page.keyboard.press('Escape')
+  await expect(body).toHaveAttribute('data-browser-visible', 'true')
 })

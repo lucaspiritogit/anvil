@@ -6,6 +6,7 @@ import type { CenterView } from '../state/store'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import type { SidebarTaskItem } from './sidebar-tasks'
+import { useMachineNames } from '../hooks/use-machine-names'
 import { SidebarTask } from './SidebarTask'
 
 interface Props {
@@ -20,8 +21,9 @@ interface Props {
   onNavigate?: () => void
 }
 
-function SidebarArchivedList({ items, snapshots, now, view, onNavigate }: {
+function SidebarArchivedList({ items, machineName, snapshots, now, view, onNavigate }: {
   items: SidebarTaskItem[]
+  machineName: (id?: string) => string
   snapshots: Map<string, TaskIssueSnapshot | null>
   now: number
   view: CenterView
@@ -33,7 +35,7 @@ function SidebarArchivedList({ items, snapshots, now, view, onNavigate }: {
     count: items.length,
     getScrollElement: () => scrollRef.current,
     getItemKey,
-    estimateSize: (index) => 36 + (snapshots.get(items[index].task.id)?.children.length ?? 0) * 32,
+    estimateSize: () => 32,
     overscan: 3,
     gap: 0
   })
@@ -52,6 +54,7 @@ function SidebarArchivedList({ items, snapshots, now, view, onNavigate }: {
             <SidebarTask
               key={task.id}
               task={task}
+              machineName={machineName(task.machineId)}
               snapshot={snapshots.get(task.id)}
               project={project}
               now={now}
@@ -86,15 +89,16 @@ export function SidebarTaskList({
   view,
   onNavigate
 }: Props): JSX.Element {
+  const { machineName } = useMachineNames()
   const scrollRef = useRef<HTMLDivElement>(null)
   const getItemKey = useCallback((index: number) => active[index].task.id, [active])
   const virtualizer = useVirtualizer({
     count: active.length,
     getScrollElement: () => scrollRef.current,
     getItemKey,
-    estimateSize: () => 88,
+    estimateSize: () => 56,
     overscan: 3,
-    gap: 8
+    gap: 0
   })
 
   return (
@@ -112,6 +116,7 @@ export function SidebarTaskList({
                 <SidebarTask
                   key={task.id}
                   task={task}
+                  machineName={machineName(task.machineId)}
                   snapshot={snapshots.get(task.id)}
                   project={project}
                   now={now}
@@ -124,7 +129,7 @@ export function SidebarTaskList({
                     'data-task-id': task.id,
                     'aria-posinset': row.index + 1,
                     'aria-setsize': active.length,
-                    className: 'absolute left-0 top-0 w-full flow-root px-2.5',
+                    className: 'absolute left-0 top-0 w-full flow-root',
                     style: { transformOrigin: 'top center', transform: `translateY(${row.start}px)` }
                   }}
                 />
@@ -165,6 +170,7 @@ export function SidebarTaskList({
           {archivedExpanded && (
             <SidebarArchivedList
               items={archived}
+              machineName={machineName}
               snapshots={snapshots}
               now={now}
               view={view}

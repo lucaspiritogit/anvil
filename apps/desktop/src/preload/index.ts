@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { createAnvilApi } from '@anvil/client-api'
-import { serverAddress } from '@anvil/protocol/server-address'
 import type { BrowserObservationState } from '@anvil/protocol/browser-observation'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
+import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 
 // Keep native-menu requests made while React is still loading.
 let settingsOpenPending = false
@@ -12,10 +12,11 @@ ipcRenderer.on('settings:open-requested', () => {
   else settingsOpenPending = true
 })
 
-const argument = process.argv.find((value) => value.startsWith('--anvil-server-url='))
-const url = serverAddress(argument?.slice('--anvil-server-url='.length) ?? 'http://127.0.0.1:4780')
-const localServer = process.argv.includes('--anvil-server-mode=local')
-const api = createAnvilApi(url, {
+let localServer = process.argv.includes('--anvil-server-mode=local')
+ipcRenderer.on('desktop:server-changed', (_event, state: DesktopServerConnectionState) => {
+  localServer = state.target.mode === 'local'
+})
+const api = createAnvilApi('anvil://app', {
   platform: process.platform,
   onSettingsOpen(handler) {
     settingsOpenHandler = handler
@@ -49,28 +50,45 @@ const api = createAnvilApi(url, {
     }
   },
   openPath: (path) => ipcRenderer.invoke('desktop:open-path', path),
+  openChatUrl: (value) => ipcRenderer.invoke('desktop:open-chat-url', value),
   openPullRequest: (value) => ipcRenderer.invoke('desktop:open-pr-url', value),
   openLoginUrl: (value) => ipcRenderer.invoke('desktop:open-login-url', value),
   openAnvilUrl: (value) => ipcRenderer.invoke('desktop:open-anvil-url', value),
   browserState: (taskId) => ipcRenderer.invoke('desktop:browser-state', taskId),
   browserLayout: (layout) => ipcRenderer.invoke('desktop:browser-layout', layout),
+  browserCapture: (taskId) => ipcRenderer.invoke('desktop:browser-capture', taskId),
   browserViewport: (input) => ipcRenderer.invoke('desktop:browser-viewport', input),
   browserNavigate: (input) => ipcRenderer.invoke('desktop:browser-navigate', input),
   serverTarget: () => ipcRenderer.invoke('desktop:server-target'),
   ports: {
-    remote: !localServer,
+    remote: () => !localServer,
     forward: (input) => ipcRenderer.invoke('desktop:port-forward', input),
     stop: (input) => ipcRenderer.invoke('desktop:port-stop', input),
     openExternal: (input) => ipcRenderer.invoke('desktop:port-open', input)
   },
   setServerTarget: (target) => ipcRenderer.invoke('desktop:set-server-target', target),
+  onServerChanged(handler) {
+    const listener = (_event: IpcRendererEvent, state: DesktopServerConnectionState): void => handler(state)
+    ipcRenderer.on('desktop:server-changed', listener)
+    return () => { ipcRenderer.off('desktop:server-changed', listener) }
+  },
+  machines: {
+    list: () => ipcRenderer.invoke('desktop:machines'),
+    add: (url) => ipcRenderer.invoke('desktop:add-machine', url),
+    remove: (id) => ipcRenderer.invoke('desktop:remove-machine', id),
+    onChanged(handler) {
+      const listener = (_event: IpcRendererEvent, machines: DesktopMachine[]): void => handler(machines)
+      ipcRenderer.on('desktop:machines-changed', listener)
+      return () => { ipcRenderer.off('desktop:machines-changed', listener) }
+    }
+  },
   onBrowserChanged(handler) {
     const listener = (_event: IpcRendererEvent, state: BrowserObservationState): void => handler(state)
     ipcRenderer.on('desktop:browser-changed', listener)
     return () => { ipcRenderer.off('desktop:browser-changed', listener) }
   },
   desktopUpdates: {
-    managesServer: localServer,
+    managesServer: () => localServer,
     state: () => ipcRenderer.invoke('desktop:update-state'),
     check: () => ipcRenderer.invoke('desktop:update-check'),
     install: () => ipcRenderer.invoke('desktop:update-install'),

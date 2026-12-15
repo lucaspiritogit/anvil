@@ -8,7 +8,7 @@ const MAX_EXPRESSION_LENGTH = 20_000
 const MAX_RESULT_LENGTH = 100_000
 const MAX_TEXT_LENGTH = 20_000
 const MAX_SESSIONS = 8
-export type BrowserPortForwarder = (port: number, taskId: string) => Promise<number | undefined>
+export type BrowserPortForwarder = (port: number, taskId: string) => Promise<number | 'direct' | undefined>
 
 export interface BrowserSessionView {
   webContents: WebContents
@@ -152,6 +152,7 @@ export class BrowserSessionManager {
     if (this.forwarder && port !== undefined) {
       try {
         const localPort = await this.forwarder(port, taskId)
+        if (localPort === 'direct') return value
         if (localPort !== undefined) {
           url.hostname = 'localhost'
           url.port = String(localPort)
@@ -278,6 +279,13 @@ export class BrowserSessionManager {
       return
     }
     this.place(session)
+  }
+
+  async capture(taskId: string): Promise<string | null> {
+    const session = this.sessions.get(taskId)
+    if (!session || session.view.webContents.isDestroyed() || !session.layout?.visible) return null
+    const image = await session.view.webContents.capturePage()
+    return image.isEmpty() ? null : `data:image/jpeg;base64,${image.toJPEG(90).toString('base64')}`
   }
 
   viewport(taskId: string, viewport: BrowserViewport): BrowserObservationState {

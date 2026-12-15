@@ -73,7 +73,7 @@ function UpdateSettings(): JSX.Element {
   const [result, setResult] = useState<ManualUpdateCheckResult | null>(null)
   const available = !import.meta.env.DEV
   const desktopActive = desktopUpdatesActive(desktop)
-  const remote = window.anvil.desktopUpdates?.managesServer === false
+  const remote = window.anvil.desktopUpdates?.managesServer() === false
   const showServerCheck = !desktopUpdatesCoverServer(desktop)
   const checkNow = (): void => {
     setChecking(true)
@@ -177,7 +177,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
     <section aria-labelledby="desktop-server-target" className="mb-6 border border-line bg-raised">
       <h3 id="desktop-server-target" className="border-b border-line px-4 py-2.5 font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim">Connect to remote server</h3>
       <div className="px-4 pt-3.5">
-      <p className="mb-4 text-xs text-dim">Choose the server used by this Electron client. Applying a change verifies the server, saves the choice for future launches, and reloads Anvil to reconnect.</p>
+      <p className="mb-4 text-xs text-dim">Choose the server used by this Electron client. Applying a change verifies the server, and saves the choice for future launches. Anvil switches over without reloading the window.</p>
 
       <div className="mb-1 border border-line-strong bg-canvas p-3 text-xs">
         <span className="block font-mono text-[10px] tracking-[0.12em] text-dim uppercase">Active client target</span>
@@ -236,7 +236,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
       )}
 
       {pending && <p role="status" className="mt-3 text-xs text-dim">Verifying the server before reconnecting…</p>}
-      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Reloading Anvil…</p>}
+      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Anvil is now using it.</p>}
       {requestError && <p role="alert" className="mt-3 text-xs text-danger">{requestError}</p>}
       </div>
     </section>
@@ -246,7 +246,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
 function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): JSX.Element {
   const [status, setStatus] = useState<ConnectionsStatus | null>(null)
   const [password, setPassword] = useState('')
-  const [passwordPurpose, setPasswordPurpose] = useState<'lan' | 'tailscale' | 'replace' | null>(null)
+  const [passwordPurpose, setPasswordPurpose] = useState<'lan' | 'replace' | null>(null)
   const [requestError, setRequestError] = useState('')
   const savedTailscalePort = useStore((s) => s.settings?.tailscaleHttpsPort ?? 443)
   const [tailscalePort, setTailscalePort] = useState(savedTailscalePort)
@@ -360,7 +360,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     void configure(
       passwordPurpose === 'lan' ? true : status.allowOtherDevices,
       password,
-      passwordPurpose === 'tailscale' ? true : status.tailscaleHttps
+      status.tailscaleHttps
     )
   }
 
@@ -376,7 +376,6 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
   }
 
   const pending = status?.pending ?? false
-  const tailscaleOnly = status?.headlessAccess === 'tailscale'
   const showPasswordForm = status !== null && !status.headlessAccess && (!status.passwordConfigured || passwordPurpose !== null)
   return (
     <div>
@@ -404,19 +403,10 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
 
       <ToggleRow
         title="Tailscale HTTPS"
-        description={tailscaleOnly
-          ? 'Access is managed by Tailscale. No Anvil username or password is required.'
-          : 'Access Anvil from another network using Tailscale. Install and connect Tailscale on this computer and your phone. Your Anvil password is still required.'}
+        description="Anyone allowed to reach this server through Tailscale has full access to Anvil without a server password."
         checked={status?.tailscaleHttps ?? false}
         disabled={!status || Boolean(status.headlessAccess) || pending}
-        onChange={(checked) => {
-          if (checked && !status?.passwordConfigured) {
-            setPasswordPurpose('tailscale')
-            setRequestError('')
-          } else {
-            void configure(status?.allowOtherDevices ?? false, undefined, checked)
-          }
-        }}
+        onChange={(checked) => void configure(status?.allowOtherDevices ?? false, undefined, checked)}
       >
         {status?.headlessAccess && <small className="mt-2 block text-xs text-dim">Connection access is managed by the server startup command.</small>}
       </ToggleRow>
@@ -453,7 +443,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
 
       {!status && !requestError && <p role="status" className="text-xs text-dim">Loading connection settings…</p>}
       {status && !status.headlessAccess && <div className="flex items-center justify-between gap-3 text-xs text-dim">
-        <p>{status.passwordConfigured ? 'A server password is configured.' : 'Set a server password before enabling LAN or Tailscale access.'}</p>
+        <p>{status.passwordConfigured ? 'A server password is configured.' : 'Set a server password before enabling LAN access.'}</p>
         {status.passwordConfigured && passwordPurpose === null && (
           <button className={cn(btn.ghost, 'flex-none')} disabled={pending} onClick={() => {
             setPassword('')
@@ -484,9 +474,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
                 ? 'Save new password'
                 : passwordPurpose === 'lan'
                   ? 'Set password and enable LAN'
-                  : passwordPurpose === 'tailscale'
-                    ? 'Set password and enable Tailscale'
-                    : 'Set server password'}
+                  : 'Set server password'}
             </button>
             {status.passwordConfigured && <button className={btn.ghost} type="button" disabled={pending} onClick={() => {
               setPassword('')
@@ -663,6 +651,7 @@ export function SettingsPage(): JSX.Element {
   const removeProject = useStore((s) => s.removeProject)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
 
+  const [chatLinkBrowser, setChatLinkBrowser] = useState(settings?.chatLinkBrowser ?? 'anvil')
   const [autoCompactContext, setAutoCompactContext] = useState(settings?.autoCompactContext ?? true)
   const [contextCompactionThreshold, setContextCompactionThreshold] = useState(settings?.contextCompactionThreshold ?? 75)
   const [keybindings, setKeybindings] = useState<Keybindings>(
@@ -696,6 +685,7 @@ export function SettingsPage(): JSX.Element {
     setFontSize(hydrated.fontSize)
     setDiffThemes(hydrated.diffThemes ?? DEFAULT_DIFF_THEMES)
     setCrewDefaults(hydrated.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
+    setChatLinkBrowser(hydrated.chatLinkBrowser ?? 'anvil')
     setAutoCompactContext(hydrated.autoCompactContext ?? true)
     setContextCompactionThreshold(hydrated.contextCompactionThreshold ?? 75)
     setKeybindings(hydrated.keybindings)
@@ -812,6 +802,18 @@ export function SettingsPage(): JSX.Element {
                 </SettingRow>
               </SettingsPanel>
             </>}
+            {section === 'general' && <SettingsPanel title="Chat">
+              <SettingRow title="Open links in" description="Choose where web links from chat open in the desktop app.">
+                <Select aria-label="Open chat links in" value={chatLinkBrowser} onChange={(event) => {
+                  const browser = event.target.value === 'system' ? 'system' : 'anvil'
+                  setChatLinkBrowser(browser)
+                  persist({ chatLinkBrowser: browser })
+                }}>
+                  <option value="anvil">Anvil browser</option>
+                  <option value="system">System default browser</option>
+                </Select>
+              </SettingRow>
+            </SettingsPanel>}
             {section === 'general' && <UpdateSettings />}
             {section === 'general' && activeProject && (
               <SettingsPanel title={<><span aria-hidden="true">▲ </span>Danger zone</>} tone="danger">

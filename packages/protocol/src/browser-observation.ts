@@ -49,6 +49,7 @@ export interface BrowserNavigationRequest {
   taskId: string
   action: BrowserNavigationAction
   url?: string
+  machineId?: string
 }
 
 const SEARCH_URL = 'https://duckduckgo.com/?q='

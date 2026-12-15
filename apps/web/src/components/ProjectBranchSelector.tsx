@@ -287,18 +287,20 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
         onClose={() => setOpen(null)}
       />}
       {open === 'location' && <ChoicePickerDialog
+        dropdown
         anchorRef={locationRef}
         label="Choose execution location"
         noun="locations"
         value={checkoutMode}
         choices={[
-          { id: 'local', label: 'Local checkout', description: 'Run directly in the project’s current checkout' },
-          { id: 'worktree', label: 'Isolated worktree', description: 'Run on a dedicated branch in an isolated worktree' }
+          { id: 'local', label: 'Local checkout', icon: <Icon icon="monitor" size={14} aria-hidden="true" /> },
+          { id: 'worktree', label: 'Isolated worktree', icon: <Icon icon="layers" size={14} aria-hidden="true" /> }
         ]}
         onClose={() => setOpen(null)}
         onSelect={(id) => { setOpen(null); onCheckoutModeChange(id as TaskCheckoutMode) }}
       />}
       {open === 'branch' && !worktree && <ChoicePickerDialog
+        dropdown
         anchorRef={branchRef}
         label="Choose local branch"
         noun="branches"
@@ -324,14 +326,11 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
             <button
               type="button"
               aria-label="Create branch"
-              className="flex w-full items-center gap-3 border-b border-line px-5 py-3 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+              className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
               onClick={() => setCreating(true)}
             >
-              <Icon icon="git-branch" size={14} className="shrink-0 text-accent" aria-hidden="true" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium">Branch from {current || 'HEAD'}</span>
-                <span className="block text-[11px] text-dim">Create a new branch here</span>
-              </span>
+              <Icon icon="plus" size={14} className="shrink-0 text-accent" aria-hidden="true" />
+              <span className="truncate text-xs">New branch from {current || 'HEAD'}</span>
             </button>
           )
         }
@@ -341,13 +340,14 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
             id: branch.name,
             label: branch.name,
             disabled: branch.checkedOut && branch.name !== current,
-            description: branch.checkedOut && branch.name !== current ? 'In use by another worktree' : undefined
+            description: branch.checkedOut && branch.name !== current ? 'In use' : undefined
           })) ?? [])
         ]}
         onClose={() => { setOpen(null); setCreating(false); setNewBranch('') }}
         onSelect={(name) => { setOpen(null); void checkout(name) }}
       />}
       {open === 'branch' && worktree && <ChoicePickerDialog
+        dropdown
         anchorRef={branchRef}
         label="Choose worktree base"
         noun="base branches"
@@ -355,7 +355,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
         choices={(branches?.worktreeBases ?? []).map((candidate) => ({
           id: candidate.ref,
           label: candidate.name,
-          description: candidate.remote ? 'Remote branch' : 'Local branch'
+          description: candidate.remote ? 'Remote' : 'Local'
         }))}
         onClose={() => setOpen(null)}
         onSelect={(ref) => { setOpen(null); onStartBaseChange(ref) }}

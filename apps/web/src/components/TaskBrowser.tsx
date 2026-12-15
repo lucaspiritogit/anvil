@@ -1,7 +1,8 @@
 import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BROWSER_VIEWPORTS, BROWSER_ZOOM_LEVELS, browserAddress, type BrowserNavigationAction, type BrowserObservationState } from '@anvil/protocol/browser-observation'
-import { btn, cn } from '../ui'
+import { useStore } from '../state/store'
+import { cn, toolbar } from '../ui'
 import { Icon } from '../icons'
 
 const BROWSER_HEADER_HEIGHT = 64
@@ -50,6 +51,7 @@ export function useTaskBrowser(taskId: string): BrowserObservationState {
 
 export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserObservationState; visible: boolean; onClose: () => void; hint?: string }): JSX.Element {
   const { taskId, open, viewport } = state
+  const settingsOpen = useStore((s) => s.settingsOpen)
   const navigateAvailable = Boolean(window.anvil.browser.navigate)
   const [address, setAddress] = useState(state.url ?? '')
   const [editing, setEditing] = useState(false)
@@ -121,7 +123,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
     const place = (layout: Parameters<typeof window.anvil.browser.layout>[0]): void => {
       void window.anvil.browser.layout(layout).catch(() => {})
     }
-    if (!open || !visible || !frame || dragging) {
+    if (!open || !visible || !frame || dragging || settingsOpen) {
       place(hidden)
       setFrameSize(null)
       return
@@ -159,7 +161,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
       window.removeEventListener('resize', schedule)
       place(hidden)
     }
-  }, [open, taskId, viewport, visible, zoom, fitted, dragging])
+  }, [open, taskId, viewport, visible, zoom, fitted, dragging, settingsOpen])
 
   const dimensions = BROWSER_VIEWPORTS[viewport]
   const nextViewport = viewport === 'desktop' ? 'mobile' : 'desktop'
@@ -202,50 +204,51 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
       style={expanded ? undefined : fitted
         ? paneSize ? { width: paneSize.width, height: paneSize.height + BROWSER_HEADER_HEIGHT } : undefined
         : { width: `${ratio * 100}%` }}
-      className={cn('flex min-h-0 shrink-0 flex-col overflow-hidden border-line bg-canvas',
+      className={cn('@container flex min-h-0 shrink-0 flex-col overflow-hidden border-line bg-canvas',
         expanded ? 'absolute inset-0 z-20 h-full w-full' : 'relative self-start border-l',
         !expanded && !fitted && 'h-full self-stretch',
         !expanded && fitted && !paneSize && 'h-full w-[48%]')}>
       {!expanded && <div role="separator" aria-orientation="vertical" aria-label="Resize browser pane" title="Resize browser pane"
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
         onPointerDown={startResize} />}
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-[11px] font-medium text-dim">
-        <span className="shrink-0">Browser</span>
+      <div className="flex h-8 shrink-0 items-center gap-2 px-1.5 text-[11px] font-medium text-dim">
+        <span className="ml-1 hidden shrink-0 @min-[360px]:block">Browser</span>
         {error
           ? <span role="alert" className="min-w-0 truncate text-danger" title={error}>{error}</span>
           : <span className="min-w-0 truncate tabular-nums" title={state.title || undefined}>{open && state.title ? `${state.title} · ${sizeLabel}` : sizeLabel}</span>}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-0.5 @max-[220px]:max-w-full @max-[220px]:overflow-x-auto @max-[220px]:[scrollbar-width:none] @max-[220px]:[&_button.w-6]:w-5">
           {open && viewport === 'desktop' && <button
-            className={cn(btn.ghost, 'px-1.5 py-0.5 text-[11px]', fitted && 'text-fg')}
+            className={cn(toolbar.action, '@max-[220px]:px-1')}
             aria-pressed={fitted}
             title="Scale the fixed 1280 × 800 page to fit the pane"
             onClick={() => setFit((value) => !value)}>
             Fit
           </button>}
           {open && <div role="group" aria-label="Browser zoom" className="flex items-center">
-            <button className={cn(btn.ghost, 'px-1.5 py-0.5 text-[11px] disabled:opacity-45')} aria-label="Zoom browser out"
-              disabled={zoom <= BROWSER_ZOOM_LEVELS[0]} onClick={() => stepZoom(-1)}>−</button>
-            <button className={cn(btn.ghost, 'px-1.5 py-0.5 text-[11px] tabular-nums')} aria-label="Reset browser zoom" title="Reset browser zoom"
+            <button className={toolbar.icon} aria-label="Zoom browser out"
+              disabled={zoom <= BROWSER_ZOOM_LEVELS[0]} onClick={() => stepZoom(-1)}><Icon icon="minus" size={14} /></button>
+            <button className={cn(toolbar.action, 'w-10 font-mono tabular-nums')} aria-label="Reset browser zoom" title="Reset browser zoom"
               onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
-            <button className={cn(btn.ghost, 'px-1.5 py-0.5 text-[11px] disabled:opacity-45')} aria-label="Zoom browser in"
-              disabled={zoom >= BROWSER_ZOOM_LEVELS[BROWSER_ZOOM_LEVELS.length - 1]} onClick={() => stepZoom(1)}>+</button>
+            <button className={toolbar.icon} aria-label="Zoom browser in"
+              disabled={zoom >= BROWSER_ZOOM_LEVELS[BROWSER_ZOOM_LEVELS.length - 1]} onClick={() => stepZoom(1)}><Icon icon="plus" size={14} /></button>
           </div>}
-          <button className={cn(btn.ghost, 'px-1.5 py-0.5 text-[11px]')} aria-expanded={expanded}
+          {open && <span aria-hidden className="mx-1 h-3 w-px bg-line @max-[220px]:hidden" />}
+          <button className={toolbar.icon} aria-expanded={expanded} aria-label={expanded ? 'Restore' : 'Expand'}
             title={expanded ? 'Restore the browser beside the page' : 'Expand the browser over the page'}
             onClick={() => setExpanded((value) => !value)}>
-            {expanded ? 'Restore' : 'Expand'}
+            <Icon icon={expanded ? 'restore' : 'expand'} size={14} />
           </button>
-          {open && <button className={cn(btn.ghost, 'px-2 py-0.5 text-[11px]')} aria-label={`Switch browser to ${nextViewport} view`}
+          {open && <button className={toolbar.icon} title={`Switch to ${nextViewport} view`} aria-label={`Switch browser to ${nextViewport} view`}
             onClick={() => { void window.anvil.browser.viewport({ taskId, viewport: nextViewport }).catch(() => {}) }}>
-            {nextViewport === 'mobile' ? 'Mobile' : 'Desktop'}
+            <Icon icon={nextViewport === 'mobile' ? 'smartphone' : 'monitor'} size={14} />
           </button>}
-          <button className={cn(btn.ghost, 'px-1 py-0.5')} aria-label="Close browser" title={open ? 'Close browser' : 'Hide browser'}
+          <button className={toolbar.icon} aria-label="Close browser" title={open ? 'Close browser' : 'Hide browser'}
             onClick={close}>
-            <Icon icon="x" size={12} aria-hidden="true" />
+            <Icon icon="x" size={14} aria-hidden="true" />
           </button>
         </div>
       </div>
-      <form role="search" aria-label="Browser address" className="flex h-8 shrink-0 items-center gap-1 border-b border-line px-2"
+      <form role="search" aria-label="Browser address" className="flex h-8 shrink-0 items-center gap-0.5 border-b border-line px-1.5 pb-1"
         onSubmit={(event) => {
           event.preventDefault()
           const value = address.trim()
@@ -254,18 +257,18 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
           addressRef.current?.blur()
           navigate('open', browserAddress(value))
         }}>
-        <button type="button" className={cn(btn.ghost, 'px-1 py-0.5 disabled:opacity-45')} aria-label="Back"
+        <button type="button" className={toolbar.icon} aria-label="Back"
           disabled={!navigateAvailable || !state.canGoBack} onClick={() => navigate('back')}>
-          <Icon icon="chevron-left" size={13} aria-hidden="true" />
+          <Icon icon="chevron-left" size={15} aria-hidden="true" />
         </button>
-        <button type="button" className={cn(btn.ghost, 'px-1 py-0.5 disabled:opacity-45')} aria-label="Forward"
+        <button type="button" className={toolbar.icon} aria-label="Forward"
           disabled={!navigateAvailable || !state.canGoForward} onClick={() => navigate('forward')}>
-          <Icon icon="chevron-right" size={13} aria-hidden="true" />
+          <Icon icon="chevron-right" size={15} aria-hidden="true" />
         </button>
-        <button type="button" className={cn(btn.ghost, 'w-6 px-1 py-0.5 text-[13px] leading-none disabled:opacity-45')}
+        <button type="button" className={toolbar.icon}
           aria-label={state.loading ? 'Stop loading' : 'Reload'} disabled={!navigateAvailable || !open}
           onClick={() => navigate(state.loading ? 'stop' : 'reload')}>
-          <span aria-hidden="true">{state.loading ? '×' : '↻'}</span>
+          <Icon icon={state.loading ? 'x' : 'reload'} size={14} />
         </button>
         <input ref={addressRef} type="text" value={address} aria-label="Browser URL" spellCheck={false} autoComplete="off"
           readOnly={!navigateAvailable} placeholder="Search or enter a URL, e.g. localhost:5173"
@@ -277,7 +280,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
             event.currentTarget.blur()
           }}
           onChange={(event) => { setAddress(event.target.value); setError(null) }}
-          className={cn('h-6 min-w-0 flex-1 border bg-raised px-2 font-mono text-[11px] text-fg outline-none placeholder:text-faint focus:border-accent',
+          className={cn('ml-1 h-6 min-w-0 flex-1 rounded-md border bg-raised px-2 font-mono text-[11px] text-fg outline-none placeholder:text-faint focus:border-accent',
             error ? 'border-danger' : 'border-line')} />
       </form>
       <div ref={frameRef} className="relative min-h-0 flex-1 bg-canvas">
@@ -304,12 +307,12 @@ export function useBrowserPane(key: string): { state: BrowserObservationState; a
 
 export function BrowserToggle({ shown, open, onToggle, className }: { shown: boolean; open: boolean; onToggle: () => void; className?: string }): JSX.Element {
   return (
-    <button type="button" className={cn(btn.ghost, 'flex items-center gap-1.5 px-2 py-1 font-mono text-[11px]', shown && 'text-fg', className)}
+    <button type="button" className={cn(toolbar.toggle, className)}
       aria-pressed={shown} title={shown ? 'Hide the browser' : 'Show the browser'}
       onClick={onToggle}>
-      <Icon icon="monitor" size={12} aria-hidden="true" />
+      <Icon icon="monitor" size={14} aria-hidden="true" />
       Browser
-      {open && <span aria-hidden className="size-[6px] bg-accent" />}
+      {open && <span aria-hidden className="size-1.5 rounded-full bg-accent" />}
     </button>
   )
 }

@@ -154,8 +154,8 @@ export function registerConnectionsHandlers(
       throw new Error('Connection access is managed by the headless startup command. Restart with the other command to change access.')
     }
     if (password !== undefined) await auth.setPassword(password)
-    if ((requested || requestedTailscale) && !await passwordConfigured()) {
-      throw new Error('Set a valid server password before enabling LAN or Tailscale access.')
+    if (requested && !await passwordConfigured()) {
+      throw new Error('Set a valid server password before enabling LAN access.')
     }
 
     const requestedPort = tailscaleHttpsPort ?? desiredTailscalePort
@@ -183,14 +183,13 @@ export function registerConnectionsHandlers(
     desiredTailscaleHttps = requestedTailscale
     desiredTailscalePort = settings.tailscaleHttpsPort
     lastError = undefined
-    if (headlessAccess !== 'tailscale' && (requested || requestedTailscale) && !await passwordConfigured()) {
-      saveConnectionSettings(workspaceId, { allowOtherDevices: false, tailscaleHttps: false })
+    if (requested && !await passwordConfigured()) {
+      saveConnectionSettings(workspaceId, { allowOtherDevices: false })
       desiredAllowOtherDevices = false
-      desiredTailscaleHttps = false
-      await applyModes(workspaceId, false, false, desiredTailscalePort)
+      await applyModes(workspaceId, false, requestedTailscale, desiredTailscalePort)
       lastError = lastError
-        ? `The stored server password is missing or invalid; remote access was disabled. ${lastError}`
-        : 'The stored server password is missing or invalid; remote access was disabled.'
+        ? `The stored server password is missing or invalid; LAN access was disabled. ${lastError}`
+        : 'The stored server password is missing or invalid; LAN access was disabled.'
       return publish(workspaceId)
     }
     await applyModes(workspaceId, requested, requestedTailscale, desiredTailscalePort)

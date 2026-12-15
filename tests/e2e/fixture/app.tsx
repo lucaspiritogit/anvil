@@ -11,7 +11,7 @@ import { canSettleTask } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import { DesignPdfUnavailableError } from '@anvil/protocol/browser-host'
 import type { Design, DesignCanvas, DesignFrame, DesignFramePatch, DesignSelection } from '@anvil/protocol/design'
-import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
+import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import { useStore } from '../../../apps/web/src/state/store'
@@ -432,6 +432,7 @@ declare global {
       holdNext: boolean
       reconnects: number
       release: () => void
+      machineStarts: Array<{ machineId: string; workspaceId: string; prompt: string }>
     }
     terminalTest: {
       creates: Array<{ input: IpcRequests['terminals:create']; sessionId: string }>
@@ -557,6 +558,7 @@ window.desktopServerTest = {
   failNext: false,
   holdNext: false,
   reconnects: 0,
+  machineStarts: [],
   release: () => {
     if (!releaseDesktopServer) throw new Error('No desktop server request is pending')
     const release = releaseDesktopServer
@@ -570,6 +572,16 @@ let desktopServerState: DesktopServerConnectionState = savedDesktopTarget?.mode 
   : { target: { mode: 'local' }, url: 'http://127.0.0.1:4780' }
 const desktopRemotes: string[] = JSON.parse(localStorage.getItem('fixture:desktop-remotes') ?? 'null') ?? (savedDesktopTarget?.mode === 'remote' ? [savedDesktopTarget.url] : [])
 desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
+const desktopMachine = (url: string): DesktopMachine => ({ id: Array.from(url, (character) => character.charCodeAt(0).toString(16)).join('').padEnd(16, '0').slice(0, 16), url, label: new URL(url).host })
+if (query.has('machineNames')) {
+  const url = 'https://build.example.com:4780'
+  desktopRemotes.push(url)
+  tasks = tasks.map((task) => ['running', 'settled'].includes(task.id) ? { ...task, machineId: desktopMachine(url).id } : task)
+}
+const machineListeners = new Set<(machines: DesktopMachine[]) => void>()
+const fixtureMachines = (): DesktopMachine[] => desktopServerState.target.mode === 'remote'
+  ? [{ ...desktopMachine('http://127.0.0.1:4780'), label: 'This computer', local: true }, ...desktopRemotes.filter((url) => url !== desktopServerState.url).map(desktopMachine)]
+  : desktopRemotes.map(desktopMachine)
 if (query.has('settingsLoading')) {
   settings.caffeineMode = true
   // Exercise a Settings modal mounted before the initial settings read finishes.
@@ -729,6 +741,10 @@ window.anvil = {
   },
   platform: query.get('platform') === 'darwin' ? 'darwin' : query.get('platform') === 'win32' ? 'win32' : 'linux',
   app: {
+    machineName: async (id?: string) => {
+      if (id) return fixtureMachines().find((machine) => machine.id === id)?.local ? 'Studio' : 'Build-PC'
+      return desktopServerState.target.mode === 'remote' ? 'Home-PC' : 'Studio'
+    },
     onReady: (handler: () => void) => subscribeReadiness((value) => { if (value.ok) handler() }),
     onInitFailed: (handler: (message: string) => void) => subscribeReadiness((value) => { if (!value.ok) handler(value.message) }),
     openRepositoryUrl: async () => {},
@@ -741,7 +757,7 @@ window.anvil = {
   },
   browser: {
     state: async (taskId) => ({ taskId, open: query.has('browser'), viewport: 'desktop' }),
-    layout: async () => {},
+    layout: async ({ visible }) => { document.body.dataset.browserVisible = String(visible) },
     viewport: async ({ taskId, viewport }) => ({ taskId, open: query.has('browser'), viewport }),
     onChanged: () => noop
   },
@@ -767,6 +783,29 @@ window.anvil = {
         desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
         window.desktopServerTest.reconnects += 1
         return structuredClone(desktopServerState)
+      },
+      onChanged: () => noop
+    },
+    machines: {
+      list: fixtureMachines,
+      add: async (url: string) => {
+        const normalized = serverAddress(url)
+        if (normalized.endsWith('.invalid')) throw new Error(`Could not reach an Anvil server at ${normalized}.`)
+        if (!desktopRemotes.includes(normalized)) desktopRemotes.push(normalized)
+        localStorage.setItem('fixture:desktop-remotes', JSON.stringify(desktopRemotes))
+        for (const listener of machineListeners) listener(fixtureMachines())
+        return fixtureMachines()
+      },
+      remove: async (id: string) => {
+        const index = desktopRemotes.findIndex((url) => desktopMachine(url).id === id)
+        if (index >= 0) desktopRemotes.splice(index, 1)
+        localStorage.setItem('fixture:desktop-remotes', JSON.stringify(desktopRemotes))
+        for (const listener of machineListeners) listener(fixtureMachines())
+        return fixtureMachines()
+      },
+      onChanged: (handler: (machines: DesktopMachine[]) => void) => {
+        machineListeners.add(handler)
+        return () => { machineListeners.delete(handler) }
       }
     }
   } : {}),
@@ -1176,7 +1215,8 @@ window.anvil = {
     }
   },
   ports: {
-    remote: false,
+    machine: () => undefined,
+    remote: () => false,
     list: async () => [],
     expose: async ({ port }) => ({ port, createdBy: 'user', token: '0'.repeat(64) }),
     stop: async () => {},
@@ -1196,8 +1236,8 @@ window.anvil = {
       }
       if (password !== undefined) connectionStatus.passwordConfigured = true
       const nextTailscale = tailscaleHttps ?? connectionStatus.tailscaleHttps
-      if ((allowOtherDevices || nextTailscale) && !connectionStatus.passwordConfigured) {
-        throw new Error('Set a valid server password before enabling LAN or Tailscale access.')
+      if (allowOtherDevices && !connectionStatus.passwordConfigured) {
+        throw new Error('Set a valid server password before enabling LAN access.')
       }
       if (allowOtherDevices === connectionStatus.allowOtherDevices && nextTailscale === connectionStatus.tailscaleHttps) {
         connectionStatus = { ...connectionStatus, pending: false, error: undefined }
@@ -1272,6 +1312,11 @@ window.anvil = {
     compact: async () => {},
     issues: async (taskId: string): Promise<TaskIssueSnapshot | null> => issueSnapshots[taskId] ?? null,
     list: async () => tasks.filter((task) => task.workspaceId === selectedWorkspace),
+    startOnMachine: async (machineId: string, workspaceId: string, input: IpcRequests['tasks:start']) => {
+      window.desktopServerTest.machineStarts.push({ machineId, workspaceId, prompt: input.prompt })
+      const task = await window.anvil.tasks.start(input)
+      return { ...task, machineId }
+    },
     start: async (input: IpcRequests['tasks:start']) => {
       for (const path of input.fileReferences ?? []) {
         if (!input.projectId || !window.fileMentionTest.paths[input.projectId]?.includes(path)) throw new Error(`Referenced file is missing or unavailable: ${JSON.stringify(path)}. Remove the reference or choose the file again.`)

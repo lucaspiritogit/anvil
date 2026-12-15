@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, shell, powerSaveBlocker, Tray, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, protocol, shell, powerSaveBlocker, Tray, WebContentsView } from 'electron'
 import { showNotificationSettings } from './mac-notifications'
 import { join } from 'node:path'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -10,10 +10,13 @@ import { createServerCaffeineActivity, exposeServerPort } from './server-activit
 import { PortTunnels } from './port-tunnels'
 import { ServerConnectionManager, type ServerConnectionState } from './server-connection-manager'
 import { ServerConnectionSettings } from './server-connection-settings'
-import { connectToServer } from './server-process'
+import { machineId, RENDERER_ORIGIN, RENDERER_SCHEME, RENDERER_URL, RendererProtocol } from './renderer-protocol'
+import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
+import { serverAddress } from '@anvil/protocol/server-address'
+import { connectToServer, type ServerConnection } from './server-process'
 import { resolveAppDataDirectory } from '@anvil/app-data'
 import type { ServerTarget } from '@anvil/protocol/server-address'
-import { BrowserSessionManager } from './browser-sessions'
+import { BrowserSessionManager, webUrl } from './browser-sessions'
 import { BrowserToolServer } from './browser-tools'
 import { pickProjectFolder, readProjectFile, releaseProjectFolder } from './project-folder'
 import { DesktopUpdates, desktopUpdatesSupported } from './desktop-updates'
@@ -28,13 +31,28 @@ if (!app.isPackaged || process.env.ANVIL_DATA_DIR) {
 }
 if (!app.isPackaged) app.setName('Anvil Dev')
 
+protocol.registerSchemesAsPrivileged([{
+  scheme: RENDERER_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true }
+}])
+
 const developmentRendererUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
   ? process.env.ELECTRON_RENDERER_URL
   : ''
-let rendererUrl = developmentRendererUrl
+const rendererUrl = RENDERER_URL
 let mainWindow: BrowserWindow | null = null
-let pendingWindow: BrowserWindow | null = null
-let pendingRendererUrl = ''
+const machineUrls = new Map<string, string>()
+const rendererProtocol = new RendererProtocol({
+  rendererDirectory: join(__dirname, '../server/public'),
+  ...(developmentRendererUrl ? { developmentUrl: developmentRendererUrl } : {}),
+  fetch: (input, init) => net.fetch(input, init as RequestInit),
+  machineUrl: (id) => machineUrls.get(id) ?? homeUrlFor(id)
+})
+
+function homeUrlFor(id: string): string | undefined {
+  const home = rendererProtocol.server()
+  return home && machineId(home) === id ? home : undefined
+}
 let creatingWindow: Promise<void> | undefined
 let isClosing = (): boolean => false
 let tray: Tray | null = null
@@ -93,15 +111,40 @@ const browserSessions = new BrowserSessionManager({
 })
 const browserTools = new BrowserToolServer(browserSessions)
 const portTunnels = new PortTunnels()
+const browserTaskMachines = new Map<string, string>()
 browserSessions.setPortForwarder(async (port, taskId) => {
-  const server = portTunnels.server()
-  if (!server) return undefined
+  const tunnels = tunnelsFor(taskId ? browserTaskMachines.get(taskId) : undefined)
+  const server = tunnels.server()
+  if (!server) return 'direct'
   const grant = await exposeServerPort(server, { port, createdBy: 'browser', ...(taskId ? { taskId } : {}) })
-  return portTunnels.forward(port, grant.token)
+  return tunnels.forward(port, grant.token)
 })
+
+const machineTunnels = new Map<string, PortTunnels>()
 
 function useServerTunnels(state: ServerConnectionState): void {
   portTunnels.setServer(state.target.mode === 'remote' ? state.url : undefined)
+}
+
+function pruneMachineTunnels(): void {
+  for (const [id, tunnels] of machineTunnels) {
+    if (!homeUrlFor(id) && machineUrls.has(id)) continue
+    tunnels.closeAll()
+    machineTunnels.delete(id)
+  }
+}
+
+function tunnelsFor(id: string | undefined): PortTunnels {
+  if (!id || homeUrlFor(id)) return portTunnels
+  const url = machineUrls.get(id)
+  if (!url) throw new Error('That machine is no longer connected.')
+  let tunnels = machineTunnels.get(id)
+  if (!tunnels) {
+    tunnels = new PortTunnels()
+    machineTunnels.set(id, tunnels)
+  }
+  tunnels.setServer(url === localConnection?.url ? undefined : url)
+  return tunnels
 }
 const desktopUpdates = new DesktopUpdates(
   desktopUpdatesSupported({
@@ -113,18 +156,11 @@ const desktopUpdates = new DesktopUpdates(
   }) ? autoUpdater : null,
   app.getVersion(),
   (state) => {
-    for (const window of [mainWindow, pendingWindow]) {
-      if (window && !window.isDestroyed()) window.webContents.send('desktop:update-changed', state)
-    }
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:update-changed', state)
   }
 )
 
-function rendererAddress(url: string): string {
-  return developmentRendererUrl || `${url}/`
-}
-
 function createRendererWindow(state: ServerConnectionState): BrowserWindow {
-  const targetRendererUrl = rendererAddress(state.url)
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -138,7 +174,7 @@ function createRendererWindow(state: ServerConnectionState): BrowserWindow {
     trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 15 } : undefined,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: [`--anvil-server-url=${state.url}`, `--anvil-server-mode=${state.target.mode}`],
+      additionalArguments: [`--anvil-server-mode=${state.target.mode}`],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -153,33 +189,107 @@ function createRendererWindow(state: ServerConnectionState): BrowserWindow {
     for (const view of browserViews) view.setVisible(false)
     mainWindow = null
   })
-  protectRendererWindow(window, targetRendererUrl, state.url)
+  protectRendererWindow(window, rendererUrl, RENDERER_ORIGIN)
   return window
 }
 
-async function replaceRenderer(state: ServerConnectionState): Promise<void> {
-  const nextRendererUrl = rendererAddress(state.url)
-  const nextWindow = createRendererWindow(state)
-  pendingWindow = nextWindow
-  pendingRendererUrl = nextRendererUrl
-  try {
-    await nextWindow.loadURL(nextRendererUrl)
-  } catch (error) {
-    pendingWindow = null
-    pendingRendererUrl = ''
-    if (!nextWindow.isDestroyed()) nextWindow.destroy()
-    throw new Error(`Could not load the Anvil client from ${nextRendererUrl}.`, { cause: error })
+let localMachine: Promise<ServerConnection | undefined> | undefined
+let localConnection: ServerConnection | undefined
+let homeMode: ServerTarget['mode'] = 'local'
+
+function startLocalMachine(): Promise<ServerConnection | undefined> {
+  localMachine ??= connectToServer({
+    executable: process.execPath,
+    entry: join(__dirname, '../server/index.js'),
+    dataDirectory,
+    rendererOrigin: developmentRendererUrl ? new URL(developmentRendererUrl).origin : undefined,
+    packaged: app.isPackaged,
+    browserHost: browserTools,
+    target: { mode: 'local' }
+  }).then((connection) => {
+    localConnection = connection
+    return connection
+  }, (error: unknown) => {
+    console.error('Could not start the local Anvil server:', error)
+    localMachine = undefined
+    return undefined
+  })
+  return localMachine
+}
+
+async function closeLocalMachine(): Promise<void> {
+  const connection = await localMachine
+  localMachine = undefined
+  localConnection = undefined
+  await connection?.close()
+}
+
+async function machines(): Promise<DesktopMachine[]> {
+  const remotes = await connectionSettings.remotes().catch((): string[] => [])
+  const home = rendererProtocol.server()
+  const local = homeMode === 'remote' ? localConnection : undefined
+  machineUrls.clear()
+  const list: DesktopMachine[] = home ? [{ id: machineId(home), url: home, label: new URL(home).host, home: true, ...(homeMode === 'local' ? { local: true } : {}) }] : []
+  if (local && local.url !== home) {
+    const id = machineId(local.url)
+    machineUrls.set(id, local.url)
+    list.push({ id, url: local.url, label: 'This computer', local: true })
   }
+  for (const url of remotes) {
+    if (url === home || machineUrls.has(machineId(url))) continue
+    const id = machineId(url)
+    machineUrls.set(id, url)
+    list.push({ id, url, label: new URL(url).host })
+  }
+  return list
+}
+
+async function useServer(state: ServerConnectionState): Promise<void> {
+  rendererProtocol.setServer(state.url)
+  homeMode = state.target.mode
+  await machines()
+  pruneMachineTunnels()
+}
+
+function useLocalMachine(state: ServerConnectionState): void {
+  if (state.target.mode === 'remote') void startLocalMachine().then(publishMachines)
+}
+
+async function publishMachines(): Promise<void> {
+  const list = await machines()
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:machines-changed', list)
+}
+
+async function switchServer(state: ServerConnectionState): Promise<void> {
   browserSessions.closeAll()
   useServerTunnels(state)
-  const previousWindow = mainWindow
-  rendererUrl = nextRendererUrl
-  mainWindow = nextWindow
-  pendingWindow = null
-  pendingRendererUrl = ''
-  if (previousWindow && !previousWindow.isDestroyed()) previousWindow.destroy()
-  nextWindow.show()
-  nextWindow.webContents.send('settings:open-requested')
+  await useServer(state)
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return
+  window.webContents.send('desktop:server-changed', { ...state, remotes: await connectionSettings.remotes().catch(() => []) })
+  window.webContents.send('desktop:machines-changed', await machines())
+}
+
+async function addMachine(value: string): Promise<DesktopMachine[]> {
+  const url = serverAddress(value.trim())
+  const response = await net.fetch(`${url}/health`, { redirect: 'error' }).catch((error: unknown) => {
+    throw new Error(`Could not reach an Anvil server at ${url}.`, { cause: error })
+  })
+  const health = await response.json().catch(() => null) as { service?: unknown; ok?: unknown } | null
+  if (!response.ok || health?.service !== 'anvil' || health.ok !== true) throw new Error(`The service at ${url} is not a compatible Anvil server.`)
+  await connectionSettings.addRemote(url)
+  const list = await machines()
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:machines-changed', list)
+  return list
+}
+
+async function removeMachine(id: string): Promise<DesktopMachine[]> {
+  await machines()
+  const url = machineUrls.get(id)
+  if (url) await connectionSettings.removeRemote(url)
+  const list = await machines()
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:machines-changed', list)
+  return list
 }
 
 const connectionSettings = new ServerConnectionSettings(app.getPath('userData'))
@@ -197,7 +307,7 @@ const connectionManager = new ServerConnectionManager({
       target
     })
   },
-  reconnect: replaceRenderer,
+  reconnect: switchServer,
   startActivity: (url) => registerCaffeineMode(createServerCaffeineActivity(url, browserTools, (ports) => {
     if (portTunnels.server() === url) portTunnels.retain(ports.map((forward) => forward.port))
   }), powerSaveBlocker),
@@ -210,7 +320,6 @@ async function createWindow(openSettingsOnLoad = false): Promise<void> {
     const state = connectionManager.state()
     const window = createRendererWindow(state)
     mainWindow = window
-    rendererUrl = rendererAddress(state.url)
     for (const view of browserViews) {
       window.contentView.addChildView(view)
       view.setVisible(false)
@@ -312,19 +421,18 @@ if (ownsInstance) app.whenReady().then(async () => {
     const state = await startConnection()
     if (!state) return
     useServerTunnels(state)
-    rendererUrl = rendererAddress(state.url)
+    await useServer(state)
+    useLocalMachine(state)
+    protocol.handle(RENDERER_SCHEME, (request) => rendererProtocol.handle(request))
     isClosing = registerAppShutdown(app, {
       showClosing: showClosingProcesses,
-      cleanup: [() => browserTools.close(), () => portTunnels.closeAll(), () => connectionManager.close()],
+      cleanup: [() => browserTools.close(), () => portTunnels.closeAll(), () => { for (const tunnels of machineTunnels.values()) tunnels.closeAll() }, () => connectionManager.close(), () => closeLocalMachine()],
       finalize: () => {},
       reportError: (error) => console.error('Could not stop Anvil server:', error)
     })
     process.on('SIGINT', () => app.quit())
     process.on('SIGTERM', () => app.quit())
-    const desktop = createDesktopIpc(() => [
-      ...(mainWindow ? [{ window: mainWindow, url: rendererUrl }] : []),
-      ...(pendingWindow ? [{ window: pendingWindow, url: pendingRendererUrl }] : [])
-    ])
+    const desktop = createDesktopIpc(() => mainWindow ? [{ window: mainWindow, url: rendererUrl }] : [])
     desktop.handle('desktop:pick-wallpaper', async () => {
       const result = await dialog.showOpenDialog({ title: 'Add wallpaper', properties: ['openFile'],
         filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
@@ -334,23 +442,36 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:read-project-file', readProjectFile)
     desktop.handle('desktop:release-project-folder', releaseProjectFolder)
     desktop.handle('desktop:open-path', (path) => shell.openPath(path))
+    desktop.handle('desktop:open-chat-url', (value) => shell.openExternal(webUrl(value)))
     desktop.handle('desktop:open-pr-url', openExternalPullRequest)
     desktop.handle('desktop:open-login-url', openExternalCodexLogin)
     desktop.handle('desktop:open-anvil-url', openExternalAnvilUrl)
     desktop.handle('desktop:browser-state', (taskId) => browserSessions.state(taskId))
     desktop.handle('desktop:browser-layout', (layout) => browserSessions.layout(layout))
+    desktop.handle('desktop:browser-capture', (taskId) => browserSessions.capture(taskId))
     desktop.handle('desktop:browser-viewport', (input) => browserSessions.viewport(input.taskId, input.viewport))
-    desktop.handle('desktop:browser-navigate', (input) => browserSessions.navigate(input.taskId, input.action, input.url))
-    desktop.handle('desktop:port-forward', async (input) => ({ localPort: await portTunnels.forward(input.port, input.token) }))
-    desktop.handle('desktop:port-stop', (input) => { portTunnels.stop(input.port) })
+    desktop.handle('desktop:browser-navigate', (input) => {
+      if (input.machineId) browserTaskMachines.set(input.taskId, input.machineId)
+      else if (input.action === 'open' || input.action === 'close') browserTaskMachines.delete(input.taskId)
+      return browserSessions.navigate(input.taskId, input.action, input.url)
+    })
+    desktop.handle('desktop:port-forward', async (input) => ({ localPort: await tunnelsFor(input.machineId).forward(input.port, input.token) }))
+    desktop.handle('desktop:port-stop', (input) => { tunnelsFor(input.machineId).stop(input.port) })
     desktop.handle('desktop:port-open', async (input) => {
-      const localPort = await portTunnels.forward(input.port, input.token)
+      const localPort = await tunnelsFor(input.machineId).forward(input.port, input.token)
       await shell.openExternal(`http://localhost:${localPort}${input.path ?? '/'}`)
       return { localPort }
     })
     const withRemotes = async (state: ServerConnectionState): Promise<ServerConnectionState> => ({ ...state, remotes: await connectionSettings.remotes().catch(() => []) })
     desktop.handle('desktop:server-target', () => withRemotes(connectionManager.state()))
-    desktop.handle('desktop:set-server-target', async (target) => withRemotes(await connectionManager.setTarget(target)))
+    desktop.handle('desktop:set-server-target', async (target) => {
+      const state = await connectionManager.setTarget(target)
+      useLocalMachine(state)
+      return withRemotes(state)
+    })
+    desktop.handle('desktop:machines', () => machines())
+    desktop.handle('desktop:add-machine', addMachine)
+    desktop.handle('desktop:remove-machine', removeMachine)
     desktop.handle('desktop:update-state', () => desktopUpdates.state())
     desktop.handle('desktop:update-check', () => desktopUpdates.check())
     desktop.handle('desktop:update-install', () => desktopUpdates.install())

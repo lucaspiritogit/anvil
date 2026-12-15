@@ -87,6 +87,9 @@ test('task updates replace the sidebar status without leaving stale success indi
     } else {
       await expect(task.getByRole('img')).toHaveCount(0)
     }
+    if (scenario.label === 'Ready to ship' || scenario.label === 'Failed') {
+      await expect(task.getByText(scenario.label, { exact: true })).toHaveCount(0)
+    }
     if (scenario.label === 'Open PR') {
       await expect(task.getByRole('img', { name: 'Open PR', exact: true }).locator('path')).toHaveAttribute('d', /M15 6C12\.6131/)
     }
@@ -159,6 +162,10 @@ test('sidebar renders a flat cross-project task list without per-project headers
   const activeItems = nav.locator('ul').first().locator(':scope > li[data-task-id]')
 
   await expect(activeItems).toHaveCount(5)
+  await expect.poll(() => activeItems.evaluateAll((items) => {
+    const rows = items.map((item) => item.getBoundingClientRect())
+    return rows.every((row, index) => index === 0 || Math.abs(row.top - rows[index - 1].bottom) < 1)
+  })).toBe(true)
   await expect(nav.getByRole('button', { name: 'Open task: Review sidebar changes', exact: true })).toBeVisible()
   await expect(nav.getByRole('button', { name: 'Open task: Layout test task', exact: true })).toBeVisible()
   await expect(nav.getByRole('heading')).toHaveCount(0)

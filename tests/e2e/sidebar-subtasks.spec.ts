@@ -17,12 +17,18 @@ async function publish(page: Page, taskId: string, value: TaskIssueSnapshot) {
   })), { taskId, value })
 }
 
-test('collapsed settled owners discover children before searching or expanding', async ({ page }) => {
+test('subtask searches show only parent rows for active and archived tasks', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/')
-  const value = snapshot('archived')
-  await publish(page, 'settled', value)
-  await page.getByRole('searchbox').fill('archived queued')
   const sidebar = page.getByRole('complementary')
+  await publish(page, 'settled', snapshot('archived'))
+  await publish(page, 'review', snapshot('active'))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.getByRole('searchbox').fill('active queued')
+  await expect(sidebar.locator('li[data-task-id="review"]')).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: /subtasks/i })).toHaveCount(0)
+  await expect(sidebar.locator('li li')).toHaveCount(0)
+
+  await page.getByRole('searchbox').fill('archived queued')
   await expect(sidebar.getByRole('button', { name: 'Open task: Clean up old logs', exact: true })).toBeVisible()
-  await expect(sidebar.getByRole('list', { name: 'Subtasks of Clean up old logs' }).getByRole('listitem')).toHaveCount(4)
+  await expect(sidebar.locator('li li')).toHaveCount(0)
 })

@@ -515,6 +515,7 @@ export interface WorkspacePreferences {
 }
 
 export interface Task {
+  machineId?: string
   checkoutMode?: TaskCheckoutMode
   startBase?: string
   designId?: string
@@ -745,6 +746,7 @@ export interface Wallpaper {
 }
 
 export interface Settings {
+  chatLinkBrowser?: 'anvil' | 'system'
   autoCompactContext?: boolean
   contextCompactionThreshold?: number
   memoryEnabled: boolean

@@ -224,7 +224,7 @@ export function createTailscaleConnection(proxy: {
     hostname = undefined
     servingPort = undefined
     requestedPort = undefined
-    // Close the authenticated listener even if the Tailscale daemon is unavailable.
+    // Close the loopback listener even if the Tailscale daemon is unavailable.
     await Promise.all([
       stopPorts(),
       proxy.stop(),

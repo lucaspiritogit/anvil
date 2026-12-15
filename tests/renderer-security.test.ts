@@ -145,6 +145,22 @@ test('subframes may load design files from the Anvil server only', () => {
   }
 })
 
+test('subframes may load design files proxied through the anvil scheme', () => {
+  const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} })
+  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'anvil://app/', 'anvil://app')
+  for (const [url, allowed] of [
+    ['anvil://app/design-files/token/design/index.html', true],
+    ['anvil://app/machines/0123456789abcdef/design-files/token/design/index.html', true],
+    ['anvil://app/machines/zz/design-files/token/design/index.html', false],
+    ['anvil://app/rpc', false],
+    ['anvil://other/design-files/token/design/index.html', false]
+  ] as const) {
+    let prevented = false
+    contents.emit('will-frame-navigate', { url, isMainFrame: false, preventDefault: () => { prevented = true } })
+    expect(prevented, url).toBe(!allowed)
+  }
+})
+
 test('Codex browser login allows only canonical HTTPS native account hosts', async () => {
   const opened: string[] = []
   Object.assign(shell, { openExternal: async (url: string) => { opened.push(url) } })
@@ -203,4 +219,19 @@ test('Anvil update links open externally only for the canonical Anvil repository
     await expect(openExternalAnvilUrl(url)).rejects.toThrow('Invalid Anvil repository URL')
   }
   expect(opened).toEqual(allowed)
+})
+
+test('desktop port requests accept only a well-formed machine id', () => {
+  const token = 'a'.repeat(64)
+  expect(isDesktopRequest('desktop:port-forward', { port: 3000, token, machineId: '0123456789abcdef' })).toBe(true)
+  expect(isDesktopRequest('desktop:port-open', { port: 3000, token, path: '/', machineId: '0123456789abcdef' })).toBe(true)
+  expect(isDesktopRequest('desktop:port-stop', { port: 3000, machineId: '0123456789abcdef' })).toBe(true)
+  expect(isDesktopRequest('desktop:port-forward', { port: 3000, token, machineId: '../home' })).toBe(false)
+  expect(isDesktopRequest('desktop:port-stop', { port: 3000, machineId: 7 })).toBe(false)
+})
+
+test('task browser navigation accepts only a well-formed machine id', () => {
+  expect(isDesktopRequest('desktop:browser-navigate', { taskId: 't', action: 'open', url: 'http://localhost:3000', machineId: '0123456789abcdef' })).toBe(true)
+  expect(isDesktopRequest('desktop:browser-navigate', { taskId: 't', action: 'reload', machineId: '0123456789abcdef' })).toBe(true)
+  expect(isDesktopRequest('desktop:browser-navigate', { taskId: 't', action: 'open', url: 'http://localhost:3000', machineId: '../home' })).toBe(false)
 })

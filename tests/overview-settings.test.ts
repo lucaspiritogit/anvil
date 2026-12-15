@@ -31,6 +31,15 @@ beforeEach(() => {
   registerSettingsHandlers(rendererIpc, store, wallpapers)
 })
 
+test('chat links default to Anvil and save the browser choice per workspace', () => {
+  const other = store.createWorkspace('Other')
+  expect(store.getSettings('default').chatLinkBrowser).toBe('anvil')
+  call('settings:set', { chatLinkBrowser: 'system' })
+  expect(store.getSettings('default').chatLinkBrowser).toBe('system')
+  expect(store.getSettings(other.id).chatLinkBrowser).toBe('anvil')
+  expect(() => call('settings:set', { chatLinkBrowser: 'unknown' })).toThrow(/Invalid IPC request/)
+})
+
 test('wallpaper IPC reads the requested workspace even when another workspace is selected', async () => {
   const work = store.createWorkspace('Work')
   registerSettingsHandlers(rendererIpc, store, (workspaceId) => new WallpaperLibrary(store.getWorkspaceDirectory(workspaceId)))
@@ -188,14 +197,15 @@ test('configures LAN and Tailscale independently', async () => {
     deferUntilResponse: (action) => deferred.push(action)
   })
 
-  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true, password: 'remote secret' })
+  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true })
   await deferred.shift()!()
   expect(lanModes).toEqual([])
   expect(tailscaleModes).toEqual([true])
   expect(await ipc.invoke('connections:status', 'default')).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
   expect(store.getSettings()).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
 
-  await invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true })
+  await expect(invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true })).rejects.toThrow('password')
+  await invoke({ workspaceId: 'default', allowOtherDevices: true, tailscaleHttps: true, password: 'remote secret' })
   await deferred.shift()!()
   expect(lanModes).toEqual([true])
   expect(tailscaleModes).toEqual([true])
@@ -233,6 +243,21 @@ test('changing the Tailscale HTTPS port restarts Tailscale on the new port', asy
   await deferred.shift()!()
   expect(calls).toEqual([[true, 443], [true, 9443]])
   expect(store.getSettings()).toMatchObject({ tailscaleHttps: true, tailscaleHttpsPort: 9443 })
+})
+
+test('startup preserves Tailscale when a missing password disables LAN', async () => {
+  store.setSettings({ allowOtherDevices: true, tailscaleHttps: true })
+  let enabled = false
+  const connections = registerConnectionsHandlers(createHandlerRegistry(), store, new ServerAuth(root), async () => {}, undefined, {
+    status: () => ({ tailscaleHttps: enabled }),
+    async configure(requested) { enabled = requested },
+    onStopped: () => () => {},
+    async close() {}
+  })
+  expect(await connections.initialize()).toMatchObject({
+    allowOtherDevices: false, tailscaleHttps: true, passwordConfigured: false, error: expect.stringContaining('LAN access was disabled')
+  })
+  expect(store.getSettings()).toMatchObject({ allowOtherDevices: false, tailscaleHttps: true })
 })
 
 test('startup enables LAN only when both persisted intent and valid authentication exist', async () => {

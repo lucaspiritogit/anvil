@@ -35,7 +35,7 @@ export function updateToastTitle(version: string): string {
 }
 
 function connectedToRemoteServer(): boolean {
-  return window.anvil.desktopUpdates?.managesServer === false
+  return window.anvil.desktopUpdates?.managesServer() === false
 }
 
 function installServerUpdate(): void {
