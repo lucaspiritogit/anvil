@@ -16,8 +16,8 @@ import { enqueueWorkspaceRequest } from '../apps/web/src/state/workspace-request
 
 const options = { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') }
 const composer: ComposerPreferences = {
-  agentId: 'codex', modelsByAgent: { codex: 'work-model', opencode: 'provider/model' },
-  reasoningByAgentModel: { '["codex","work-model"]': 'high', '["opencode","provider/model"]': 'low' }
+  agentId: 'codex', modelsByAgent: { codex: 'work-model', antigravity: 'provider/model' },
+  reasoningByAgentModel: { '["codex","work-model"]': 'high', '["antigravity","provider/model"]': 'low' }
 }
 let store: Store
 let database: string

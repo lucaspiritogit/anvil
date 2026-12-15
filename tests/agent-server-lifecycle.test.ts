@@ -7,13 +7,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { once } from 'node:events'
-import { OpenCodeAcpClient } from '../apps/server/src/agents/opencode-acp'
+import { AntigravityAcpClient } from '../apps/server/src/agents/antigravity-acp'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
 import { getAgent } from '../apps/server/src/agents/registry'
 import type { TaskEvent, TaskInput } from '../apps/server/src/agents/agent-executor'
 
-type Executor = OpenCodeAcpClient | CodexAppServerClient
+type Executor = AntigravityAcpClient | CodexAppServerClient
 interface TranscriptEntry {
   pid: number
   event?: string
@@ -46,7 +46,7 @@ test('reuses and recovers protocol servers and awaits descendant shutdown', asyn
       const create = () => {
         const transcript = join(directory, `${protocol}-${++nextClient}.jsonl`)
         const options = { command: process.execPath, args: [fixture, protocol, transcript], cancelTimeoutMs: 50 }
-        const client = protocol === 'acp' ? new OpenCodeAcpClient(options) : new CodexAppServerClient({ ...options, workspace: testWorkspace() })
+        const client = protocol === 'acp' ? new AntigravityAcpClient(options) : new CodexAppServerClient({ ...options, workspace: testWorkspace() })
         onTestCleanup(() => client.close())
         clients.push(client)
         const entries = async (): Promise<TranscriptEntry[]> => (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
@@ -133,14 +133,14 @@ test('reuses and recovers protocol servers and awaits descendant shutdown', asyn
       for (const entry of await recovering.entries()) if (entry.event === 'spawn') await assertExited(entry.pid)
 
       const busy = create()
-      const manager = protocol === 'acp' ? new AgentProcessManager(busy.client) : new AgentProcessManager(busy.client)
+      const manager = new AgentProcessManager(busy.client)
       onTestCleanup(async () => {
         await manager.close()
         manager.removeAllListeners()
       })
       const exited = once(manager, 'exit')
       const waiting = new Promise<void>((resolve) => manager.on('event', (event) => { if (event.text === 'Waiting\n') resolve() }))
-      manager.start({ ...input('hang'), agent: getAgent(protocol === 'acp' ? 'opencode' : 'codex')! })
+      manager.start({ ...input('hang'), agent: getAgent(protocol === 'acp' ? 'antigravity' : 'codex')! })
       await waiting
       const shutdown = manager.close()
       expect(manager.close()).toBe(shutdown)

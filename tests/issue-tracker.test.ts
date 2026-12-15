@@ -180,7 +180,7 @@ test('schedules dependencies and priorities sequentially and advances to a shipp
   expect(store.getTask(deliveryId)?.deliveryStatus).toBe('approved')
   expect(call('tasks:cancel', unrelatedTaskId)).toBe(true)
   await tick()
-  for (const agentId of ['opencode', 'codex']) {
+  for (const agentId of ['antigravity', 'codex']) {
     const serverId = await start('Server task', agentId)
     const serverExit = async (output: string): Promise<void> => {
       agentProcesses.active.delete(serverId)

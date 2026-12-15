@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 import { join } from 'node:path'
-import { machineId, machinePath, RendererProtocol, rewriteDesignPolicy, staticFilePath } from '../apps/desktop/src/main/renderer-protocol'
+import { machineId, machinePath, RendererProtocol, staticFilePath } from '../apps/desktop/src/main/renderer-protocol'
 
 test('static files stay inside the renderer directory', () => {
   const root = join('/tmp', 'renderer')
@@ -15,11 +15,6 @@ test('machine paths need a known sixteen character id', () => {
   expect(id).toMatch(/^[a-f0-9]{16}$/)
   expect(machinePath(`/machines/${id}/rpc`)).toEqual({ id, path: '/rpc' })
   expect(machinePath('/machines/zz/rpc')).toBeUndefined()
-})
-
-test('design policies point at the proxied origin', () => {
-  expect(rewriteDesignPolicy("frame-src http://127.0.0.1:4780/design-files/t/d/", 'http://127.0.0.1:4780'))
-    .toBe('frame-src anvil://app/design-files/t/d/')
 })
 
 test('the protocol routes home and machine requests to their servers', async () => {

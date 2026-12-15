@@ -7,7 +7,6 @@ import { contextOccupancy, CONTEXT_COMPACTED, shouldCompactContext } from '@anvi
 import { CodexAppServerOutput } from '../apps/server/src/agents/codex-app-server-output'
 import { AcpOutput } from '../apps/server/src/agents/acp-output'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
-import { OpenCodeAcpClient } from '../apps/server/src/agents/opencode-acp'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
 import { getAgent } from '../apps/server/src/agents/registry'
 import type { AgentExecutor, TaskEvent, TaskInput, TaskResult } from '../apps/server/src/agents/agent-executor'
@@ -120,15 +119,13 @@ test('automatic compaction preserves explicit missing-session recovery', async (
   expect(execute.mock.calls[0][0].resumeFallbackPrompt).toBe('Recover saved plan')
 })
 
-test.each(['codex', 'opencode'] as const)('%s compacts the saved session through its transport', async (agent) => {
+test.each(['codex'] as const)('%s compacts the saved session through its transport', async (agent) => {
   const directory = await mkdtemp(join(tmpdir(), 'anvil-compact-'))
   onTestCleanup(() => rm(directory, { recursive: true, force: true }))
   const transcript = join(directory, 'requests.jsonl')
-  const args = [resolve(`tests/fixtures/${agent === 'codex' ? 'codex-app-server' : 'opencode-acp'}.cjs`), 'compact', transcript]
+  const args = [resolve(`tests/fixtures/codex-app-server.cjs`), 'compact', transcript]
   const turn = { ...input(), cwd: directory, model: agent === 'codex' ? 'test-model' : 'provider/model', resumeSessionId: agent === 'codex' ? 'thread-test' : 'session-test' }
-  const client = agent === 'codex'
-    ? new CodexAppServerClient({ workspace: turn.workspace, command: process.execPath, args })
-    : new OpenCodeAcpClient({ command: process.execPath, args })
+  const client = new CodexAppServerClient({ workspace: turn.workspace, command: process.execPath, args })
   onTestCleanup(() => client.close())
   const events: TaskEvent[] = []
   const compacted = await client.compact(turn, (event) => events.push(event))
@@ -140,25 +137,6 @@ test.each(['codex', 'opencode'] as const)('%s compacts the saved session through
     expect(requests.some((request) => request.method === 'thread/compact/start')).toBe(true)
     expect(requests.some((request) => request.method === 'turn/start')).toBe(false)
     expect(events.filter((event) => event.type === 'output' && event.event.text === CONTEXT_COMPACTED)).toHaveLength(1)
-  } else {
-    expect(requests.some((request) => request.method === 'session/load')).toBe(true)
-    expect(requests.find((request) => request.method === 'session/prompt').params.prompt).toEqual([{ type: 'text', text: '/compact' }])
   }
 })
 
-test('OpenCode compacts a saved session even when it does not advertise the compact command', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'anvil-compact-'))
-  onTestCleanup(() => rm(directory, { recursive: true, force: true }))
-  const transcript = join(directory, 'requests.jsonl')
-  const args = [resolve('tests/fixtures/opencode-acp.cjs'), 'compact-unadvertised', transcript]
-  const turn = { ...input(), cwd: directory, model: 'provider/model', resumeSessionId: 'session-test' }
-  const client = new OpenCodeAcpClient({ command: process.execPath, args })
-  onTestCleanup(() => client.close())
-  const events: TaskEvent[] = []
-  const compacted = await client.compact(turn, (event) => events.push(event))
-  expect(compacted.status, compacted.error).toBe('succeeded')
-  expect(events.filter((event) => event.type === 'context').at(-1)).toMatchObject({ contextUsed: 120, contextSize: 1000 })
-  const requests = (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
-  expect(requests.some((request) => request.method === 'session/load')).toBe(true)
-  expect(requests.find((request) => request.method === 'session/prompt').params.prompt).toEqual([{ type: 'text', text: '/compact' }])
-})

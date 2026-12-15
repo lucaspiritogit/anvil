@@ -7,7 +7,7 @@ import { expect, test, vi } from 'vitest'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
 import type { AgentExecutor, TaskInput, TaskResult } from '../apps/server/src/agents/agent-executor'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
-import { OpenCodeAcpClient } from '../apps/server/src/agents/opencode-acp'
+import { AntigravityAcpClient } from '../apps/server/src/agents/antigravity-acp'
 import { registerAgentAdapter } from '../apps/server/src/agents/adapters'
 import { invalidateWorkspaceModels, listModels } from '../apps/server/src/agents/models'
 import { resolveTaskWorkspace, resolveWorkspaceExecution, type WorkspaceExecutionContext } from '../apps/server/src/agents/workspace-execution'
@@ -245,10 +245,10 @@ test('launches separate real protocol processes using each profile environment',
       transcripts.set(workspace.workspaceId, transcript)
       const options = { command: process.execPath, args: [resolve('tests/fixtures/agent-server-lifecycle.cjs'), protocol, transcript],
         serverCwd: workspace.home, environment: workspace.environment, cancelTimeoutMs: 100 }
-      return protocol === 'codex' ? new CodexAppServerClient({ ...options, workspace }) : new OpenCodeAcpClient(options)
+      return protocol === 'codex' ? new CodexAppServerClient({ ...options, workspace }) : new AntigravityAcpClient(options)
     })
     onTestCleanup(() => manager.close())
-    const agent = getAgent(protocol === 'codex' ? 'codex' : 'opencode')!
+    const agent = getAgent(protocol === 'codex' ? 'codex' : 'antigravity')!
     const first = manager.startResumed({ taskId: 'work', workspace: resolveWorkspaceExecution(store, work), agent, cwd: testHome, prompt: 'cancel-me' })
     await first
     store.selectWorkspace(personal)
@@ -323,9 +323,9 @@ test('scopes discovery and authentication invalidation by workspace and rejects 
   await current
   useStore.getState().invalidateAgentModels(personal)
   expect(useStore.getState().modelsByWorkspace[work].codex.models).toEqual(['new-account'])
-  const switched = useStore.getState().loadAgentModels('opencode')
+  const switched = useStore.getState().loadAgentModels('antigravity')
   useStore.setState({ activeWorkspaceId: personal, modelsByAgent: {}, loadingModelsAgentId: null })
-  respond({ agentId: 'opencode', models: ['work-only'] })
+  respond({ agentId: 'antigravity', models: ['work-only'] })
   await switched
   expect(useStore.getState().modelsByAgent).toEqual({})
 })

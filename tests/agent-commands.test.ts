@@ -7,7 +7,7 @@ import {
   AGENT_COMMAND_LIMITS, AgentCommandCache, discoverAgentCommands, discoverClaudeCommands, discoverCodexCommands,
   expandCodexPrompt, parseFrontmatter
 } from '../apps/server/src/agents/agent-commands'
-import { designTaskPrompt, localTaskPrompt, planningPrompt, taskFollowupPrompt } from '../apps/server/src/agents/task-prompts'
+import { localTaskPrompt, planningPrompt, taskFollowupPrompt } from '../apps/server/src/agents/task-prompts'
 import type { WorkspaceExecutionContext } from '../apps/server/src/agents/workspace-execution'
 import type { AgentDefinition, TaskExecutionState } from '../packages/protocol/src/types'
 import { onTestCleanup } from './test-cleanup'
@@ -31,7 +31,6 @@ function workspace(root: string): WorkspaceExecutionContext {
 }
 
 const claude = { id: 'claude', label: 'Claude', description: '', command: 'claude', args: [], executionProtocol: 'claude-code' } as AgentDefinition
-const opencode = { id: 'opencode', label: 'OpenCode', description: '', command: 'opencode', args: [], executionProtocol: 'acp' } as AgentDefinition
 const antigravity = { id: 'antigravity', label: 'Antigravity', description: '', command: 'agy', args: [], executionProtocol: 'acp' } as AgentDefinition
 
 test('frontmatter parsing reads quoted, block and plain values', () => {
@@ -163,35 +162,28 @@ test('Codex custom prompt invocations expand from the prompts directory', async 
   expect(await expandCodexPrompt('$skill do it', codexHome)).toBe('$skill do it')
 })
 
-test('OpenCode uses SDK commands and other ACP agents return no commands', async () => {
+test('ACP agents return no commands', async () => {
   const root = fixture()
-  const openCodeCommands = vi.fn(async () => [{ name: 'init', description: 'Create AGENTS.md' }, { name: 'bad name' }])
-  expect(await discoverAgentCommands(opencode, workspace(root), '/project', { openCodeCommands })).toEqual([
-    { name: 'init', description: 'Create AGENTS.md', source: 'agent', kind: 'command', insertText: '/init' }
-  ])
-  expect(openCodeCommands).toHaveBeenCalledWith(opencode, expect.anything(), '/project')
-  expect(await discoverAgentCommands(antigravity, workspace(root), '/project', { openCodeCommands })).toEqual([])
+  expect(await discoverAgentCommands(antigravity, workspace(root), '/project')).toEqual([])
 })
 
 test('the cache reuses results briefly and separates agents and projects', async () => {
   const root = fixture()
   let now = 0
-  const openCodeCommands = vi.fn(async () => [{ name: 'init' }])
-  const cache = new AgentCommandCache({ openCodeCommands }, 1_000, () => now)
-  await cache.list(opencode, workspace(root), '/a')
-  await cache.list(opencode, workspace(root), '/a')
-  expect(openCodeCommands).toHaveBeenCalledTimes(1)
-  await cache.list(opencode, workspace(root), '/b')
-  expect(openCodeCommands).toHaveBeenCalledTimes(2)
+  const codexSkills = vi.fn(async () => [])
+  const codex: AgentDefinition = { ...claude, id: 'codex', executionProtocol: 'codex-app-server' }
+  const cache = new AgentCommandCache({ codexSkills }, 1_000, () => now)
+  await cache.list(codex, workspace(root), '/a')
+  await cache.list(codex, workspace(root), '/a')
+  expect(codexSkills).toHaveBeenCalledTimes(1)
+  await cache.list(codex, workspace(root), '/b')
+  expect(codexSkills).toHaveBeenCalledTimes(2)
   now = 2_000
-  await cache.list(opencode, workspace(root), '/a')
-  expect(openCodeCommands).toHaveBeenCalledTimes(3)
+  await cache.list(codex, workspace(root), '/a')
+  expect(codexSkills).toHaveBeenCalledTimes(3)
   cache.invalidate('work')
-  await cache.list(opencode, workspace(root), '/a')
-  expect(openCodeCommands).toHaveBeenCalledTimes(4)
-  openCodeCommands.mockRejectedValueOnce(new Error('offline'))
-  expect(await cache.list(opencode, workspace(root), '/c')).toEqual({ agentId: 'opencode', commands: [], error: 'offline' })
-  expect(await cache.list(opencode, workspace(root), '/c')).toEqual({ agentId: 'opencode', commands: [{ name: 'init', source: 'agent', kind: 'command', insertText: '/init' }] })
+  await cache.list(codex, workspace(root), '/a')
+  expect(codexSkills).toHaveBeenCalledTimes(4)
 })
 
 test('prompts that start with a skill invocation reach the agent unchanged', () => {
@@ -200,7 +192,6 @@ test('prompts that start with a skill invocation reach the agent unchanged', () 
     expect(startsWithAgentInvocation(prompt)).toBe(true)
     expect(localTaskPrompt(prompt)).toBe(prompt)
     expect(planningPrompt(prompt, state)).toBe(prompt)
-    expect(designTaskPrompt(prompt)).toBe(prompt)
     expect(taskFollowupPrompt(state, prompt)).toBe(prompt)
   }
   for (const prompt of ['/home/user/file.ts is broken', 'Run /review', '$ 5 budget', ' /review']) {

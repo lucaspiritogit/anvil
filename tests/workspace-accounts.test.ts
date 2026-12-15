@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { TerminalSessionManager } from '../apps/server/src/terminal-sessions'
-import { WorkspaceAccounts, codexCallbackForward, parseOpenCodeAccounts } from '../apps/server/src/agents/workspace-accounts'
+import { WorkspaceAccounts, codexCallbackForward } from '../apps/server/src/agents/workspace-accounts'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
 import type { ConnectionHandlers } from '../apps/server/src/agents/codex-app-server-connection'
 import type { CodexAccount, CodexAppServerRequests } from '../apps/server/src/agents/codex-app-server-protocol'
@@ -16,7 +16,6 @@ import { onTestCleanup } from './test-cleanup'
 import { getAgent } from '../apps/server/src/agents/registry'
 import type { ClaudeAccountStatus } from '../apps/server/src/agents/claude-account'
 
-vi.mock('../apps/server/src/agents/resolve', () => ({ resolveCommand: () => ({ command: '/fake/opencode', prefixArgs: [], viaShell: false }) }))
 
 vi.mock('node:fs/promises', async () => {
   const real = await vi.importActual<any>('node:fs/promises')
@@ -45,16 +44,11 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
   const changed = vi.fn()
   const invalidate = vi.fn(async (_workspaceId: string) => {})
   const openBrowser = vi.fn(async () => {})
-  const createOpenCodeAuth = vi.fn<TerminalSessionManager['createOpenCodeAuth']>(() => ({ sessionId: 'auth-terminal' }))
   const createCodexAuth = vi.fn<TerminalSessionManager['createCodexAuth']>(() => ({ sessionId: 'codex-terminal' }))
   const createClaudeAuth = vi.fn<TerminalSessionManager['createClaudeAuth']>(() => ({ sessionId: 'claude-terminal' }))
   const createAntigravityAuth = vi.fn<TerminalSessionManager['createAntigravityAuth']>(() => ({ sessionId: 'antigravity-terminal' }))
   const dispose = vi.fn(async () => {})
   let readGate: Promise<void> | undefined
-  const readOpenCode = vi.fn(async (workspace: { workspaceId: string }): Promise<string> => {
-    if (readGate) await readGate
-    return profiles.has(workspace.workspaceId) ? '● OpenAI oauth\n1 credential' : '0 credentials'
-  })
   const readClaude = vi.fn(async (workspace: { workspaceId: string }): Promise<ClaudeAccountStatus> => {
     if (readGate) await readGate
     return claudeProfiles.get(workspace.workspaceId) ?? { loggedIn: false, subscription: false, email: null, subscriptionType: null }
@@ -65,7 +59,7 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
     if (profile instanceof Error) throw profile
     return { connected: profile }
   })
-  const readAntigravityUsage = vi.fn(async () => ({
+  const readAntigravityUsage = vi.fn(async (_workspace: { workspaceId: string }) => ({
     google: {
       fiveHour: { usedPercent: 24, resetsAt: 1_800_000_000 },
       weekly: { usedPercent: 7, resetsAt: 1_800_500_000 }
@@ -95,7 +89,7 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
       return () => { locked.delete(id) }
     },
     busy: (id) => active.has(id), invalidate, changed, openBrowser,
-    readOpenCode, readClaude, readAntigravity, readAntigravityUsage, terminals: { createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose },
+    readClaude, readAntigravity, readAntigravityUsage, terminals: { createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose },
     claudeConnection: () => ({ initialize: claudeInitialize, request: claudeRequest, close: claudeClose, failure: new Promise<never>(() => {}) }),
     connection: (workspace, handlers) => {
       const connection = { workspaceId: workspace.workspaceId, handlers, close: vi.fn(async () => {}), loginId: `login-${connections.length}` }
@@ -141,7 +135,7 @@ function fixture(codexAuthUrl = CODEX_AUTH_URL) {
     }
   })
   onTestCleanup(() => accounts.close())
-  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, createOpenCodeAuth, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readOpenCode, readClaude, readAntigravity, readAntigravityUsage, claudeInitialize, claudeRequest, claudeClose, requests,
+  return { accounts, profiles, claudeProfiles, antigravityProfiles, connections, locked, active, changed, invalidate, openBrowser, createCodexAuth, createClaudeAuth, createAntigravityAuth, dispose, readClaude, readAntigravity, readAntigravityUsage, claudeInitialize, claudeRequest, claudeClose, requests,
     rejectKey: () => { rejectKey = true }, early: () => { early = true }, setReadGate: (gate?: Promise<void>) => { readGate = gate } }
 }
 
@@ -229,10 +223,6 @@ const terminalAuthCases: TerminalAuthCase[] = [
     exit: (f, exitCode) => { f.createCodexAuth.mock.lastCall![1](exitCode) }
   },
   {
-    name: 'OpenCode native auth', target: { ...work, agentId: 'opencode' }, connect: { ...work, agentId: 'opencode', method: 'native' }, terminalSessionId: 'auth-terminal',
-    exit: (f, exitCode) => { f.createOpenCodeAuth.mock.lastCall![2](exitCode) }
-  },
-  {
     name: 'Claude subscription auth', target: { ...work, agentId: 'claude' }, connect: { ...work, agentId: 'claude', method: 'native' }, terminalSessionId: 'claude-terminal',
     exit: (f, exitCode) => { f.createClaudeAuth.mock.lastCall![2](exitCode) }
   },
@@ -248,9 +238,7 @@ test.each(terminalAuthCases)('$name detaches its terminal before delayed cleanup
   const refresh = deferred()
   f.dispose.mockImplementationOnce(() => disposal.promise)
   const pending = await f.accounts.connect(connect)
-  const readsBeforeFinish = target.agentId === 'opencode'
-    ? f.readOpenCode.mock.calls.length
-    : target.agentId === 'claude' ? f.readClaude.mock.calls.length : target.agentId === 'antigravity' ? f.readAntigravity.mock.calls.length : f.requests.filter((method) => method === 'account/read').length
+  const readsBeforeFinish = target.agentId === 'claude' ? f.readClaude.mock.calls.length : target.agentId === 'antigravity' ? f.readAntigravity.mock.calls.length : f.requests.filter((method) => method === 'account/read').length
   f.profiles.set(target.workspaceId, { type: 'apiKey' })
   f.claudeProfiles.set(target.workspaceId, { loggedIn: true, subscription: true, email: 'work@example.test', subscriptionType: 'pro' })
   f.antigravityProfiles.set(target.workspaceId, true)
@@ -274,9 +262,7 @@ test.each(terminalAuthCases)('$name detaches its terminal before delayed cleanup
 
   disposal.resolve()
   await vi.waitFor(() => {
-    const reads = target.agentId === 'opencode'
-      ? f.readOpenCode.mock.calls.length
-      : target.agentId === 'claude' ? f.readClaude.mock.calls.length : target.agentId === 'antigravity' ? f.readAntigravity.mock.calls.length : f.requests.filter((method) => method === 'account/read').length
+    const reads = target.agentId === 'claude' ? f.readClaude.mock.calls.length : target.agentId === 'antigravity' ? f.readAntigravity.mock.calls.length : f.requests.filter((method) => method === 'account/read').length
     expect(reads).toBe(readsBeforeFinish + 1)
   })
   expect((await f.accounts.status(target)).terminalSessionId).toBeUndefined()
@@ -397,82 +383,6 @@ test('busy work prevents account mutations while another workspace can connect',
   expect(f.active.has('work')).toBe(true)
 })
 
-test('OpenCode login launches with the exact workspace environment and polls for accounts', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const f = fixture()
-  const target = { ...work, agentId: 'opencode' as const }
-  const pending = await f.accounts.connect({ ...target, method: 'native' })
-  expect(pending.status).toBe('pending')
-  expect(pending.terminalSessionId).toBe('auth-terminal')
-  expect(f.createOpenCodeAuth).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'work' }), false, expect.any(Function))
-  await vi.advanceTimersByTimeAsync(3000)
-  expect((await f.accounts.status(target)).status).toBe('pending')
-  f.profiles.set('work', { type: 'apiKey' })
-  await vi.waitFor(() => expect(f.locked.size).toBe(0), { timeout: 5000 })
-  expect((await f.accounts.status(target)).accounts).toEqual(['OpenAI: subscription'])
-  expect((await f.accounts.status({ ...personal, agentId: 'opencode' })).status).toBe('signed-out')
-})
-
-test('OpenCode existing credentials wait for a new auth write, including the same provider', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const f = fixture()
-  const target = { ...work, agentId: 'opencode' as const }
-  f.profiles.set('work', { type: 'apiKey' })
-  await f.accounts.connect({ ...target, method: 'native' })
-  await vi.advanceTimersByTimeAsync(3000)
-  expect((await f.accounts.status(target)).status).toBe('pending')
-  const directory = join(testWorkspace('work').directory, 'data', 'opencode')
-  mkdirSync(directory, { recursive: true })
-  writeFileSync(join(directory, 'auth.json'), '{}')
-  await vi.waitFor(() => expect(f.locked.size).toBe(0), { timeout: 5000 })
-  expect((await f.accounts.status(target)).status).toBe('connected')
-})
-
-test('OpenCode cancellation, launch failure, timeout and logout release the workspace', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const f = fixture()
-  const target = { ...work, agentId: 'opencode' as const }
-  const first = await f.accounts.connect({ ...target, method: 'native' })
-  expect((await f.accounts.cancel(target, 'stale')).status).toBe('pending')
-  expect((await f.accounts.cancel(target, first.sessionId!)).status).toBe('cancelled')
-  expect(f.locked.size).toBe(0)
-  f.createOpenCodeAuth.mockImplementationOnce(() => { throw new Error('sensitive launcher details') })
-  expect((await f.accounts.connect({ ...target, method: 'native' })).status).toBe('error')
-  expect(JSON.stringify(f.changed.mock.calls)).not.toContain('sensitive launcher details')
-  await f.accounts.connect({ ...target, method: 'native' })
-  await vi.advanceTimersByTimeAsync(10 * 60_000)
-  await vi.waitFor(() => expect(f.locked.size).toBe(0))
-  expect(f.changed.mock.lastCall?.[0].message).toContain('timed out')
-  f.profiles.set('work', { type: 'apiKey' })
-  await f.accounts.disconnect(target)
-  expect(f.createOpenCodeAuth.mock.lastCall?.[1]).toBe(true)
-  expect(f.dispose).toHaveBeenCalledWith('auth-terminal')
-  f.profiles.delete('work')
-  await vi.waitFor(() => expect(f.locked.size).toBe(0), { timeout: 5000 })
-  expect((await f.accounts.status(target)).status).toBe('signed-out')
-})
-
-test('OpenCode ignores late polls after cancellation and does not overlap slow reads', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const f = fixture()
-  const target = { ...work, agentId: 'opencode' as const }
-  const pending = await f.accounts.connect({ ...target, method: 'native' })
-  let resolve!: (value: string) => void
-  f.readOpenCode.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
-  await vi.advanceTimersByTimeAsync(9000)
-  expect(f.readOpenCode).toHaveBeenCalledTimes(2)
-  await f.accounts.cancel(target, pending.sessionId!)
-  resolve('● OpenAI oauth')
-  await vi.advanceTimersByTimeAsync(6000)
-  expect(f.changed.mock.lastCall?.[0].status).toBe('cancelled')
-  expect(f.readOpenCode).toHaveBeenCalledTimes(3)
-  expect(f.locked.size).toBe(0)
-})
-
-test('unknown provider output and secrets are not returned as native account summaries', () => {
-  expect(parseOpenCodeAccounts('secret sk-secret\n● OpenAI api\n● Anthropic oauth\n● Unknown api token-secret')).toEqual(['OpenAI: API key', 'Anthropic: subscription'])
-})
-
 test('process manager locks tasks and PR drafting and invalidates only idle workspace clients', async () => {
   let finish!: (value: { status: 'succeeded'; output: string; taskId: string; changedFiles: [] }) => void
   const execute = vi.fn(() => new Promise<{ status: 'succeeded'; output: string; taskId: string; changedFiles: [] }>((resolve) => { finish = resolve }))
@@ -522,16 +432,6 @@ test('cleanup failure keeps the workspace locked instead of risking a still-runn
 })
 
 
-test('OpenCode process exit finishes authentication and disposes the PTY', async () => {
-  const f = fixture()
-  const target = { ...work, agentId: 'opencode' as const }
-  await f.accounts.connect({ ...target, method: 'native' })
-  f.createOpenCodeAuth.mock.lastCall![2](1)
-  await vi.waitFor(() => expect(f.locked.size).toBe(0))
-  expect(f.dispose).toHaveBeenCalledWith('auth-terminal')
-  expect((await f.accounts.status(target)).status).toBe('signed-out')
-})
-
 test('Codex device auth launches the CLI terminal and completes on a fresh auth.json write', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const f = fixture()
@@ -541,7 +441,6 @@ test('Codex device auth launches the CLI terminal and completes on a fresh auth.
   expect(f.createCodexAuth).toHaveBeenCalledWith(
     expect.objectContaining({ workspaceId: 'work', codexHome: expect.stringContaining(join('codex')) }),
     expect.any(Function))
-  expect(f.createOpenCodeAuth).not.toHaveBeenCalled()
   expect(f.openBrowser).not.toHaveBeenCalled()
   expect(f.requests).not.toContain('account/login/start')
   const directory = join(testWorkspace('work').codexHome)
@@ -560,8 +459,6 @@ test('Codex device auth is gated per agent', async () => {
   const f = fixture()
   const pending = await f.accounts.connect({ ...work, method: 'deviceAuth' })
   expect(pending.status).toBe('pending')
-  const target = { ...work, agentId: 'opencode' as const }
-  await expect(f.accounts.connect({ ...target, method: 'deviceAuth' })).rejects.toThrow('Use native OpenCode login')
   await expect(f.accounts.connect({ ...work, method: 'unsupported' } as unknown as AgentAccountConnect)).rejects.toThrow('Unsupported Codex login method')
   expect((await f.accounts.cancel(work, pending.sessionId!)).status).toBe('cancelled')
   expect(f.locked.size).toBe(0)
@@ -658,8 +555,8 @@ test('accounts:connect validator rejects deviceAuth for opencode and native for 
   const target = { workspaceId: 'default' as const }
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'codex', method: 'deviceAuth' }])).not.toThrow()
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'codex', method: 'native' }])).toThrow('unsupported agent login method')
-  expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'opencode', method: 'deviceAuth' }])).toThrow('unsupported agent login method')
-  expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'opencode', method: 'native' }])).not.toThrow()
+  expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'opencode', method: 'deviceAuth' }])).toThrow()
+  expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'opencode', method: 'native' }])).toThrow()
 })
 
 test('Claude login waits for fresh authentication and completes after a credential metadata change', async () => {
@@ -747,7 +644,6 @@ test('reads Antigravity status from the workspace probe as connected, signed-out
   expect(f.readAntigravity.mock.calls[0][0]).toMatchObject({ workspaceId: 'work', home: testWorkspace('work').home })
   f.antigravityProfiles.set('work', new Error('spawn agy ENOENT'))
   expect(await f.accounts.status(target)).toMatchObject({ status: 'error', accounts: [], message: 'Could not read the Antigravity account: spawn agy ENOENT' })
-  await expect(f.accounts.rateLimits({ workspaceId: 'work', agentId: 'opencode' })).rejects.toThrow('only available for Codex, Claude, and Antigravity')
 })
 
 test('reads Antigravity rate limits for connected workspaces and rejects signed-out ones', async () => {

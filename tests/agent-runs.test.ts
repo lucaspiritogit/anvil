@@ -23,7 +23,7 @@ function setup(path = join(testHome, randomUUID(), 'config.json')) {
   store.addProject({ id: 'project', name: 'Project', path: testHome, createdAt: 0,
     monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github' })
   const task = store.addTask({
-    id: 'task', projectId: 'project', agentId: 'opencode', agentLabel: 'OpenCode', model: 'provider/model',
+    id: 'task', projectId: 'project', agentId: 'antigravity', agentLabel: 'Antigravity', model: 'provider/model',
     prompt: 'Make the requested change', title: 'Task', cwd: testHome, status: 'running', startedAt: Date.now(),
     deliveryStatus: 'working', branchName: 'task-branch', baseBranch: 'main', baseCommit: 'base',
     filesChanged: 0, additions: 0, deletions: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0,
@@ -51,13 +51,13 @@ function durableResume(f: ReturnType<typeof setup>, store = f.store) {
 
 test('journals the turn lifecycle from start to exit', () => {
   const f = setup()
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity' })
   f.agents.emit('turn-accepted', { taskId: f.task.id })
   f.agents.emit('session', { taskId: f.task.id, sessionId: 'session-1' })
   expect(f.journal.latest(f.task.id)).toMatchObject({ status: 'running', accepted: true, sessionId: 'session-1', restarts: 0 })
   f.agents.emit('exit', { taskId: f.task.id, code: 0, cancelled: false })
   expect(f.journal.latest(f.task.id)).toMatchObject({ status: 'succeeded', outcome: 'completed' })
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode', resumeSessionId: 'session-1' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity', resumeSessionId: 'session-1' })
   f.agents.emit('exit', { taskId: f.task.id, code: null, cancelled: true })
   expect(f.journal.list(f.task.id).map((run) => [run.status, run.outcome])).toEqual([
     ['cancelled', 'user_stopped'], ['succeeded', 'completed']
@@ -66,11 +66,11 @@ test('journals the turn lifecycle from start to exit', () => {
 
 test('persists a scheduled retry and carries its attempt into the retried turn', () => {
   const f = setup()
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity' })
   f.agents.emit('exit', { taskId: f.task.id, code: 1, cancelled: false, error: 'Provider unavailable' })
   f.journal.scheduleRetry(f.task.id, undefined, 1, Date.now() + 2_000)
   expect(f.journal.latest(f.task.id)).toMatchObject({ status: 'retrying', attempt: 1 })
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode', resumeSessionId: 'session-1' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity', resumeSessionId: 'session-1' })
   const [current, previous] = f.journal.list(f.task.id)
   expect(current).toMatchObject({ status: 'running', attempt: 1 })
   expect(previous).toMatchObject({ status: 'failed', outcome: 'retried' })
@@ -78,7 +78,7 @@ test('persists a scheduled retry and carries its attempt into the retried turn',
 
 test('marks a close as a shutdown, not a failure', () => {
   const f = setup()
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity' })
   f.agents.emit('closing')
   f.agents.emit('exit', { taskId: f.task.id, code: null, cancelled: true })
   expect(f.journal.latest(f.task.id)).toMatchObject({ status: 'interrupted', outcome: 'shutdown' })
@@ -86,7 +86,7 @@ test('marks a close as a shutdown, not a failure', () => {
 
 test('marks runs left active by a crash as interrupted when the store reopens', () => {
   const f = setup()
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity' })
   f.store.close()
   const reopened = openStore(f.path)
   expect(new AgentRunJournal(reopened).latest(f.task.id)).toMatchObject({ status: 'interrupted', outcome: 'crashed' })
@@ -94,23 +94,23 @@ test('marks runs left active by a crash as interrupted when the store reopens', 
 
 test('counts consecutive restarts and resets them after a completed turn', () => {
   const f = setup()
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity' })
   f.agents.emit('closing')
   f.agents.emit('exit', { taskId: f.task.id, code: null, cancelled: true })
   const journal = new AgentRunJournal(f.store)
   const agents = new AgentProcessManager()
   onTestCleanup(() => agents.close())
   journal.attach(agents as unknown as RealAgentProcessManager)
-  agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode', resumeSessionId: 'session-1' })
+  agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity', resumeSessionId: 'session-1' })
   expect(journal.list(f.task.id).map((run) => [run.restarts, run.outcome ?? null])).toEqual([[1, null], [0, 'resumed']])
   agents.emit('exit', { taskId: f.task.id, code: 0, cancelled: false })
-  agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode', resumeSessionId: 'session-1' })
+  agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity', resumeSessionId: 'session-1' })
   expect(journal.latest(f.task.id)?.restarts).toBe(0)
 })
 
 test('reports a task it will not resume because it was stopped', async () => {
   const f = setup()
-  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode' })
+  f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity' })
   f.agents.emit('closing')
   f.agents.emit('exit', { taskId: f.task.id, code: null, cancelled: true })
   f.store.updateTask(f.task.id, { status: 'cancelled' })
@@ -126,7 +126,7 @@ test('reports a task it will not resume because it was stopped', async () => {
 test('stops resuming at the restart limit and says why', async () => {
   const f = setup()
   for (let index = 0; index <= AGENT_RUN_RESTART_LIMIT; index++) {
-    f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'opencode', resumeSessionId: 'session-1' })
+    f.agents.emit('turn-start', { taskId: f.task.id, agentId: 'antigravity', resumeSessionId: 'session-1' })
     f.store.close()
     f.store = openStore(f.path)
     f.journal = new AgentRunJournal(f.store)

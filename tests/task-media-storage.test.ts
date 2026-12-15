@@ -150,13 +150,12 @@ test('media route serves bytes for a task-scoped token and rejects everything el
     invoke: () => undefined, subscribeAll: () => () => {},
     
     taskMedia: (token, taskId, mediaId) => resolveTaskMedia({ tokens, storage: store.taskMedia, hasTask: (id) => !!store.getTask(id) }, token, taskId, mediaId)
-  }, { version: 'test', requireAuthentication: true, auth: { verifyPassword: async () => false }, externalOrigin: 'https://anvil.example.ts.net' })
+  }, { version: 'test', externalOrigin: 'https://anvil.example.ts.net' })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
 
   const issued = tokens.issue('task')
   expect(tokens.issue('task')).toEqual(issued)
-  expect((await fetch(`${url}/health`)).status).toBe(401)
 
   const response = await fetch(taskMediaUrl(url, issued.token, 'task', media.id))
   expect(response.status).toBe(200)

@@ -55,7 +55,7 @@ test('serializes steering and comments through resume, completion and recovery',
       for (let index = 0; index < 8; index++) await new Promise((resolve) => setImmediate(resolve))
     }
     expect(getAgent('codex')?.supportsSteering).toBe(true)
-    expect(getAgent('opencode')?.supportsSteering).toBe(true)
+    expect(getAgent('antigravity')?.supportsSteering).toBe(true)
     expect(getAgent('claude')?.supportsSteering).toBe(true)
     expect(() => call('tasks:steer', null)).toThrow(/Invalid IPC request/)
     expect(() => call('tasks:steer', { taskId: 'task', message: 42 })).toThrow(/Invalid IPC request/)
@@ -173,7 +173,7 @@ test('serializes steering and comments through resume, completion and recovery',
     // The UI sends no session or settings. Main must use the latest stored values,
     // even when a session update arrives while a worktree is being reopened.
     store.updateTask(task.id, { sessionId: 'newest-session' })
-    store.setSettings({ defaultAgentId: 'opencode', defaultModel: 'unrelated-default' })
+    store.setSettings({ defaultAgentId: 'antigravity', defaultModel: 'unrelated-default' })
     releaseReopen!()
     await continuation
     const resumed = agentProcesses.starts.at(-1)

@@ -16,7 +16,7 @@ test.runIf(process.platform === 'darwin')('restores login and interactive PATH, 
     await mkdir(profileBin)
     await mkdir(interactiveBin)
     await symlink(process.env.ANVIL_TEST_NODE!, join(profileBin, 'node'))
-    for (const [command, bin] of [['codex', profileBin], ['opencode', interactiveBin]]) {
+    for (const [command, bin] of [['codex', profileBin], ['antigravity', interactiveBin]]) {
       await writeFile(join(bin, command), '#!/usr/bin/env node\nconsole.log("agent started")\n', { mode: 0o755 })
     }
     await writeFile(join(directory, '.zprofile'), 'export PATH="$ZDOTDIR/profile bin:$PATH"\n')
@@ -27,12 +27,12 @@ test.runIf(process.platform === 'darwin')('restores login and interactive PATH, 
     }
     process.env.PATH = environment.PATH
     expect(resolveCommand('codex')).toBe(null)
-    expect(resolveCommand('opencode')).toBe(null)
+    expect(resolveCommand('antigravity')).toBe(null)
 
     await restoreShellPath(environment)
     process.env.PATH = environment.PATH
     expect(environment.PATH.split(':').includes('/inherited-tool/bin')).toBeTruthy()
-    for (const command of ['codex', 'opencode']) {
+    for (const command of ['codex', 'antigravity']) {
       const resolved = resolveCommand(command)
       expect(resolved, `${command} is not installed or not on PATH after GUI startup`).toBeTruthy()
       const result = spawnSync(resolved!.command, resolved!.prefixArgs, { env: environment, encoding: 'utf8' })

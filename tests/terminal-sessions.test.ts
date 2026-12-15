@@ -11,11 +11,6 @@ const native = vi.hoisted(() => ({ spawn: vi.fn(), resolveCommand: vi.fn() }))
 vi.mock('node-pty', () => native)
 vi.mock('../apps/server/src/process-tree', () => ({ closeProcessTree: async (_pid: number, _closed: Promise<void>, terminate: (force: boolean) => void) => terminate(false) }))
 vi.mock('../apps/server/src/agents/resolve', () => ({ resolveCommand: native.resolveCommand }))
-vi.mock('../apps/server/src/agents/opencode-workspace', () => ({
-  openCodeWorkspaceCommand: (workspace: { home: string; environment: NodeJS.ProcessEnv }, args: string[]) => ({
-    command: 'opencode', args, cwd: workspace.home, environment: workspace.environment
-  })
-}))
 
 test('makes the node-pty spawn helper executable at runtime', () => {
   const root = mkdtempSync(join(tmpdir(), 'anvil-node-pty-'))
@@ -78,8 +73,8 @@ test('project sessions resolve identity, buffer output, resize, exit and dispose
 test('auth spawns directly with only the isolated environment; disposeAll kills live sessions', async () => {
   const f = fixture()
   const onExit = vi.fn()
-  f.manager.createOpenCodeAuth({ workspaceId: 'work', directory: '/work', home: '/work/home', codexHome: '/work/codex', claudeHome: '/profiles/work/claude', environment: { HOME: '/work/home', PATH: '/bin' } }, false, onExit)
-  expect(native.spawn).toHaveBeenCalledWith('/bin/opencode', ['auth', 'login'], expect.objectContaining({ cwd: '/work/home', env: { HOME: '/work/home', PATH: '/bin' } }))
+  f.manager.createCodexAuth({ workspaceId: 'work', directory: '/work', home: '/work/home', codexHome: '/work/codex', claudeHome: '/profiles/work/claude', environment: { HOME: '/work/home', PATH: '/bin' } }, onExit)
+  expect(native.spawn).toHaveBeenCalledWith('/bin/codex', expect.arrayContaining(['login', '--device-auth']), expect.objectContaining({ cwd: '/work/home', env: { HOME: '/work/home', PATH: '/bin' } }))
   await f.manager.disposeProjects()
   expect(f.pty.kill).not.toHaveBeenCalled()
   f.manager.createProject({ projectId: 'project', cols: 80, rows: 24 })

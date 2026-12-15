@@ -10,27 +10,25 @@ import { testHome } from './issue-tracker-doubles'
 
 const dataDirectory = process.env.ANVIL_DATA_DIR ?? join(testHome, '.anvil-composer')
 
-async function setup(auth = false) {
+async function setup() {
   const runtime = registerTestIpc()
   const http = createAnvilHttpServer(runtime, {
-    version: 'test', requireAuthentication: auth,
-    auth: { verifyPassword: async (password) => password === 'secret' }
+    version: 'test'
   })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
-  const headers: Record<string, string> = auth ? { Authorization: `Basic ${Buffer.from('anvil:secret').toString('base64')}` } : {}
   const rpc = async (channel: string, input?: unknown) => fetch(`${url}/rpc`, {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ channel, input })
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel, input })
   })
   const chunk = async (importId: string, index: number, offset: number, bytes: Uint8Array) => fetch(`${url}/project-import/${importId}/${index}`, {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/octet-stream', 'X-Import-Offset': String(offset) }, body: Buffer.from(bytes)
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Offset': String(offset) }, body: Buffer.from(bytes)
   })
   await rpc('workspaces:select', 'default')
-  return { url, headers, rpc, chunk }
+  return { rpc, chunk }
 }
 
-test('authenticated import preserves checkout files and belongs to the initiating workspace', async () => {
-  const { url, headers, rpc, chunk } = await setup(true)
+test('import preserves checkout files and belongs to the initiating workspace', async () => {
+  const { rpc, chunk } = await setup()
   const workspace = await (await rpc('workspaces:create', `Import ${randomUUID()}`)).json() as { id: string; name: string }
   const name = `repo-${randomUUID()}`
   const entries = [
@@ -39,13 +37,9 @@ test('authenticated import preserves checkout files and belongs to the initiatin
     { path: 'src', type: 'directory', size: 0 },
     { path: 'src/app.ts', type: 'file', size: 12, executable: true }
   ]
-  expect((await fetch(`${url}/rpc`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'projects:import-begin', input: { workspaceId: workspace.id, name, entries } }) })).status).toBe(401)
   const begun = await (await rpc('projects:import-begin', { workspaceId: workspace.id, name, entries })).json() as { importId: string }
   const destination = join(resolveWorkspaceDirectory(dataDirectory, workspace.name), 'projects', name)
   expect((await (await rpc('projects:list')).json() as Array<{ path: string }>).some((project) => project.path === destination)).toBe(false)
-  expect((await fetch(`${url}/project-import/${begun.importId}/1`, {
-    method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Import-Offset': '0' }, body: 'ref: refs/heads/main\n'
-  })).status).toBe(401)
   await rpc('workspaces:select', 'default')
   expect((await chunk(begun.importId, 1, 0, Buffer.from('ref: refs/heads/main\n'))).status).toBe(200)
   expect((await chunk(begun.importId, 3, 0, Buffer.from('hello world\n'))).status).toBe(200)
@@ -57,7 +51,6 @@ test('authenticated import preserves checkout files and belongs to the initiatin
   expect((await (await rpc('projects:list')).json() as Array<{ id: string }>).some((item) => item.id === project.id)).toBe(false)
   await rpc('workspaces:select', workspace.id)
   expect((await (await rpc('projects:list')).json() as Array<{ id: string }>).some((item) => item.id === project.id)).toBe(true)
-  expect(headers).toHaveProperty('Authorization')
 })
 
 test('import rejects unsafe manifests and destination collisions', async () => {

@@ -68,7 +68,6 @@ test('flattens active tasks across projects and excludes other workspaces and de
     makeTask('no-project', { projectId: undefined, endedAt: 300 }),
     makeTask('unknown-project', { projectId: 'missing', endedAt: 150 }),
     makeTask('other-workspace', { workspaceId: 'ws-2', endedAt: 999 }),
-    makeTask('design-task', { designId: 'design-1', endedAt: 999 })
   ]
 
   const result = sidebarTasks({

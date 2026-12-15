@@ -24,7 +24,7 @@ async function setup() {
   store.addProject({ id: 'project', name: 'Project', path: testHome, createdAt: 0,
     monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github' })
   const task = store.addTask({
-    id: 'task', projectId: 'project', agentId: 'opencode', agentLabel: 'OpenCode', model: 'provider/model',
+    id: 'task', projectId: 'project', agentId: 'antigravity', agentLabel: 'Antigravity', model: 'provider/model',
     prompt: 'Make the requested change', title: 'Task', cwd: testHome, status: 'running', startedAt: Date.now(),
     deliveryStatus: 'working', branchName: 'task-branch', baseBranch: 'main', baseCommit: 'base',
     filesChanged: 0, additions: 0, deletions: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0,

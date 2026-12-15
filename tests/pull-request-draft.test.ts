@@ -2,16 +2,12 @@ import { testWorkspace } from './workspace-fixture'
 import { expect, test } from 'vitest'
 import { onTestCleanup } from './test-cleanup'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
-import { OpenCodeAcpClient } from '../apps/server/src/agents/opencode-acp'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
 import type { AgentExecutor, TaskInput } from '../apps/server/src/agents/agent-executor'
 import { draftPullRequestField } from '../apps/server/src/agents/pull-request-draft'
 import type { Task, TaskDiff } from '@anvil/protocol/types'
 
-test('drafts isolated read-only PR fields with validation, cleanup and real ACP sessions', async () => {
+test('drafts isolated read-only PR fields with validation, cleanup', async () => {
   const inputs: TaskInput[] = []
   let output = 'Improve task review'
   let fail = false
@@ -39,7 +35,7 @@ test('drafts isolated read-only PR fields with validation, cleanup and real ACP 
     expect(inputs[0].model).toBe('chosen-model')
     expect(existsSync(inputs[0].cwd), 'Remove temporary drafting directories').toBe(false)
     output = '## Changes\nImprove the review layout.'
-    expect(await draftPullRequestField(manager, testWorkspace(), { ...task, agentId: 'opencode' }, diff, 'description', 'Edited title', '', 'high')).toBe(output)
+    expect(await draftPullRequestField(manager, testWorkspace(), { ...task, agentId: 'claude' }, diff, 'description', 'Edited title', '', 'high')).toBe(output)
     expect(inputs[0].taskId).not.toBe(inputs[1].taskId)
     expect(lifecycleEvents, 'PR metadata must not restart or finalize the task').toBe(0)
     output = 'Invalid\nmultiline title'
@@ -53,29 +49,6 @@ test('drafts isolated read-only PR fields with validation, cleanup and real ACP 
     await manager.close()
     expect(closed).toBeTruthy()
     await expect(draftPullRequestField(manager, testWorkspace(), task, diff, 'description', '', '', 'high')).rejects.toThrow(/shutting down/)
-    const directory = await mkdtemp(join(tmpdir(), 'anvil-pr-acp-test-'))
-    onTestCleanup(() => rm(directory, { recursive: true, force: true }))
-    const transcript = join(directory, 'requests.jsonl')
-    const acp = new OpenCodeAcpClient({
-      serverCwd: directory,
-      command: process.execPath, args: [resolve('tests/fixtures/opencode-acp.cjs'), 'read-only-config-draft', transcript], startupTimeoutMs: 5_000
-    })
-    onTestCleanup(() => acp.close())
-    const actualManager = new AgentProcessManager(acp)
-    onTestCleanup(() => actualManager.close())
-    try {
-      const openCodeTask = { ...task, agentId: 'opencode', model: 'provider/model' }
-      expect(await draftPullRequestField(actualManager, testWorkspace(), openCodeTask, diff, 'title', '', '')).toBe('Improve task review')
-      expect(await draftPullRequestField(actualManager, testWorkspace(), openCodeTask, diff, 'description', 'Improve task review', '')).toBe('Improve the review layout. Validation was not reported.')
-      const requests = (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
-      expect(requests.filter((request) => request.method === 'session/new').length).toBe(2)
-      expect(requests.some((request) => request.method === 'session/load')).toBe(false)
-      expect(requests.filter((request) => request.params?.configId === 'mode' && request.params.value === 'plan').length).toBe(2)
-      expect(requests.filter((request) => request.id === 'permission').every((request) => request.result.outcome.outcome === 'cancelled')).toBeTruthy()
-    } finally {
-      await actualManager.close()
-      await rm(directory, { recursive: true, force: true })
-    }
   } finally {
     await manager.close()
   }

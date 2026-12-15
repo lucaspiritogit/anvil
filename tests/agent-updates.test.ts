@@ -66,10 +66,10 @@ test('stops offering a release the updater does not install', async () => {
 
 test('reads installed versions for every agent and tolerates missing or failing CLIs', async () => {
   const run = vi.fn(async (command: string) => {
-    if (command === 'opencode') return '1.14.2\n'
+    if (command === 'antigravity') return '1.14.2\n'
     if (command === 'codex') throw new Error('broken')
     return null
   })
-  await expect(installedAgentVersions([{ id: 'opencode', command: 'opencode' }, { id: 'codex', command: 'codex' }, { id: 'claude', command: 'claude' }], run))
-    .resolves.toEqual({ opencode: '1.14.2', codex: null, claude: null })
+  await expect(installedAgentVersions([{ id: 'antigravity', command: 'antigravity' }, { id: 'codex', command: 'codex' }, { id: 'claude', command: 'claude' }], run))
+    .resolves.toEqual({ antigravity: '1.14.2', codex: null, claude: null })
 })

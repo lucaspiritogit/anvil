@@ -83,7 +83,7 @@ test('a finished crew task without its own agent session still runs ship turns i
   expect(finished.status).not.toBe('running')
   expect(finished.sessionId).toBeUndefined()
 
-  const exit = f.execution.runSessionTurn(task.id, { cwd: finished.cwd, prompt: 'Repair the paused merge.' })
+  const exit = f.execution.runSessionTurn(task.id, { cwd: finished.cwd, prompt: 'Repair the paused merge.', beforeDispatch: () => {} })
   await f.tick()
   const turn = f.agentProcesses.starts.at(-1)
   expect(turn.resumeSessionId).toBeUndefined()
@@ -516,7 +516,7 @@ test('builder + verifier: a builder with a large context gets a fresh fixer sess
 
 test('builder + verifier: stops after the fix budget and asks the human, and any failing verifier fails the round', async () => {
   const f = verifierFixture()
-  const crew: CrewStartInput = { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { ...VERIFY.workflow.roles, verifier: [{ agentId: 'claude' }, { agentId: 'opencode' }] } } }
+  const crew: CrewStartInput = { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { ...VERIFY.workflow.roles, verifier: [{ agentId: 'claude' }, { agentId: 'antigravity' }] } } }
   const task = await f.start('Add a toggle', crew)
   f.agentProcesses.finishWorker(task.id, (await f.latest(task.id, 'builder')).id, { sessionId: 'builder-session' })
   await f.tick()

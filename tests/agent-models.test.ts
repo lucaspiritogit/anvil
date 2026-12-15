@@ -1,9 +1,7 @@
-import type { ProviderListResponse } from '@opencode-ai/sdk/client'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openCodeModelCatalogue, requireOpenCodeImageModel } from '../apps/server/src/agents/opencode-models'
 import type { AgentDefinition, ProviderModelList } from '@anvil/protocol/types'
 import { testWorkspace } from './workspace-fixture'
 import { onTestCleanup } from './test-cleanup'
@@ -51,26 +49,6 @@ const expected = {
     'openai/custom': { imageInput: true }
   }
 } satisfies Pick<ProviderModelList, 'models' | 'displayByModel' | 'reasoningByModel' | 'capabilitiesByModel'>
-
-test('normalizes SDK model metadata for reasoning and image validation', () => {
-  const providers = {
-    all: [
-      { id: 'openrouter', models: {
-        'deepseek/deepseek-v4': { id: 'deepseek/deepseek-v4', name: 'DeepSeek V4', variants: { max: {}, low: {}, fast: {}, xhigh: {}, medium: {}, high: {} }, capabilities: { input: { image: true } } }
-      } },
-      { id: 'openai', models: {
-        plain: { id: 'plain', variants: {}, capabilities: { input: { image: false } } },
-        custom: { id: 'custom', name: 'Custom 1.1', variants: { high: {}, 'custom-effort': {}, low: {}, medium: {} }, modalities: { input: ['text', 'image'] } }
-      } }
-    ],
-    default: {},
-    connected: []
-  } as unknown as ProviderListResponse
-  const catalogue = openCodeModelCatalogue(providers)
-  expect(catalogue).toStrictEqual(expected)
-  expect(() => requireOpenCodeImageModel({ agentId: 'opencode', ...catalogue }, 'openai/custom')).not.toThrow()
-  expect(() => requireOpenCodeImageModel({ agentId: 'opencode', ...catalogue }, 'openai/plain')).toThrow(/does not advertise image input/)
-})
 
 test('discovers adapter models, preserves cached metadata and reports failures', async () => {
   vi.resetModules()

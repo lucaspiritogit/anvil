@@ -422,15 +422,15 @@ test('updates projects, validates task references and selects supported agents a
   expect(titleFor('a'.repeat(73))).toBe(`${'a'.repeat(69)}...`)
   expect(await memory.promptWithProjectMemory(project.id, 'Task')).toBe('Task')
   expect(call('projects:list')).toStrictEqual([project])
-  expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['opencode', 'codex', 'claude', 'antigravity'])
+  expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['codex', 'claude', 'antigravity'])
   expect(() => call('agents:models', { agentId: 'missing' })).toThrow(/Unknown agent/)
-  expect(() => call('agents:models', { agentId: 'pi' })).toThrow(/Unknown agent/)
-  await expect(call('tasks:start', { projectId: project.id, agentId: 'pi', prompt: 'Unsupported agent' })).rejects.toThrow(/Unknown agent/)
-  store.setSettings({ defaultAgentId: 'pi', defaultModel: 'old-model' })
+  expect(() => call('agents:models', { agentId: 'opencode' })).toThrow(/Unknown agent/)
+  await expect(call('tasks:start', { projectId: project.id, agentId: 'opencode', prompt: 'Unsupported agent' })).rejects.toThrow(/Unknown agent/)
+  store.setSettings({ defaultAgentId: 'opencode', defaultModel: 'old-model' })
   const fallbackSettings = call('settings:get')
-  expect(fallbackSettings.defaultAgentId).toBe('opencode')
+  expect(fallbackSettings.defaultAgentId).toBe('codex')
   expect(fallbackSettings.defaultModel).toBe(call('agents:list')[0].defaultModel)
-  expect(call('settings:set', { caffeineMode: false }).defaultAgentId).toBe('opencode')
+  expect(call('settings:set', { caffeineMode: false }).defaultAgentId).toBe('codex')
   const codexSettings = call('settings:set', { defaultAgentId: 'codex', defaultModel: 'selected-model' })
   expect(codexSettings.defaultAgentId).toBe('codex')
   expect(codexSettings.defaultModel).toBe('selected-model')
@@ -891,7 +891,7 @@ test('blocks failed planning, cancels preparation and between issues, and forwar
   expect(store.getTask(preparing.id)?.branchName, 'Cancelled preparation must not create a branch').toBe(undefined)
   expect(agentProcesses.isRunning(preparing.id)).toBe(false)
   const nativeEffortTask: Task = await call('tasks:start', {
-    projectId: project.id, agentId: 'opencode', prompt: 'Use native reasoning effort',
+    projectId: project.id, agentId: 'codex', prompt: 'Use native reasoning effort',
     model: 'openrouter/deepseek/deepseek-v4', reasoningEffort: 'max'
   })
   await tick()

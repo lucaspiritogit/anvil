@@ -67,7 +67,7 @@ test('captures process output, cancels tasks and awaits shutdown', async () => {
         server.removeAllListeners()
       })
       const exited = once(server, 'exit')
-      server.start({ workspace: testWorkspace(), taskId: mode, agent: { ...agent, id: 'opencode', executionProtocol: 'acp' }, prompt: 'Wait', cwd: process.cwd() })
+      server.start({ workspace: testWorkspace(), taskId: mode, agent: { ...agent, id: 'antigravity', executionProtocol: 'acp' }, prompt: 'Wait', cwd: process.cwd() })
       if (mode === 'stop') server.cancel(mode)
       if (mode === 'shutdown') await server.close()
       const [result] = await exited as [ExitInfo]
@@ -124,7 +124,7 @@ test('captures immutable issue ownership for sequential CLI and server turns', a
   manager.on('event', event => events.push(event))
   for (const executionProtocol of [undefined, 'acp', 'codex-app-server'] as const) {
     const agent: AgentDefinition = {
-      id: executionProtocol === 'acp' ? 'opencode' : 'test', label: 'Test', description: '', command: process.execPath,
+      id: executionProtocol === 'acp' ? 'antigravity' : 'test', label: 'Test', description: '', command: process.execPath,
       args: ['-e', 'process.stdout.write("message\\ntrailing"); process.stderr.write("error")'],
       executionProtocol
     }
@@ -304,7 +304,7 @@ test('runs crew worker sessions side by side inside one task', async () => {
     await manager.close()
     manager.removeAllListeners()
   })
-  const agent: AgentDefinition = { id: 'opencode', label: 'OpenCode', description: '', command: 'opencode', args: [], executionProtocol: 'acp', supportsSteering: true }
+  const agent: AgentDefinition = { id: 'antigravity', label: 'Antigravity', description: '', command: 'antigravity', args: [], executionProtocol: 'acp', supportsSteering: true }
   const events: TaskEvent[] = []
   const sessions: unknown[] = []
   const usage: unknown[] = []

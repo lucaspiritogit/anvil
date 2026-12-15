@@ -13,7 +13,6 @@ import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server
 import { testWorkspace } from './workspace-fixture'
 import { onTestCleanup } from './test-cleanup'
 import { taskBranchFixture, branchGit } from './task-branch-fixture'
-import { OpenCodeAcpClient } from '../apps/server/src/agents/opencode-acp'
 
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), 'anvil-issue-tools-'))
@@ -123,7 +122,7 @@ test('MCP shutdown drains a rename that has reached Git before Store can close',
   expect(branchGit(f.task.cwd, 'branch', '--show-current')).toBe('feat/shutdown')
 })
 
-for (const protocol of ['codex', 'acp'] as const) {
+for (const protocol of ['codex'] as const) {
   for (const resumed of [false, true]) {
     test(`${protocol} forwards branch naming discovery and calls in a ${resumed ? 'resumed' : 'fresh'} session`, async () => {
       const f = await taskBranchFixture()
@@ -131,11 +130,8 @@ for (const protocol of ['codex', 'acp'] as const) {
       onTestCleanup(() => server.close())
       const connection = await server.open(f.task.id)
       onTestCleanup(() => connection.close())
-      const executor = protocol === 'codex'
-        ? new CodexAppServerClient({ workspace: testWorkspace(), command: process.execPath,
+      const executor = new CodexAppServerClient({ workspace: testWorkspace(), command: process.execPath,
           args: [resolve('tests/fixtures/codex-app-server.cjs'), 'mcp-review', join(f.root, 'codex.jsonl')], requestTimeoutMs: 5000 })
-        : new OpenCodeAcpClient({ command: process.execPath,
-          args: [resolve('tests/fixtures/opencode-acp.cjs'), 'mcp-branch', join(f.root, 'acp.jsonl')], startupTimeoutMs: 5000 })
       onTestCleanup(() => executor.close())
       const result = await executor.execute({ workspace: testWorkspace(), taskId: f.task.id, cwd: f.task.cwd,
         prompt: 'Implement the issue', model: protocol === 'codex' ? 'test-model' : 'provider/model', mcpServers: [{ name: 'anvil_issue_tracker', url: connection.url, headers: connection.headers, required: true }],

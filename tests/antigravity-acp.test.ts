@@ -38,7 +38,7 @@ test('registers Antigravity as an ACP agent with an isolated subscription enviro
   expect(agent.args).not.toContain('--dangerously-skip-permissions')
   expect(agent.supportsCompaction).toBeUndefined()
   expect(agent.defaultModel).toBeUndefined()
-  expect(BUILTIN_AGENTS[0].id).toBe('opencode')
+  expect(BUILTIN_AGENTS[0].id).toBe('codex')
   expect(ANTIGRAVITY_ACP_PROFILE).toMatchObject({ command: agent.command, args: agent.args, label: 'Antigravity' })
   expect(ANTIGRAVITY_ACP_PROFILE.compactionPrompt).toBeUndefined()
   expect(() => ANTIGRAVITY_ACP_PROFILE.requireWorkspaceModel('gemini-3-pro')).not.toThrow()
@@ -56,10 +56,10 @@ test('registers Antigravity as an ACP agent with an isolated subscription enviro
 test('runs, resumes and steers Antigravity turns with model, effort, MCP servers and images', async () => {
   const { input, client, requests } = await harness()
   const events: TaskEvent[] = []
-  const designTools = { name: 'anvil_design', url: 'http://127.0.0.1:1234/mcp', headers: { Authorization: 'Bearer design-token' }, required: true }
+  const projectTools = { name: 'anvil_projects', url: 'http://127.0.0.1:1234/mcp', headers: { Authorization: 'Bearer project-token' }, required: true }
   const images = await taskImages()
 
-  const result = await client('success').execute({ ...input, model: 'gemini-3-pro', reasoningEffort: 'extra', mcpServers: [designTools], images }, (event) => { events.push(event) })
+  const result = await client('success').execute({ ...input, model: 'gemini-3-pro', reasoningEffort: 'extra', mcpServers: [projectTools], images }, (event) => { events.push(event) })
   expect(result.status, result.error).toBe('succeeded')
   expect(result.sessionId).toBe('agy-session')
   expect(result.output).toBe(`model=gemini-3-pro level=extra mode=agent images=${images.length}\npermission:selected:once`)
@@ -69,7 +69,7 @@ test('runs, resumes and steers Antigravity turns with model, effort, MCP servers
     'initialize', 'session/new', 'session/set_config_option', 'session/set_config_option', 'session/prompt'
   ])
   expect(sent[1].params.mcpServers).toStrictEqual([
-    { type: 'http', name: 'anvil_design', url: designTools.url, headers: [{ name: 'Authorization', value: 'Bearer design-token' }] }
+    { type: 'http', name: 'anvil_projects', url: projectTools.url, headers: [{ name: 'Authorization', value: 'Bearer project-token' }] }
   ])
   expect(sent[2].params).toStrictEqual({ sessionId: 'agy-session', configId: 'agy_model', value: 'gemini-3-pro' })
   expect(sent[3].params).toStrictEqual({ sessionId: 'agy-session', configId: 'agy_thinking', value: 'extra' })
@@ -79,17 +79,17 @@ test('runs, resumes and steers Antigravity turns with model, effort, MCP servers
   expect(unsupportedEffort.status).toBe('failed')
   expect(unsupportedEffort.error).toMatch(/does not advertise reasoning effort max.*low, medium/)
 
-  const sharedProcess = await client('shared-process').execute({ ...input, mcpServers: [designTools] }, () => {})
+  const sharedProcess = await client('shared-process').execute({ ...input, mcpServers: [projectTools] }, () => {})
   expect(sharedProcess.status).toBe('failed')
   expect(sharedProcess.error).toMatch(/HTTP MCP/)
 
   const before = (await requests()).length
   events.length = 0
-  const resumed = await client('success').execute({ ...input, resumeSessionId: 'agy-session', mcpServers: [designTools] }, (event) => { events.push(event) })
+  const resumed = await client('success').execute({ ...input, resumeSessionId: 'agy-session', mcpServers: [projectTools] }, (event) => { events.push(event) })
   expect(resumed.status, resumed.error).toBe('succeeded')
   expect(resumed.output).not.toMatch(/Replayed history/)
   const resumeRequests = (await requests()).slice(before)
-  expect(resumeRequests.find((request) => request.method === 'session/load').params).toMatchObject({ sessionId: 'agy-session', mcpServers: [{ type: 'http', name: 'anvil_design' }] })
+  expect(resumeRequests.find((request) => request.method === 'session/load').params).toMatchObject({ sessionId: 'agy-session', mcpServers: [{ type: 'http', name: 'anvil_projects' }] })
   expect(resumeRequests.some((request) => request.method === 'session/new')).toBe(false)
 
   const legacy = await client('legacy').execute({ ...input, model: 'gemini-3-flash' }, () => {})
