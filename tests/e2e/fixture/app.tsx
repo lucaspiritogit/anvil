@@ -1321,6 +1321,8 @@ window.anvil = {
   },
 }
 
+window.dispatchEvent(new Event('fixture:api-ready'))
+
 const servicesDelay = Number(query.get('servicesDelay') ?? 0)
 setTimeout(() => {
   deliverReadiness(query.has('servicesFailure')

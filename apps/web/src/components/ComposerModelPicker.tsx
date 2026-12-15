@@ -1,15 +1,14 @@
 import type { JSX, RefObject } from 'react'
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { cn, field } from '../ui'
 import { PickerDialog } from './PickerDialog'
 import { useStore } from '../state/store'
 import { btn } from '../ui'
-import type { AgentDefinition } from '@anvil/protocol/types'
+import type { AgentDefinition, ModelReasoningCapabilities } from '@anvil/protocol/types'
 import { AgentIcon } from './AgentIcon'
 import { ProviderIcon } from './ProviderIcon'
-import { BAYER, CELL } from './dither-kit/dither-paint'
 
 import { catalogueModelOptions, describeModel, modelMatchesQuery, type ModelOption } from '../model-options'
 
@@ -17,7 +16,7 @@ import { catalogueModelOptions, describeModel, modelMatchesQuery, type ModelOpti
 export interface ModelEffortChoice {
   /** The level in use for the selected model, with that model's levels, for the trigger's label. */
   value?: string
-  options: { id: string; level: string }[]
+  options: ModelReasoningCapabilities['options']
   /** Called after the model is selected, when the user picked one of its levels. */
   onChange: (agentId: string, model: string, effort: string) => void
   /** Shown in place of a level while there is none to pick, such as while levels load. */
@@ -105,7 +104,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const providerListRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const sliderRef = useRef<HTMLDivElement>(null)
+  const sliderRef = useRef<HTMLInputElement>(null)
   const customModelRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [previewId, setPreviewId] = useState<string | null>(null)
@@ -120,7 +119,6 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const allowCustom = !models?.length && !loading && !signInRequired
   const options = useMemo(() => catalogueModelOptions(catalogue, providerId, value), [providerId, catalogue, value])
   const selectModel = (model: string): void => onSelect(providerId, model)
-  const levelsOf = (model: string): { id: string; level: string }[] => effort && !catalogue?.error ? catalogue?.reasoningByModel?.[model]?.options ?? [] : []
   const selectLevel = (model: string, level: string): void => {
     (onPick ?? onSelect)(providerId, model)
     effort?.onChange(providerId, model, level)
@@ -136,10 +134,9 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const search = query.trim()
   const filtered = options.filter((option) => modelMatchesQuery(option, search))
   const preview = options.find((option) => option.id === previewId) ?? options.find((option) => option.id === value) ?? filtered[0]
-  const previewLevels = preview ? levelsOf(preview.id) : []
+  const reasoning = preview && effort && !catalogue?.error ? catalogue?.reasoningByModel?.[preview.id] : undefined
   const previewSelected = Boolean(preview) && providerId === agentId && preview?.id === value
-  const previewLevel = preview ? previewSelected && effort?.value ? effort.value : catalogue?.reasoningByModel?.[preview.id]?.default ?? undefined : undefined
-  const previewLevelLabel = previewLevels.find((entry) => entry.id === previewLevel)?.level
+  const previewLevel = previewSelected && effort?.value ? effort.value : reasoning?.default
   const focusProvider = (): void => {
     const providers = providerListRef.current
     const selectedProvider = providers?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
@@ -151,17 +148,10 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
     const modelControl = firstModel ?? customModelRef.current
     modelControl?.focus()
   }
-  const focusSlider = (): boolean => {
-    const slider = sliderRef.current
-    const target = slider?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? slider?.querySelector<HTMLButtonElement>('button')
-    target?.focus()
-    return Boolean(target)
-  }
-
   return (
     <PickerDialog anchorRef={anchorRef} label="Choose model" onClose={onClose} wide>
-      <div className="flex h-full">
-        <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex h-full max-[560px]:flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex items-center gap-2 border-b border-line px-3 focus-within:border-accent">
             <Icon icon="search" size={14} className="shrink-0 text-faint" aria-hidden="true" />
             <input
@@ -216,7 +206,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
             onKeyDown={(event) => {
               const active = document.activeElement as HTMLElement | null
               if (!active?.matches('button[data-model]')) return
-              if (event.key === 'ArrowRight' && focusSlider()) { event.preventDefault(); return }
+              if (event.key === 'ArrowRight' && sliderRef.current) { event.preventDefault(); sliderRef.current.focus(); return }
               if (event.key === 'ArrowLeft' && agents.length > 1) { event.preventDefault(); focusProvider(); return }
               if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
               const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-model]')]
@@ -281,15 +271,16 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               : `${filtered.length} ${filtered.length === 1 ? 'model' : 'models'}`}
           </div>
         </div>
-        <aside aria-label="Model details" className="flex w-[232px] shrink-0 flex-col border-l border-line bg-raised max-[560px]:hidden">
+        <aside aria-label="Model details" className={cn('relative flex w-[296px] shrink-0 flex-col border-l border-line bg-raised',
+          reasoning?.options.length ? 'max-[560px]:h-46 max-[560px]:w-full max-[560px]:border-t max-[560px]:border-l-0' : 'max-[560px]:hidden')}>
           {preview ? <>
-            <div className="relative overflow-hidden border-b border-line px-3.5 py-3">
-              <span aria-hidden="true" className="model-detail-dither pointer-events-none absolute inset-y-0 right-0 w-28 text-accent" />
+            <div className="relative overflow-hidden border-b border-line px-3.5 py-3 max-[560px]:pr-24">
+              <span aria-hidden="true" className="model-detail-dither pointer-events-none absolute inset-y-0 right-0 w-28 text-accent max-[560px]:hidden" />
               <p className="relative flex items-center gap-2 text-xs font-semibold text-fg">
                 <ProviderIcon company={preview.company} size={14} />
                 <span className="truncate" title={preview.id}>{preview.name}</span>
               </p>
-              <dl className="relative mt-2.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11px]">
+              <dl className="relative mt-2.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11px] max-[560px]:hidden">
                 <dt className="text-dim">Agent</dt>
                 <dd className="truncate text-right text-fg">{providerLabel}</dd>
                 <dt className="text-dim">Credentials</dt>
@@ -298,18 +289,22 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
                 <dd className="truncate text-right font-mono text-fg" title={preview.resolvedModel ?? preview.id}>{preview.resolvedModel ?? preview.id}</dd>
               </dl>
             </div>
-            {effort && <div className="px-3.5 py-3">
-              <p className="mb-2 flex items-center justify-between text-[11px]">
-                <span className="text-dim">Reasoning</span>
-                <span data-effort-label className="font-medium text-fg">{previewLevels.length ? previewLevelLabel ?? '—' : effort.note ?? 'Not available'}</span>
-              </p>
-              {previewLevels.length > 0 && <ReasoningSlider ref={sliderRef} label={`Thinking for ${preview.name}`} levels={previewLevels} value={previewLevel}
-                onChange={(level) => selectLevel(preview.id, level)} onExit={() => listRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()} />}
+            {effort && <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 max-[560px]:py-1.5">
+              {reasoning?.options.length ? (
+                <ReasoningSlider sliderRef={sliderRef} label={`Thinking for ${preview.name}`} levels={reasoning.options} value={previewLevel}
+                  selected={previewSelected} onChange={(level) => selectLevel(preview.id, level)}
+                  onExit={() => listRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()} />
+              ) : (
+                <p className="flex justify-between text-[11px] text-dim">
+                  <span>Reasoning</span>
+                  <span data-effort-label>{effort.note ?? 'Not available'}</span>
+                </p>
+              )}
             </div>}
-            <div className="mt-auto border-t border-line p-1.5">
-              <button type="button" className="flex w-full items-center justify-center gap-1.5 px-2 py-2 text-xs font-medium text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint"
-                disabled={previewSelected && !previewId} onClick={() => selectModel(preview.id)}>
-                {previewSelected ? <><Icon icon="check" size={13} className="text-accent" aria-hidden="true" />Done</> : `Use ${preview.name}`}
+            <div className="mt-auto border-t border-line p-1.5 max-[560px]:absolute max-[560px]:top-0 max-[560px]:right-0 max-[560px]:border-t-0 max-[560px]:p-1">
+              <button type="button" className="flex w-full items-center justify-center gap-1.5 px-2 py-2 text-xs font-medium text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={() => previewSelected ? onClose() : selectModel(preview.id)}>
+                {previewSelected ? <><Icon icon="check" size={13} className="text-accent" aria-hidden="true" />Done</> : <>Use<span className="max-[560px]:hidden">{preview.name}</span></>}
               </button>
             </div>
           </> : <p className="p-4 text-xs text-faint">{loading ? 'Loading…' : 'Pick a model to see its details.'}</p>}
@@ -347,100 +342,61 @@ function ModelRow({ option, selected, onSelect, onPreview }: {
   )
 }
 
-const ReasoningSlider = forwardRef<HTMLDivElement, {
+function ReasoningSlider({ sliderRef, label, levels, value, selected, onChange, onExit }: {
+  sliderRef: RefObject<HTMLInputElement | null>
   label: string
-  levels: { id: string; level: string }[]
+  levels: ModelReasoningCapabilities['options']
   value?: string
+  selected: boolean
   onChange: (level: string) => void
   onExit: () => void
-}>(function ReasoningSlider({ label, levels, value, onChange, onExit }, ref) {
-  const index = levels.findIndex((entry) => entry.id === value)
-  const dragging = useRef(false)
-  const pick = (clientX: number, target: HTMLElement): void => {
-    const bounds = target.getBoundingClientRect()
-    const ratio = Math.min(0.999, Math.max(0, (clientX - bounds.left) / Math.max(1, bounds.width)))
-    const next = levels[Math.floor(ratio * levels.length)]
-    if (next && next.id !== value) onChange(next.id)
-  }
+}): JSX.Element {
+  const descriptionId = useId()
+  const index = Math.max(0, levels.findIndex((entry) => entry.id === value))
+  const active = levels[index]
+  const last = levels.length - 1
+  const position = (step: number): string => last ? `${step / last * 100}%` : '50%'
   return (
-    <div
-      ref={ref}
-      role="radiogroup"
-      aria-label={label}
-      className="flex touch-none select-none gap-1"
-      onPointerDown={(event) => {
-        if (event.button !== 0) return
-        dragging.current = true
-        pick(event.clientX, event.currentTarget)
-        event.currentTarget.setPointerCapture(event.pointerId)
-      }}
-      onPointerMove={(event) => { if (dragging.current) pick(event.clientX, event.currentTarget) }}
-      onPointerUp={(event) => {
-        dragging.current = false
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-      }}
-      onKeyDown={(event) => {
-        const current = Math.max(0, index)
-        if (event.key === 'ArrowLeft' && current === 0) { event.preventDefault(); onExit(); return }
-        const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 0
-        const target = event.key === 'Home' ? 0 : event.key === 'End' ? levels.length - 1 : step ? Math.min(levels.length - 1, Math.max(0, current + step)) : -1
-        if (target < 0) return
-        event.preventDefault()
-        const next = levels[target]
-        if (next.id !== value) onChange(next.id)
-        event.currentTarget.querySelectorAll<HTMLButtonElement>('button')[target]?.focus()
-      }}
-    >
-      {levels.map((entry, i) => {
-        const heat = levels.length > 1 ? i / (levels.length - 1) : 1
-        const lit = i <= index
-        const checked = i === index
-        return (
-          <button key={entry.id} type="button" role="radio" aria-checked={checked} tabIndex={checked || (index < 0 && i === 0) ? 0 : -1}
-            title={entry.level}
-            onClick={(event) => { if (event.detail === 0 && !checked) onChange(entry.id) }}
-            className="group flex min-w-0 flex-1 flex-col items-stretch gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-            <span className="flex h-9 items-end">
-              <span className={cn('relative w-full border', lit ? 'border-accent/70' : 'border-line-strong group-hover:border-dim', checked && 'border-accent')}
-                style={{ height: `${35 + heat * 65}%` }}>
-                {lit && <DitherBlock density={0.3 + heat * 0.7} />}
-                {checked && <span aria-hidden="true" className="absolute -top-[5px] left-1/2 size-[5px] -translate-x-1/2 bg-fg" />}
-              </span>
+    <div className={cn('my-auto', active.id === 'persistent' && '[--color-accent:var(--color-violet)]')}>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-fg">Reasoning</span>
+        <span data-effort-label className="truncate font-mono font-medium text-accent">{active.level}</span>
+      </div>
+      <div className="relative mt-3 flex h-9 items-center">
+        <input ref={sliderRef} type="range" min={0} max={last} step={1} value={index}
+          aria-label={label} aria-valuetext={active.level} aria-describedby={active.description ? descriptionId : undefined}
+          className="peer absolute inset-0 z-10 h-full w-full cursor-ew-resize opacity-0 [&::-webkit-slider-thumb]:w-4"
+          onChange={(event) => onChange(levels[event.currentTarget.valueAsNumber].id)}
+          onClick={() => { if (!selected) onChange(active.id) }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' && index === 0) { event.preventDefault(); onExit() }
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onChange(active.id) }
+          }}
+        />
+        <div aria-hidden="true" className="relative h-2 w-full bg-line-strong peer-focus-visible:outline-2 peer-focus-visible:outline-offset-8 peer-focus-visible:outline-accent">
+          <div className="absolute inset-x-2 inset-y-0">
+            <div className="absolute inset-y-0 -left-2 bg-accent" style={{ width: `calc(${position(index)} + 8px)` }} />
+            {levels.map((entry, i) => (
+              <span key={entry.id} className={cn('absolute top-1/2 size-0.5 -translate-x-1/2 -translate-y-1/2', i < index ? 'bg-void/60' : 'bg-dim')}
+                style={{ left: position(i) }} />
+            ))}
+            <span className="absolute top-1/2 flex h-6 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center border-2 border-raised bg-accent"
+              style={{ left: position(index) }}>
+              <span className="h-2.5 w-1 border-x border-void/60" />
             </span>
-            <span className={cn('truncate text-center font-mono text-[10px] leading-none', checked ? 'text-fg' : 'text-faint group-hover:text-dim')}>{entry.level}</span>
+          </div>
+        </div>
+      </div>
+      <div role="radiogroup" aria-label={label} className="flex flex-wrap justify-between gap-x-1 font-mono text-[10px]">
+        {levels.map((entry, i) => (
+          <button key={entry.id} type="button" role="radio" aria-checked={i === index} tabIndex={-1}
+            onClick={() => { onChange(entry.id); sliderRef.current?.focus() }}
+            className={cn('min-h-6 break-all py-1 hover:text-fg', i === index ? 'text-accent' : 'text-dim')}>
+            {entry.level}
           </button>
-        )
-      })}
+        ))}
+      </div>
+      {active.description && <p id={descriptionId} className="mt-3 min-h-9 text-xs leading-4.5 text-dim">{active.description}</p>}
     </div>
   )
-})
-
-function DitherBlock({ density }: { density: number }): JSX.Element {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const paint = (): void => {
-      const cols = Math.max(1, Math.floor(canvas.clientWidth / CELL))
-      const rows = Math.max(1, Math.floor(canvas.clientHeight / CELL))
-      canvas.width = cols
-      canvas.height = rows
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      ctx.clearRect(0, 0, cols, rows)
-      ctx.fillStyle = getComputedStyle(canvas).color
-      for (let y = 0; y < rows; y++) {
-        const rise = rows > 1 ? y / (rows - 1) : 1
-        const local = Math.min(1, density * (0.55 + rise * 0.6))
-        for (let x = 0; x < cols; x++) {
-          if (local > BAYER[y % 4][x % 4]) ctx.fillRect(x, y, 1, 1)
-        }
-      }
-    }
-    paint()
-    const observer = new ResizeObserver(paint)
-    observer.observe(canvas)
-    return () => observer.disconnect()
-  }, [density])
-  return <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-px size-[calc(100%-2px)] text-accent [image-rendering:pixelated]" />
 }

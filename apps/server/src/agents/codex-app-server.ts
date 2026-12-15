@@ -7,7 +7,6 @@ import { codexTurn, type CodexAppServerRequests, type CodexObject, type CodexThr
 import { LazyAgentServer } from './lazy-agent-server'
 import { codexSandboxPolicy } from './codex-sandbox'
 import type { ProviderModelList, ModelReasoningCapabilities } from '@anvil/protocol/types'
-import { canonicalReasoningOptions } from '@anvil/protocol/reasoning-levels'
 import { expandCodexPrompt, type CodexSkill } from './agent-commands'
 
 interface CodexExecution extends ConnectionHandlers {
@@ -118,10 +117,13 @@ export class CodexAppServerClient implements AgentExecutor {
           ...(model.displayName ? { name: model.displayName } : {}),
           resolvedModel: model.model
         }
-        const options = canonicalReasoningOptions(model.supportedReasoningEfforts.map((option) => option.reasoningEffort))
+        const efforts = new Map<string, string>()
+        for (const { reasoningEffort, description } of model.supportedReasoningEfforts) {
+          if (!efforts.has(reasoningEffort)) efforts.set(reasoningEffort, description)
+        }
         reasoning.set(model.model, {
-          options,
-          ...(options.some((option) => option.id === model.defaultReasoningEffort) ? { default: model.defaultReasoningEffort } : {})
+          options: Array.from(efforts, ([id, description]) => ({ id, level: id === 'minimal' ? 'fast' : id, description })),
+          ...(efforts.has(model.defaultReasoningEffort) ? { default: model.defaultReasoningEffort } : {})
         })
       }
       cursor = page.nextCursor ?? undefined

@@ -1,6 +1,5 @@
 import type { Issue, ParentIssue } from './anvil-issue-tracker'
 import type { Keybindings } from './keybindings'
-import type { ThinkingLevel } from './reasoning-levels'
 import type { DiffThemes } from './diff-themes'
 
 export type { Issue } from './anvil-issue-tracker'
@@ -325,7 +324,7 @@ export type ModelSource =
 
 export interface ModelReasoningCapabilities {
   /** Opaque, model-scoped protocol values. Empty means no configurable reasoning. */
-  options: Array<{ id: string; level: ThinkingLevel }>
+  options: Array<{ id: string; level: string; description?: string }>
   /** Only present when the provider advertises a default. */
   default?: string
 }

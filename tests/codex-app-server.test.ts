@@ -275,13 +275,16 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
       },
       reasoningByModel: {
         reasoner: { options: [
-          { id: 'minimal', level: 'fast' },
-          { id: 'low', level: 'low' },
-          { id: 'medium', level: 'medium' },
-          { id: 'high', level: 'high' },
-          { id: 'xhigh', level: 'xhigh' },
-          { id: 'max', level: 'max' }
-        ], default: 'minimal' },
+          { id: 'minimal', level: 'fast', description: 'Quick answers' },
+          { id: 'low', level: 'low', description: 'Favors speed' },
+          { id: 'medium', level: 'medium', description: 'Balances speed and reasoning depth' },
+          { id: 'high', level: 'high', description: 'Greater reasoning depth for complex problems' },
+          { id: 'xhigh', level: 'xhigh', description: 'Extra high reasoning' },
+          { id: 'max', level: 'max', description: 'Maximum possible reasoning' },
+          { id: 'future-effort', level: 'future-effort', description: 'New provider option' },
+          { id: 'ultra', level: 'ultra', description: 'Automatic task delegation' },
+          { id: 'persistent', level: 'persistent', description: 'Long-running tasks' }
+        ], default: 'future-effort' },
         plain: { options: [] }
       }
     })
@@ -337,6 +340,8 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     })
 
     for (const { resumeSessionId, reasoningEffort } of [
+      { resumeSessionId: undefined, reasoningEffort: 'ultra' },
+      { resumeSessionId: 'thread-test', reasoningEffort: 'persistent' },
       { resumeSessionId: undefined, reasoningEffort: 'minimal' },
       { resumeSessionId: 'thread-test', reasoningEffort: 'low' },
       { resumeSessionId: undefined, reasoningEffort: undefined },

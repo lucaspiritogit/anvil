@@ -163,14 +163,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }] : [{
       id: 'catalogue-id', model: 'reasoner', displayName: 'Reasoner 5.1', inputModalities: ['text', 'image'],
       supportedReasoningEfforts: [
-        { reasoningEffort: 'max', description: 'Maximum possible reasoning' },
-        { reasoningEffort: 'high', description: 'Greater reasoning depth for complex problems' },
         { reasoningEffort: 'minimal', description: 'Quick answers' },
-        { reasoningEffort: 'xhigh', description: 'Extra high reasoning' },
+        { reasoningEffort: 'low', description: 'Favors speed' },
         { reasoningEffort: 'medium', description: 'Balances speed and reasoning depth' },
-        { reasoningEffort: 'low', description: 'Favors speed' }
+        { reasoningEffort: 'high', description: 'Greater reasoning depth for complex problems' },
+        { reasoningEffort: 'xhigh', description: 'Extra high reasoning' },
+        { reasoningEffort: 'max', description: 'Maximum possible reasoning' },
+        { reasoningEffort: 'future-effort', description: 'New provider option' },
+        { reasoningEffort: 'ultra', description: 'Automatic task delegation' },
+        { reasoningEffort: 'persistent', description: 'Long-running tasks' },
+        { reasoningEffort: 'ultra', description: 'Repeated option' }
       ],
-      defaultReasoningEffort: 'minimal'
+      defaultReasoningEffort: 'future-effort'
     }]
     return respond(message.id, { data, nextCursor: message.params.cursor && scenario !== 'models-cycle' ? null : 'page-2' })
   }

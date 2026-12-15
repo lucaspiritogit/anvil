@@ -101,14 +101,17 @@ test('discovers adapter models, preserves cached metadata and reports failures',
     })
     expect(codexModels.reasoningByModel?.reasoner).toStrictEqual({
       options: [
-        { id: 'minimal', level: 'fast' },
-        { id: 'low', level: 'low' },
-        { id: 'medium', level: 'medium' },
-        { id: 'high', level: 'high' },
-        { id: 'xhigh', level: 'xhigh' },
-        { id: 'max', level: 'max' }
+        { id: 'minimal', level: 'fast', description: 'Quick answers' },
+        { id: 'low', level: 'low', description: 'Favors speed' },
+        { id: 'medium', level: 'medium', description: 'Balances speed and reasoning depth' },
+        { id: 'high', level: 'high', description: 'Greater reasoning depth for complex problems' },
+        { id: 'xhigh', level: 'xhigh', description: 'Extra high reasoning' },
+        { id: 'max', level: 'max', description: 'Maximum possible reasoning' },
+        { id: 'future-effort', level: 'future-effort', description: 'New provider option' },
+        { id: 'ultra', level: 'ultra', description: 'Automatic task delegation' },
+        { id: 'persistent', level: 'persistent', description: 'Long-running tasks' }
       ],
-      default: 'minimal'
+      default: 'future-effort'
     })
     expect(codexModels.reasoningByModel?.plain.options).toStrictEqual([])
     const codexError = await listModels({ ...codex, id: 'codex-error', args: [codex.args[0], 'models-error', codex.args[2]] }, testWorkspace())
