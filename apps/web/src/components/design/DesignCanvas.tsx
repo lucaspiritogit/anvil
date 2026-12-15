@@ -6,7 +6,8 @@ import type { TaskImageAttachment } from '@anvil/protocol/types'
 import { useStore } from '../../state/store'
 import { draggingFiles, droppedDesignBundle } from '../../state/design-bundle-file'
 import { StatusGlyph } from '../StatusGlyph'
-import { cn } from '../../ui'
+import { cn, toolbar } from '../../ui'
+import { Icon } from '../../icons'
 import { DeleteConfirmationDialog } from '../DeleteConfirmationDialog'
 import type { FrameAnchor } from './DesignDock'
 import { DesignInspector } from './DesignInspector'
@@ -24,7 +25,6 @@ const TOOLS: Array<{ id: CanvasTool; label: string; key: string; title: string }
   { id: 'design', label: 'design', key: 'v', title: 'Design (V): click elements in a frame to select them. Drag moves or reorders, Alt-drag and arrow keys offset, double-click or Enter edits text, Shift-click adds, Escape selects the parent.' },
   { id: 'interact', label: 'interact', key: 'i', title: 'Interact (I): use the mockup with its own hover states, scripts and inputs.' }
 ]
-const ZOOM_BUTTON = 'h-7 px-2 text-dim enabled:hover:bg-hover enabled:hover:text-fg disabled:text-faint focus-visible:outline focus-visible:outline-accent'
 
 interface View { x: number; y: number; zoom: number }
 interface Gesture {
@@ -726,22 +726,22 @@ export function DesignCanvas({ overlay }: { overlay?: (anchor: FrameAnchor | nul
         {error && <p role="alert" className="absolute inset-x-0 top-4 text-center font-mono text-xs text-danger">✕ {error}</p>}
       </div>
       {designId && <div role="toolbar" aria-label="Canvas controls"
-        className={cn('absolute flex items-center border border-line-strong bg-canvas font-mono text-[11px] shadow-[0_4px_16px_rgb(0_0_0/0.35)]', overlay ? 'top-3 left-3' : 'right-3 bottom-3')}>
+        className={cn('absolute flex items-center rounded-lg border border-line bg-canvas p-0.5 font-mono text-[11px] shadow-[0_4px_16px_rgb(0_0_0/0.35)]', overlay ? 'top-3 left-3' : 'right-3 bottom-3')}>
         <div role="group" aria-label="Canvas tool" className="flex">
           {TOOLS.map((entry) => (
-            <button key={entry.id} type="button" className={cn(ZOOM_BUTTON, tool === entry.id && 'bg-overlay text-accent')}
+            <button key={entry.id} type="button" className={toolbar.toggle}
               aria-pressed={tool === entry.id} title={entry.title} onClick={() => setTool(entry.id)}>{entry.label}</button>
           ))}
         </div>
         {selection.length > 0 && <span className="px-2 text-accent tabular-nums" title="Elements selected for the agent">point · {selection.length}</span>}
         <span aria-hidden="true" className="h-4 w-px bg-line" />
-        <button type="button" className={ZOOM_BUTTON} disabled={!history.undo} title="Undo (Ctrl/Cmd+Z)" onClick={() => step('undo')}>undo</button>
-        <button type="button" className={ZOOM_BUTTON} disabled={!history.redo} title="Redo (Ctrl/Cmd+Shift+Z)" onClick={() => step('redo')}>redo</button>
+        <button type="button" className={toolbar.toggle} disabled={!history.undo} title="Undo (Ctrl/Cmd+Z)" onClick={() => step('undo')}>undo</button>
+        <button type="button" className={toolbar.toggle} disabled={!history.redo} title="Redo (Ctrl/Cmd+Shift+Z)" onClick={() => step('redo')}>redo</button>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
-        <button type="button" className={ZOOM_BUTTON} disabled={!frames?.length} onClick={() => frames && fit(frames)}>fit</button>
-        <button type="button" className={ZOOM_BUTTON} aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>−</button>
+        <button type="button" className={toolbar.toggle} disabled={!frames?.length} onClick={() => frames && fit(frames)}>fit</button>
+        <button type="button" className={toolbar.icon} aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}><Icon icon="minus" size={14} /></button>
         <span className="w-10 text-center text-dim tabular-nums">{Math.round(view.zoom * 100)}%</span>
-        <button type="button" className={ZOOM_BUTTON} aria-label="Zoom in" onClick={() => zoomBy(1.25)}>+</button>
+        <button type="button" className={toolbar.icon} aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Icon icon="plus" size={14} /></button>
       </div>}
       {overlay?.(anchor)}
       {inspectorSlot && (pickedElement || inspectedFrame) && createPortal(

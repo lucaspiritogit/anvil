@@ -216,9 +216,9 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
         {error
           ? <span role="alert" className="min-w-0 truncate text-danger" title={error}>{error}</span>
           : <span className="min-w-0 truncate tabular-nums" title={state.title || undefined}>{open && state.title ? `${state.title} · ${sizeLabel}` : sizeLabel}</span>}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-0.5 @max-[220px]:max-w-full @max-[220px]:overflow-x-auto @max-[220px]:[scrollbar-width:none] @max-[220px]:[&_button.w-6]:w-5">
           {open && viewport === 'desktop' && <button
-            className={toolbar.action}
+            className={cn(toolbar.action, '@max-[220px]:px-1')}
             aria-pressed={fitted}
             title="Scale the fixed 1280 × 800 page to fit the pane"
             onClick={() => setFit((value) => !value)}>
@@ -232,7 +232,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
             <button className={toolbar.icon} aria-label="Zoom browser in"
               disabled={zoom >= BROWSER_ZOOM_LEVELS[BROWSER_ZOOM_LEVELS.length - 1]} onClick={() => stepZoom(1)}><Icon icon="plus" size={14} /></button>
           </div>}
-          {open && <span aria-hidden className="mx-1 h-3 w-px bg-line" />}
+          {open && <span aria-hidden className="mx-1 h-3 w-px bg-line @max-[220px]:hidden" />}
           <button className={toolbar.icon} aria-expanded={expanded} aria-label={expanded ? 'Restore' : 'Expand'}
             title={expanded ? 'Restore the browser beside the page' : 'Expand the browser over the page'}
             onClick={() => setExpanded((value) => !value)}>

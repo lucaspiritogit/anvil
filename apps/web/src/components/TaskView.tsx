@@ -5,7 +5,7 @@ import { Icon } from '../icons'
 import { formatCost, formatDuration, formatTokens, tokenBreakdown } from '../format'
 import { useStore, type TaskPanel } from '../state/store'
 import { useModelLabel } from '../state/agent-models'
-import { btn, cn, deliveryTone, dot, field, ISSUE_STATUS, statusTone } from '../ui'
+import { btn, cn, toolbar, deliveryTone, dot, field, ISSUE_STATUS, statusTone } from '../ui'
 import { AgentIcon } from './AgentIcon'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { CopyableText } from './CopyableText'
@@ -738,7 +738,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         })}
         {wide && showsDiff && <button
           type="button"
-          className="ml-auto flex items-center gap-1.5 self-center px-2 py-1 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+          className={cn(toolbar.toggle, 'ml-auto self-center')}
           aria-pressed={split}
           title={split ? 'Show changes as a tab' : 'Show changes beside the output'}
           onClick={togglePane}
