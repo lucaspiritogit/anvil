@@ -154,12 +154,18 @@ export function WorkspacePicker(): JSX.Element {
   const closeDialog = (): void => { flushSync(() => { setEditing(null); setDeleting(null) }); restoreFocus() }
   const item = 'flex items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-35'
 
-  return <div role="group" aria-label="Workspaces" className="relative shrink-0 border-t border-line bg-void p-2">
+  return <div role="group" aria-label="Workspaces" className="relative shrink-0 border-t border-line bg-void p-2"
+    onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }}>
     <button ref={activeRef} type="button" aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? `${id}-menu` : undefined} title={selected?.name} disabled={!selected}
       className={cn('flex w-full items-center gap-2.5 rounded-md p-1.5 text-left text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', open && 'bg-overlay')}
       onClick={() => setOpen(!open)}
-      onKeyDown={(event) => { if (event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) } }}>
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) }
+        if (event.key === 'Escape') setOpen(false)
+      }}>
       {selected && <WorkspaceAvatar workspace={selected} large />}
       <span className="min-w-0 flex-1">
         <span className="block text-[11px] leading-4 text-dim">Workspace</span>
@@ -169,9 +175,6 @@ export function WorkspacePicker(): JSX.Element {
     </button>
     {open && selected && <div ref={menuRef} id={`${id}-menu`} role="dialog" aria-label="Workspaces"
       className="absolute inset-x-2 bottom-full z-30 flex max-h-[calc(100dvh-76px)] flex-col rounded-lg border border-line-strong bg-overlay p-1.5 text-fg shadow-xl"
-      onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== activeRef.current) setOpen(false)
-      }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
