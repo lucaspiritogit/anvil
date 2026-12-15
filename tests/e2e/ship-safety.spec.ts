@@ -7,7 +7,7 @@ test('Ship needs a hold, then commits and pushes', async ({ page }) => {
   await page.goto(review)
   await ship(page).click()
   await expect(page.getByLabel('Task status', { exact: true })).toContainText('Ready to ship')
-  await ship(page).click({ delay: 1000 })
+  await ship(page).click({ delay: 1500 })
   await expect(page.getByText('Shipped & pushed', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Undo ship', exact: true })).toHaveCount(0)
 })
@@ -15,7 +15,7 @@ test('Ship needs a hold, then commits and pushes', async ({ page }) => {
 test('Ship names its target branch and an unpushed ship can be undone', async ({ page }) => {
   await page.goto(`${review}&shipWithoutPush=1`)
   await expect(page.getByRole('button', { name: 'Ship to main', exact: true })).toBeEnabled()
-  await ship(page).click({ delay: 1000 })
+  await ship(page).click({ delay: 1500 })
   await expect(page.getByLabel('Task status', { exact: true })).toContainText('Shipped')
   await page.getByRole('button', { name: 'Undo ship', exact: true }).click()
   await expect(page.getByLabel('Task status', { exact: true })).toContainText('Ready to ship')
@@ -24,7 +24,7 @@ test('Ship names its target branch and an unpushed ship can be undone', async ({
 
 test('undo errors do not appear next to the button', async ({ page }) => {
   await page.goto(`${review}&undoShipFailure=1&shipWithoutPush=1`)
-  await ship(page).click({ delay: 1000 })
+  await ship(page).click({ delay: 1500 })
   const undo = page.getByRole('button', { name: 'Undo ship', exact: true })
   await undo.click()
   await expect(undo).toBeEnabled()

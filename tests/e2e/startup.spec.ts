@@ -25,7 +25,7 @@ test('keeps the skeleton visible and retries after a disconnected startup reques
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
-test('keeps the skeleton visible after an initialization failure', async ({ page }) => {
+test('recovers after an initialization failure', async ({ page }) => {
   await page.goto(`${fixture}?servicesFailure`)
   const skeleton = page.getByRole('status', { name: 'Loading Anvil' })
   await expect(skeleton).toBeVisible()

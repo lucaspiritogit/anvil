@@ -8,7 +8,6 @@ import type { HandlerRegistry } from '../handler-registry'
 import { randomUUID } from 'node:crypto'
 import { getAgent } from '../agents/registry'
 import { registerTaskStarts } from '../tasks/start'
-import type { TaskMemory } from '../memory/task-memory'
 import type { TaskContext } from '../tasks/context'
 import type { Project } from '@anvil/protocol/types'
 import type { TaskEvents } from '../tasks/events'
@@ -43,7 +42,6 @@ function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskIm
 }
 
 interface TaskHandlerDependencies extends TaskContext, TaskEvents, TaskExecution {
-  promptWithProjectMemory: TaskMemory['promptWithProjectMemory']
   crews?: Pick<CrewEngine, 'start' | 'cancel' | 'isCrewTask'>
   mediaTokens?: TaskMediaTokens
 }
@@ -72,10 +70,10 @@ export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: Ta
 
 export function registerTaskHandlers(ipc: HandlerRegistry, {
   store, agentProcesses, gitDelivery, send, recordSystemEvent, forgetUsage,
-  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, promptWithProjectMemory, crews, mediaTokens = new TaskMediaTokens()
+  initializeTask, stopTask, deferTaskCleanup, skipTaskCleanup, finishTaskTurn, requireFinishedTask, crews, mediaTokens = new TaskMediaTokens()
 }: TaskHandlerDependencies): void {
   registerTaskResultNoticeHandlers(ipc, store)
-  const startTask = registerTaskStarts({ store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask, promptWithProjectMemory })
+  const startTask = registerTaskStarts({ store, agentProcesses, gitDelivery, send, recordSystemEvent, stopTask })
   // Retry cleanup for tasks that settled before the app last closed.
   for (const task of store.getTasks()) {
     const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
@@ -311,7 +309,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         send('task:updated', failed)
         return failed
       }
-      // Creation is acknowledged independently of memory lookup and checkout.
+      // Creation is acknowledged independently of checkout.
       // Every client must see preparing tasks.
       send('task:updated', task)
       void startTask(task.id).catch((error) => console.warn('Could not start created task:', error))

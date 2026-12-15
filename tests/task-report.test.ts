@@ -8,8 +8,6 @@ import { Store } from '../apps/server/src/store'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 import { registerTaskHandlers } from '../apps/server/src/handlers/tasks'
 import { registerSteeringHandlers } from '../apps/server/src/handlers/steering'
-import { createTaskMemory } from '../apps/server/src/memory/task-memory'
-import { EmbeddingProjectMemory, type IndexedProjectMemory } from '../apps/server/src/memory/embedding-project-memory'
 import { createTaskCompletion } from '../apps/server/src/tasks/completion'
 import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import { registerTaskExecution } from '../apps/server/src/tasks/task-execution'
@@ -19,40 +17,26 @@ import { AgentProcessManager, GitDeliveryManager } from './issue-tracker-doubles
 import { migrationsFolder } from './migration-fixture'
 import { onTestCleanup } from './test-cleanup'
 
-class Memory extends EmbeddingProjectMemory {
-  constructor() { super({}) }
-  connect = async (): Promise<void> => {}
-  close = async (): Promise<void> => {}
-  forgetProject = async (): Promise<void> => {}
-  upsert = vi.fn<(memory: IndexedProjectMemory) => Promise<void>>(async () => {})
-  findSimilar = async () => this.upsert.mock.calls.map(([memory]) => ({ content: memory.content, similarity: 1 }))
-}
-
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'anvil-task-report-')))
   const configFile = join(root, 'config.json')
   let store = new Store(configFile, { migrationsFolder })
   store.addProject({ id: 'project', name: 'Project', path: root, createdAt: 0,
     monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github' })
-  store.setSettings({ memoryEnabled: true })
-  vi.stubGlobal('fetch', async () => Response.json({ data: [{ embedding: Array<number>(1024).fill(0) }] }))
   const agents = new AgentProcessManager(configFile)
   const context: TaskContext = {
     store, agentProcesses: agents as never, gitDelivery: new GitDeliveryManager() as never, send: () => {}
   }
-  const memory = new Memory()
-  const taskMemory = createTaskMemory(context, memory)
   const events = registerTaskEvents(context)
-  const completion = createTaskCompletion(context, events.recordSystemEvent, taskMemory)
+  const completion = createTaskCompletion(context, events.recordSystemEvent)
   const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
   const registry = createHandlerRegistry()
-  registerTaskHandlers(registry, { ...context, ...events, ...execution, ...taskMemory })
+  registerTaskHandlers(registry, { ...context, ...events, ...execution })
   registerSteeringHandlers(registry, { ...context, ...events, ...execution })
   onTestCleanup(async () => {
     agents.emit('closing')
     await agents.close()
     store.close()
-    vi.unstubAllGlobals()
     rmSync(root, { recursive: true, force: true })
   })
   const tick = async (): Promise<void> => {
@@ -72,7 +56,7 @@ function fixture() {
     await tick()
   }
   return {
-    agents, memory, taskMemory, registry, start, say, finish, tick,
+    agents, registry, start, say, finish, tick,
     get store() { return store },
     reopen() {
       store.close()
@@ -121,7 +105,6 @@ test('reports failed, cancelled and projectless tasks', async () => {
   const projectless = await f.start('local', '')
   await f.finish(projectless, 'Here is the explanation.')
   expect(f.store.getTaskReport(projectless)).toMatch(/Status: succeeded[\s\S]*Here is the explanation\.$/)
-  expect(f.memory.upsert).not.toHaveBeenCalled()
 })
 
 test('reports a blocked issue with the explanation and plan progress', async () => {
@@ -210,21 +193,6 @@ test('tasks finished before reports existed use the last message before they end
     f.store.appendEvent({ id: `old-${ts}`, taskId: 'old', ts, stream: 'stdout', kind: 'output', category: 'message', text })
   }
   expect(f.store.getTaskReport('old')).toMatch(/Old result\.$/)
-})
-
-test('memory recall delivers the complete report', async () => {
-  const f = fixture()
-  const id = await f.start()
-  f.store.updateTask(id, { prompt: `Fix the parser ${'context '.repeat(800)}` })
-  f.say(id, 'Narration that memory should omit.')
-  f.say(id, 'npm test output', 'tool_result')
-  await f.finish(id, `RESULT START ${'detail '.repeat(700)}RESULT END`)
-  expect(f.memory.upsert).toHaveBeenCalledOnce()
-  const recalled = await f.taskMemory.promptWithProjectMemory('project', 'Next task', 'default')
-  expect(recalled).toContain(f.store.getTaskReport(id))
-  expect(recalled).toContain('RESULT START')
-  expect(recalled).toContain('RESULT END')
-  expect(recalled).not.toContain('Narration that memory should omit.')
 })
 
 test('the size limit holds when every field is oversized', () => {

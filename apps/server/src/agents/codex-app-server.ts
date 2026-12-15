@@ -306,8 +306,8 @@ export class CodexAppServerClient implements AgentExecutor {
       }
       const threadOptions: CodexThreadOptions = {
         cwd: input.cwd, model: input.model, approvalPolicy: 'never' as const, sandbox: input.readOnly ? 'read-only' : 'danger-full-access',
-        // Anvil supplies project-scoped memory. Personal Codex memories and
-        // plugin suggestions add unrelated context to every model request.
+        // Personal Codex memories and plugin suggestions add unrelated context
+        // to every model request.
         config: {
           ...(input.reasoningEffort !== undefined ? { model_reasoning_effort: input.reasoningEffort } : {}),
           'memories.use_memories': false,

@@ -1,38 +1,29 @@
 import type { ExitInfo } from '../agents/process-manager'
-import type { TaskMemory } from '../memory/task-memory'
 import type { RecordSystemEvent, TaskContext } from './context'
 import { usesManagedWorktree } from './checkout'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 
 interface TaskCompletionOptions {
   finalize: boolean
-  completedDeliveryStatus?: 'reviewable' | 'no_changes'
-  waitForMemory?: boolean
 }
 
 export type TaskCompletion = (info: ExitInfo, options?: TaskCompletionOptions) => Promise<void>
 
 export function createTaskCompletion(
   { store, gitDelivery, send }: Pick<TaskContext, 'store' | 'gitDelivery' | 'send'>,
-  recordSystemEvent: RecordSystemEvent,
-  { rememberCompletedTask }: Pick<TaskMemory, 'rememberCompletedTask'>
+  recordSystemEvent: RecordSystemEvent
 ): TaskCompletion {
   return async (info, options) => {
     const status = info.cancelled ? 'cancelled' : info.code === 0 ? 'succeeded' : 'pending'
     // Git tasks deliver a final diff from their branch.
     const existing = store.getTask(info.taskId)
     const managed = Boolean(existing && usesManagedWorktree(existing) && existing.baseCommit && existing.branchName)
-    const completedDeliveryStatus = status === 'succeeded' ? options?.completedDeliveryStatus : undefined
     let task = store.updateTask(info.taskId, {
       status,
       endedAt: Date.now(),
       exitCode: info.code,
       error: info.error,
-      ...(completedDeliveryStatus
-        ? { deliveryStatus: completedDeliveryStatus }
-        : managed && options?.finalize !== false
-          ? { deliveryStatus: 'finalizing' as const }
-          : {})
+      ...(managed && options?.finalize !== false ? { deliveryStatus: 'finalizing' as const } : {})
     })
     if (task) send('task:updated', task)
     if (task && status === 'pending') {
@@ -60,18 +51,9 @@ export function createTaskCompletion(
         recordSystemEvent(info.taskId, `Git diff failed: ${message}`, 'delivery', 'error')
         if (task) send('task:updated', task)
       }
-      if (task) await rememberCompletedTask(task, project.path)
       return
     }
-    if (!managed || !task.baseCommit || options?.finalize === false) {
-      if (options?.waitForMemory === false) {
-        const completedTask = task
-        setImmediate(() => { void rememberCompletedTask(completedTask, project.path) })
-        return
-      }
-      await rememberCompletedTask(task, project.path)
-      return
-    }
+    if (!managed || !task.baseCommit || options?.finalize === false) return
 
     try {
       const successful = status === 'succeeded'
@@ -110,7 +92,5 @@ export function createTaskCompletion(
       recordSystemEvent(info.taskId, `Git delivery failed: ${message}`, 'delivery', 'error')
       if (task) send('task:updated', task)
     }
-
-    if (task) await rememberCompletedTask(task, project.path)
   }
 }

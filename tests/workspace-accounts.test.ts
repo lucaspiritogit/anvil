@@ -551,12 +551,10 @@ test('Codex device auth stays scoped to its workspace', async () => {
   expect(f.invalidate.mock.calls.every(([id]) => id === 'work')).toBe(true)
 })
 
-test('accounts:connect validator rejects deviceAuth for opencode and native for codex', () => {
+test('accounts:connect validator rejects native login for codex', () => {
   const target = { workspaceId: 'default' as const }
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'codex', method: 'deviceAuth' }])).not.toThrow()
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'codex', method: 'native' }])).toThrow('unsupported agent login method')
-  expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'opencode', method: 'deviceAuth' }])).toThrow()
-  expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'opencode', method: 'native' }])).toThrow()
 })
 
 test('Claude login waits for fresh authentication and completes after a credential metadata change', async () => {

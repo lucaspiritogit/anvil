@@ -19,13 +19,11 @@ const forbidElectron: Plugin = {
 const copyRuntimeAssets: Plugin = {
   name: 'copy-runtime-assets',
   async closeBundle() {
-    for (const folder of ['db', 'memory']) {
-      await cp(
-        resolve(import.meta.dirname, `src/${folder}/migrations`),
-        resolve(import.meta.dirname, `../../out/server/${folder}/migrations`),
-        { recursive: true }
-      )
-    }
+    await cp(
+      resolve(import.meta.dirname, 'src/db/migrations'),
+      resolve(import.meta.dirname, '../../out/server/db/migrations'),
+      { recursive: true }
+    )
     await cp(
       resolve(import.meta.dirname, '../../out/renderer'),
       resolve(import.meta.dirname, '../../out/server/public'),

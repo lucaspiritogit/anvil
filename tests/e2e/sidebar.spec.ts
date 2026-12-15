@@ -60,18 +60,6 @@ test('mobile navigation has no project controls and preserves desktop sidebar pe
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
 })
 
-test('large project collections do not add controls or overflow to the sidebar', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 600, height: 700 })
-  await page.goto(fixture + '?manyProjects')
-  await page.getByRole('button', { name: 'Open navigation' }).click()
-  const sidebar = page.locator('aside[aria-label="Task sidebar"]')
-  await expect(sidebar.getByRole('button', { name: 'Project', exact: true })).toHaveCount(0)
-  await expect(sidebar.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0)
-  await expect(sidebar.getByRole('button', { name: 'Board', exact: true })).toBeVisible()
-  expect(await sidebar.evaluate((element) => element.scrollWidth === element.clientWidth)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath('sidebar-workspace-wide.png') })
-})
-
 test('the Sessions create button is shown and / focuses search without stealing typing', async ({ page }) => {
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')

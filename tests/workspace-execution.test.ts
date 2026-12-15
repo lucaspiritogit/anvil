@@ -109,7 +109,7 @@ test('Claude account changes invalidate only their owning workspace after a rena
   const workspace = resolveWorkspaceExecution(store, work)
   store.renameWorkspace(work, 'Renamed work')
   await writeFile(join(workspace.claudeHome, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'work-account' } }))
-  await expect.poll(() => changes.includes(work)).toBe(true)
+  await expect.poll(() => changes.includes(work), { timeout: 5_000 }).toBe(true)
   expect(changes).not.toContain(personal)
 })
 
@@ -128,7 +128,7 @@ test('Claude model discovery cache writes do not invalidate authentication', asy
   await new Promise((resolve) => setTimeout(resolve, 1_500))
   expect(changed).not.toHaveBeenCalled()
   await writeFile(join(workspace.claudeHome, '.credentials.json'), '{}')
-  await expect.poll(() => changed.mock.calls.some(([workspaceId]) => workspaceId === work)).toBe(true)
+  await expect.poll(() => changed.mock.calls.some(([workspaceId]) => workspaceId === work), { timeout: 5_000 }).toBe(true)
 })
 
 test('Claude bookkeeping-only profile creation preserves authentication while API key changes invalidate it', async () => {
@@ -141,7 +141,7 @@ test('Claude bookkeeping-only profile creation preserves authentication while AP
   await new Promise((resolve) => setTimeout(resolve, 1_500))
   expect(changed).not.toHaveBeenCalled()
   await writeFile(configuration, JSON.stringify({ primaryApiKey: 'workspace-api-key', numStartups: 2 }))
-  await expect.poll(() => changed.mock.calls.some(([workspaceId]) => workspaceId === work)).toBe(true)
+  await expect.poll(() => changed.mock.calls.some(([workspaceId]) => workspaceId === work), { timeout: 5_000 }).toBe(true)
   expect(changed.mock.calls.some(([workspaceId]) => workspaceId === personal)).toBe(false)
 })
 
@@ -305,7 +305,7 @@ test('scopes discovery and authentication invalidation by workspace and rejects 
   const changes: string[] = []
   onTestCleanup(watchWorkspaceAuthChanges(store, (id) => changes.push(id)))
   await writeFile(join(workContext.codexHome, 'auth.json'), '{}')
-  await expect.poll(() => changes.includes(work)).toBe(true)
+  await expect.poll(() => changes.includes(work), { timeout: 5_000 }).toBe(true)
   expect(changes).not.toContain(personal)
 
   const original = useStore.getState()

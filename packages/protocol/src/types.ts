@@ -750,9 +750,6 @@ export interface Settings {
   chatLinkBrowser?: 'anvil' | 'system'
   autoCompactContext?: boolean
   contextCompactionThreshold?: number
-  memoryEnabled: boolean
-  memoryEmbeddingModel: string
-  ollamaBaseUrl: string
   fontSize: number
   overviewBackgroundMode: 'color' | 'image'
   overviewBackgroundColor: string

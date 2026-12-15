@@ -57,8 +57,7 @@ test('independent settings and composer choices survive selection, rename and SQ
   const original = snapshot()
   const work = call('workspaces:create', ' Work ')
   const patch: Partial<Settings> = {
-    fontSize: 18, defaultAgentId: 'codex', defaultModel: 'work-model', memoryEnabled: true,
-    memoryEmbeddingModel: 'custom-model', ollamaBaseUrl: 'http://localhost:1234/v1',
+    fontSize: 18, defaultAgentId: 'codex', defaultModel: 'work-model',
     overviewBackgroundMode: 'image', overviewBackgroundColor: '#123456', overviewWallpaperId: 'work.png',
     caffeineMode: true,
     keybindings: { toggleSidebar: 'Mod+Shift+B', focusTaskComposer: 'Mod+Shift+N', cycleThinking: 'Mod+Shift+T' }
@@ -278,6 +277,7 @@ test('an explicit no-project choice survives workspace switching, hydration and 
   expect(useStore.getState().activeProjectId).toBeNull()
   store.close()
   store = new Store(database, options)
+  registerWorkspaceHandlers(rendererIpc, store, broadcast)
   rendererBridge()
   await useStore.getState().load()
   expect(useStore.getState().projects).toHaveLength(1)

@@ -57,7 +57,7 @@ test('completed local tasks ship and push their scoped changes', async ({ page }
   })
 
   await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toBeVisible()
-  await page.getByRole('button', { name: /^Ship( to |$)/ }).click({ delay: 1000 })
+  await page.getByRole('button', { name: /^Ship( to |$)/ }).click({ delay: 1500 })
   await expect(page.getByRole('button', { name: /^Ship( to |$)/ })).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { lastShip: unknown }).lastShip)).toEqual({ taskId: 'review', push: true })
   await expect(page.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)

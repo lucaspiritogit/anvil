@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 /** Exercise existing flows as a returning user with an explicit saved selection. */
 export async function restoreComposerSelection(page: Page): Promise<void> {
@@ -48,52 +48,4 @@ export async function chooseProject(trigger: import('@playwright/test').Locator,
   const dialog = trigger.page().getByRole('dialog', { name: 'Choose project', exact: true })
   await dialog.getByRole('searchbox', { name: 'Search projects', exact: true }).fill(query)
   await dialog.getByRole('button', { name, exact: true }).click()
-}
-
-export async function chooseMenuOption(trigger: import('@playwright/test').Locator, name: string): Promise<void> {
-  await trigger.click()
-  const label = await trigger.getAttribute('aria-label')
-  await trigger.page().getByRole('listbox', { name: label ?? undefined, exact: true }).getByRole('option', { name, exact: true }).click()
-}
-
-export async function expectMenuOptions(trigger: import('@playwright/test').Locator, names: string[]): Promise<void> {
-  await trigger.click()
-  const label = await trigger.getAttribute('aria-label')
-  const listbox = trigger.page().getByRole('listbox', { name: label ?? undefined, exact: true })
-  await expect(listbox.getByRole('option')).toHaveCount(names.length)
-  for (const [index, name] of names.entries()) await expect(listbox.getByRole('option').nth(index)).toHaveAccessibleName(name)
-  await trigger.page().keyboard.press('Escape')
-  await expect(listbox).toBeHidden()
-}
-
-/** The thinking level shown on a model picker's trigger, next to the model name. */
-export function effortOf(trigger: import('@playwright/test').Locator): import('@playwright/test').Locator {
-  return trigger.locator('[data-effort]')
-}
-
-/** The thinking levels on the reasoning slider of the open picker, after previewing a model; the selected model when no name is given. */
-export async function effortRow(dialog: import('@playwright/test').Locator, model?: string): Promise<import('@playwright/test').Locator> {
-  const button = model ? dialog.getByRole('button', { name: model, exact: true }) : dialog.locator('button[data-model][aria-pressed="true"]')
-  await button.hover()
-  return dialog.getByRole('complementary', { name: 'Model details' }).getByRole('radio')
-}
-
-/** Open the model picker, check the thinking levels on the selected model's row, then close it. */
-export async function expectEfforts(trigger: import('@playwright/test').Locator, names: string[]): Promise<void> {
-  await trigger.click()
-  const dialog = trigger.page().getByRole('dialog', { name: 'Choose model', exact: true })
-  const levels = await effortRow(dialog)
-  await expect(levels).toHaveCount(names.length)
-  for (const [index, name] of names.entries()) await expect(levels.nth(index)).toHaveAccessibleName(name)
-  await trigger.page().keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
-}
-
-/** Pick a thinking level on the reasoning slider for the selected model, or for another model to choose both at once. */
-export async function chooseEffort(trigger: import('@playwright/test').Locator, name: string, model?: string): Promise<void> {
-  await trigger.click()
-  const dialog = trigger.page().getByRole('dialog', { name: 'Choose model', exact: true })
-  await (await effortRow(dialog, model)).and(dialog.getByRole('radio', { name, exact: true })).click()
-  await trigger.page().keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
 }

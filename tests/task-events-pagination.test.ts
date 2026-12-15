@@ -3,9 +3,6 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { Store } from '../apps/server/src/store'
-import { createTaskMemory } from '../apps/server/src/memory/task-memory'
-import type { ProjectMemory, CompletedTaskMemory } from '../apps/server/src/memory/project-memory'
-import type { TaskContext } from '../apps/server/src/tasks/context'
 import type { TaskEvent, TaskEventsPage, TaskEventsRequest } from '@anvil/protocol/types'
 import { DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
 import { handlers, testHome } from './issue-tracker-doubles'
@@ -142,21 +139,14 @@ test('old explicit stop markers still prevent restart recovery beyond the maximu
   expect(reopened.getTask('other')).toMatchObject({ status: 'pending', deliveryStatus: 'agent_failed' })
 })
 
-test('memory receives the final message even after thousands of tool events', async () => {
+test('the task report keeps the final message even after thousands of tool events', () => {
   const { store } = setup()
   append(store, 600, 'task', 'message')
   store.transaction(() => {
     for (let index = 600; index < 5100; index++) store.appendEvent(event(index))
   })
   expect(store.readEvents('task').every((entry) => entry.category === 'tool_result')).toBe(true)
-  store.setSettings({ memoryEnabled: true })
-  const remember = vi.fn<(input: CompletedTaskMemory) => Promise<void>>(async () => {})
-  const projectMemory: ProjectMemory = { connect: async () => {}, close: async () => {}, forgetProject: async () => {}, recall: async () => [], rememberCompletedTask: remember }
-  const getDiff = vi.fn<TaskContext['gitDelivery']['getDiff']>()
-  const memory = createTaskMemory({ store, gitDelivery: { getDiff } as unknown as TaskContext['gitDelivery'] }, projectMemory)
-  await memory.rememberCompletedTask(store.getTask('task')!, testHome)
-  expect(remember).toHaveBeenCalledOnce()
-  const input = remember.mock.calls[0][0]
-  expect(input.report.length).toBeLessThanOrEqual(1600)
-  expect(input.report).toMatch(/Event 599$/)
+  const report = store.getTaskReport('task')!
+  expect(report.length).toBeLessThanOrEqual(1600)
+  expect(report).toMatch(/Event 599$/)
 })

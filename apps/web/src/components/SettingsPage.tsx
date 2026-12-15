@@ -24,7 +24,6 @@ import { btn, cn, field } from '../ui'
 import { DEFAULT_KEYBINDINGS, formatAccelerator, SHORTCUTS } from '@anvil/protocol/keybindings'
 import type { Keybindings, ShortcutDefinition } from '@anvil/protocol/keybindings'
 import { DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
-import { DEFAULT_EMBEDDING_MODEL, DEFAULT_OLLAMA_BASE_URL } from '@anvil/protocol/memory-settings'
 import { DEFAULT_DIFF_THEMES, DIFF_THEME_NAMES, type DiffThemes } from '@anvil/protocol/diff-themes'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
@@ -554,9 +553,6 @@ export function SettingsPage(): JSX.Element {
     contentRef.current?.scrollTo(0, 0)
     dialogRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [section])
-  const [memoryEnabled, setMemoryEnabled] = useState(false)
-  const [memoryEmbeddingModel, setMemoryEmbeddingModel] = useState(DEFAULT_EMBEDDING_MODEL)
-  const [ollamaBaseUrl, setOllamaBaseUrl] = useState(DEFAULT_OLLAMA_BASE_URL)
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE)
   const [diffThemes, setDiffThemes] = useState<DiffThemes>(DEFAULT_DIFF_THEMES)
   const [crewDefaults, setCrewDefaults] = useState<CrewDefaults>(DEFAULT_CREW_DEFAULTS)
@@ -597,9 +593,6 @@ export function SettingsPage(): JSX.Element {
     initialSettings.current = hydrated
     setAppearance({ overviewBackgroundMode: hydrated.overviewBackgroundMode,
       overviewBackgroundColor: hydrated.overviewBackgroundColor, overviewWallpaperId: hydrated.overviewWallpaperId })
-    setMemoryEnabled(hydrated.memoryEnabled)
-    setMemoryEmbeddingModel(hydrated.memoryEmbeddingModel)
-    setOllamaBaseUrl(hydrated.ollamaBaseUrl)
     setFontSize(hydrated.fontSize)
     setDiffThemes(hydrated.diffThemes ?? DEFAULT_DIFF_THEMES)
     setCrewDefaults(hydrated.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
@@ -820,41 +813,6 @@ export function SettingsPage(): JSX.Element {
                 <span className="text-sm text-dim">Open settings</span>
                 <kbd className="border border-line px-2.5 py-1 font-mono text-xs text-dim">{formatAccelerator('Mod+,', IS_MAC)}</kbd>
               </div>
-            </SettingsPanel>}
-            {section === 'memory' && <SettingsPanel title="Project memory">
-              <ToggleRow
-                title="Enable project memory"
-                description="Save completed task context and include relevant memories in future tasks. Off by default."
-                checked={memoryEnabled}
-                disabled={!settings}
-                onChange={(value) => {
-                  setMemoryEnabled(value)
-                  persist({ memoryEnabled: value })
-                }}
-              />
-              {memoryEnabled && <div className="grid gap-x-4 px-4 pt-3.5 min-[640px]:grid-cols-2">
-                <label className={field.wrap}>
-                  <span className={field.label}>Embedding model</span>
-                  <input aria-label="Embedding model" className={cn(field.sized, 'font-mono text-xs')} list="embedding-models" value={memoryEmbeddingModel}
-                    onChange={(event) => {
-                      const value = event.target.value
-                      setMemoryEmbeddingModel(value)
-                      persist({ memoryEmbeddingModel: value.trim() }, { memoryEmbeddingModel: value })
-                    }} spellCheck={false} />
-                  <datalist id="embedding-models"><option value={DEFAULT_EMBEDDING_MODEL} /></datalist>
-                  <small className={field.hint}>Choose or enter an installed Ollama model with 1,024-dimensional embeddings.</small>
-                </label>
-                <label className={field.wrap}>
-                  <span className={field.label}>Ollama base URL</span>
-                  <input aria-label="Ollama base URL" className={cn(field.sized, 'font-mono text-xs')} type="url" value={ollamaBaseUrl}
-                    onChange={(event) => {
-                      const value = event.target.value
-                      setOllamaBaseUrl(value)
-                      persist({ ollamaBaseUrl: value.trim() }, { ollamaBaseUrl: value })
-                    }} spellCheck={false} />
-                  <small className={field.hint}>Use the OpenAI-compatible endpoint, including /v1.</small>
-                </label>
-              </div>}
             </SettingsPanel>}
             {section === 'connections' && <ConnectionsSettings workspaceId={workspaceId} />}
             {section === 'crews' && <WorkflowLibrary defaults={crewDefaults} agents={agents}

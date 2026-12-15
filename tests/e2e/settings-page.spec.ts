@@ -41,33 +41,6 @@ test('Command+, opens settings on macOS and shortcuts remain editable', async ({
   await expect(shortcut).toBeVisible()
 })
 
-test('memory starts disabled and saves its model and Ollama URL', async ({ page }, testInfo) => {
-  await page.goto(fixture)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const navigation = page.getByRole('navigation', { name: 'Settings sections' })
-  await navigation.getByRole('button', { name: 'Memory', exact: true }).click()
-  const toggle = page.getByRole('checkbox', { name: /Enable project memory/ })
-  await expect(toggle).not.toBeChecked()
-  await expect(page.getByLabel('Embedding model', { exact: true })).toHaveCount(0)
-  await expect(page.getByLabel('Ollama base URL', { exact: true })).toHaveCount(0)
-  await toggle.check()
-  await expect(page.getByLabel('Embedding model', { exact: true })).toHaveValue('mxbai-embed-large')
-  await expect(page.getByLabel('Ollama base URL', { exact: true })).toHaveValue('http://localhost:11434/v1')
-  await page.getByLabel('Embedding model', { exact: true }).fill('  custom-embedding-model  ')
-  await page.getByLabel('Ollama base URL', { exact: true }).fill('  http://127.0.0.1:11434/v1  ')
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('settings-memory.png') })
-  await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await navigation.getByRole('button', { name: 'Memory', exact: true }).click()
-  await expect(toggle).toBeChecked()
-  await expect(page.getByLabel('Embedding model', { exact: true })).toHaveValue('custom-embedding-model')
-  await toggle.uncheck()
-  await expect.poll(() => page.evaluate(() => window.anvil.settings.get())).toMatchObject({
-    memoryEnabled: false, memoryEmbeddingModel: 'custom-embedding-model', ollamaBaseUrl: 'http://127.0.0.1:11434/v1'
-  })
-})
-
 test('Connections offers only Tailscale sharing', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -77,20 +50,17 @@ test('Connections offers only Tailscale sharing', async ({ page }) => {
   await connectionsButton.click()
   await expect(page.getByRole('heading', { name: 'Connect to remote server' })).toHaveCount(0)
 
-  const toggle = page.getByRole('checkbox', { name: /Allow other devices/ })
   const tailscale = page.getByRole('checkbox', { name: /^Tailscale HTTPS/ })
-  await expect(toggle).toHaveCount(0)
   await expect(tailscale).not.toBeChecked()
   await expect(tailscale).toBeEnabled()
   await tailscale.click()
   await expect(tailscale).toBeChecked()
   await tailscale.click()
   await expect(tailscale).not.toBeChecked()
-  await expect(page.getByLabel('Server password')).toHaveCount(0)
 })
 
 test('Electron Connections validates, reconnects, restores, and resets its server target', async ({ page }) => {
-  await page.goto(`${fixture}?electron&connectionConfigured`)
+  await page.goto(`${fixture}?electron`)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Connections', exact: true }).click()
 

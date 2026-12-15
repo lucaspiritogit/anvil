@@ -33,9 +33,6 @@ test('HTTP exposes health, snapshots and validated domain handlers on loopback',
   expect(invalid.status).toBe(400)
   expect(await invalid.json()).toMatchObject({ error: expect.stringContaining('Invalid IPC request') })
   expect((await rpc('__proto__')).status).toBe(400)
-  expect((await rpc('designs:list', 'default')).status).toBe(400)
-  expect((await rpc('connections:configure', { workspaceId: 'default', allowOtherDevices: true, password: 'unused' })).status).toBe(400)
-  expect((await fetch(`${url}/design-files/token/design/frame.html`)).status).toBe(404)
   const path = mkdtempSync(join(testHome, 'http-project-'))
   expect(await (await rpc('projects:browse', { path })).json()).toMatchObject({ path, directories: [] })
   const project = await (await rpc('projects:add', { path })).json() as { id: string; path: string }

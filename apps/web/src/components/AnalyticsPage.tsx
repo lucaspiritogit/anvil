@@ -1,19 +1,15 @@
 import type { JSX, ReactNode } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DITHER_KIT_URL } from '@anvil/protocol/external-links'
-import type { AnalyticsBreakdown, AnalyticsDailyPoint, TaskStatus, WorkspaceAnalytics } from '@anvil/protocol/types'
+import type { AnalyticsBreakdown, AnalyticsDailyPoint, WorkspaceAnalytics } from '@anvil/protocol/types'
 import { AreaChart, LineChart } from '@dither-kit/area-chart'
 import { Area, Line } from '@dither-kit/area'
 import { BarChart } from '@dither-kit/bar-chart'
 import { Bar } from '@dither-kit/bar'
-import { BlockLegend } from '@dither-kit/block-legend'
 import type { ChartConfig } from '@dither-kit/chart-context'
 import { ActiveDot } from '@dither-kit/dot'
 import { Grid } from '@dither-kit/grid'
 import { Legend } from '@dither-kit/legend'
-import type { DitherColor } from '@dither-kit/palette'
-import { PieChart } from '@dither-kit/pie-chart'
-import { Pie } from '@dither-kit/pie'
 import { ReferenceLine } from '@dither-kit/reference-line'
 import { Tooltip } from '@dither-kit/tooltip'
 import { XAxis } from '@dither-kit/x-axis'
@@ -25,14 +21,6 @@ import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { AsciiMeter, ASCII_METER_TONE, asciiBar } from './AsciiMeter'
 import { ProviderIcon } from './ProviderIcon'
-
-const STATUS_CONFIG: Record<TaskStatus, { label: string; color: DitherColor }> = {
-  pending: { label: 'Pending', color: 'orange' },
-  running: { label: 'Running', color: 'blue' },
-  succeeded: { label: 'Succeeded', color: 'green' },
-  failed: { label: 'Failed', color: 'red' },
-  cancelled: { label: 'Cancelled', color: 'purple' }
-}
 
 const TOKEN_CONFIG: ChartConfig = {
   totalTokens: { label: 'Tokens', color: 'blue' }
@@ -194,47 +182,6 @@ export function TokenMixChart({ daily }: { daily: AnalyticsDailyPoint[] }): JSX.
           <Bar dataKey="outputTokens" variant="hatched" isClickable />
         </BarChart>
       </div>
-    </div>
-  )
-}
-
-export function OutcomesDonut({ counts }: { counts: Record<TaskStatus, number> }): JSX.Element | null {
-  const data = useMemo(
-    () => (Object.keys(STATUS_CONFIG) as TaskStatus[])
-      .filter((status) => counts[status] > 0)
-      .map((status) => ({ status, count: counts[status] })),
-    [counts]
-  )
-  const config = useMemo(() => {
-    const result: ChartConfig = {}
-    for (const row of data) result[row.status] = STATUS_CONFIG[row.status]
-    return result
-  }, [data])
-
-  if (data.length === 0) return null
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="h-40 w-full">
-        <PieChart
-          data={data}
-          config={config}
-          dataKey="count"
-          nameKey="status"
-          innerRadius={0.62}
-          bloom="low"
-          margins={{ top: 6, right: 6, bottom: 6, left: 6 }}
-        >
-          <Tooltip />
-          <Pie variant="dotted" />
-        </PieChart>
-      </div>
-      <BlockLegend
-        config={config}
-        values={Object.fromEntries(data.map((row) => [row.status, row.count]))}
-        valueFormatter={count}
-        align="center"
-      />
     </div>
   )
 }

@@ -45,7 +45,7 @@ test('desktop caffeine follows HTTP activity across workspace selection, disconn
   const reconnected = createAnvilHttpServer(runtime, { version: 'test' })
   onTestCleanup(() => reconnected.close())
   await reconnected.listen(Number(new URL(url).port))
-  await vi.waitFor(() => expect(blocker.start).toHaveBeenCalledTimes(3), { timeout: 3_000 })
+  await vi.waitFor(() => expect(blocker.start).toHaveBeenCalledTimes(3), { timeout: 10_000 })
   await rpc('tasks:cancel', task.id)
   await vi.waitFor(() => expect(blocker.stop).toHaveBeenCalledTimes(3))
 

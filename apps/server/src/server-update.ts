@@ -134,8 +134,6 @@ export function createServerUpdates(options: ServerUpdatesOptions) {
   return { state: (): ServerUpdateState => state, check, install }
 }
 
-export type ServerUpdates = ReturnType<typeof createServerUpdates>
-
 export interface ArchiveInstallerOptions {
   entry: string | undefined
   arguments: string[]

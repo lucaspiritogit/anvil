@@ -479,7 +479,6 @@ test('prefetching fills the cache without touching the active view and is cleare
   state().prefetchTaskEvents('a')
   state().prefetchTaskEvents('b')
   expect(read).toHaveBeenCalledTimes(2)
-  await vi.waitFor(() => expect(read.mock.results.at(-1)?.type).toBe('return'))
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(cached()).toBeUndefined()
   const gate = deferred<TaskEventsPage>()

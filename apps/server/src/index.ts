@@ -120,7 +120,6 @@ async function main(): Promise<void> {
     runtime = createAnvilRuntime({
       dataDirectory,
       migrationsDirectory: join(__dirname, 'db', 'migrations'),
-      memoryMigrationsDirectory: join(__dirname, 'memory', 'migrations'),
       tailscale,
       headlessAccess,
       browserTools,

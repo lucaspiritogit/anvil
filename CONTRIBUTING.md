@@ -23,14 +23,12 @@ npm run dev
 
 Development runs use `~/.anvil-composer-dev/`. Packaged apps use
 `~/.anvil-composer/`, preserving existing projects and settings. The SQLite
-database, settings, GitHub credentials, wallpapers, and embedded project memory
-are separate. Development starts with an empty project list.
+database, settings, GitHub credentials, and wallpapers are separate. Development starts with an empty project list.
 
 For self-development, use the installed app to run an agent on the Anvil repo
 and `npm run dev` to try its changes after merging the task branch. Both apps
 can stay open. Tasks use separate worktrees while issues in the Anvil issue
-tracker belong to the project checkout. A configured external PostgreSQL memory
-database also needs a separate URL if you want to isolate it.
+tracker belong to the project checkout.
 
 `npm run build` followed by `npm start` is still an unpackaged development run.
 The split uses Electron's `app.isPackaged`, not Vite's build mode. For
@@ -55,27 +53,24 @@ via Drizzle on Node's built-in SQLite driver: projects, tasks, events, comments,
 settings, and execution metadata. The Anvil issue tracker stores its parents,
 issues, dependencies, and validation evidence in this SQLite database. Each
 parent references the real Anvil task through
-`parent_issues.anvil_task_id`. Project memory has its own database.
+`parent_issues.anvil_task_id`.
 
-| Database | Schema | Generate migrations |
-| --- | --- | --- |
-| App state | `apps/server/src/db/schema.ts` | `npm run db:generate` |
-| Project memory | `apps/server/src/memory/schema.ts` | `npm run memory:generate` |
+The schema lives in `apps/server/src/db/schema.ts`; run `npm run db:generate`
+after changing it.
 
 Commit schema changes and generated migrations together. Anvil applies pending
 SQLite migrations on startup. To apply them without opening Anvil, quit the app
 and run `npm run db:migrate`.
 
-Repository database commands and `npm run memory:inspect` follow the selected
-workspace in development storage. They share `scripts/maintenance.cjs`; PGlite
-inspection reads that workspace's `memory/pglite` directory. Set
+Repository database commands follow the selected workspace in development
+storage. They share `scripts/maintenance.cjs`. Set
 `ANVIL_DATA_DIR="$HOME/.anvil-composer"` explicitly to maintain the packaged
 app's data after quitting that app.
 
 ## Reset app data
 
 Quit the development app before running either command. Both delete its SQLite
-app data and leave project memory untouched.
+app data.
 
 - `npm run db:drop` deletes `~/.anvil-composer-dev/workspaces/<name>/anvil.db`
   and its sidecar files, or the database under `ANVIL_DATA_DIR` when set.

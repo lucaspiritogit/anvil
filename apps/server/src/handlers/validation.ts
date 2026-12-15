@@ -2,7 +2,6 @@ import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMEN
 import { MIN_FONT_SIZE, MAX_FONT_SIZE, OVERVIEW_COLOR_PATTERN, WALLPAPER_ID_PATTERN } from '@anvil/protocol/appearance'
 import { parseTaskAttachments } from '@anvil/protocol/task-attachments'
 import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
-import { isOllamaBaseUrl } from '@anvil/protocol/memory-settings'
 import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import { BOARD_CARD_PRIORITIES, BOARD_CARD_STATUSES } from '@anvil/protocol/board'
@@ -117,12 +116,6 @@ const pushPreview = {
 }
 
 const settingsPatch = object<IpcRequests['settings:set']['patch']>({
-  memoryEnabled: optional(boolean),
-  memoryEmbeddingModel: optional(identifier),
-  ollamaBaseUrl: optional((value, field) => {
-    if (!isOllamaBaseUrl(value)) invalid(field, 'must be an HTTP or HTTPS base URL without credentials, query, or fragment')
-    return value
-  }),
   fontSize: optional(number(MIN_FONT_SIZE, MAX_FONT_SIZE)),
   overviewBackgroundMode: optional(oneOf('color', 'image')),
   overviewBackgroundColor: optional(text(7, true, OVERVIEW_COLOR_PATTERN)),

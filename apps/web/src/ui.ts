@@ -109,9 +109,3 @@ export const modal = {
   section: 'pt-1.5 mt-1.5 border-t border-line',
   toggle: 'flex gap-2.5 items-start p-3 mt-0.5 mb-3 border border-line bg-raised'
 }
-
-/** Small print under a field or beside a modal's buttons; sits tight to what it follows. */
-export const hint = '-mt-1.5 mb-3 text-xs text-dim'
-
-/** A card on the overview: the raised, outlined block sections sit in. */
-export const card = 'p-[18px] bg-raised border border-line'

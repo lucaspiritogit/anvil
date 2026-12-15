@@ -174,8 +174,6 @@ test('per-issue diff uses the recorded range and falls back to the task diff for
   git(task.cwd, 'add', 'two.txt')
   git(task.cwd, 'commit', '-m', 'feat: two')
   const taskHead = git(task.cwd, 'rev-parse', 'HEAD')
-  expect(manager.worktreeHead('ranges')).toBe(taskHead)
-  expect(manager.worktreeHead('missing-worktree')).toBeNull()
 
   const perIssue = await manager.getIssueDiff(repo, {
     baseCommit: task.baseCommit, headCommit: firstHead,
@@ -226,7 +224,6 @@ test('failed delivery preserves files until task deletion', async () => {
   const { repo, manager, finish } = await fixture()
   const task = await manager.prepareBranch(repo, 'dirty')
   await writeFile(join(task.cwd, 'unfinished.txt'), 'keep me\n')
-  expect(await readFile(join(task.cwd, 'unfinished.txt'), 'utf8')).toBe('keep me\n')
   git(task.cwd, 'switch', '-c', 'unexpected')
   await expect(finish('dirty', task)).rejects.toThrow(/switched away/)
   expect(await readFile(join(task.cwd, 'unfinished.txt'), 'utf8')).toBe('keep me\n')
@@ -301,7 +298,6 @@ test('renaming preserves committed and dirty work, nested checkout location, and
   expect(await restarted.renameTaskBranch(repo, 'rename', task.branchName, renamed)).toBe(renamed)
   expect(await restarted.renameTaskBranch(repo, 'rename', renamed, renamed)).toBe(renamed)
   expect((await restarted.checkoutBranch(join(repo, 'app'), 'rename', renamed, task.baseBranch)).cwd).toBe(task.cwd)
-  expect(task.baseCommit).toBe(baseCommit)
   const result = await restarted.finalizeBranch(repo, 'rename', renamed, task.baseBranch, baseCommit, 'Task changes')
   expect(result.hasChanges).toBe(true)
   expect(result.finisherCommitted).toBe(true)

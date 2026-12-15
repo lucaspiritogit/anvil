@@ -21,7 +21,7 @@ Use the desktop app or run a standalone server locally or through Tailscale HTTP
   worktrees, and storage on your host, so the whole product stack stays open
   source and self-hosted.
 - **Separates your workspaces.** Each workspace keeps its own projects,
-  agent accounts, credentials, task history, settings, and project memory.
+  agent accounts, credentials, task history, and settings.
 - **Runs locally, opens anywhere.** Agents, repositories, and data stay on the
   host machine. Use Anvil from its desktop app or connect through a browser over
   Tailscale HTTPS.
@@ -137,38 +137,9 @@ Anvil supports connecting your subscription using a one-time device code. If dev
 ssh -N -L 1455:localhost:1455 your-user@your-server
 ```
 
-## Project memory
-
-Project memory is off by default. Enable it in **Settings > Memory** to save
-completed-task context and include relevant memories in future tasks. The enabled
-backend defaults to embedded PGlite with pgvector. Embedding model and Ollama URL
-preferences are stored in SQLite; their defaults match `.env.example`. Changes
-apply to subsequent memory requests without restarting Anvil. Models must produce
-1,024-dimensional embeddings; retrieval uses entries indexed with the selected model.
-PostgreSQL is available for self-hosted setups. Ollama generates embeddings
-locally.
-
-To run with local embeddings, start Ollama and load the environment before
-launching Anvil:
-
-```sh
-cp .env.example .env
-docker compose up -d ollama
-docker compose run --rm ollama-pull
-set -a
-. ./.env
-set +a
-npm run dev
-```
-
-Compose runs only the supporting services. Run Anvil on the host with
-`npm run dev`. For PostgreSQL, set `ANVIL_MEMORY_BACKEND=postgres` in
-`.env` and run `docker compose run --rm migrate` before launching Anvil.
-See [.env.example](.env.example) for memory and embedding settings.
-
 ## Philosophy
 
-Your tasks, diffs, and project memory live on hardware you control. You can run and extend both the client and the server.
+Your tasks and diffs live on hardware you control. You can run and extend both the client and the server.
 
 Coding agents have changed programming, but an agent is still a tool.
 In Anvil, it is an instrument you point at a problem, like a compiler or a test
@@ -178,8 +149,8 @@ Treating agents as teammates, with personalities and conversations you steer
 turn by turn, shifts decisions away from the developer. Anvil keeps the focus on
 the work and the diff you review.
 
-Anvil runs against agent CLIs on your own machines, keeps storage, repositories,
-and memory local, and ships the server as something you can run yourself. Your
+Anvil runs against agent CLIs on your own machines, keeps storage and
+repositories local, and ships the server as something you can run yourself. Your
 work outlives any single model or vendor.
 
 Researching and asking questions are completely valid ways to use AI. But

@@ -58,11 +58,11 @@ test('Claude on Linux and Windows keeps the workspace home without consulting th
 })
 
 test('Claude auth on Windows restores the native desktop profile so the opened browser starts normally', () => {
-  native.userInfo.mockReset().mockReturnValue({ homedir: 'C:\Users\native' })
+  native.userInfo.mockReset().mockReturnValue({ homedir: 'C:\\Users\\native' })
   const inherited = {
-    PATH: process.env.PATH, USERPROFILE: 'C:\Users\native', APPDATA: 'C:\Users\native\AppData\Roaming',
-    LOCALAPPDATA: 'C:\Users\native\AppData\Local', ProgramFiles: 'C:\Program Files', 'ProgramFiles(x86)': 'C:\Program Files (x86)',
-    ProgramData: 'C:\ProgramData', ANTHROPIC_API_KEY: 'personal-key', CLAUDE_CONFIG_DIR: '/personal-claude'
+    PATH: process.env.PATH, USERPROFILE: 'C:\\Users\\native', APPDATA: 'C:\\Users\\native\\AppData\\Roaming',
+    LOCALAPPDATA: 'C:\\Users\\native\\AppData\\Local', ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+    ProgramData: 'C:\\ProgramData', ANTHROPIC_API_KEY: 'personal-key', CLAUDE_CONFIG_DIR: '/personal-claude'
   }
   const { workspace } = fixture(inherited)
   const environment = claudeAuthEnvironment(workspace, 'win32', inherited)

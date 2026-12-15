@@ -62,15 +62,3 @@ export function loadWallpaper(
   inFlight.set(key, request)
   return request
 }
-
-/** Drop the cached entry so the next load re-reads and re-decodes the wallpaper. */
-export function invalidateWallpaper(wallpaperId: string, workspaceId = 'default'): void {
-  const key = JSON.stringify([workspaceId, wallpaperId])
-  entries.delete(key)
-  inFlight.delete(key)
-}
-
-/** Test hook: swap the underlying reader. */
-export function setWallpaperCacheSource(next: WallpaperReader | null): void {
-  source = next ? { read: next } : defaultSource
-}

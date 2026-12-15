@@ -1,5 +1,4 @@
 import type { Task } from './types'
-import { isLocalTask } from './task-checkout'
 
 const WORKING_DELIVERY_STATUSES: ReadonlySet<Task['deliveryStatus']> = new Set([
   'finalizing',
@@ -20,14 +19,6 @@ export function isTaskFinishedUnseen(task: Task, seenAt: number | undefined): bo
   if (task.settledAt !== undefined || isTaskWorking(task)) return false
   if (task.status !== 'succeeded' && task.status !== 'failed') return false
   return taskActivityAt(task) > (seenAt ?? 0)
-}
-
-export function taskNeedsReview(task: Task, seenAt: number | undefined): boolean {
-  if (task.status !== 'succeeded' || task.settledAt !== undefined) return false
-  if (task.deliveryStatus === 'reviewable') return true
-  if (task.deliveryStatus === 'approved') return false
-  if (isLocalTask(task) || task.deliveryStatus === 'no_changes') return isTaskFinishedUnseen(task, seenAt)
-  return false
 }
 
 export type TaskInboxGroup = 'needs-you' | 'working' | 'done'

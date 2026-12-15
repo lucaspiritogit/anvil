@@ -101,5 +101,3 @@ const api = createAnvilApi('anvil://app', {
 })
 
 contextBridge.exposeInMainWorld('anvil', api)
-
-export type { AnvilApi } from '@anvil/client-api'

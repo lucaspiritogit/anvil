@@ -126,16 +126,3 @@ export function catalogueModelOptions(catalogue: ProviderModelList | undefined, 
   }
   return options
 }
-
-export function groupModelsByProvider(options: ModelOption[]): { providerId: string; providerName: string; models: ModelOption[] }[] {
-  const groups = new Map<string, { providerId: string; providerName: string; models: ModelOption[] }>()
-  for (const option of options) {
-    let group = groups.get(option.providerId)
-    if (!group) {
-      group = { providerId: option.providerId, providerName: option.providerName, models: [] }
-      groups.set(option.providerId, group)
-    }
-    group.models.push(option)
-  }
-  return [...groups.values()]
-}

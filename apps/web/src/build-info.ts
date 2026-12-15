@@ -29,7 +29,3 @@ export const buildInfo: Readonly<BuildInfo> = Object.freeze({
   version,
   releaseBuild
 })
-
-export function isKnownBuildSha(value: string): boolean {
-  return COMMIT_SHA_PATTERN.test(value)
-}

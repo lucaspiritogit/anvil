@@ -327,7 +327,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     expect(initial[4].params.sandbox).toBe('danger-full-access')
     expect(initial[4].params.cwd).toBe(directory)
     expect(initial[4].params.model).toBe('test-model')
-    expect(initial[4].params.config, 'Anvil tasks use project memory, not unrelated Codex personal context').toStrictEqual({
+    expect(initial[4].params.config, 'Anvil tasks do not use unrelated Codex personal context').toStrictEqual({
       'memories.use_memories': false,
       'memories.generate_memories': false,
       'features.recommended_plugins': false,
@@ -587,7 +587,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     })
     const cancelledExit = once(cancellation, 'exit')
     cancellation.start({ ...input, agent: getAgent('codex')! })
-    cancellation.cancelAll()
+    cancellation.cancel(input.taskId)
     expect(((await cancelledExit) as [ExitInfo])[0].cancelled).toBe(true)
     expect(cancellation.isRunning(input.taskId)).toBe(false)
 
@@ -595,7 +595,7 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     await Promise.all(clients.map((executor) => executor.close()))
     await rm(directory, { recursive: true, force: true })
   }
-}, 30_000)
+})
 
 test('sends exact inline image data to Codex and rejects models without vision', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'anvil-codex-images-'))

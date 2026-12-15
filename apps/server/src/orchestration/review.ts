@@ -1,6 +1,6 @@
 import {
   DEFAULT_REVIEW_LENSES, REVIEW_LENSES, REVIEW_LENS_LABEL,
-  type Crew, type CrewFinding, type CrewFindingSet, type CrewIssue, type CrewSeat, type CrewWorker, type ReviewLens
+  type Crew, type CrewFinding, type CrewFindingSet, type CrewIssue, type CrewSeat, type CrewWorker
 } from '@anvil/protocol/crews'
 import type { ExitInfo } from '../agents/process-manager'
 import type { CrewPatternContext } from './engine'
@@ -162,10 +162,3 @@ export async function reviewWorkerFinished(context: CrewPatternContext, crew: Cr
     anvilContext: [...earlierWorkContext(context, taskId), fixPrompt(blocking)]
   })
 }
-
-export function forgetReviews(taskId: string): void {
-  for (const key of reviewed) if (key.startsWith(`${taskId}:`)) reviewed.delete(key)
-  reviewedHead.delete(taskId)
-}
-
-export const REVIEW_LENS_OPTIONS: { value: ReviewLens; label: string }[] = REVIEW_LENSES.map((lens) => ({ value: lens, label: REVIEW_LENS_LABEL[lens] }))

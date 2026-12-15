@@ -373,7 +373,7 @@ As built, differences from the outline below:
 - The parallel session cap applies per crew
   (`workflow.maxParallelSessions`, default 4), not per workspace.
 - Only the `single` pattern runs; it exists to prove the machinery end to
-  end. Crew tasks have no project-memory preamble yet.
+  end.
 - No composer UI yet (Phase 1), so crews can only be started through the
   API for now.
 - The migration is split into three parts (`crews`, `crew_worker_events`,

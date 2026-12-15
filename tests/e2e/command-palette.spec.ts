@@ -53,15 +53,13 @@ test('F1 opens once, restores focus, and yields to settings, terminals, dialogs,
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
-  const originalSelectInstalled = await page.evaluate(() => {
+  await page.evaluate(() => {
     const select = window.anvil.workspaces.select
     window.anvil.workspaces.select = async (id) => {
       await new Promise<void>((resolve) => window.addEventListener('fixture:finish-workspace-switch', () => resolve(), { once: true }))
       return select(id)
     }
-    return true
   })
-  expect(originalSelectInstalled).toBe(true)
   const workspaces = page.getByRole('group', { name: 'Workspaces', exact: true })
   const picker = workspaces.locator('button[aria-haspopup=dialog]')
   await picker.click()

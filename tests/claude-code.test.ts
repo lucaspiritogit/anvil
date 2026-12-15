@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { ClaudeCodeClient } from '../apps/server/src/agents/claude-code'
 import { ClaudeCodeOutput } from '../apps/server/src/agents/claude-code-output'
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
@@ -291,7 +291,7 @@ test('concurrent Claude tasks use separate processes and cancellation stops chil
   expect(parents).toHaveLength(2)
   expect(entries.some((entry) => entry.childPid)).toBe(true)
   for (const pid of [...parents.map((entry) => entry.pid), ...entries.flatMap((entry) => entry.childPid ? [entry.childPid] : [])]) {
-    expect(() => process.kill(pid, 0)).toThrow()
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow())
   }
 })
 
@@ -305,7 +305,7 @@ test('closing a workspace executor cancels its active turn and waits for descend
   await closed
   const entries = await f.entries()
   for (const pid of [entries[0].pid, ...entries.flatMap((entry) => entry.childPid ? [entry.childPid] : [])]) {
-    expect(() => process.kill(pid, 0)).toThrow()
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow())
   }
   expect((await f.client.execute({ ...f.input, taskId: 'later' }, () => {})).status).toBe('failed')
 })

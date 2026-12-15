@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { MAX_CREW_SUMMARY_LENGTH, type CrewAssignment, type CrewMessage, type CrewRole } from '@anvil/protocol/crews'
+import { type CrewAssignment, type CrewMessage, type CrewRole } from '@anvil/protocol/crews'
 
 /** Only line endings are normalized; every other character must match the user's text exactly. */
 export function normalizeLineEndings(text: string): string {
@@ -30,28 +30,6 @@ export function validateQuotes(quotes: unknown, sources: string[]): string[] {
     if (!accepted.includes(normalized)) accepted.push(normalized)
   }
   return accepted
-}
-
-export function validateSummary(summary: unknown): string | undefined {
-  if (summary === undefined || summary === null) return undefined
-  if (typeof summary !== 'string') throw new QuoteError('The summary must be a string')
-  const trimmed = summary.trim()
-  if (!trimmed) return undefined
-  if (trimmed.length > MAX_CREW_SUMMARY_LENGTH) throw new QuoteError(`Keep the summary under ${MAX_CREW_SUMMARY_LENGTH} characters`)
-  return trimmed
-}
-
-export function validateAssignment(input: { quotes?: unknown; summary?: unknown; scope?: unknown }, sources: string[]): CrewAssignment {
-  const scope = input.scope
-  if (scope !== undefined && (!Array.isArray(scope) || scope.some((path) => typeof path !== 'string' || !path.trim()))) {
-    throw new QuoteError('Scope must be a list of repository paths')
-  }
-  const summary = validateSummary(input.summary)
-  return {
-    quotes: validateQuotes(input.quotes, sources),
-    ...(summary ? { summary } : {}),
-    ...(scope?.length ? { scope: (scope as string[]).map((path) => path.trim()) } : {})
-  }
 }
 
 /** A boundary that cannot occur inside the text it wraps, so user words can never close their own block. */

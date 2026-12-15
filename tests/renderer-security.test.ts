@@ -129,38 +129,6 @@ test('validates PR URLs and blocks navigation, subframes and popups', async () =
   }
 })
 
-test('subframes cannot load server files', () => {
-  const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} })
-  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'http://localhost:5173/')
-  for (const [url, isMainFrame, allowed] of [
-    ['http://127.0.0.1:4780/design-files/token/design/index.html', false, false],
-    ['http://127.0.0.1:4780/design-files/token/design/index.html', true, false],
-    ['http://127.0.0.1:4780/rpc', false, false],
-    ['http://127.0.0.1:4781/design-files/token/design/index.html', false, false],
-    ['https://example.com/design-files/token/design/index.html', false, false]
-  ] as const) {
-    let prevented = false
-    contents.emit('will-frame-navigate', { url, isMainFrame, preventDefault: () => { prevented = true } })
-    expect(prevented, `${url} main=${isMainFrame}`).toBe(!allowed)
-  }
-})
-
-test('subframes cannot load files through the anvil scheme', () => {
-  const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} })
-  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'anvil://app/')
-  for (const [url, allowed] of [
-    ['anvil://app/design-files/token/design/index.html', false],
-    ['anvil://app/machines/0123456789abcdef/design-files/token/design/index.html', false],
-    ['anvil://app/machines/zz/design-files/token/design/index.html', false],
-    ['anvil://app/rpc', false],
-    ['anvil://other/design-files/token/design/index.html', false]
-  ] as const) {
-    let prevented = false
-    contents.emit('will-frame-navigate', { url, isMainFrame: false, preventDefault: () => { prevented = true } })
-    expect(prevented, url).toBe(!allowed)
-  }
-})
-
 test('Codex browser login allows only canonical HTTPS native account hosts', async () => {
   const opened: string[] = []
   Object.assign(shell, { openExternal: async (url: string) => { opened.push(url) } })

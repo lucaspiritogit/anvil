@@ -5,8 +5,7 @@ import {
   isTaskFinishedUnseen,
   isTaskWorking,
   taskActivityAt,
-  taskInboxGroup,
-  taskNeedsReview
+  taskInboxGroup
 } from '@anvil/protocol/task-review'
 
 const makeTask = (patch: Partial<Task> = {}): Task => ({
@@ -16,29 +15,6 @@ const makeTask = (patch: Partial<Task> = {}): Task => ({
   inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0,
   filesChanged: 0, additions: 0, deletions: 0,
   ...patch
-})
-
-test('finished tasks of any checkout mode need review until they are seen', () => {
-  for (const checkoutMode of ['local', 'worktree'] as const) {
-    const task = makeTask({ checkoutMode })
-    expect(taskNeedsReview(task, undefined)).toBe(true)
-    expect(taskNeedsReview(task, 150)).toBe(true)
-    expect(taskNeedsReview(task, 250)).toBe(false)
-  }
-})
-
-test('reviewable delivery keeps the review state even after the task is seen', () => {
-  for (const checkoutMode of ['local', 'worktree'] as const) {
-    expect(taskNeedsReview(makeTask({ checkoutMode, deliveryStatus: 'reviewable' }), 250)).toBe(true)
-  }
-})
-
-test('approved, settled, and unfinished tasks never need review', () => {
-  expect(taskNeedsReview(makeTask({ deliveryStatus: 'approved' }), undefined)).toBe(false)
-  expect(taskNeedsReview(makeTask({ checkoutMode: 'local', deliveryStatus: 'approved' }), undefined)).toBe(false)
-  expect(taskNeedsReview(makeTask({ settledAt: 300 }), undefined)).toBe(false)
-  expect(taskNeedsReview(makeTask({ status: 'running', endedAt: undefined }), undefined)).toBe(false)
-  expect(taskNeedsReview(makeTask({ status: 'failed' }), undefined)).toBe(false)
 })
 
 test('unseen tracking compares against the finish time and includes failed tasks', () => {
