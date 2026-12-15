@@ -260,6 +260,26 @@ async function emitShot(page: Page, id: string, ts: number, media: { id?: string
   }, { id, ts, media })
 }
 
+test('the screenshot lightbox opens above a frozen browser snapshot and restores the live browser', async ({ page }) => {
+  await serveMedia(page)
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&electron&browser')
+  await eventTotal(page, 0)
+  await emitShot(page, 'shot', 1_000)
+  const body = page.locator('body')
+  const snapshot = page.getByRole('region', { name: 'Browser' }).locator('img')
+  await expect(body).toHaveAttribute('data-browser-visible', 'true')
+  await output(page).getByRole('button', { name: 'Open Screenshot from browser_screenshot' }).click()
+  const viewer = page.getByRole('dialog', { name: 'Screenshot viewer' })
+  await expect(viewer).toBeVisible()
+  await expect(body).toHaveAttribute('data-browser-visible', 'false')
+  await expect(snapshot).toBeVisible()
+  await expect.poll(() => snapshot.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await page.keyboard.press('Escape')
+  await expect(viewer).toBeHidden()
+  await expect(body).toHaveAttribute('data-browser-visible', 'true')
+  await expect(snapshot).toHaveCount(0)
+})
+
 test('a screenshot renders a thumbnail under its result and opens in the lightbox', async ({ page }) => {
   await serveMedia(page)
   await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1')

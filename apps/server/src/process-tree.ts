@@ -3,15 +3,22 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
+async function processTable() {
+  const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,ppid=,pgid=,stat='], { timeout: 1_000, maxBuffer: 4 * 1024 * 1024 })
+  return stdout.trim().split('\n').map((line) => line.trim().split(/\s+/))
+    .map(([pid, parent, group, state]) => ({
+      pid: Number(pid), parent: Number(parent), group: Number(group), zombie: state.startsWith('Z')
+    }))
+}
+
 /** Capture descendants before terminating their parent, which may orphan them. */
 async function descendants(pid: number): Promise<number[]> {
-  const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,ppid='], { timeout: 1_000, maxBuffer: 4 * 1024 * 1024 })
-  const rows = stdout.trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number))
+  const rows = await processTable()
   const owned = new Set([pid])
   let changed = true
   while (changed) {
     changed = false
-    for (const [child, parent] of rows) {
+    for (const { pid: child, parent } of rows) {
       if (child > 1 && owned.has(parent) && !owned.has(child)) {
         owned.add(child)
         changed = true
@@ -21,18 +28,37 @@ async function descendants(pid: number): Promise<number[]> {
   return [...owned].reverse()
 }
 
-function forceKill(pids: number[]): void {
-  const errors: unknown[] = []
+interface SignalFailure {
+  target: number
+  error: NodeJS.ErrnoException
+}
+
+function forceKill(pids: number[]): SignalFailure[] {
+  const errors: SignalFailure[] = []
   for (const pid of pids) {
     if (pid <= 1 || pid === process.pid) continue
     // Terminal jobs and detached agent tools can have separate process groups.
     for (const target of [-pid, pid]) {
       try { process.kill(target, 'SIGKILL') } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') errors.push(error)
+        const failure = error as NodeJS.ErrnoException
+        if (failure.code !== 'ESRCH') errors.push({ target, error: failure })
       }
     }
   }
-  if (errors.length) throw new AggregateError(errors, 'Could not kill process tree')
+  return errors
+}
+
+async function checkSignalFailures(failures: SignalFailure[]): Promise<void> {
+  if (!failures.length) return
+  const rows = await processTable().catch(() => undefined)
+  const remaining = failures.filter(({ target }) =>
+    !rows || rows.some(({ pid, group, zombie }) => !zombie && (target === pid || target === -group))
+  )
+  if (!remaining.length) return
+  const details = remaining.map(({ target, error }) =>
+    `${target < 0 ? 'group' : 'pid'} ${Math.abs(target)} (${error.code ?? error.message})`
+  )
+  throw new AggregateError(remaining.map(({ error }) => error), `Could not kill process tree: ${details.join(', ')}`)
 }
 
 /** Give owned processes a grace period, then kill remaining jobs and bound pipe closure. */
@@ -44,12 +70,14 @@ export async function closeProcessTree(pid: number | undefined, closed: Promise<
       pids = [pid]
     }
   }
+  let failures: SignalFailure[] = []
   let forced = false
   const force = (): void => {
     if (forced) return
     forced = true
     // The native process/PTY owner can still close handles if enumeration failed.
-    try { if (process.platform !== 'win32') forceKill(pids) } finally { terminate(true) }
+    failures = forceKill(pids)
+    terminate(true)
   }
   let escalation: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
@@ -69,5 +97,6 @@ export async function closeProcessTree(pid: number | undefined, closed: Promise<
     clearTimeout(deadline)
     // Jobs may ignore SIGTERM even when the parent has already closed its pipes.
     force()
+    await checkSignalFailures(failures)
   }
 }

@@ -758,6 +758,9 @@ window.anvil = {
   browser: {
     state: async (taskId) => ({ taskId, open: query.has('browser'), viewport: 'desktop' }),
     layout: async ({ visible }) => { document.body.dataset.browserVisible = String(visible) },
+    capture: async () => document.body.dataset.browserVisible === 'true'
+      ? 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="%23f97316"/></svg>'
+      : null,
     viewport: async ({ taskId, viewport }) => ({ taskId, open: query.has('browser'), viewport }),
     onChanged: () => noop
   },

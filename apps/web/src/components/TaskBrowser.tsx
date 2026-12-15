@@ -1,4 +1,4 @@
-import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
+import type { JSX, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BROWSER_VIEWPORTS, BROWSER_ZOOM_LEVELS, browserAddress, type BrowserNavigationAction, type BrowserObservationState } from '@anvil/protocol/browser-observation'
 import { useStore } from '../state/store'
@@ -26,6 +26,57 @@ function storeBrowserRatio(value: number): void {
   try { window.localStorage.setItem(BROWSER_RATIO_STORAGE_KEY, String(value)) } catch {}
 }
 
+const OVERLAY_SELECTOR = 'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-native-overlay]'
+
+function isModal(element: Element): boolean {
+  if (element.getAttribute('aria-modal') === 'true') return true
+  try { return element.matches(':modal') } catch { return false }
+}
+
+function overlayCovers(pane: Element, frame: Element): boolean {
+  const area = frame.getBoundingClientRect()
+  if (area.width < 1 || area.height < 1) return false
+  for (const element of document.querySelectorAll(OVERLAY_SELECTOR)) {
+    if (pane.contains(element) || element.contains(pane)) continue
+    if (isModal(element)) return true
+    const rect = element.getBoundingClientRect()
+    if (rect.width >= 1 && rect.height >= 1 && rect.left < area.right && rect.right > area.left && rect.top < area.bottom && rect.bottom > area.top) return true
+  }
+  return false
+}
+
+function useOverlayCover(paneRef: RefObject<HTMLElement | null>, frameRef: RefObject<HTMLElement | null>, active: boolean): boolean {
+  const [covered, setCovered] = useState(false)
+  useEffect(() => {
+    const pane = paneRef.current
+    const frame = frameRef.current
+    if (!active || !pane || !frame) {
+      setCovered(false)
+      return
+    }
+    let animationFrame = 0
+    const check = (): void => {
+      animationFrame = 0
+      setCovered(overlayCovers(pane, frame))
+    }
+    const schedule = (): void => {
+      if (!animationFrame) animationFrame = window.requestAnimationFrame(check)
+    }
+    check()
+    const mutations = new MutationObserver(schedule)
+    mutations.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'role', 'aria-modal', 'hidden', 'data-native-overlay'] })
+    const resize = new ResizeObserver(schedule)
+    resize.observe(frame)
+    window.addEventListener('resize', schedule)
+    return () => {
+      if (animationFrame) window.cancelAnimationFrame(animationFrame)
+      mutations.disconnect()
+      resize.disconnect()
+      window.removeEventListener('resize', schedule)
+    }
+  }, [paneRef, frameRef, active])
+  return covered
+}
 
 export function useTaskBrowser(taskId: string): BrowserObservationState {
   const [state, setState] = useState<BrowserObservationState>({ taskId, open: false, viewport: 'desktop' })
@@ -68,6 +119,35 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
   const frameRef = useRef<HTMLDivElement>(null)
 
   const fitted = viewport === 'mobile' || fit
+  const overlay = useOverlayCover(paneRef, frameRef, open && visible)
+  const covered = open && visible && (overlay || settingsOpen || dragging)
+  const [frozen, setFrozen] = useState<{ src: string | null } | null>(null)
+  const concealed = covered && frozen !== null
+
+  useEffect(() => {
+    if (!covered) return
+    const capture = window.anvil.browser.capture
+    if (!capture) {
+      setFrozen({ src: null })
+      return
+    }
+    let active = true
+    void capture(taskId).then(async (src) => {
+      if (src) {
+        const image = new Image()
+        image.src = src
+        await image.decode().catch(() => {})
+      }
+      return src
+    }).catch(() => null).then((src) => {
+      if (active) setFrozen((current) => src ? { src } : current ?? { src: null })
+    })
+    return () => { active = false }
+  }, [covered, taskId])
+
+  useEffect(() => () => {
+    void window.anvil.browser.layout({ taskId, visible: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }).catch(() => {})
+  }, [taskId])
 
   useEffect(() => {
     if (!editing) setAddress(state.url ?? '')
@@ -120,22 +200,28 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
   useLayoutEffect(() => {
     const frame = frameRef.current
     const hidden: Parameters<typeof window.anvil.browser.layout>[0] = { taskId, visible: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }
-    const place = (layout: Parameters<typeof window.anvil.browser.layout>[0]): void => {
-      void window.anvil.browser.layout(layout).catch(() => {})
-    }
-    if (!open || !visible || !frame || dragging || settingsOpen) {
-      place(hidden)
+    const place = (layout: Parameters<typeof window.anvil.browser.layout>[0]): Promise<void> =>
+      window.anvil.browser.layout(layout).catch(() => {})
+    if (!open || !visible || !frame) {
+      void place(hidden)
       setFrameSize(null)
+      setFrozen(null)
       return
     }
+    if (concealed) {
+      void place(hidden)
+      return
+    }
+    let active = true
     let animationFrame = 0
-    const measure = (): void => {
+    let thawFrame = 0
+    const measure = (): Promise<void> => {
       animationFrame = 0
       const bounds = frame.getBoundingClientRect()
       const width = Math.max(0, Math.round(Math.min(bounds.width, window.innerWidth - bounds.x)))
       const height = Math.max(0, Math.round(Math.min(bounds.height, window.innerHeight - bounds.y)))
       setFrameSize((current) => current?.width === width && current.height === height ? current : { width, height })
-      place({
+      return place({
         taskId,
         visible: width >= 1 && height >= 1,
         bounds: {
@@ -149,19 +235,22 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
       })
     }
     const schedule = (): void => {
-      if (!animationFrame) animationFrame = window.requestAnimationFrame(measure)
+      if (!animationFrame) animationFrame = window.requestAnimationFrame(() => { void measure() })
     }
-    measure()
+    void measure().then(() => {
+      if (active && !covered) thawFrame = window.requestAnimationFrame(() => setFrozen(null))
+    })
     const observer = new ResizeObserver(schedule)
     observer.observe(frame)
     window.addEventListener('resize', schedule)
     return () => {
+      active = false
       if (animationFrame) window.cancelAnimationFrame(animationFrame)
+      if (thawFrame) window.cancelAnimationFrame(thawFrame)
       observer.disconnect()
       window.removeEventListener('resize', schedule)
-      place(hidden)
     }
-  }, [open, taskId, viewport, visible, zoom, fitted, dragging, settingsOpen])
+  }, [open, taskId, viewport, visible, zoom, fitted, concealed, covered])
 
   const dimensions = BROWSER_VIEWPORTS[viewport]
   const nextViewport = viewport === 'desktop' ? 'mobile' : 'desktop'
@@ -284,6 +373,8 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
             error ? 'border-danger' : 'border-line')} />
       </form>
       <div ref={frameRef} className="relative min-h-0 flex-1 bg-canvas">
+        {open && frozen?.src && <img src={frozen.src} alt="" aria-hidden draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain" />}
         {!open && <p className="absolute inset-0 grid place-content-center gap-1 px-6 text-center text-xs text-dim">
           <span>Search or enter a URL to start browsing.</span>
           {hint && <span className="text-faint">{hint}</span>}

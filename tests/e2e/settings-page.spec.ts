@@ -312,13 +312,17 @@ test('Settings floats over the workspace and fits narrow windows', async ({ page
   await expect(dialog).toBeHidden()
 })
 
-test('Settings hides the native task browser until dismissed', async ({ page }) => {
+test('Settings freezes the native task browser into a snapshot until dismissed', async ({ page }) => {
   await page.goto(`${fixture}?scenario=output&electron&browser`)
   const body = page.locator('body')
+  const snapshot = page.getByRole('region', { name: 'Browser' }).locator('img')
   await expect(body).toHaveAttribute('data-browser-visible', 'true')
+  await expect(snapshot).toHaveCount(0)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
   await expect(body).toHaveAttribute('data-browser-visible', 'false')
+  await expect(snapshot).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(body).toHaveAttribute('data-browser-visible', 'true')
+  await expect(snapshot).toHaveCount(0)
 })
