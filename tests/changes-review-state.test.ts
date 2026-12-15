@@ -3,6 +3,8 @@ import { parsePatchFiles } from '@pierre/diffs'
 import type { Task } from '@anvil/protocol/types'
 import {
   changesEmptyState,
+  childTasksWithChanges,
+  latestStep,
   fileChangeKind,
   fileLineStats,
   jumpToFile,
@@ -118,6 +120,34 @@ describe('changesEmptyState', () => {
   test('falls back to unavailable', () => {
     expect(changesEmptyState(makeTask({ deliveryStatus: 'unavailable' }))).toBe('unavailable')
     expect(changesEmptyState(makeTask({ deliveryStatus: 'failed' }))).toBe('unavailable')
+  })
+})
+
+describe('childTasksWithChanges', () => {
+  test('keeps only direct children that changed files', () => {
+    const session = makeTask({ id: 'session-1', kind: 'session' })
+    const tasks = [
+      session,
+      makeTask({ id: 'a', parentTaskId: 'session-1', filesChanged: 3 }),
+      makeTask({ id: 'b', parentTaskId: 'session-1', filesChanged: 0 }),
+      makeTask({ id: 'c', parentTaskId: 'other', filesChanged: 2 }),
+      makeTask({ id: 'd', filesChanged: 5 }),
+      makeTask({ id: 'e', parentTaskId: 'session-1', filesChanged: 1 })
+    ]
+    expect(childTasksWithChanges(session, tasks).map((task) => task.id)).toEqual(['a', 'e'])
+    expect(childTasksWithChanges(session, [session])).toEqual([])
+  })
+})
+
+describe('latestStep', () => {
+  test('names the running tool and keeps the last message as detail', () => {
+    expect(latestStep({ lastMessage: '  Patching auth  ' }, { category: 'tool_use', text: 'Bash\nnpm test' }))
+      .toEqual({ label: 'Running Bash', detail: 'Patching auth' })
+  })
+
+  test('falls back to a generic label', () => {
+    expect(latestStep({})).toEqual({ label: 'Working', detail: undefined })
+    expect(latestStep({ lastMessage: '' }, { category: 'thinking', text: '' }).label).toBe('Thinking')
   })
 })
 

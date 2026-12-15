@@ -21,7 +21,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 900, height: 500 
       if (scenario === 'review') {
         await expect(page.getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
       } else {
-        await expect(page.getByText(/No code changes to ship\.|There is no diff available to ship\./)).toBeVisible()
+        await expect(page.getByRole('region', { name: 'Code changes' }).getByText('No code changes.')).toBeVisible()
       }
       await outputTab.click()
       await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
@@ -39,7 +39,7 @@ test('switching to another task resets the active tab to Output', async ({ page 
   await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
   await expect(page.getByRole('tab', { name: /^Changes/ })).toBeEnabled()
   await page.getByRole('tab', { name: /^Changes/ }).click()
-  await expect(page.getByText('The task diff will appear here when the agent finishes.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Code changes' }).getByRole('status')).toContainText('Working')
 })
 
 test('completed local tasks ship and push their scoped changes', async ({ page }) => {

@@ -3,15 +3,15 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import type { DiffLineAnnotation } from '@pierre/diffs/react'
 import type { DiffThemes } from '@anvil/protocol/diff-themes'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
-import { hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
-import type { Task, TaskComment, TaskDiff } from '@anvil/protocol/types'
+import type { DeliveryStatus, Task, TaskComment, TaskDiff } from '@anvil/protocol/types'
 import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
 import { MessageMarkdown } from '../MessageMarkdown'
 import { RiskFlags } from '../RiskFlags'
 import { ChangeKindMarker, ChangesFileList, FilePath, LineStats, ReviewProgress, VIEWED_CHECKBOX, type ChangedFile } from './ChangesFileList'
-import { fileChangeKind, fileLineStats, jumpToFile, loadViewed, patchKey, reviewProgress, saveViewed, withMember } from './review-state'
+import { ChangesEmptyState, FailureNote, LiveIndicator } from './ChangesEmptyState'
+import { changesEmptyState, childTasksWithChanges, fileChangeKind, fileLineStats, jumpToFile, loadViewed, patchKey, reviewProgress, saveViewed, withMember } from './review-state'
 
 type NoteMetadata = { comment: TaskComment; draft?: undefined } | { comment?: undefined; draft: CommentDraft }
 
@@ -35,7 +35,6 @@ interface PatchFilesProps {
 }
 
 const NOTE_CARD = 'px-3 py-2.5 my-1.5 bg-raised border-l-2'
-const EMPTY_PANEL = 'grid flex-1 place-content-center gap-2 p-6 text-center text-sm text-dim'
 
 export const loadDiffRenderer = () => Promise.all([
   import('@pierre/diffs/react'),
@@ -400,22 +399,25 @@ export interface ChangesPanelProps {
   comments: TaskComment[] | undefined
   draft: CommentDraft | null
   onDraftChange: (draft: CommentDraft | null) => void
-  done: boolean
-  finalDiffPending: boolean
-  deliveryLabel: string
+  deliveryLabels: Record<DeliveryStatus, string>
 }
 
 export function ChangesPanel({
-  task, hidden, diff, diffError, opened, comments, draft, onDraftChange, done, finalDiffPending, deliveryLabel
+  task, hidden, diff, diffError, opened, comments, draft, onDraftChange, deliveryLabels
 }: ChangesPanelProps): JSX.Element {
   const loadTaskDiff = useStore((s) => s.loadTaskDiff)
   const addComment = useStore((s) => s.addComment)
   const removeComment = useStore((s) => s.removeComment)
   const themes = useStore((s) => s.settings?.diffThemes)
+  const tasks = useStore((s) => s.tasks)
+  const children = useMemo(() => childTasksWithChanges(task, tasks), [task, tasks])
+  const hasChildren = useMemo(() => tasks.some((child) => child.parentTaskId === task.id), [task.id, tasks])
+  const state = changesEmptyState(task, hasChildren ? [{ parentTaskId: task.id }] : [])
   const approved = task.deliveryStatus === 'approved'
   const reviewable = task.deliveryStatus === 'reviewable' || approved
-  const previewing = !reviewable && hasRunningTaskDiff(task)
-  const showsDiff = reviewable || previewing
+  const partial = state === 'failed' && Boolean(diff)
+  const showsDiff = state === 'diff' || partial
+  const previewing = !reviewable && showsDiff
   const readOnlyDiff = approved || previewing
   const taskId = task.id
   const pendingCount = useMemo(() => (comments ?? NO_COMMENTS).filter((comment) => comment.sentAt === null).length, [comments])
@@ -437,12 +439,13 @@ export function ChangesPanel({
   return (
     <section id="task-panel-changes" aria-label="Code changes" className={cn('@container/changes flex flex-col min-h-0 min-w-0 flex-1', hidden && 'hidden')}>
       {showsDiff ? <>
-        {(!diff || !opened) && !diffError && <p className="p-5 text-sm text-dim">Loading code changes…</p>}
+        {partial && <FailureNote task={task} />}
+        {(!diff || !opened) && !diffError && <LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
           <p>{diffError}</p>
           <button className={cn(btn.ghost, 'mt-3')} onClick={() => void loadTaskDiff(task.id)}>Retry</button>
         </div>}
-        {diff && opened && <Suspense fallback={<p className="p-5 text-sm text-dim">Loading diff renderer…</p>}>
+        {diff && opened && <Suspense fallback={<LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}>
           {!approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
           <PatchFiles
             key={`${task.id}:${diff.patch}`}
@@ -458,10 +461,7 @@ export function ChangesPanel({
             onRemove={removeTaskComment}
           />
         </Suspense>}
-      </> : <div className={EMPTY_PANEL}>
-        <p>{done ? 'Done' : finalDiffPending ? 'The agent is working on this task.' : deliveryLabel}</p>
-        <p className="text-xs">{done ? 'No code changes to ship.' : finalDiffPending ? 'The task diff will appear here when the agent finishes.' : 'There is no diff available to ship.'}</p>
-      </div>}
+      </> : <ChangesEmptyState state={state} task={task} children={children} deliveryLabels={deliveryLabels} />}
     </section>
   )
 }

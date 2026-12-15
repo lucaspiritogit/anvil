@@ -281,7 +281,6 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const reviewable = task.deliveryStatus === 'reviewable' || approved
   const previewing = !reviewable && hasRunningTaskDiff(task)
   const showsDiff = reviewable || previewing
-  const finalDiffPending = task.status === 'running' || task.deliveryStatus === 'finalizing' || task.deliveryStatus === 'did_not_commit'
   const crewTask = Boolean(task.crewPattern)
   const [activePanel, setActivePanel] = useState<TaskPanel>(crewTask && initialPanel === 'issues' ? 'crew' : initialPanel)
   const crew = useCrew(task.id, crewTask)
@@ -355,7 +354,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
   const changesSection = (
     <ChangesPanel task={task} hidden={!split && activePanel !== 'changes'} diff={diff} diffError={diffError} opened={changesOpened}
-      comments={comments} draft={draft} onDraftChange={setDraft} done={done} finalDiffPending={finalDiffPending} deliveryLabel={DELIVERY_LABEL[task.deliveryStatus]} />
+      comments={comments} draft={draft} onDraftChange={setDraft} deliveryLabels={DELIVERY_LABEL} />
   )
 
   return (

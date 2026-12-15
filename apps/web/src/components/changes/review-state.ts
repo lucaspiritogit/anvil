@@ -1,5 +1,5 @@
 import type { FileDiffMetadata } from '@pierre/diffs'
-import type { Task } from '@anvil/protocol/types'
+import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { hasRunningTaskDiff, isLocalTask } from '@anvil/protocol/task-checkout'
 
 export type ChangesEmptyState = 'diff' | 'session' | 'running' | 'idle' | 'no_changes' | 'failed' | 'unavailable'
@@ -25,6 +25,24 @@ export function changesEmptyState(task: ChangesTask, children: readonly Pick<Tas
   if (task.status === 'failed' || task.status === 'cancelled' || task.deliveryStatus === 'agent_failed') return 'failed'
   if (task.status === 'succeeded' && (task.deliveryStatus === 'no_changes' || isLocalTask(task))) return 'no_changes'
   return 'unavailable'
+}
+
+export function childTasksWithChanges<T extends Pick<Task, 'id' | 'parentTaskId' | 'filesChanged'>>(task: Pick<Task, 'id'>, tasks: readonly T[]): T[] {
+  return tasks.filter((child) => child.parentTaskId === task.id && child.id !== task.id && child.filesChanged > 0)
+}
+
+export function latestStep(task: Pick<Task, 'lastMessage'>, event?: Pick<TaskEvent, 'category' | 'text'>): { label: string; detail?: string } {
+  const detail = task.lastMessage?.trim() || undefined
+  switch (event?.category) {
+    case 'tool_use': {
+      const tool = event.text.split('\n', 1)[0].trim()
+      return { label: tool ? `Running ${tool}` : 'Running a tool', detail }
+    }
+    case 'thinking': return { label: 'Thinking', detail }
+    case 'message': return { label: 'Writing a response', detail }
+    case 'tool_result': return { label: 'Reading tool output', detail }
+    default: return { label: 'Working', detail }
+  }
 }
 
 export function fileChangeKind(file: Pick<FileDiffMetadata, 'type'>): FileChangeKind {

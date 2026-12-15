@@ -113,6 +113,12 @@ if (query.has('sessions')) {
     ...tasks.map((task) => ['running', 'review', 'approved'].includes(task.id) ? { ...task, parentTaskId: roadmap.id } : task)
   ]
 }
+if (query.has('changesStates')) {
+  tasks = tasks.map((task) => task.id === 'failed'
+    ? { ...task, error: 'codex exited with code 1: provider token expired' }
+    : task.id === 'output' ? { ...task, lastMessage: 'Checked the layout; nothing needed to change.' } : task)
+  tasks.push({ ...base, id: 'queued', title: 'Queued follow-up', prompt: 'Queued follow-up', status: 'pending', deliveryStatus: 'preparing', endedAt: undefined, reviewedAt: undefined, filesChanged: 0, additions: 0 })
+}
 if (query.has('multiArchived')) {
   tasks = [
     ...tasks,
