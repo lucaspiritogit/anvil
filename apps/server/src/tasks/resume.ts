@@ -8,11 +8,13 @@ import { installDependencies } from './setup'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { promptWithAttachments } from '../task-attachment-storage'
+import { SESSION_CONTEXT_REFRESHED, type SessionTurn } from './session-context'
 
 interface ResumeOptions {
   check: (expected?: Task) => Task
   validate: (task: Task) => void
   prompt: (task: Task, state: TaskExecutionState | undefined) => string
+  session?: (task: Task, prompt: string) => SessionTurn | undefined
   gitInstructions?: boolean
   settings?: { model?: string; reasoningEffort?: string }
   resumeExecution?: (taskId: string) => TaskExecutionState
@@ -24,7 +26,7 @@ interface ResumeOptions {
 /** Share location, saved settings and rollback for every stopped-task follow-up. */
 export async function resumeTaskTurn(
   { store, agentProcesses, gitDelivery, send }: TaskContext,
-  { check, validate, prompt, resumeExecution, acceptExecution, rollbackExecution,
+  { check, validate, prompt, session, resumeExecution, acceptExecution, rollbackExecution,
     gitInstructions = true, settings, recordSystemEvent }: ResumeOptions
 ): Promise<Task> {
   const task = check()
@@ -85,21 +87,26 @@ export async function resumeTaskTurn(
     const current = guard()
     const previousState = store.getTaskExecution(task.id)
     let running: Task | undefined
+    let turn: SessionTurn | undefined
     try {
       const resumed = resumeExecution ? resumeExecution(task.id) : previousState
       const state = resumed && settings?.reasoningEffort !== undefined
         ? store.saveTaskExecution({ ...resumed, reasoningEffort: settings.reasoningEffort })
         : resumed
-      const message = prompt(current, state)
+      const request = prompt(current, state)
+      turn = session?.(current, request)
+      const message = turn?.prompt ?? request
+      const resumeSessionId = turn?.fresh ? undefined : current.sessionId
       const managed = usesManagedWorktree(current) && Boolean(location.branchName ?? current.branchName)
       const guidance = managed ? GIT_SYSTEM_PROMPT : ''
       const basePrompt = guidance && gitInstructions ? `${guidance}\n\n${message}` : message
-      const executionPrompt = current.sessionId ? basePrompt : promptWithAttachments(basePrompt, attachments)
-      const fallbackPrompt = promptWithAttachments(basePrompt, attachments)
+      const executionPrompt = resumeSessionId ? basePrompt : promptWithAttachments(basePrompt, attachments)
+      const fallbackPrompt = promptWithAttachments(turn?.briefing ?? basePrompt, attachments)
       guard()
       running = store.updateTask(task.id, {
         ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), status: 'running', endedAt: undefined, exitCode: null, error: undefined,
-        deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined
+        deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined,
+        ...(turn ? { sessionTurns: (current.sessionTurns ?? 0) + 1 } : {})
       })!
       // No scheduled callback: startup errors return to the invoking handler.
       await agentProcesses.startResumed({
@@ -111,7 +118,7 @@ export async function resumeTaskTurn(
         taskId: task.id, issueId: state?.currentIssueId ?? undefined, agent, cwd: running.cwd,
         ...(project ? { projectPath: project.path } : {}), model: running.model, reasoningEffort: state?.reasoningEffort,
         issueTracker: planned,
-        resumeSessionId: current.sessionId,
+        resumeSessionId,
         autoCompact: shouldCompactContext(current, store.getSettings(current.workspaceId)),
         prompt: executionPrompt,
         images,
@@ -119,6 +126,7 @@ export async function resumeTaskTurn(
           ? fallbackPrompt
           : undefined
       })
+      if (turn?.fresh && current.sessionId) recordSystemEvent?.(task.id, SESSION_CONTEXT_REFRESHED)
       acceptExecution?.(task.id)
       send('task:updated', store.getTask(task.id) ?? running)
       return store.getTask(task.id) ?? running
@@ -131,9 +139,10 @@ export async function resumeTaskTurn(
             if (rollbackExecution) rollbackExecution(task.id, previousState)
             else store.saveTaskExecution(previousState)
           }
+          const saved = turn?.fresh ? current : latest
           return store.updateTask(task.id, {
-            ...current, ...location, model: current.model, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: latest.sessionId,
-            contextUsed: latest.contextUsed, contextSize: latest.contextSize, contextCompactionError: latest.contextCompactionError,
+            ...current, ...location, model: current.model, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: saved.sessionId,
+            contextUsed: saved.contextUsed, contextSize: saved.contextSize, contextCompactionError: latest.contextCompactionError, sessionTurns: current.sessionTurns,
             inputTokens: latest.inputTokens, outputTokens: latest.outputTokens, cachedTokens: latest.cachedTokens,
             totalTokens: latest.totalTokens, costUsd: latest.costUsd
           }, current)!

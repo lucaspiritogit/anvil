@@ -1,6 +1,7 @@
 import type { Task } from './types'
 
 export const SESSION_PREVIEW_LENGTH = 200
+export const MAX_SESSION_NOTES_LENGTH = 4000
 
 export function isSessionTask(task: Pick<Task, 'kind'>): boolean {
   return task.kind === 'session'

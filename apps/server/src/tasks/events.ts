@@ -38,7 +38,7 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
   agentProcesses.on('session', (info: SessionInfo) => {
     const task = store.getTask(info.taskId)
     if (!task || task.sessionId === info.sessionId) return
-    const updated = store.updateTask(info.taskId, { sessionId: info.sessionId, contextUsed: null, contextSize: null, contextCompactionError: null })
+    const updated = store.updateTask(info.taskId, { sessionId: info.sessionId, contextUsed: null, contextSize: null, contextCompactionError: null, sessionTurns: 0 })
     if (updated) send('task:updated', updated)
   })
 

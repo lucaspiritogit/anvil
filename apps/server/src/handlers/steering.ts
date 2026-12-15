@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto'
 import type { HandlerRegistry } from '../handler-registry'
 import { taskOperationActive, taskOperationKind, withTaskOperation } from '../tasks/operations'
 import { resumeTaskTurn } from '../tasks/resume'
+import { TASK_UPDATE_INSTRUCTION, TASK_UPDATE_LABEL, sessionTurn, taskUpdateNotice } from '../tasks/session-context'
 import { getAgent } from '../agents/registry'
 import { taskFollowupPrompt, withDiffNotes } from '../agents/task-prompts'
 import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import type { TaskExecution } from '../tasks/task-execution'
 import type { Task, TaskQueuedPrompt, TaskSteerFile } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 import type { CrewEngine } from '../orchestration/engine'
 import { promptWithScreenshots, type TaskMediaFile } from '../task-media-storage'
 import { promptWithAttachments } from '../task-attachment-storage'
@@ -24,7 +27,7 @@ interface SteeringHandlerDependencies extends TaskContext {
 
 export const STEER_FALLBACK_NOTICE = "Couldn't add your message to the current turn, so it's queued for after it."
 
-type TurnSettings = Pick<TaskQueuedPrompt, 'model' | 'reasoningEffort' | 'media' | 'files'>
+type TurnSettings = Pick<TaskQueuedPrompt, 'model' | 'reasoningEffort' | 'media' | 'files' | 'fromAnvil'>
 
 const STOPPING_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
 
@@ -96,8 +99,8 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     recordSystemEvent(task.id, `You (steered):\n${message}`)
   }
 
-  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort, media, files }: TurnSettings, label = 'You'): Promise<void> => {
-    const { message, markNotesSent } = withNotes(taskId, typed, media, files)
+  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort, media, files, fromAnvil }: TurnSettings, label = 'You'): Promise<void> => {
+    const { message, markNotesSent } = fromAnvil ? { message: typed, markNotesSent: () => {} } : withNotes(taskId, typed, media, files)
     await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
       recordSystemEvent,
       check,
@@ -110,10 +113,11 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
       rollbackExecution: rollbackTaskResume,
       gitInstructions: false,
       settings: { model, reasoningEffort },
-      prompt: (_current, state) => taskFollowupPrompt(state!, message)
+      prompt: (_current, state) => fromAnvil ? `${TASK_UPDATE_INSTRUCTION}\n\n${message}` : taskFollowupPrompt(state!, message),
+      session: (current, prompt) => isSessionTask(current) && !startsWithAgentInvocation(message) ? sessionTurn(store, current, prompt) : undefined
     })
     markNotesSent()
-    recordSystemEvent(taskId, `${label}:\n${message}`)
+    recordSystemEvent(taskId, `${fromAnvil ? TASK_UPDATE_LABEL : label}:\n${message}`)
   }
 
   const canDrain = (task: Task): boolean =>
@@ -136,7 +140,27 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
   const scheduleDrain = (taskId: string): void => {
     setImmediate(() => { drain(taskId).catch((error) => console.warn('Could not drain queued messages:', error)) })
   }
-  onTurnSettled(scheduleDrain)
+  const notified = new Map<string, number>()
+  const notifySession = (taskId: string): void => {
+    const task = store.getTask(taskId)
+    const session = task?.parentTaskId ? store.getTask(task.parentTaskId) : undefined
+    if (!task || !session || !isSessionTask(session) || isTaskSettled(session) || task.status === 'running' ||
+      task.endedAt === undefined || notified.get(task.id) === task.endedAt) return
+    const report = store.getTaskReport(task.id)
+    if (!report) return
+    notified.set(task.id, task.endedAt)
+    const notice = taskUpdateNotice(task, report)
+    const queue = queueOf(session.id)
+    const pending = queue.find((item) => item.fromAnvil)
+    saveQueue(session.id, pending
+      ? queue.map((item) => item === pending ? { ...item, message: `${item.message}\n\n${notice}` } : item)
+      : [...queue, { id: randomUUID(), message: notice, queuedAt: Date.now(), fromAnvil: true }])
+    scheduleDrain(session.id)
+  }
+  onTurnSettled((taskId) => {
+    notifySession(taskId)
+    scheduleDrain(taskId)
+  })
 
   ipc.handle('tasks:steer', async (input): Promise<void> => {
     const { taskId, mode = 'steer' } = input
@@ -190,6 +214,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const index = queue.findIndex((item) => item.id === id)
     if (index < 0) throw new Error('This queued message was already sent or removed')
     const item = queue[index]
+    if (item.fromAnvil && task.status === 'running') throw new Error('Task updates from Anvil are sent once the current turn ends')
     saveQueue(taskId, queue.filter((entry) => entry.id !== id))
     try {
       await withTaskOperation(store, taskId, 'steer', (check) => task.status === 'running'
