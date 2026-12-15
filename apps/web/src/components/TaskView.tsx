@@ -2,20 +2,16 @@ import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
-import { formatCost, formatDuration, formatTokens, tokenBreakdown } from '../format'
 import { useStore, type TaskPanel } from '../state/store'
-import { useModelLabel } from '../state/agent-models'
-import { btn, cn, toolbar, deliveryTone, dot, field, ISSUE_STATUS, statusTone } from '../ui'
-import { AgentIcon } from './AgentIcon'
+import { btn, cn, toolbar, deliveryTone, field, ISSUE_STATUS } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
-import { CopyableText } from './CopyableText'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
+import { TaskHeader } from './TaskHeader'
 import { TaskIssues } from './TaskIssues'
 import { CrewPanel } from './CrewPanel'
 import { crewIssues } from '@anvil/protocol/crews'
 import { useCrew } from '../hooks/use-crew'
 import { taskName } from '../task-name'
-import { SessionTitle } from './SessionTitle'
 import { useTaskIssues } from '../hooks/use-task-issues'
 import { ChatBrowser } from './MessageMarkdown'
 import { TaskOutput } from './TaskOutput'
@@ -33,8 +29,7 @@ import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import type {
   DeliveryStatus,
   Task,
-  TaskComment,
-  TaskStatus
+  TaskComment
 } from '@anvil/protocol/types'
 import { hasRunningTaskDiff, isLocalTask } from '@anvil/protocol/task-checkout'
 
@@ -325,14 +320,6 @@ function CommentComposer({
   )
 }
 
-const STATUS_LABEL: Record<TaskStatus, string> = {
-  pending: 'Pending',
-  running: 'Running',
-  succeeded: 'Succeeded',
-  failed: 'Failed',
-  cancelled: 'Cancelled'
-}
-
 const DELIVERY_LABEL: Record<DeliveryStatus, string> = {
   preparing: 'Preparing branch',
   working: 'Branch active',
@@ -345,85 +332,6 @@ const DELIVERY_LABEL: Record<DeliveryStatus, string> = {
   agent_failed: 'Nothing to ship',
   failed: 'Delivery failed',
   unavailable: 'Not tracked by Git'
-}
-
-function StatBlock({ label, value, detail }: {
-  label: string
-  value: ReactNode
-  detail?: string
-}): JSX.Element {
-  return (
-    <div className="flex items-baseline gap-x-1.5 whitespace-nowrap" title={detail}>
-      <span className="text-dim">{label}</span>
-      <span className="font-medium tabular-nums text-fg">{value}</span>
-    </div>
-  )
-}
-
-function useTaskClock(task: Task): number {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    setNow(Date.now())
-    if (task.workingStartedAt === undefined) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [task.id, task.workingStartedAt])
-  return now
-}
-
-function ElapsedStat({ task }: { task: Task }): JSX.Element {
-  const now = useTaskClock(task)
-  return <StatBlock label="Elapsed" value={formatDuration(task, now)} />
-}
-
-function TaskDetails({ task, workspaceName, projectName, projectPath, mobile = false }: {
-  task: Task
-  workspaceName: string
-  projectName: string
-  projectPath?: string
-  mobile?: boolean
-}): JSX.Element {
-  const modelLabel = useModelLabel(task.agentId, task.model)
-  return (
-    <div className={mobile ? 'grid gap-3 pt-2' : 'flex flex-wrap items-center justify-between gap-x-5 gap-y-1'}>
-      <div className={mobile ? 'grid min-w-0 gap-2' : 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'}>
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate" title={workspaceName} aria-label="Task workspace">{workspaceName}</span>
-          <span aria-hidden="true">/</span>
-          <span className="truncate" title={projectPath}>{projectName}</span>
-        </span>
-        <span className={cn('flex items-center gap-1.5', mobile && 'min-w-0')}>
-          <AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />
-          <span className={mobile ? 'shrink-0' : undefined}>{task.agentLabel}</span>
-          {modelLabel && <span className={mobile ? 'min-w-0 break-all' : '[overflow-wrap:anywhere]'} title={task.model}>· {modelLabel}</span>}
-        </span>
-        {task.branchName && (
-          <span className="flex min-w-0 items-center gap-1.5">
-            {task.baseBranch && <span className="min-w-0 truncate" title={task.baseBranch}>{task.baseBranch} ←</span>}
-            <CopyableText label="branch name" value={task.branchName} />
-          </span>
-        )}
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0">ID</span>
-          <CopyableText label="task ID" value={task.id} />
-        </span>
-      </div>
-      <div aria-label="Task statistics" role="group" className={mobile
-        ? 'grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-2'
-        : 'flex flex-wrap items-center gap-x-4 gap-y-1'}>
-        <ElapsedStat task={task} />
-        <StatBlock label="Tokens" detail={tokenBreakdown(task)} value={
-          <span className="flex gap-x-1.5">
-            <span>{formatTokens(task.inputTokens)} <span className="text-dim">in</span></span>
-            <span className="text-dim">/</span>
-            <span>{formatTokens(task.outputTokens)} <span className="text-dim">out</span></span>
-          </span>
-        } />
-        <StatBlock label="Cached" value={formatTokens(task.cachedTokens)} detail={`${formatTokens(task.cachedTokens)} cached input`} />
-        <StatBlock label="Cost" value={formatCost(task.costUsd)} />
-      </div>
-    </div>
-  )
 }
 
 function Notice({ tone = 'danger', children }: { tone?: 'danger' | 'warn'; children: ReactNode }): JSX.Element {
@@ -681,52 +589,31 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       {pullRequestTaskId === task.id && (
         <OpenPullRequestModal key={task.id} task={task} onClose={() => setPullRequestTaskId(null)} />
       )}
-      <header className="shrink-0 px-5 pt-3 pb-2 @max-[760px]:px-4 @max-[760px]:pt-2">
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 @max-[760px]:flex-col">
-          <div className="flex min-w-0 flex-1 items-center gap-2 @max-[760px]:w-full @max-[760px]:flex-none">
-            <h1 className="min-w-0 truncate font-mono text-[15px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}><SessionTitle key={task.id} task={task} /></h1>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs @max-[760px]:w-full @max-[760px]:min-w-0 @max-[760px]:justify-start">
-            <span aria-label="Task status" className="flex min-w-0 flex-wrap items-center gap-2">
-              {shipping ? <>
-              <span className={dot('running')} />
-              <span className="font-medium text-run">{shipTarget ? `Shipping to ${shipTarget}` : 'Shipping'}</span>
-              </> : presentation ? <span className={ISSUE_STATUS[presentation.status].tone}>{presentation.label}: {presentation.issue.title}</span> : task.deliveryStatus === 'merge_conflict' ? <>
-              <span className={dot('running')} />
-              <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>
-              </> : <>
-              <span className={dot(task.status)} />
-              <span className={cn('font-medium', statusTone(task.status))}>{done ? 'Done' : STATUS_LABEL[task.status]}</span>
-              {worktree && <><span className="text-dim">·</span>
-              <span className={cn('flex items-center gap-1.5', openPullRequest ? 'text-ok' : deliveryTone(task.deliveryStatus))}>
-                {openPullRequest && <Icon icon="git-branch" size={14} aria-hidden="true" />}
-                {openPullRequest
-                  ? 'Open PR'
-                  : DELIVERY_LABEL[task.deliveryStatus]}
-              </span></>}
-              </>}
-            </span>
-            {reviewable && <span className="relative ml-2 flex flex-wrap items-center gap-2 @max-[760px]:ml-0">
-              {!approved && <ShipChecks task={task} />}
-              <ShipButton
-                task={task}
-                disabled={!diff || sending || compactBusy}
-                onOpenPullRequest={worktree && !approved ? () => setPullRequestTaskId(task.id) : undefined}
-              />
-            </span>}
-          </div>
-        </div>
-        <div className="mt-1.5 font-mono text-[11.5px] text-dim @max-[760px]:hidden">
-          <TaskDetails task={task} workspaceName={workspaceName} projectName={project?.name ?? 'No project'} projectPath={project?.path} />
-        </div>
-        <details className="group mt-1.5 hidden text-[11.5px] text-dim @max-[760px]:block">
-          <summary className="flex w-fit cursor-pointer select-none list-none items-center gap-1 py-1 font-medium text-dim hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
-            Details
-            <Icon icon="chevron-down" size={14} className="transition-transform group-open:rotate-180" aria-hidden="true" />
-          </summary>
-          <TaskDetails task={task} workspaceName={workspaceName} projectName={project?.name ?? 'No project'} projectPath={project?.path} mobile />
-        </details>
-      </header>
+      <TaskHeader
+        task={task}
+        projectName={project?.name ?? 'No project'}
+        workspaceName={workspaceName}
+        status={shipping ? (
+          <span className="font-medium text-run">{shipTarget ? `Shipping to ${shipTarget}` : 'Shipping'}</span>
+        ) : presentation ? (
+          <span className={ISSUE_STATUS[presentation.status].tone}>{presentation.label}: {presentation.issue.title}</span>
+        ) : task.deliveryStatus === 'merge_conflict' ? (
+          <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>
+        ) : worktree && !done ? (
+          <span className={cn('flex items-center gap-1.5', openPullRequest ? 'text-ok' : deliveryTone(task.deliveryStatus))}>
+            {openPullRequest && <Icon icon="git-branch" size={14} aria-hidden="true" />}
+            {openPullRequest ? 'Open PR' : DELIVERY_LABEL[task.deliveryStatus]}
+          </span>
+        ) : undefined}
+        actions={reviewable ? <>
+          {!approved && <ShipChecks task={task} />}
+          <ShipButton
+            task={task}
+            disabled={!diff || sending || compactBusy}
+            onOpenPullRequest={worktree && !approved ? () => setPullRequestTaskId(task.id) : undefined}
+          />
+        </> : undefined}
+      />
 
       {(task.error || task.deliveryError) && <Notice>{task.error || task.deliveryError}</Notice>}
       {task.contextCompactionError && <Notice>{task.contextCompactionError}</Notice>}

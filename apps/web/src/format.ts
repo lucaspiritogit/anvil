@@ -23,6 +23,16 @@ export function formatTokens(tokens: number): string {
   return Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(tokens)
 }
 
+export function formatTokensCompact(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0'
+  if (tokens < 1000) return String(Math.round(tokens))
+  return Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(tokens).replace('K', 'k')
+}
+
+export function taskTokenTotal(task: Pick<Task, 'inputTokens' | 'outputTokens'>): number {
+  return task.inputTokens + task.outputTokens
+}
+
 /** Agents that never report a price get `null`, which is not the same as $0. */
 export function formatCost(costUsd: number | null): string {
   if (costUsd === null) return 'n/a'
