@@ -10,7 +10,7 @@ interface TailscaleStatus {
   Self?: { DNSName?: string }
 }
 
-interface ServeConfig {
+export interface ServeConfig {
   TCP?: Record<string, unknown>
   Foreground?: Record<string, ServeConfig>
 }
@@ -31,9 +31,11 @@ function parseCommandJson(output: string, command: string): Record<string, unkno
   return value as Record<string, unknown>
 }
 
+export const DEFAULT_TAILSCALE_HTTPS_PORT = 443
+
 export interface TailscaleConnection {
-  status(): { tailscaleHttps: boolean, tailscaleUrl?: string, tailscaleSetupUrl?: string }
-  configure(enabled: boolean): Promise<void>
+  status(): { tailscaleHttps: boolean, tailscaleUrl?: string, tailscalePort?: number, tailscaleSetupUrl?: string }
+  configure(enabled: boolean, port?: number): Promise<void>
   onStopped(listener: (message: string) => void): () => void
   exposePort?(port: number, host?: string, stopped?: (message: string) => void): Promise<string>
   unexposePort?(port: number): Promise<void>
@@ -43,6 +45,21 @@ export interface TailscaleConnection {
 function servesPort(config: ServeConfig | null, port: number): boolean {
   const key = String(port)
   return Boolean(config?.TCP?.[key] || Object.values(config?.Foreground ?? {}).some((entry) => entry.TCP?.[key]))
+}
+
+const FALLBACK_HTTPS_PORTS = [443, 8443, 10000, ...Array.from({ length: 20 }, (_, index) => 8444 + index)]
+
+export function chooseTailscalePort(config: ServeConfig | null, preferred: number): number {
+  const candidates = [...new Set([preferred, ...FALLBACK_HTTPS_PORTS])]
+  const port = candidates.find((candidate) => !servesPort(config, candidate))
+  if (port === undefined) {
+    throw new Error(`Tailscale port ${preferred} and every fallback port are already serving other applications. Free a port or choose another one in Settings.`)
+  }
+  return port
+}
+
+function httpsUrl(hostname: string, port: number): string {
+  return port === 443 ? `https://${hostname}` : `https://${hostname}:${port}`
 }
 
 interface ServeProcess {
@@ -178,6 +195,9 @@ export function createTailscaleConnection(proxy: {
   let child: ChildProcess | undefined
   let childClosed: Promise<void> | undefined
   let url: string | undefined
+  let hostname: string | undefined
+  let servingPort: number | undefined
+  let requestedPort: number | undefined
   let setupUrl: string | undefined
   let disposed = false
   let tailscaleBinary: string | undefined
@@ -201,6 +221,9 @@ export function createTailscaleConnection(proxy: {
     child = undefined
     childClosed = undefined
     url = undefined
+    hostname = undefined
+    servingPort = undefined
+    requestedPort = undefined
     // Close the authenticated listener even if the Tailscale daemon is unavailable.
     await Promise.all([
       stopPorts(),
@@ -213,6 +236,7 @@ export function createTailscaleConnection(proxy: {
     status: () => ({
       tailscaleHttps: url !== undefined,
       ...(url ? { tailscaleUrl: url } : {}),
+      ...(url && servingPort ? { tailscalePort: servingPort } : {}),
       ...(setupUrl ? { tailscaleSetupUrl: setupUrl } : {})
     }),
     onStopped(listener) {
@@ -225,10 +249,11 @@ export function createTailscaleConnection(proxy: {
     },
     async exposePort(port, host = '127.0.0.1', stopped) {
       const origin = url
+      const serveHost = hostname
       const binary = tailscaleBinary
-      if (!origin || !binary || disposed) throw new Error('Enable Tailscale HTTPS in Settings to get a private URL.')
-      if (port === 443) throw new Error('Tailscale port 443 serves Anvil itself.')
-      const privateUrl = `${origin}:${port}`
+      if (!origin || !serveHost || !binary || disposed) throw new Error('Enable Tailscale HTTPS in Settings to get a private URL.')
+      if (port === servingPort) throw new Error(`Tailscale port ${port} serves Anvil itself.`)
+      const privateUrl = `https://${serveHost}:${port}`
       if (ports.has(port)) {
         await ports.get(port)!.ready
         return privateUrl
@@ -258,11 +283,12 @@ export function createTailscaleConnection(proxy: {
     async unexposePort(port) {
       await stopPort(port)
     },
-    async configure(enabled) {
+    async configure(enabled, port = DEFAULT_TAILSCALE_HTTPS_PORT) {
       setupUrl = undefined
       if (!enabled) return stop()
       if (disposed) throw new Error('Anvil server is closing.')
-      if (url) return
+      if (url && requestedPort === port) return
+      if (url) await stop()
       const binary = await findTailscale()
       const run = async (args: string[]): Promise<string> => {
         try {
@@ -277,26 +303,27 @@ export function createTailscaleConnection(proxy: {
         throw new Error('Tailscale returned status without a connection state.')
       }
       if (status.BackendState !== 'Running') throw new Error('Connect Tailscale on this computer, then enable Tailscale HTTPS again.')
-      const hostname = typeof status.Self?.DNSName === 'string' ? status.Self.DNSName.replace(/\.$/, '') : undefined
-      if (!hostname || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/i.test(hostname)) {
+      const dnsName = typeof status.Self?.DNSName === 'string' ? status.Self.DNSName.replace(/\.$/, '') : undefined
+      if (!dnsName || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/i.test(dnsName)) {
         throw new Error('Tailscale has no HTTPS hostname. Enable MagicDNS and HTTPS certificates in your Tailscale admin console.')
       }
       const config = parseCommandJson(await run(['serve', 'status', '--json']), 'Serve status') as ServeConfig | null
-      if (servesPort(config, 443)) {
-        throw new Error('Tailscale port 443 is already serving another application. Free that port before enabling Anvil HTTPS.')
-      }
-      const origin = `https://${hostname}`
+      const chosenPort = chooseTailscalePort(config, port)
+      const origin = httpsUrl(dnsName, chosenPort)
       if (disposed) throw new Error('Anvil server is closing.')
       try {
         const target = await proxy.start(origin)
         if (disposed) throw new Error('Anvil server is closing.')
-        const started = startServe(binary, ['serve', '--https=443', '--yes', target], {
+        const started = startServe(binary, ['serve', `--https=${chosenPort}`, '--yes', target], {
           setupUrl: (link) => { setupUrl = link },
           closed: (message) => {
             if (child !== serving) return
             const wasReady = url !== undefined
             child = undefined
             url = undefined
+            hostname = undefined
+            servingPort = undefined
+            requestedPort = undefined
             void stopPorts()
             void proxy.stop().catch((error) => console.error('Could not close Tailscale listener:', error))
             if (wasReady) for (const listener of listeners) listener(message)
@@ -308,6 +335,9 @@ export function createTailscaleConnection(proxy: {
         await started.ready
         if (disposed || child !== serving) throw new Error('Tailscale HTTPS stopped during setup.')
         url = origin
+        hostname = dnsName
+        servingPort = chosenPort
+        requestedPort = port
         tailscaleBinary = binary
       } catch (error) {
         await stop()

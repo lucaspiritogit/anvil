@@ -133,6 +133,7 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
   caffeineMode: optional(boolean),
   allowOtherDevices: optional(boolean),
   tailscaleHttps: optional(boolean),
+  tailscaleHttpsPort: optional(number(1, 65535, true)),
   crewDefaults: optional((value, field) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field, 'must be an object')
     const input = value as Record<string, unknown>
@@ -270,7 +271,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'settings:get': optional(workspaceId),
   'settings:set': object({ workspaceId, patch: settingsPatch }),
   'connections:status': optional(workspaceId),
-  'connections:configure': object({ workspaceId, allowOtherDevices: boolean, tailscaleHttps: optional(boolean), password: optional(text(1024)) }),
+  'connections:configure': object({ workspaceId, allowOtherDevices: boolean, tailscaleHttps: optional(boolean), tailscaleHttpsPort: optional(number(1, 65535, true)), password: optional(text(1024)) }),
   'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),
   'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
   'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'opencode', 'claude', 'antigravity') }),

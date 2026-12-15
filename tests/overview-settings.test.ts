@@ -208,6 +208,33 @@ test('configures LAN and Tailscale independently', async () => {
   expect(store.getSettings()).toMatchObject({ allowOtherDevices: true, tailscaleHttps: false })
 })
 
+test('changing the Tailscale HTTPS port restarts Tailscale on the new port', async () => {
+  const ipc = createHandlerRegistry()
+  const deferred: Array<() => void | Promise<void>> = []
+  const calls: Array<[boolean, number | undefined]> = []
+  let tailscaleEnabled = false
+  const tailscale: TailscaleConnection = {
+    status: () => ({ tailscaleHttps: tailscaleEnabled }),
+    async configure(enabled, port) {
+      calls.push([enabled, port])
+      tailscaleEnabled = enabled
+    },
+    onStopped: () => () => {},
+    async close() {}
+  }
+  registerConnectionsHandlers(ipc, store, new ServerAuth(root), async () => {}, undefined, tailscale)
+  const invoke = (input: unknown) => ipc.invoke('connections:configure', input, {
+    deferUntilResponse: (action) => deferred.push(action)
+  })
+
+  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true, password: 'remote secret' })
+  await deferred.shift()!()
+  await invoke({ workspaceId: 'default', allowOtherDevices: false, tailscaleHttps: true, tailscaleHttpsPort: 9443 })
+  await deferred.shift()!()
+  expect(calls).toEqual([[true, 443], [true, 9443]])
+  expect(store.getSettings()).toMatchObject({ tailscaleHttps: true, tailscaleHttpsPort: 9443 })
+})
+
 test('startup enables LAN only when both persisted intent and valid authentication exist', async () => {
   store.setSettings({ allowOtherDevices: true })
   const missingAuthModes: boolean[] = []
