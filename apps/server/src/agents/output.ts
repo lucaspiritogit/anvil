@@ -1,5 +1,4 @@
 import type {
-  AgentDefinition,
   TaskEventCategory,
   TaskUsage,
   StreamName
@@ -117,8 +116,6 @@ const SESSION_KEYS = ['sessionID', 'session_id', 'sessionId']
 
 /**
  * Pulls the agent's session id out of an event, wherever the protocol puts it.
- * `session_id` at the top level), so this walks a couple of levels rather than
- * encoding one shape per protocol.
  */
 function findSessionId(value: unknown, depth = 0): string | undefined {
   const node = object(value)
@@ -134,10 +131,7 @@ function findSessionId(value: unknown, depth = 0): string | undefined {
   return undefined
 }
 
-export function parseAgentLine(
-  protocol: NonNullable<AgentDefinition['outputProtocol']>,
-  rawLine: string
-): ParsedAgentLine {
+export function parseAgentLine(rawLine: string): ParsedAgentLine {
   let event: JsonObject
   try {
     const value = object(JSON.parse(rawLine))

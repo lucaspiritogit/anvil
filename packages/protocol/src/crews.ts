@@ -291,11 +291,13 @@ function normalizeSeat(value: unknown): CrewSeat | null {
   if (!value || typeof value !== 'object') return null
   const seat = value as Record<string, unknown>
   if (typeof seat.agentId !== 'string' || !seat.agentId) return null
+  const lens = typeof seat.lens === 'string' && seat.lens ? { lens: seat.lens } : {}
+  if (seat.agentId === 'opencode') return { agentId: 'codex', ...lens }
   return {
     agentId: seat.agentId,
     ...(typeof seat.model === 'string' && seat.model ? { model: seat.model } : {}),
     ...(typeof seat.reasoningEffort === 'string' && seat.reasoningEffort ? { reasoningEffort: seat.reasoningEffort } : {}),
-    ...(typeof seat.lens === 'string' && seat.lens ? { lens: seat.lens } : {})
+    ...lens
   }
 }
 

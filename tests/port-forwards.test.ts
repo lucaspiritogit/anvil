@@ -112,7 +112,7 @@ async function anvilServer(ports: PortForwardManager): Promise<string> {
   const http = createAnvilHttpServer({
     invoke: () => null,
     subscribeAll: () => () => {},
-    
+
   }, { version: 'test', portForwards: ports })
   onTestFinished(() => http.close())
   return http.listen(0)

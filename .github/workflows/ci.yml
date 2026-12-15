@@ -209,7 +209,7 @@ jobs:
           macOS desktop builds use Anvil's self-signed certificate and are not notarized by Apple.
           macOS may require an explicit security override on first launch.
 
-          Server archives include Node.js and the browser UI. Extract one and run `anvil-server` for local access, `anvil-server --lan` for password-protected LAN access, or `anvil-server --tailscale` for private Tailscale HTTPS access.
+          Server archives include Node.js and the browser UI. Extract one and run `anvil-server` for local access or `anvil-server --tailscale` for private Tailscale HTTPS access.
 
           Download `SHA256SUMS.txt` alongside the binaries to verify their SHA-256 hashes.
 

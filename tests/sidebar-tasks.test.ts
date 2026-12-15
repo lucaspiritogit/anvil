@@ -59,7 +59,7 @@ const makeSnapshot = (taskId: string, childTitles: string[]): TaskIssueSnapshot 
   }))
 })
 
-test('flattens active tasks across projects and excludes other workspaces and design tasks', () => {
+test('flattens active tasks across projects and excludes other workspaces', () => {
   const projectA = makeProject('proj-a', 'Alpha')
   const projectB = makeProject('proj-b', 'Beta')
   const tasks = [

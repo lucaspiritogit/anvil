@@ -122,26 +122,24 @@ test('MCP shutdown drains a rename that has reached Git before Store can close',
   expect(branchGit(f.task.cwd, 'branch', '--show-current')).toBe('feat/shutdown')
 })
 
-for (const protocol of ['codex'] as const) {
-  for (const resumed of [false, true]) {
-    test(`${protocol} forwards branch naming discovery and calls in a ${resumed ? 'resumed' : 'fresh'} session`, async () => {
-      const f = await taskBranchFixture()
-      const server = new IssueToolServer(f.store, undefined, f.branches)
-      onTestCleanup(() => server.close())
-      const connection = await server.open(f.task.id)
-      onTestCleanup(() => connection.close())
-      const executor = new CodexAppServerClient({ workspace: testWorkspace(), command: process.execPath,
-          args: [resolve('tests/fixtures/codex-app-server.cjs'), 'mcp-review', join(f.root, 'codex.jsonl')], requestTimeoutMs: 5000 })
-      onTestCleanup(() => executor.close())
-      const result = await executor.execute({ workspace: testWorkspace(), taskId: f.task.id, cwd: f.task.cwd,
-        prompt: 'Implement the issue', model: protocol === 'codex' ? 'test-model' : 'provider/model', mcpServers: [{ name: 'anvil_issue_tracker', url: connection.url, headers: connection.headers, required: true }],
-        resumeSessionId: resumed ? protocol === 'codex' ? 'thread-test' : 'session-test' : undefined
-      }, () => {})
-      expect(result.status, result.error).toBe('succeeded')
-      expect(f.store.getTask(f.task.id)?.branchName).toBe('feat/protocol-selected-name')
-      expect(branchGit(f.task.cwd, 'branch', '--show-current')).toBe('feat/protocol-selected-name')
-    })
-  }
+for (const resumed of [false, true]) {
+  test(`Codex forwards branch naming discovery and calls in a ${resumed ? 'resumed' : 'fresh'} session`, async () => {
+    const f = await taskBranchFixture()
+    const server = new IssueToolServer(f.store, undefined, f.branches)
+    onTestCleanup(() => server.close())
+    const connection = await server.open(f.task.id)
+    onTestCleanup(() => connection.close())
+    const executor = new CodexAppServerClient({ workspace: testWorkspace(), command: process.execPath,
+        args: [resolve('tests/fixtures/codex-app-server.cjs'), 'mcp-review', join(f.root, 'codex.jsonl')], requestTimeoutMs: 5000 })
+    onTestCleanup(() => executor.close())
+    const result = await executor.execute({ workspace: testWorkspace(), taskId: f.task.id, cwd: f.task.cwd,
+      prompt: 'Implement the issue', model: 'test-model', mcpServers: [{ name: 'anvil_issue_tracker', url: connection.url, headers: connection.headers, required: true }],
+      resumeSessionId: resumed ? 'thread-test' : undefined
+    }, () => {})
+    expect(result.status, result.error).toBe('succeeded')
+    expect(f.store.getTask(f.task.id)?.branchName).toBe('feat/protocol-selected-name')
+    expect(branchGit(f.task.cwd, 'branch', '--show-current')).toBe('feat/protocol-selected-name')
+  })
 }
 
 test('tools preserve ownership and dependency scheduling', () => {

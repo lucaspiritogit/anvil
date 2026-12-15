@@ -139,4 +139,3 @@ export function groupModelsByProvider(options: ModelOption[]): { providerId: str
   }
   return [...groups.values()]
 }
-

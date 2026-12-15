@@ -282,8 +282,8 @@ export function App(): JSX.Element {
         className={cn(
           'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
           sidebarCollapsed
-              ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
-              : 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1'
+            ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
+            : 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1'
         )}
       >
         <OverviewBackground />

@@ -56,13 +56,12 @@ test('runs Codex in both profiles and preserves plans and sessions after restart
     } })
     const workspace = resolveWorkspaceExecution(store, profile.id)
     await writeFile(join(workspace.codexHome, 'auth.json'), JSON.stringify({ fixtureAccount: profile.id }))
-    for (const agentId of ['codex'] as const) {
-      tasks.push(store.addTask({ id: `${profile.id}-${agentId}`, projectId: 'project', agentId,
-        agentLabel: agentId, prompt: 'Implement the issue', title: `${profile.name} ${agentId}`,
-        cwd: fixture.project, status: 'running', startedAt: 2, deliveryStatus: 'unavailable',
-        inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null,
-        filesChanged: 0, additions: 0, deletions: 0 }))
-    }
+    const agentId = 'codex'
+    tasks.push(store.addTask({ id: `${profile.id}-${agentId}`, projectId: 'project', agentId,
+      agentLabel: agentId, prompt: 'Implement the issue', title: `${profile.name} ${agentId}`,
+      cwd: fixture.project, status: 'running', startedAt: 2, deliveryStatus: 'unavailable',
+      inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null,
+      filesChanged: 0, additions: 0, deletions: 0 }))
   }
 
   for (const pass of ['initial', 'restart'] as const) {
@@ -76,7 +75,7 @@ test('runs Codex in both profiles and preserves plans and sessions after restart
           args: [resolve('tests/fixtures/codex-app-server.cjs'), 'profile-success', join(fixture.directory, `${pass}-${task.id}.jsonl`)] })
       clients.push(client)
       onTestCleanup(() => client.close())
-        expect((await client.readAccount()).account).toMatchObject({ email: `${task.workspaceId}@example.invalid` })
+      expect((await client.readAccount()).account).toMatchObject({ email: `${task.workspaceId}@example.invalid` })
       const result = await client.execute({ taskId: task.id, workspace, cwd: task.cwd, prompt: task.prompt,
         model: store.getWorkspacePreferences(task.workspaceId).composer.modelsByAgent[task.agentId],
         resumeSessionId: pass === 'restart' ? task.sessionId : undefined

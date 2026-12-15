@@ -129,11 +129,11 @@ test('validates PR URLs and blocks navigation, subframes and popups', async () =
   }
 })
 
-test('subframes may load design files from the Anvil server only', () => {
+test('subframes cannot load server files', () => {
   const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} })
-  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'http://localhost:5173/', 'http://127.0.0.1:4780')
+  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'http://localhost:5173/')
   for (const [url, isMainFrame, allowed] of [
-    ['http://127.0.0.1:4780/design-files/token/design/index.html', false, true],
+    ['http://127.0.0.1:4780/design-files/token/design/index.html', false, false],
     ['http://127.0.0.1:4780/design-files/token/design/index.html', true, false],
     ['http://127.0.0.1:4780/rpc', false, false],
     ['http://127.0.0.1:4781/design-files/token/design/index.html', false, false],
@@ -145,12 +145,12 @@ test('subframes may load design files from the Anvil server only', () => {
   }
 })
 
-test('subframes may load design files proxied through the anvil scheme', () => {
+test('subframes cannot load files through the anvil scheme', () => {
   const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} })
-  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'anvil://app/', 'anvil://app')
+  protectRendererWindow({ webContents: contents } as unknown as BrowserWindow, 'anvil://app/')
   for (const [url, allowed] of [
-    ['anvil://app/design-files/token/design/index.html', true],
-    ['anvil://app/machines/0123456789abcdef/design-files/token/design/index.html', true],
+    ['anvil://app/design-files/token/design/index.html', false],
+    ['anvil://app/machines/0123456789abcdef/design-files/token/design/index.html', false],
     ['anvil://app/machines/zz/design-files/token/design/index.html', false],
     ['anvil://app/rpc', false],
     ['anvil://other/design-files/token/design/index.html', false]

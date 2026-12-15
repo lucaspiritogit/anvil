@@ -90,7 +90,7 @@ test('ship uses the given message without drafting and pushes by default', async
   const shipped = await registry.invoke('tasks:ship', { taskId: task.id, message: 'fix: written by hand' }) as Task
 
   expect(generateText).not.toHaveBeenCalled()
-  expect(gitDelivery.commitPaths).toHaveBeenCalledWith(store.getProjects()[0].path, ['src/local.ts'], 'fix: written by hand', expect.objectContaining({ startedAt: task.startedAt }))
+  expect(gitDelivery.commitPaths).toHaveBeenCalledWith(store.getProjects()[0].path, ['src/local.ts'], 'fix: written by hand')
   expect(shipped).toMatchObject({ shippedCommit: headCommit, pushedCommit: headCommit })
   expect(pushCalls).toHaveLength(1)
 })
@@ -211,8 +211,8 @@ test('pull fast-forwards the checkout and refreshes local task diffs', async () 
   expect(events).toContainEqual({ taskId: task.id, text: 'Pulled main from origin, fast-forwarding 11111111 to 22222222.' })
 })
 
-test.each(['normal', 'during draft', 'before retry', 'unrelated'])('local Ship pushes only a matching commit (%s)', async (scenario) => {
-  const { project, registry, addLocalTask, runSessionTurn, events } = setup(true)
+test.each(['normal', 'during draft', 'same path', 'other path'])('local Ship pushes only when it creates the commit (%s)', async (scenario) => {
+  const { project, registry, addLocalTask, runSessionTurn, events, store } = setup(true)
   const git = (...args: string[]) => execFileSync('git', ['-C', project.path, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
   git('init', '-b', 'main')
   git('config', 'user.name', 'Anvil test')
@@ -223,20 +223,21 @@ test.each(['normal', 'during draft', 'before retry', 'unrelated'])('local Ship p
   git('push', 'origin', 'main')
   const base = git('rev-parse', 'HEAD')
   const task = addLocalTask({ reviewPaths: ['file.txt'], sessionId: 'existing-session' })
-  const file = scenario === 'unrelated' ? 'other.txt' : 'file.txt'
-  writeFileSync(join(project.path, file), 'change')
+  const file = scenario === 'other path' ? 'other.txt' : 'file.txt'
+  writeFileSync(join(project.path, file), scenario === 'normal' ? 'task change' : 'independent change')
   const commit = () => {
     git('add', file)
     git('commit', '-m', 'fix: already committed')
   }
-  if (scenario === 'before retry' || scenario === 'unrelated') commit()
+  if (scenario === 'same path' || scenario === 'other path') commit()
   if (scenario === 'during draft') runSessionTurn.mockImplementationOnce(async () => {
     commit()
     return { code: 0, result: { output: '```commit\nfix: draft\n```' } }
   })
   const ship = registry.invoke('tasks:ship', { taskId: task.id, push: true })
-  if (scenario === 'unrelated') {
+  if (scenario !== 'normal') {
     await expect(ship).rejects.toThrow('no uncommitted changes')
+    expect(store.getTask(task.id)?.deliveryStatus).toBe('reviewable')
     expect(git('--git-dir=origin.git', 'rev-parse', 'main')).toBe(base)
     return
   }

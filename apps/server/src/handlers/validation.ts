@@ -190,9 +190,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     const response = value as Record<string, unknown>
     const base = { type: oneOf('anvil-browser-host-response'), requestId: id, ok: boolean }
     return response.ok === true
-      ? object({ ...base, connection: optional(object({ url: text(2048), headers: stringRecord })),
-        render: optional(object({ png: optional(text(30_000_000, true)), result: optional(text(2_000_000, true)) })),
-        pdf: optional(object({ pdf: text(30_000_000, true) })) })(value, field) as IpcRequests['browser-host:response']
+      ? object({ ...base, connection: optional(object({ url: text(2048), headers: stringRecord })) })(value, field) as IpcRequests['browser-host:response']
       : object({ ...base, error: text(4096) })(value, field) as IpcRequests['browser-host:response']
   },
   'wallpapers:directory': optional(workspaceId),

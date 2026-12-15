@@ -545,7 +545,7 @@ export class AgentProcessManager extends EventEmitter {
       this.emitLine(taskId, stream, line, 'message', issueId)
       return
     }
-    const parsed = parseAgentLine(agent.outputProtocol, line)
+    const parsed = parseAgentLine(line)
     if (parsed.sessionId && this.sessions.get(taskId) !== parsed.sessionId) {
       this.sessions.set(taskId, parsed.sessionId)
       this.emit('session', { taskId, sessionId: parsed.sessionId } satisfies SessionInfo)

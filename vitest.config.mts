@@ -1,5 +1,25 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
+import { DefaultReporter, type TestModule } from 'vitest/node'
+
+class AnvilReporter extends DefaultReporter {
+  protected override printTestModule(file: TestModule): void {
+    const state = file.state()
+    if (state === 'pending' || state === 'queued') return
+    const counts = { passed: 0, failed: 0, skipped: 0, todo: 0 }
+    for (const test of file.children.allTests()) {
+      const result = test.result().state
+      if (test.options.mode === 'todo') counts.todo++
+      else if (result !== 'pending') counts[result]++
+    }
+    const summary = Object.entries(counts)
+      .filter(([, count]) => count)
+      .map(([label, count]) => `${count} ${label}`)
+      .join(' | ')
+    const status = { passed: 'PASS', failed: 'FAIL', skipped: 'SKIP' }[state]
+    this.log(`Vitest ${status} [${file.project.name}] ${file.relativeModuleId}  ${summary || '0 tests'}  ${Math.round(file.diagnostic().duration)}ms`)
+  }
+}
 
 // Keep new suites in integration until their dependencies are reviewed.
 const unitSuites = [
@@ -36,6 +56,7 @@ export default defineConfig({
     }
   }],
   test: {
+    reporters: [new AnvilReporter({ summary: false }), ...(process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : [])],
     projects: [
       {
         extends: true,

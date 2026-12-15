@@ -119,12 +119,12 @@ test('automatic compaction preserves explicit missing-session recovery', async (
   expect(execute.mock.calls[0][0].resumeFallbackPrompt).toBe('Recover saved plan')
 })
 
-test.each(['codex'] as const)('%s compacts the saved session through its transport', async (agent) => {
+test('Codex compacts the saved session through its transport', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'anvil-compact-'))
   onTestCleanup(() => rm(directory, { recursive: true, force: true }))
   const transcript = join(directory, 'requests.jsonl')
   const args = [resolve(`tests/fixtures/codex-app-server.cjs`), 'compact', transcript]
-  const turn = { ...input(), cwd: directory, model: agent === 'codex' ? 'test-model' : 'provider/model', resumeSessionId: agent === 'codex' ? 'thread-test' : 'session-test' }
+  const turn = { ...input(), cwd: directory, model: 'test-model', resumeSessionId: 'thread-test' }
   const client = new CodexAppServerClient({ workspace: turn.workspace, command: process.execPath, args })
   onTestCleanup(() => client.close())
   const events: TaskEvent[] = []
@@ -132,11 +132,8 @@ test.each(['codex'] as const)('%s compacts the saved session through its transpo
   expect(compacted.status, compacted.error).toBe('succeeded')
   expect(events.filter((event) => event.type === 'context').at(-1)).toMatchObject({ contextUsed: 120, contextSize: 1000 })
   const requests = (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
-  expect(requests.some((request) => request.method === (agent === 'codex' ? 'thread/resume' : 'session/load'))).toBe(true)
-  if (agent === 'codex') {
-    expect(requests.some((request) => request.method === 'thread/compact/start')).toBe(true)
-    expect(requests.some((request) => request.method === 'turn/start')).toBe(false)
-    expect(events.filter((event) => event.type === 'output' && event.event.text === CONTEXT_COMPACTED)).toHaveLength(1)
-  }
+  expect(requests.some((request) => request.method === 'thread/resume')).toBe(true)
+  expect(requests.some((request) => request.method === 'thread/compact/start')).toBe(true)
+  expect(requests.some((request) => request.method === 'turn/start')).toBe(false)
+  expect(events.filter((event) => event.type === 'output' && event.event.text === CONTEXT_COMPACTED)).toHaveLength(1)
 })
-

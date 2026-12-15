@@ -167,4 +167,3 @@ test('changing the Tailscale HTTPS port restarts Tailscale on the new port', asy
   expect(calls).toEqual([[true, 443], [true, 9443]])
   expect(store.getSettings()).toMatchObject({ tailscaleHttps: true, tailscaleHttpsPort: 9443 })
 })
-

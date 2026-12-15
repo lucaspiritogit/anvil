@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { normalizeCrewWorkflow } from '@anvil/protocol/crews'
 import { Store } from '../apps/server/src/store'
 import { DEFAULT_WORKSPACE_ID, MAX_WORKSPACE_NAME_LENGTH } from '@anvil/protocol/types'
 import type { Settings, Task } from '@anvil/protocol/types'
@@ -484,4 +485,37 @@ test('migrates and preserves owned merge-conflict delivery sessions across resta
   const taskSchema = rawDatabase(workspaceDatabase)
     .prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'tasks'").get() as { sql: string }
   expect(taskSchema.sql).toContain("'merge_conflict'")
+})
+
+test('replaces removed crew agents in stored defaults, presets and local overrides', () => {
+  const store = fixture().open()
+  const db = rawDatabase(store.getWorkspaceDatabasePath('default'))
+  const builder = { agentId: 'claude', model: 'opus', reasoningEffort: 'high' }
+  const reviewer = { agentId: 'opencode', model: 'old-model', reasoningEffort: 'old-effort', lens: 'security' }
+  const workflow = { roles: { builder: [builder], reviewer: [reviewer] }, maxRounds: 2 }
+  const defaults = { workflow, presets: [{ name: 'Review', pattern: 'single', workflow }], defaultWorkflow: 'preset:Review' }
+  db.prepare("INSERT OR REPLACE INTO workspace_settings (workspace_id, key, value) VALUES ('default', 'crewDefaults', ?)").run(JSON.stringify(defaults))
+
+  const saved = store.getSettings().crewDefaults
+  expect(saved.defaultWorkflow).toBe('preset:Review')
+  for (const result of [saved.workflow, saved.presets[0].workflow, normalizeCrewWorkflow(workflow)]) {
+    expect(result.roles).toStrictEqual({ builder: [builder], reviewer: [{ agentId: 'codex', lens: 'security' }] })
+  }
+})
+
+test('keeps legacy designs on disk and falls back from a removed composer agent', () => {
+  const { open } = fixture()
+  const store = open()
+  addProject(store)
+  store.addTask(taskInput('legacy'))
+  store.setWorkspacePreferences({ composer: { agentId: 'opencode', modelsByAgent: {}, reasoningByAgentModel: {} } })
+  const db = rawDatabase(store.getWorkspaceDatabasePath('default'))
+  db.exec("INSERT INTO designs (id, workspace_id, name, created_at) VALUES ('old', 'default', 'Old', 1)")
+  db.exec("UPDATE tasks SET design_id = 'old', project_id = NULL WHERE id = 'legacy'")
+  store.close()
+  const reopened = open()
+  expect(reopened.getTasks()).toEqual([])
+  expect(reopened.getTask('legacy')).toBeUndefined()
+  expect(reopened.getWorkspacePreferences().composer.agentId).toBe('codex')
+  expect(db.prepare("SELECT id FROM designs WHERE id = 'old'").get()).toMatchObject({ id: 'old' })
 })

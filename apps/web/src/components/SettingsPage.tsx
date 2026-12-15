@@ -364,7 +364,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       <div className="divide-y divide-line">
       <ToggleRow
         title="Tailscale HTTPS"
-        description="Anyone allowed to reach this server through Tailscale has full access to Anvil without a server password."
+        description="Anyone who can reach this server through Tailscale has full access to Anvil."
         checked={status?.tailscaleHttps ?? false}
         disabled={!status || Boolean(status.headlessAccess) || pending}
         onChange={(checked) => void configure(checked)}

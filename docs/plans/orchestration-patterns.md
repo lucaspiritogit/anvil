@@ -350,11 +350,6 @@ The task row shows a pattern glyph, the stage ("Verify 2/3") and a stack of
 provider logos for the active workers. Open Questions raise
 `taskAttentionRank`.
 
-### Design mode (later)
-
-A council for frames: 2–3 design agents each produce a variant, jurors vote
-blind on `design_capture` screenshots, and the winner is kept.
-
 ---
 
 ## Phases

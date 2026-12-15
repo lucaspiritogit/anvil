@@ -3,7 +3,7 @@ import { memo, useEffect, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
-import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
+import { canSettleTask, isTaskSettled, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
 import { useStore } from '../state/store'
 import { cancelTaskIntent, intendToOpenTask } from '../state/task-prefetch'
@@ -105,14 +105,15 @@ function sameSidebarTaskProps(previous: SidebarTaskProps, next: SidebarTaskProps
 
 export const SidebarTask = memo(function SidebarTask({ task, machineName, snapshot, project, now, active, compact = false, rowProps, onNavigate }: SidebarTaskProps): JSX.Element {
   const openTask = useStore((state) => state.openTask)
-  const settleTask = useStore((state) => state.settleTask)
+  const archived = isTaskSettled(task)
+  const toggleArchive = useStore((state) => archived ? state.unarchiveTask : state.settleTask)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
   const markTaskSeen = useStore((state) => state.markTaskSeen)
   const finishedUnseen = isTaskFinishedUnseen(task, seenAt)
   const shipping = useStore((state) => Boolean(state.shippingTaskIds[task.id]))
-  const [settling, setSettling] = useState(false)
+  const [updating, setUpdating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const eligible = canSettleTask(task)
+  const eligible = archived || canSettleTask(task)
   const deadline = settlementDeadline(task)
   const presentation = taskIssuePresentation(task, snapshot)
   const indicator = shipping ? TASK_INDICATORS.shipping : presentation ? taskIssueIndicator(presentation) : taskIndicator(task, finishedUnseen)
@@ -143,21 +144,21 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
     if (active && finishedUnseen) markTaskSeen(task.id)
   }, [active, finishedUnseen, markTaskSeen, task.id])
 
-  const settle = async (): Promise<void> => {
-    if (settling) return
-    setSettling(true)
+  const changeArchiveStatus = async (): Promise<void> => {
+    if (updating) return
+    setUpdating(true)
     setError(null)
     try {
-      await settleTask(task.id)
+      await toggleArchive(task.id)
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error))
     } finally {
-      setSettling(false)
+      setUpdating(false)
     }
   }
 
   const machine = (
-    <span className="flex max-w-[38%] shrink-0 items-center gap-1 font-mono text-[11px] text-dim" title={`Server: ${machineName}`}>
+    <span className={cn('flex items-center gap-1 font-mono text-[11px] text-dim', compact ? 'min-w-0' : 'max-w-[38%] shrink-0')} title={`Server: ${machineName}`}>
       <Icon icon="pc-case" size={12} className="shrink-0" aria-hidden="true" />
       <span className="truncate">{machineName}</span>
     </span>
@@ -215,9 +216,11 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
               <span className={cn('min-w-0 flex-1 truncate text-xs', active ? 'font-medium text-fg' : 'text-dim')}>
                 <SessionTitle task={task} />
               </span>
-              {machine}
-              <span className={cn('shrink-0 font-mono text-[11px]', active ? 'text-soft' : 'text-dim')}>
-                {relativeAge(task.settledAt ?? task.startedAt, now)}
+              <span className="flex min-w-20 items-center justify-end gap-2 group-hover:invisible group-focus-within:invisible [@media(hover:none)]:invisible">
+                {machine}
+                <span className={cn('shrink-0 font-mono text-[11px]', active ? 'text-soft' : 'text-dim')}>
+                  {relativeAge(task.settledAt ?? task.startedAt, now)}
+                </span>
               </span>
             </>
           ) : (
@@ -269,15 +272,18 @@ export const SidebarTask = memo(function SidebarTask({ task, machineName, snapsh
             </>
           )}
         </button>
-        {!compact && eligible && (
+        {eligible && (
           <button
-            aria-label={`Archive task: ${taskName(task)}`}
-            title={deadline === undefined ? 'Archive task' : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
-            className="absolute top-1.5 right-2 z-20 grid size-7 place-items-center border border-line-strong bg-overlay text-dim opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50"
-            disabled={settling}
-            onClick={() => void settle()}
+            aria-label={`${archived ? 'Unarchive' : 'Archive'} task: ${taskName(task)}`}
+            title={archived ? 'Unarchive task' : deadline === undefined ? 'Archive task' : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
+            className={cn(
+              'absolute right-2 z-20 grid place-items-center border border-line-strong bg-overlay text-dim opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
+              archived ? 'top-1 h-6 px-2 text-xs font-medium text-fg [@media(hover:none)]:opacity-100' : 'top-1.5 size-7'
+            )}
+            disabled={updating}
+            onClick={() => void changeArchiveStatus()}
           >
-            <Icon icon="archive" size={15} aria-hidden="true" />
+            {archived ? 'Unarchive' : <Icon icon="archive" size={15} aria-hidden="true" />}
           </button>
         )}
         {error && (

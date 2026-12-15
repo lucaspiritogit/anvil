@@ -51,25 +51,6 @@ services:
     environment:
       ANVIL_MEMORY_DATABASE_URL: postgresql://anvil:anvil@postgres:5432/anvil_memory
 
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile.dev
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      ollama-pull:
-        condition: service_completed_successfully
-    environment:
-      ANVIL_MEMORY_BACKEND: postgres
-      ANVIL_MEMORY_DATABASE_URL: postgresql://anvil:anvil@127.0.0.1:5432/anvil_memory
-      ANVIL_OLLAMA_BASE_URL: http://127.0.0.1:11434/v1
-      ANVIL_MEMORY_EMBEDDING_MODEL: mxbai-embed-large
-    network_mode: host
-    volumes:
-      - sqlite_data:/home/node/.anvil-composer
-
 volumes:
   postgres_data:
   ollama_data:
-  sqlite_data:

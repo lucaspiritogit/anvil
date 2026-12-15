@@ -83,7 +83,7 @@ export async function openExternalLink(value: unknown): Promise<void> {
   }
 }
 
-export function protectRendererWindow(window: BrowserWindow, rendererUrl: string, serverUrl?: string): void {
+export function protectRendererWindow(window: BrowserWindow, rendererUrl: string): void {
   const contents = window.webContents
   contents.on('will-navigate', (event, url) => {
     if (!isRendererUrl(url, rendererUrl)) event.preventDefault()

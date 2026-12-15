@@ -148,7 +148,7 @@ test('media route serves bytes for a task-scoped token and rejects everything el
   const other = store.taskMedia.save('other', { eventId: 'shot', source: 'browser_screenshot', bytes: imageFixture('sample.webp') })
   const http = createAnvilHttpServer({
     invoke: () => undefined, subscribeAll: () => () => {},
-    
+
     taskMedia: (token, taskId, mediaId) => resolveTaskMedia({ tokens, storage: store.taskMedia, hasTask: (id) => !!store.getTask(id) }, token, taskId, mediaId)
   }, { version: 'test', externalOrigin: 'https://anvil.example.ts.net' })
   const url = await http.listen(0)

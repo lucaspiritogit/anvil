@@ -8,6 +8,7 @@ import { TaskAttachmentStorage } from './task-attachment-storage'
 import { TaskMediaStorage } from './task-media-storage'
 import { TaskImageStorage } from './task-image-storage'
 import type { PullRequestMerged } from '@anvil/protocol/github-pull-request-state'
+import { BUILTIN_AGENTS, getAgent } from './agents/registry'
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,8 +39,8 @@ const DEFAULT_SETTINGS: Settings = {
   overviewBackgroundMode: 'color',
   overviewBackgroundColor: DEFAULT_OVERVIEW_COLOR,
   overviewWallpaperId: null,
-  defaultAgentId: 'codex',
-  defaultModel: 'gpt-5.6-sol',
+  defaultAgentId: BUILTIN_AGENTS[0].id,
+  defaultModel: BUILTIN_AGENTS[0].defaultModel ?? '',
   caffeineMode: false,
   tailscaleHttps: false,
   tailscaleHttpsPort: 443,
@@ -560,7 +561,9 @@ export class Store {
     const db = this.workspaceConnection(workspaceId).db
     this.requireWorkspace(workspaceId)
     const row = db.select().from(workspacePreferences).where(eq(workspacePreferences.workspaceId, workspaceId)).get()!
-    return { composer: structuredClone(row.composer), lastProjectId: row.lastProjectId }
+    const composer = structuredClone(row.composer)
+    if (composer.agentId && !getAgent(composer.agentId)) composer.agentId = BUILTIN_AGENTS[0].id
+    return { composer, lastProjectId: row.lastProjectId }
   }
 
   setWorkspacePreferences(next: Partial<WorkspacePreferences>, workspaceId = this.getActiveWorkspace().id): WorkspacePreferences {
@@ -766,6 +769,7 @@ export class Store {
     const db = this.workspaceConnection(workspaceId).db
     const scope = and(
       eq(tasks.workspaceId, workspaceId),
+      isNull(tasks.designId),
       gte(tasks.startedAt, range.startAt),
       lt(tasks.startedAt, range.endAt)
     )
@@ -1367,10 +1371,11 @@ export class Store {
       // but never turn closed-app downtime into measured work during recovery.
       connection.db.update(tasks).set({ workingStartedAt: null }).where(isNotNull(tasks.workingStartedAt)).run()
       this.recoverInterruptedTasks(workspaceId)
-      const activeOwners = new Set(this.getTasks(workspaceId).filter((task) => task.status !== 'cancelled' && task.deliveryStatus !== 'failed').map((task) => task.id))
+      const storedTasks = connection.db.select({ id: tasks.id, status: tasks.status, deliveryStatus: tasks.deliveryStatus }).from(tasks).all()
+      const activeOwners = new Set(storedTasks.filter((task) => task.status !== 'cancelled' && task.deliveryStatus !== 'failed').map((task) => task.id))
       new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(activeOwners)
       new TaskAttachmentStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')).prune(activeOwners)
-      new TaskMediaStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-media')).prune(new Set(this.getTasks(workspaceId).map((task) => task.id)))
+      new TaskMediaStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-media')).prune(new Set(storedTasks.map((task) => task.id)))
       connection.db.update(schema.agentRuns).set({ status: 'interrupted', outcome: 'crashed', retryAt: null, endedAt: Date.now(), updatedAt: Date.now() })
         .where(inArray(schema.agentRuns.status, ['running', 'retrying'])).run()
       connection.db.update(schema.crewWorkers).set({ status: 'blocked', error: CREW_WORKER_RESTART_ERROR })

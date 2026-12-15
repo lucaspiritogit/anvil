@@ -29,33 +29,6 @@ import { getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeStat
 
 export type { PreparedCheckout, FinalizeOptions, FinalizedCheckout, IssueDiffSource, MergeResult } from './types'
 
-interface LocalShip {
-  sync: BranchSyncStatus
-  startedAt: number
-}
-
-interface ExistingCommit {
-  headCommit: string
-  subject: string
-}
-
-async function matchingLocalCommit(repoPath: string, paths: string[], { sync, startedAt }: LocalShip): Promise<ExistingCommit | undefined> {
-  const tip = await git(repoPath, ['log', '-1', '--format=%H%x00%ct%x00%P%x00%s'])
-  const [headCommit, timestamp, parents, subject] = tip.stdout.trimEnd().split('\0')
-  if (parents.includes(' ') || Number(timestamp) < Math.floor(startedAt / 1000)) return
-  if (sync.remoteCommit) {
-    if (headCommit === sync.remoteCommit) return
-    const containsRemote = await git(repoPath, ['merge-base', '--is-ancestor', sync.remoteCommit, headCommit], [0, 1])
-    if (containsRemote.exitCode !== 0) return
-  }
-  const prefix = (await git(repoPath, ['rev-parse', '--show-prefix'])).stdout.trimEnd()
-  const expected = new Set(paths.map((path) => prefix + path))
-  const diff = await git(repoPath, ['diff-tree', '--root', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', headCommit])
-  const files = diff.stdout.split('\0').filter(Boolean)
-  if (files.length !== expected.size || files.some((file) => !expected.has(file))) return
-  return { headCommit, subject }
-}
-
 export class GitDeliveryManager {
   private readonly context: GitContext
   private readonly workingTrees = new Map<string, Map<string, string>>()
@@ -342,15 +315,10 @@ export class GitDeliveryManager {
     return [...after].filter(([path, hash]) => before.get(path) !== hash).map(([path]) => path)
   }
 
-  commitPaths(repoPath: string, paths: string[], message: string): Promise<string>
-  commitPaths(repoPath: string, paths: string[], message: string, ship: LocalShip): Promise<string | ExistingCommit>
-  commitPaths(repoPath: string, paths: string[], message: string, ship?: LocalShip): Promise<string | ExistingCommit> {
+  commitPaths(repoPath: string, paths: string[], message: string): Promise<string> {
     return withRepoLock(this.context, repoPath, async () => {
       const scoped = scopedPaths(repoPath, paths)
       if (!scoped.length) throw new Error('This task has no files to commit')
-      if (ship && (await git(repoPath, ['branch', '--show-current'])).stdout.trim() !== ship.sync.branch) {
-        throw new Error('The checked-out branch changed while shipping. Try again.')
-      }
       const env = { GIT_LITERAL_PATHSPECS: '1' }
       const root = (await git(repoPath, ['rev-parse', '--show-toplevel'])).stdout.trim()
       const status = await git(repoPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames', '--',
@@ -363,11 +331,7 @@ export class GitDeliveryManager {
         changed.add(path)
         if (entry[1] !== ' ') unstaged.add(path)
       }
-      if (!changed.size) {
-        const existing = ship && await matchingLocalCommit(repoPath, scoped, ship)
-        if (existing) return existing
-        throw new Error('The task files have no uncommitted changes. They may already be committed.')
-      }
+      if (!changed.size) throw new Error('The task files have no uncommitted changes. They may already be committed.')
       if (unstaged.size) await git(root, ['add', '-A', '--', ...[...unstaged].map((path) => `./${path}`)], [0], env)
       await git(root, ['commit', '--only', '-m', message, '--', ...[...changed].map((path) => `./${path}`)], [0], env)
       return (await git(root, ['rev-parse', 'HEAD'])).stdout.trim()

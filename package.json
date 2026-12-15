@@ -6,7 +6,7 @@
     "apps/*",
     "packages/*"
   ],
-  "description": "Full-stack open source product platform to build with coding agents, and self-host the result.",
+  "description": "Open source platform for building and shipping software with coding agents.",
   "main": "./out/main/index.js",
   "author": "lucasignaciopirito@gmail.com",
   "license": "Apache-2.0",

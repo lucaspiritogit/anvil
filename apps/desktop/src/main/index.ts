@@ -10,7 +10,7 @@ import { createServerCaffeineActivity, exposeServerPort } from './server-activit
 import { PortTunnels } from './port-tunnels'
 import { ServerConnectionManager, type ServerConnectionState } from './server-connection-manager'
 import { ServerConnectionSettings } from './server-connection-settings'
-import { machineId, RENDERER_ORIGIN, RENDERER_SCHEME, RENDERER_URL, RendererProtocol } from './renderer-protocol'
+import { machineId, RENDERER_SCHEME, RENDERER_URL, RendererProtocol } from './renderer-protocol'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import { serverAddress } from '@anvil/protocol/server-address'
 import { connectToServer, type ServerConnection } from './server-process'
@@ -189,7 +189,7 @@ function createRendererWindow(state: ServerConnectionState): BrowserWindow {
     for (const view of browserViews) view.setVisible(false)
     mainWindow = null
   })
-  protectRendererWindow(window, rendererUrl, RENDERER_ORIGIN)
+  protectRendererWindow(window, rendererUrl)
   return window
 }
 
