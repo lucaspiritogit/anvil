@@ -183,6 +183,10 @@ test('review lists files, tracks progress, persists viewed state and jumps to a 
   await expect(list.getByRole('listitem')).toHaveCount(5)
   await expect(review.getByText('Agent summary')).toBeVisible()
   await expect(review.getByText('0 of 5 viewed')).toBeVisible()
+  const noteBox = (await review.getByText('Agent summary').boundingBox())!
+  const firstFileBox = (await review.locator('[data-diff-file]').first().boundingBox())!
+  expect(noteBox.y).toBeLessThan(firstFileBox.y)
+  await expect(review.locator('[data-diff-scroller]')).toHaveCSS('--diffs-font-size', '13.5px')
   await list.getByRole('checkbox', { name: 'Viewed README.md' }).check()
   await expect(review.getByText('1 of 5 viewed')).toBeVisible()
   await expect(review.getByRole('region', { name: 'README.md' }).getByRole('button', { name: 'README.md' })).toHaveAttribute('aria-expanded', 'false')
