@@ -117,3 +117,49 @@ test('stale child selection renders its owner with continuous output', async ({ 
   await page.getByRole('tab', { name: /^Changes/ }).click()
   await expect(page.getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
 })
+
+for (const viewport of [{ width: 1440, height: 900, docked: true }, { width: 900, height: 600, docked: false }]) {
+  test(`details panel toggles from the plan button at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    await page.goto('/tests/e2e/fixture/?scenario=review')
+    const issue = (id: string, title: string, status: string) => ({
+      id, parentId: 'plan', title, description: '', checklist: [], validation: '', labels: [], priority: 'medium', dependencies: [], status
+    })
+    await page.evaluate((children) => {
+      window.dispatchEvent(new CustomEvent('fixture:issues', { detail: { taskId: 'review', snapshot: {
+        parent: { id: 'plan', anvilTaskId: 'review', title: 'Plan', description: '' }, children
+      } } }))
+      window.dispatchEvent(new Event('focus'))
+    }, [issue('a', 'Map the sidebar', 'complete'), issue('b', 'Group tasks', 'working'), issue('c', 'Polish', 'queued')])
+
+    const toggle = page.getByRole('button', { name: 'Plan 1/3', exact: true })
+    await expect(toggle).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const details = page.getByRole('complementary', { name: 'Task details' })
+    await expect(details).toHaveCount(0)
+
+    await toggle.click()
+    await expect(details).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(details.getByRole('region', { name: 'Plan' })).toContainText('Group tasks')
+    await expect(details.getByRole('region', { name: 'Files touched' })).toContainText('src/sidebar.ts')
+    await expect(details.getByRole('region', { name: 'Usage' })).toBeVisible()
+    await expect(details.getByRole('region', { name: 'Run' })).toContainText('Machine')
+    expect(await details.evaluate((element) => getComputedStyle(element).position)).toBe(viewport.docked ? 'relative' : 'absolute')
+    await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(details).toHaveCount(0)
+    await toggle.click()
+    await details.getByRole('button', { name: 'Close details' }).click()
+    await expect(details).toHaveCount(0)
+  })
+}
+
+test('details button falls back to an icon without a plan', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=review')
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  const details = page.getByRole('complementary', { name: 'Task details' })
+  await expect(details).toBeVisible()
+  await expect(details.getByRole('region', { name: 'Plan' })).toHaveCount(0)
+})

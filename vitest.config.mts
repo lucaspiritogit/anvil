@@ -41,6 +41,7 @@ const unitSuites = [
   'tests/sidebar-grouping.test.ts',
   'tests/output-steps.test.ts',
   'tests/output-follow.test.ts',
+  'tests/task-details.test.ts',
   'tests/task-duration.test.ts',
   'tests/task-header.test.ts',
   'tests/update-check.test.ts',

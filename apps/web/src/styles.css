@@ -69,6 +69,7 @@
   --animate-media-in: media-in 220ms ease-out;
   /* Panels that appear after async data loads (usage limits). */
   --animate-fade-in: fade-in 320ms ease-out;
+  --animate-slide-in-right: slide-in-right 200ms ease-out;
 
   @keyframes breathe {
     0%, 100% {
@@ -101,6 +102,15 @@
     }
     to {
       opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes slide-in-right {
+    from {
+      transform: translateX(100%);
+    }
+    to {
       transform: none;
     }
   }

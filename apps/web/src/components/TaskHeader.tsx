@@ -15,6 +15,7 @@ import { StatusGlyph } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { TASK_STATUS, taskStatusKind } from './task-status'
 import { taskBreadcrumb } from './task-header'
+import { planProgressLabel, type PlanProgress } from './task-details'
 
 function useTaskClock(task: Task): number {
   const [now, setNow] = useState(Date.now())
@@ -134,12 +135,31 @@ function HeaderActions({ task }: { task: Task }): JSX.Element {
   )
 }
 
-export function TaskHeader({ task, projectName, workspaceName, status, actions }: {
+export interface TaskDetailsToggle {
+  open: boolean
+  plan: PlanProgress | null
+  onToggle: () => void
+}
+
+function DetailsButton({ details }: { details: TaskDetailsToggle }): JSX.Element {
+  const label = planProgressLabel(details.plan)
+  return (
+    <button type="button" className={cn(toolbar.action, 'h-7 rounded-[10px] border border-line text-[12.5px]', details.plan ? 'px-2.5' : 'w-7 px-0')} aria-expanded={details.open}
+      aria-controls={details.open ? 'task-details' : undefined} aria-label={label} title={details.open ? 'Hide details' : 'Show details'} onClick={details.onToggle}>
+      {details.plan
+        ? <><span>Plan</span><span className="font-mono tabular-nums text-fg">{details.plan.done}/{details.plan.total}</span></>
+        : <Icon icon="table-of-contents" size={15} aria-hidden="true" />}
+    </button>
+  )
+}
+
+export function TaskHeader({ task, projectName, workspaceName, status, actions, details }: {
   task: Task
   projectName: string
   workspaceName: string
   status?: ReactNode
   actions?: ReactNode
+  details?: TaskDetailsToggle
 }): JSX.Element {
   return (
     <header className="shrink-0 px-5 pt-3 pb-2.5 @max-[760px]:px-4 @max-[760px]:pt-2">
@@ -154,6 +174,7 @@ export function TaskHeader({ task, projectName, workspaceName, status, actions }
         </span>
         <span className="ml-auto flex shrink-0 flex-wrap items-center gap-2 text-xs">
           {actions}
+          {details && <DetailsButton details={details} />}
           <HeaderActions task={task} />
         </span>
       </div>

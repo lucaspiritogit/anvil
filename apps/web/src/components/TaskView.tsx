@@ -7,6 +7,8 @@ import { btn, cn, toolbar, deliveryTone, field, ISSUE_STATUS } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskHeader } from './TaskHeader'
+import { TaskDetails } from './TaskDetails'
+import { planProgress } from './task-details'
 import { TaskIssues } from './TaskIssues'
 import { CrewPanel } from './CrewPanel'
 import { crewIssues } from '@anvil/protocol/crews'
@@ -354,6 +356,20 @@ function writePreference(key: string, value: string): void {
   try { window.localStorage.setItem(key, value) } catch {}
 }
 
+const DETAILS_DOCK_QUERY = '(min-width: 1240px)'
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const media = window.matchMedia(query)
+    const update = (): void => setMatches(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [query])
+  return matches
+}
+
 function useWideLayout(ref: RefObject<HTMLElement | null>): boolean {
   const [wide, setWide] = useState(false)
   useEffect(() => {
@@ -520,7 +536,22 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     : 'Select a line to leave a note for the agent'}</span>, [pending.length, readOnlyDiff])
   // Submission is visible immediately, even while the turn is still stopping.
   const presentation = useMemo(() => taskIssuePresentation(task, snapshot), [task, snapshot])
-  const plan = useMemo(() => snapshot?.children.length ? { done: snapshot.children.filter((issue) => issue.status === 'complete').length, total: snapshot.children.length } : null, [snapshot])
+  const plan = useMemo(() => planProgress(snapshot?.children), [snapshot])
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const detailsDocked = useMediaQuery(DETAILS_DOCK_QUERY)
+  const toggleDetails = useCallback(() => setDetailsOpen((open) => !open), [])
+  const closeDetails = useCallback(() => setDetailsOpen(false), [])
+  useEffect(() => setDetailsOpen(false), [task.id])
+  useEffect(() => {
+    if (!detailsOpen) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"]')) return
+      event.preventDefault()
+      setDetailsOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detailsOpen])
 
   const rootRef = useRef<HTMLDivElement>(null)
   const wide = useWideLayout(rootRef)
@@ -627,13 +658,14 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
             onOpenPullRequest={worktree && !approved ? () => setPullRequestTaskId(task.id) : undefined}
           />
         </> : undefined}
+        details={{ open: detailsOpen, plan, onToggle: toggleDetails }}
       />
 
       {(task.error || task.deliveryError) && <Notice>{task.error || task.deliveryError}</Notice>}
       {task.contextCompactionError && <Notice>{task.contextCompactionError}</Notice>}
       {reviewable && commentError && <Notice>{commentError}</Notice>}
 
-      <div className="flex flex-1 min-h-0 min-w-0">
+      <div className="relative flex flex-1 min-h-0 min-w-0">
       <div className="flex flex-1 min-h-0 min-w-0 flex-col">
       <div className="flex min-w-0 shrink-0 items-stretch gap-1 border-b border-line pl-2 pr-5 @max-[760px]:gap-0 @max-[760px]:px-2" role="tablist" aria-label="Task panels">
         {panels.map((panel) => {
@@ -737,6 +769,9 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           {changesSection}
         </aside>
       </>}
+      {detailsOpen && !detailsDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeDetails} />}
+      {detailsOpen && <TaskDetails task={task} snapshot={snapshot} docked={detailsDocked} onClose={closeDetails}
+        onOpenChanges={showsDiff ? () => { if (!split) setActivePanel('changes'); if (!detailsDocked) closeDetails() } : undefined} />}
       </div>
     </div>
   )
