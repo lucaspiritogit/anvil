@@ -64,6 +64,11 @@ if (query.has('usage')) {
     ? { ...task, startedAt: now, inputTokens: 126268, outputTokens: 1759, totalTokens: 128027, costUsd: 12.34 }
     : task)
 }
+if (query.has('agentNote')) {
+  tasks = tasks.map((task) => task.id === 'review'
+    ? { ...task, lastMessage: 'Tightened the sidebar spacing to `12px` and documented the review step in the README.\n\n- Kept the existing keyboard shortcuts.\n- The task list stays readable at narrow widths.\n- No new dependencies.\n- Typecheck passes.' }
+    : task)
+}
 if (query.has('contextUsage')) {
   tasks = tasks.map((task) => ({ ...task, sessionId: 'fixture-session', contextUsed: 142000, contextSize: 213000 }))
 }
@@ -107,6 +112,16 @@ if (query.has('sessions')) {
     },
     ...tasks.map((task) => ['running', 'review', 'approved'].includes(task.id) ? { ...task, parentTaskId: roadmap.id } : task)
   ]
+}
+if (query.has('changesStates')) {
+  tasks = tasks.map((task) => task.id === 'failed'
+    ? { ...task, error: 'codex exited with code 1: provider token expired' }
+    : task.id === 'output' ? { ...task, lastMessage: 'Checked the layout; nothing needed to change.' } : task)
+  tasks.push({ ...base, id: 'queued', title: 'Queued follow-up', prompt: 'Queued follow-up', status: 'pending', deliveryStatus: 'preparing', endedAt: undefined, reviewedAt: undefined, filesChanged: 0, additions: 0 })
+  tasks.push(
+    { ...base, id: 'failed-partial', title: 'Migrate currency rounding', prompt: 'Migrate currency rounding', status: 'failed', deliveryStatus: 'agent_failed', reviewedAt: undefined, error: 'tests failed: rounding.spec.ts', baseCommit: 'base', headCommit: 'head', filesChanged: 2, additions: 3, deletions: 1 },
+    { ...base, id: 'paused', title: 'Resume search index', prompt: 'Resume search index', status: 'pending', deliveryStatus: 'agent_failed', reviewedAt: undefined, error: 'Interrupted by app restart', filesChanged: 0, additions: 0 }
+  )
 }
 if (query.has('multiArchived')) {
   tasks = [

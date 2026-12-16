@@ -17,3 +17,10 @@ export function hasRunningTaskDiff(task: Pick<Task, 'checkoutMode' | 'status' | 
   if (isLocalTask(task)) return Boolean(task.reviewPaths?.length)
   return Boolean(task.baseCommit && task.headCommit && task.filesChanged > 0)
 }
+
+export function hasPartialTaskDiff(task: Pick<Task, 'checkoutMode' | 'status' | 'deliveryStatus' | 'error' | 'reviewPaths' | 'baseCommit' | 'headCommit' | 'filesChanged'>): boolean {
+  const stopped = task.status === 'failed' || task.status === 'cancelled' || (task.status === 'pending' && Boolean(task.error)) || task.deliveryStatus === 'agent_failed'
+  if (!stopped) return false
+  if (isLocalTask(task)) return Boolean(task.reviewPaths?.length)
+  return Boolean(task.baseCommit && task.headCommit && task.filesChanged > 0)
+}

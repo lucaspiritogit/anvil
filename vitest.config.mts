@@ -27,6 +27,7 @@ const unitSuites = [
   'tests/agent-models.test.ts',
   'tests/agent-updates.test.ts',
   'tests/app-shutdown.test.ts',
+  'tests/changes-review-state.test.ts',
   'tests/desktop-updates.test.ts',
   'tests/github-pull-requests.test.ts',
   'tests/image-headers.test.ts',
