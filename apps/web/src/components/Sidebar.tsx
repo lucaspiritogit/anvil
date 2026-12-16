@@ -114,6 +114,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const showBoard = useStore((state) => state.showBoard)
   const showShipQueue = useStore((state) => state.showShipQueue)
   const focusTaskComposer = useStore((state) => state.focusTaskComposer)
+  const openNewTaskDialog = useStore((state) => state.openNewTaskDialog)
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useStore((state) => state.toggleSidebar)
   const [search, setSearch] = useState('')
@@ -204,7 +205,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           aria-label="New task"
           title="New task"
           disabled={!workspaceId}
-          onClick={() => navigate(() => focusTaskComposer('task'))}
+          onClick={() => navigate(() => openNewTaskDialog())}
         >
           <Icon icon="plus" size={16} aria-hidden="true" />
         </button>

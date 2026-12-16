@@ -28,10 +28,12 @@ export function useComposerMachine(): [string | null, (machineId: string | null)
   return [value, choose]
 }
 
-export function ComposerMachinePicker({ value, onChange, disabled = false }: {
+export function ComposerMachinePicker({ value, onChange, disabled = false, separator = true, className }: {
   value: string | null
   onChange: (machineId: string | null) => void
   disabled?: boolean
+  separator?: boolean
+  className?: string
 }): JSX.Element | null {
   const api = window.anvil.machines
   const { machines, home, homeLabel } = useMachineNames()
@@ -55,7 +57,7 @@ export function ComposerMachinePicker({ value, onChange, disabled = false }: {
         aria-haspopup="dialog"
         aria-expanded={open}
         title={title}
-        className="inline-flex min-w-0 max-w-56 items-center gap-1.5 px-2 py-1.5 font-mono text-[13px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-45"
+        className={cn('inline-flex min-w-0 max-w-56 items-center gap-1.5 px-2 py-1.5 font-mono text-[13px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-45', className)}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
@@ -63,7 +65,7 @@ export function ComposerMachinePicker({ value, onChange, disabled = false }: {
         <span className="truncate">{label}</span>
         <Icon icon="chevron-down" size={12} className="shrink-0" aria-hidden="true" />
       </button>
-      <span aria-hidden="true" className="text-sm text-faint">/</span>
+      {separator && <span aria-hidden="true" className="text-sm text-faint">/</span>}
       {open && <MachinePickerDialog
         anchorRef={triggerRef}
         machines={machines}

@@ -180,6 +180,7 @@ interface AnvilState {
 
   taskComposerFocusRequest: number
   taskComposerKind: TaskKind
+  newTaskDialog: { parentTaskId?: string } | null
   settingsOpen: boolean
   settingsSection: SettingsSectionId
   settingsProjectId: string | null
@@ -240,6 +241,8 @@ interface AnvilState {
   showShipQueue: () => void
   focusTaskComposer: (kind?: TaskKind) => void
   setTaskComposerKind: (kind: TaskKind) => void
+  openNewTaskDialog: (parentTaskId?: string) => void
+  closeNewTaskDialog: () => void
 
   applyEvent: (event: TaskEvent) => void
   applyEvents: (events: TaskEvent[]) => void
@@ -488,6 +491,7 @@ export const useStore = create<AnvilState>((set, get) => ({
 
   taskComposerFocusRequest: 0,
   taskComposerKind: 'task',
+  newTaskDialog: null,
   settingsOpen: false,
   settingsSection: 'general',
   settingsProjectId: null,
@@ -1021,6 +1025,11 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   }),
   setTaskComposerKind: (kind) => set({ taskComposerKind: kind }),
+  openNewTaskDialog: (parentTaskId) => set((state) => {
+    if (!state.activeWorkspaceId || state.workspaceSwitching || state.settingsOpen) return state
+    return { newTaskDialog: parentTaskId ? { parentTaskId } : {} }
+  }),
+  closeNewTaskDialog: () => set({ newTaskDialog: null }),
 
   applyEvent: (event) => set((s) => reduceTaskEvent(s, event)),
   applyEvents: (events) => set((s) => {

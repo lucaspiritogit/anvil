@@ -89,7 +89,7 @@ test('the sidebar has an icon-only + button, quiet search and / focuses search w
   await expect(search).not.toBeFocused()
 
   await newTask.click()
-  await expect(page.getByRole('form', { name: 'Start a task' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'New task' })).toBeVisible()
 })
 
 test('the footer shows Board, Analytics and Settings as icon-only buttons', async ({ page }) => {

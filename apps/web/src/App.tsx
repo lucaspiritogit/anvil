@@ -10,6 +10,7 @@ import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance
 import { TaskContextMenu } from './components/TaskContextMenu'
 import { CommandPalette } from './components/CommandPalette'
 import { Toaster } from './components/Toaster'
+import { NewTaskDialog } from './components/NewTaskDialog'
 import { UpdateNotifier } from './components/UpdateNotifier'
 import { AgentUpdateNotifier } from './components/AgentUpdateNotifier'
 import { matchesAccelerator, isTerminalShortcut } from './keys'
@@ -325,6 +326,7 @@ export function App(): JSX.Element {
         <button className="mt-2 text-accent" onClick={() => { void load() }}>Retry workspace</button>
       </div>}
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} onOpenTerminal={openTerminal} />
+      <NewTaskDialog />
       <UpdateNotifier />
       <AgentUpdateNotifier />
       <Toaster />
