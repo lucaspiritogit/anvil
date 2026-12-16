@@ -46,7 +46,7 @@ function ChildTask({ task }: { task: Task }): JSX.Element {
   const style = TASK_STATUS[taskStatusKind(task, seenAt)]
   return (
     <li>
-      <button type="button" className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-soft hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
+      <button type="button" className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-ui-md px-2 py-1 text-left text-[13px] text-soft hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent"
         title={`${taskName(task)} · ${style.label}`} onClick={() => void openTask(task.id)}>
         <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-[3px]', style.bg)} />
         <span className="min-w-0 flex-1 truncate">{taskName(task)}</span>
@@ -102,10 +102,10 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
   return (
     <aside id="task-details" aria-label="Task details"
       className={cn('flex min-h-0 w-[320px] shrink-0 flex-col border-l border-line bg-canvas',
-        docked ? 'relative' : 'absolute inset-y-0 right-0 z-30 w-[min(340px,88%)] shadow-[-18px_0_40px_rgba(0,0,0,0.35)] motion-safe:animate-slide-in-right')}>
+        docked ? 'relative' : 'absolute inset-y-0 right-0 z-30 overflow-hidden rounded-l-ui-lg w-[min(340px,88%)] shadow-[-18px_0_40px_rgba(0,0,0,0.35)] motion-safe:animate-slide-in-right')}>
       <div className="flex h-11 shrink-0 items-center border-b border-line pl-4 pr-2">
         <h2 className="text-[13.5px] font-semibold">Details</h2>
-        <button type="button" className={cn(toolbar.icon, 'ml-auto size-7')} aria-label="Close details" title="Close details (Esc)" onClick={onClose}>
+        <button type="button" className={cn(toolbar.icon, 'ml-auto size-7 rounded-ui-md!')} aria-label="Close details" title="Close details (Esc)" onClick={onClose}>
           <Icon icon="p-x" size={15} aria-hidden="true" />
         </button>
       </div>
@@ -127,7 +127,7 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
                 {files.slice(0, MAX_FILES).map((file) => (
                   <li key={file.path}>
                     <button type="button" disabled={!onOpenChanges} title={file.path} onClick={onOpenChanges}
-                      className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left enabled:hover:bg-hover focus-visible:outline focus-visible:outline-accent">
+                      className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-ui-md px-2 py-1 text-left enabled:hover:bg-hover focus-visible:outline focus-visible:outline-accent">
                       <span className={cn('w-3 shrink-0 text-center font-mono text-[11px] font-semibold', FILE_TONE[file.status])}>{file.status}</span>
                       <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-soft [direction:rtl] text-left">{file.path}</span>
                       <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
@@ -147,7 +147,7 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
         )}
         <Section title="Usage" aside={formatCost(task.costUsd)}>
           {shareTotal > 0 && (
-            <div aria-hidden="true" className="mb-2.5 mt-1 flex h-1.5 overflow-hidden rounded-full bg-raised">
+            <div aria-hidden="true" className="mb-2.5 mt-1 flex h-1.5 overflow-hidden rounded-ui-xs bg-raised">
               {shares.map((share) => share.tokens > 0 && <i key={share.key} className={cn('block h-full', SHARE_COLOR[share.key])} style={{ width: `${(share.tokens / shareTotal) * 100}%` }} />)}
             </div>
           )}

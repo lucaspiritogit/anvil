@@ -25,7 +25,7 @@ export function RiskFlags({ patch, expectedFiles }: { patch: string; expectedFil
     {flags.map((flag) => <button
       key={flag.kind}
       type="button"
-      className={cn('inline-flex h-[22px] items-center gap-1.5 border px-2 font-mono text-[11px] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-accent', TONE[flag.kind])}
+      className={cn('inline-flex h-[22px] items-center gap-1.5 rounded-ui-sm border px-2 font-mono text-[11px] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-accent', TONE[flag.kind])}
       title={flag.files.join('\n')}
       onClick={() => revealFile(flag.files[0])}
     >

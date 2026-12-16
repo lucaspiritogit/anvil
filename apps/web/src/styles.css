@@ -56,7 +56,10 @@
   /* The accent hairline used by the sidebar's review badge. */
   --color-accent-edge: var(--color-ember-800);
 
-  --radius-card: 0px;
+  --radius-ui-xs: 4px;
+  --radius-ui-sm: 6px;
+  --radius-ui-md: 8px;
+  --radius-ui-lg: 10px;
 
   --font-sans: 'Geist Variable', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', 'Cascadia Mono', Consolas, monospace;

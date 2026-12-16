@@ -105,7 +105,7 @@ function TaskMeta({ task }: { task: Task }): JSX.Element {
 
 function HeaderIconButton({ icon, label, disabled, onClick }: { icon: IconName; label: string; disabled?: boolean; onClick: (event: MouseEvent<HTMLButtonElement>) => void }): JSX.Element {
   return (
-    <button type="button" className={cn(toolbar.icon, 'size-7')} aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+    <button type="button" className={cn(toolbar.icon, 'size-7 rounded-ui-md!')} aria-label={label} title={label} disabled={disabled} onClick={onClick}>
       <Icon icon={icon} size={15} aria-hidden="true" />
     </button>
   )
@@ -144,7 +144,7 @@ export interface TaskDetailsToggle {
 function DetailsButton({ details }: { details: TaskDetailsToggle }): JSX.Element {
   const label = planProgressLabel(details.plan)
   return (
-    <button type="button" className={cn(toolbar.action, 'h-7 rounded-[10px] border border-line text-[12.5px]', details.plan ? 'px-2.5' : 'w-7 px-0')} aria-expanded={details.open}
+    <button type="button" className={cn(toolbar.action, 'h-7 rounded-ui-md! border border-line text-[12.5px]', details.plan ? 'px-2.5' : 'w-7 px-0')} aria-expanded={details.open}
       aria-controls={details.open ? 'task-details' : undefined} aria-label={label} title={details.open ? 'Hide details' : 'Show details'} onClick={details.onToggle}>
       {details.plan
         ? <><Icon icon="p-todo" size={14} aria-hidden="true" /><span>Plan</span><span className="font-mono tabular-nums text-fg">{details.plan.done}/{details.plan.total}</span></>

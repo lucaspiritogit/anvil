@@ -35,7 +35,7 @@ interface PatchFilesProps {
   onRemove: (id: string) => void
 }
 
-const NOTE_CARD = 'px-3 py-2.5 my-1.5 bg-raised border-l-2'
+const NOTE_CARD = 'px-3 py-2.5 my-1.5 rounded-r-ui-md bg-raised border-l-2'
 
 export const loadDiffRenderer = () => Promise.all([
   import('@pierre/diffs/react'),
@@ -105,7 +105,7 @@ const PatchFiles = lazy(async () => {
         <CommentComposer onCancel={() => onSelectLine(null)} onSubmit={(body) => onSubmit(metadata.draft, body)} />
       ), [onRemove, onSelectLine, onSubmit])
     return (
-      <section aria-label={name} data-diff-file={name} className="border-b border-line">
+      <section aria-label={name} data-diff-file={name} className="overflow-clip rounded-ui-md border border-line">
         <div className={cn(
           'sticky top-0 z-10 flex h-9 items-center gap-2.5 border-b border-line bg-raised pr-4 pl-3 text-xs',
           flashing && 'diff-file-flash'
@@ -257,7 +257,7 @@ const PatchFiles = lazy(async () => {
             {trailing}
             <button
               type="button"
-              className="ml-auto flex h-7 items-center gap-1.5 rounded-[8px] border border-line-strong px-2.5 text-xs text-soft transition-colors duration-[120ms] hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              className="ml-auto flex h-7 items-center gap-1.5 rounded-ui-md border border-line-strong px-2.5 text-xs text-soft transition-colors duration-[120ms] hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
               onClick={toggleAll}
             >
               <Icon icon={allCollapsed ? 'p-expand' : 'p-collapse'} size={14} aria-hidden="true" />
@@ -268,6 +268,7 @@ const PatchFiles = lazy(async () => {
             <ChangesFileList files={summaries} viewed={viewed} active={flash?.name ?? null} onJump={jumpTo} onMarkViewed={markViewed} />
             <div ref={scrollerRef} data-diff-scroller className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [--diffs-font-size:13.5px] [--diffs-line-height:21px]">
               {note}
+              <div className="flex flex-col gap-3 p-3">
               {files.map((file, index) => (
                 <PatchFileSection
                   key={file.name}
@@ -287,6 +288,7 @@ const PatchFiles = lazy(async () => {
                   onRemove={onRemove}
                 />
               ))}
+              </div>
             </div>
           </div>
         </div>
@@ -363,7 +365,7 @@ function CommentComposer({
   return (
     <div className={cn(NOTE_CARD, 'border-l-warn')}>
       <textarea
-        className={field.textarea}
+        className={cn(field.textarea, 'rounded-ui-md')}
         autoFocus
         rows={3}
         value={body}
@@ -375,10 +377,10 @@ function CommentComposer({
         }}
       />
       <div className="flex gap-2 justify-end mt-2">
-        <button className={btn.ghost} onClick={onCancel}>
+        <button className={cn(btn.ghost, 'rounded-ui-md')} onClick={onCancel}>
           Cancel
         </button>
-        <button className={btn.primary} disabled={!body.trim()} onClick={() => onSubmit(body)}>
+        <button className={cn(btn.primary, 'rounded-ui-md')} disabled={!body.trim()} onClick={() => onSubmit(body)}>
           Add comment
         </button>
       </div>
@@ -444,7 +446,7 @@ export function ChangesPanel({
         {(!diff || !opened) && !diffError && <LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
           <p>{diffError}</p>
-          <button className={cn(btn.ghost, 'mt-3 inline-flex items-center gap-1.5')} onClick={() => void loadTaskDiff(task.id)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry</button>
+          <button className={cn(btn.ghost, 'mt-3 inline-flex items-center gap-1.5 rounded-ui-md')} onClick={() => void loadTaskDiff(task.id)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry</button>
         </div>}
         {diff && opened && <Suspense fallback={<LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}>
           {!approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}

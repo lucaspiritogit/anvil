@@ -21,15 +21,15 @@ const FILES_ONLY_MESSAGE = 'Take a look at the attached files.'
 
 function AttachmentChip({ item, disabled, onRemove }: { item: ComposerAttachment; disabled: boolean; onRemove: () => void }): JSX.Element {
   return (
-    <li className={`flex max-w-full min-w-0 items-center gap-1.5 border bg-overlay py-0.5 pr-1 pl-1 text-xs ${item.status === 'error' ? 'border-danger/60' : 'border-line-strong'}`}
+    <li className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border bg-overlay py-0.5 pr-1 pl-1 text-xs ${item.status === 'error' ? 'border-danger/60' : 'border-line-strong'}`}
       title={item.error ? `${item.filename}: ${item.error}` : item.filename}>
-      <span className="grid size-5 shrink-0 place-items-center overflow-hidden border border-line bg-raised text-dim">
+      <span className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-ui-xs border border-line bg-raised text-dim">
         {item.preview ? <img src={item.preview} alt="" draggable={false} className="size-full object-cover" /> : <Icon icon="p-read" size={12} aria-hidden="true" />}
       </span>
       <span className="min-w-0 max-w-48 truncate font-mono text-[11px] text-soft">{item.filename}</span>
       {item.status === 'reading' && <span role="status" className="font-mono text-[11px] text-dim">reading…</span>}
       {item.error && <span role="alert" className="min-w-0 truncate text-[11px] text-danger">{item.error}</span>}
-      <button type="button" aria-label={`Remove ${item.filename}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+      <button type="button" aria-label={`Remove ${item.filename}`} className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         disabled={disabled} onClick={onRemove}>
         <Icon icon="p-x" size={14} aria-hidden="true" />
       </button>
@@ -40,12 +40,12 @@ function AttachmentChip({ item, disabled, onRemove }: { item: ComposerAttachment
 function ScreenshotChip({ item, disabled }: { item: ComposerScreenshot; disabled: boolean }): JSX.Element {
   const { url, onError } = useTaskMediaUrl(item.taskId, item.media.id)
   return (
-    <li className="flex max-w-full min-w-0 items-center gap-1.5 border border-line-strong bg-overlay py-0.5 pr-1 pl-1 text-xs" title={`Screenshot from ${item.media.source}`}>
-      <span className="block size-5 shrink-0 overflow-hidden border border-line bg-raised">
+    <li className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay py-0.5 pr-1 pl-1 text-xs" title={`Screenshot from ${item.media.source}`}>
+      <span className="block size-5 shrink-0 overflow-hidden rounded-ui-xs border border-line bg-raised">
         {url && <img src={url} alt="" draggable={false} onError={onError} className="size-full object-cover" />}
       </span>
       <span className="min-w-0 truncate font-mono text-[11px] text-soft">{item.media.source}</span>
-      <button type="button" aria-label={`Remove screenshot from ${item.media.source}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+      <button type="button" aria-label={`Remove screenshot from ${item.media.source}`} className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         disabled={disabled} onClick={() => removeComposerScreenshot(item.taskId, item.media.id)}>
         <Icon icon="p-x" size={14} aria-hidden="true" />
       </button>
@@ -102,14 +102,14 @@ function QueuedPrompts({ task, running, onError }: {
     if (!message) return Promise.resolve()
     return act(() => editQueuedPrompt(task.id, item.id, message))
   }
-  const actionClass = 'inline-flex h-6 items-center gap-1 px-1.5 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint'
+  const actionClass = 'inline-flex h-6 items-center gap-1 rounded-ui-sm px-1.5 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint'
 
   return (
     <section aria-label="Queued messages" className="border-b border-dashed border-line px-3 py-2">
       <ul aria-label="Queued for after this turn" className="flex flex-wrap items-center gap-1.5">
         <li aria-hidden="true" className="font-mono text-[11px] text-dim">Queued for after this turn</li>
         {items.map((item) => <li key={item.id}
-          className={`flex max-w-full min-w-0 items-center gap-1 border bg-overlay py-0.5 pr-1 pl-2 text-xs ${item.id === openId ? 'border-accent/60' : 'border-line-strong'}`}>
+          className={`flex max-w-full min-w-0 items-center gap-1 rounded-ui-sm border bg-overlay py-0.5 pr-1 pl-2 text-xs ${item.id === openId ? 'border-accent/60' : 'border-line-strong'}`}>
           <button type="button" aria-label={`Open queued message: ${item.message}`} aria-expanded={item.id === openId}
             title="Read, edit, or steer this message" className="min-w-0 max-w-64 truncate text-left text-soft hover:text-fg"
             onClick={() => { setOpenId(item.id === openId ? null : item.id); setDraft(null) }}>
@@ -118,16 +118,16 @@ function QueuedPrompts({ task, running, onError }: {
           {item.files?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={item.files.map((file) => file.filename).join('\n')}>+{item.files.length} file{item.files.length === 1 ? '' : 's'}</span> : null}
           {item.media?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
           {running && <button type="button" aria-label={`Steer now: ${item.message}`} title="Steer now: add it to the running turn"
-            className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
+            className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
             <Icon icon="p-kret" size={14} aria-hidden="true" className="-scale-x-100" />
           </button>}
           <button type="button" aria-label={`Remove queued message: ${item.message}`} title="Remove from the queue"
-            className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void remove(item)}>
+            className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void remove(item)}>
             <Icon icon="p-x" size={14} aria-hidden="true" />
           </button>
         </li>)}
       </ul>
-      {open && <div role="group" aria-label="Queued message" className="mt-2 border border-line-strong bg-overlay">
+      {open && <div role="group" aria-label="Queued message" className="mt-2 overflow-hidden rounded-ui-md border border-line-strong bg-overlay">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-line px-2 py-1 font-mono text-[11px] text-dim">
           <span className="min-w-0 truncate">#{openIndex + 1} in the queue · queued at {new Date(open.queuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{open.model && open.model !== task.model && <QueuedModel agentId={task.agentId} model={open.model} />}</span>
           <span className="flex items-center gap-1">
@@ -302,7 +302,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   ]
   const slash = useComposerSlashCommands({ agentId: task.agentId, workspaceId: task.workspaceId, taskId: task.id }, slashSettings, message, setMessage, textarea)
 
-  const iconButton = 'grid size-8 shrink-0 place-items-center rounded-[10px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
+  const iconButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
   return (
@@ -323,13 +323,13 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       }}
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
-      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-[12px] border bg-raised/95 shadow-[0_12px_32px_rgb(0_0_0/0.55)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
+      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border bg-raised/95 shadow-[0_12px_32px_rgb(0_0_0/0.55)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
         <QueuedPrompts task={task} running={running} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
-          {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
+          {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
             <span className="shrink-0 font-mono text-[11px] text-ember-400">{noteLocation(note)}</span>
             <span className="min-w-0 truncate text-soft">{note.body}</span>
-            {onRemoveNote && <button type="button" aria-label={`Remove note: ${note.body}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg"
+            {onRemoveNote && <button type="button" aria-label={`Remove note: ${note.body}`} className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg"
               disabled={sending} onClick={() => onRemoveNote(note.id)}>
               <Icon icon="p-x" size={14} aria-hidden="true" />
             </button>}
@@ -339,11 +339,11 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           {attachments.attachments.map((item) => <AttachmentChip key={item.id} item={item} disabled={sending} onRemove={() => attachments.remove(item.id)} />)}
         </ul>}
         {(screenshots.items.length > 0 || target || notice) && <div className="flex flex-wrap items-center gap-1.5 border-b border-dashed border-line px-3 py-2">
-          {target && <p role="group" aria-label="Message target" className="flex max-w-full min-w-0 items-center gap-1.5 border border-accent/60 bg-overlay py-0.5 pr-1 pl-2 text-xs">
+          {target && <p role="group" aria-label="Message target" className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-accent/60 bg-overlay py-0.5 pr-1 pl-2 text-xs">
             <span className="shrink-0 font-mono text-[11px] text-ember-400">to</span>
             <span className="min-w-0 truncate text-soft">{target.label}</span>
             <button type="button" aria-label={`Send to the whole crew instead of ${target.label}`} title="Send to the whole crew instead"
-              className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
               disabled={sending} onClick={() => setComposerScreenshotTarget(task.id, null)}>
               <Icon icon="p-x" size={14} aria-hidden="true" />
             </button>
@@ -419,7 +419,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           {session && <button
             type="button"
             title="Start the message as a new task in this session"
-            className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-[10px] px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"
+            className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-ui-md px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"
             disabled={sending || unavailable || !message.trim() || attachments.pending}
             onClick={() => void startChild()}
           >
@@ -453,7 +453,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               aria-label={running ? (canSteer ? 'Steer message' : 'Queue message') : 'Send message'}
               aria-keyshortcuts="Enter"
               title={primaryTitle}
-              className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-accent text-canvas transition-opacity hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:hover:brightness-100"
+              className="grid size-8 shrink-0 place-items-center rounded-ui-lg bg-accent text-canvas transition-opacity hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:hover:brightness-100"
               disabled={sendDisabled}
             >
               {sending ? <StatusGlyph glyph="running" /> : <Icon icon="p-up" size={16} aria-hidden="true" />}

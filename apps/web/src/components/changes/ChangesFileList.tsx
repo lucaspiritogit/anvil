@@ -44,7 +44,7 @@ export function ViewedCheckbox({ checked, label, title, onChange }: {
       type="checkbox"
       aria-label={label}
       title={title}
-      className="peer size-3.5 cursor-pointer appearance-none rounded-[4px] border-[1.5px] border-line-strong transition-colors duration-[120ms] checked:border-ok checked:bg-ok hover:border-dim focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      className="peer size-3.5 cursor-pointer appearance-none rounded-ui-xs border-[1.5px] border-line-strong transition-colors duration-[120ms] checked:border-ok checked:bg-ok hover:border-dim focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />
@@ -129,7 +129,7 @@ export const ChangesFileList = memo(function ChangesFileList({
           const isViewed = viewed.has(file.name)
           return <li
             key={file.name}
-            className={cn('group flex items-center gap-2 rounded-[6px] px-2 hover:bg-hover', active === file.name && 'bg-overlay')}
+            className={cn('group flex items-center gap-2 rounded-ui-md px-2 hover:bg-hover', active === file.name && 'bg-overlay')}
           >
             <ViewedCheckbox
               label={`Viewed ${file.name}`}

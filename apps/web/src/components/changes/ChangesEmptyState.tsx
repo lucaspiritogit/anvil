@@ -61,7 +61,7 @@ function SessionChildren({ children, deliveryLabels }: { children: Task[]; deliv
             <button
               type="button"
               aria-label={`Open changes: ${taskName(child)}`}
-              className="flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left transition-colors duration-[120ms] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+              className="flex w-full min-w-0 items-center gap-3 rounded-ui-md px-4 py-2.5 text-left transition-colors duration-[120ms] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
               onClick={() => void openTask(child.id, 'changes')}
             >
               <span className={dot(child.status)} />
