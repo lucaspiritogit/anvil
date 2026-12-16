@@ -37,6 +37,18 @@ interface PatchFilesProps {
 
 const NOTE_CARD = 'px-3 py-2.5 my-1.5 rounded-r-ui-md bg-raised border-l-2'
 
+export const DIFF_SURFACE_CSS = `:host {
+  color-scheme: dark;
+  --diffs-dark-bg: var(--color-canvas, #0c0d10);
+  --diffs-addition-color-override: var(--color-ok, #5fd38a);
+  --diffs-deletion-color-override: var(--color-danger, #ff5f5f);
+  --diffs-bg-addition-override: color-mix(in srgb, var(--color-ok, #5fd38a) 55%, var(--color-canvas, #0c0d10));
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--color-danger, #ff5f5f) 55%, var(--color-canvas, #0c0d10));
+  --diffs-fg-number-override: var(--color-faint, #626974);
+  --diffs-bg-separator-override: var(--color-raised, #121418);
+  --diffs-bg-buffer-override: var(--color-raised, #121418);
+}`
+
 export const loadDiffRenderer = () => Promise.all([
   import('@pierre/diffs/react'),
   import('@pierre/diffs')
@@ -81,7 +93,8 @@ const PatchFiles = lazy(async () => {
     const name = file.name
     const options = useMemo(() => ({
       theme: themes,
-      themeType: 'system' as const,
+      themeType: 'dark' as const,
+      unsafeCSS: DIFF_SURFACE_CSS,
       diffStyle: 'unified' as const,
       overflow: 'wrap' as const,
       disableFileHeader: true,
