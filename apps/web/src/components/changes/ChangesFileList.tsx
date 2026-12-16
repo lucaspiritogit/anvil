@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { memo, useState } from 'react'
-import { Icon } from '../../icons'
+import { Icon, type IconName } from '../../icons'
 import { cn } from '../../ui'
 import { asciiBar } from '../AsciiMeter'
 import { splitPath, type FileChangeKind } from './review-state'
@@ -26,11 +26,36 @@ const CHANGE_KIND_LABEL: Record<FileChangeKind, string> = {
   R: 'Renamed'
 }
 
-export const VIEWED_CHECKBOX = 'size-3.5 shrink-0 cursor-pointer rounded-[3px] accent-ok'
+const CHANGE_KIND_ICON: Record<FileChangeKind, IconName> = {
+  A: 'p-plus',
+  M: 'p-edit',
+  D: 'p-x',
+  R: 'p-chev'
+}
+
+export function ViewedCheckbox({ checked, label, title, onChange }: {
+  checked: boolean
+  label?: string
+  title?: string
+  onChange: (checked: boolean) => void
+}): JSX.Element {
+  return <span className="relative grid size-3.5 shrink-0 place-items-center">
+    <input
+      type="checkbox"
+      aria-label={label}
+      title={title}
+      className="peer size-3.5 cursor-pointer appearance-none rounded-[4px] border-[1.5px] border-line-strong transition-colors duration-[120ms] checked:border-ok checked:bg-ok hover:border-dim focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+    <Icon icon="p-check" size={10} aria-hidden="true" strokeWidth={2.4} className="pointer-events-none absolute hidden text-canvas peer-checked:block" />
+  </span>
+}
 
 export function ChangeKindMarker({ kind }: { kind: FileChangeKind }): JSX.Element {
-  return <span title={CHANGE_KIND_LABEL[kind]} className={cn('w-3 shrink-0 text-center font-mono text-[11px] font-semibold', CHANGE_KIND_TONE[kind])}>
-    {kind}
+  return <span title={CHANGE_KIND_LABEL[kind]} className={cn('flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-semibold', CHANGE_KIND_TONE[kind])}>
+    <Icon icon={CHANGE_KIND_ICON[kind]} size={14} aria-hidden="true" />
+    <span className="w-[1ch] text-center">{kind}</span>
     <span className="sr-only"> {CHANGE_KIND_LABEL[kind]}</span>
   </span>
 }
@@ -92,7 +117,7 @@ export const ChangesFileList = memo(function ChangesFileList({
         className="flex h-8 shrink-0 items-center gap-1.5 px-4 text-left text-xs text-dim hover:text-fg @min-[900px]/changes:hidden"
         onClick={() => setOpen((value) => !value)}
       >
-        <Icon icon="chevron-right" size={12} aria-hidden="true" className={cn('transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')} />
+        <Icon icon="p-chev" size={14} aria-hidden="true" className={cn('transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')} />
         Files
         <span className="tabular-nums text-faint">{files.length}</span>
       </button>
@@ -106,13 +131,11 @@ export const ChangesFileList = memo(function ChangesFileList({
             key={file.name}
             className={cn('group flex items-center gap-2 rounded-[6px] px-2 hover:bg-hover', active === file.name && 'bg-overlay')}
           >
-            <input
-              type="checkbox"
-              aria-label={`Viewed ${file.name}`}
+            <ViewedCheckbox
+              label={`Viewed ${file.name}`}
               title="Viewed"
-              className={VIEWED_CHECKBOX}
               checked={isViewed}
-              onChange={(event) => onMarkViewed(file.name, event.target.checked)}
+              onChange={(checked) => onMarkViewed(file.name, checked)}
             />
             <button
               type="button"

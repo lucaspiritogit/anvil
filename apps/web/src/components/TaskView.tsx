@@ -388,7 +388,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           title={split ? 'Show changes as a tab' : 'Show changes beside the output'}
           onClick={togglePane}
         >
-          <Icon icon={split ? 'arrow-right-to-line' : 'arrow-left-to-line'} size={13} aria-hidden="true" />
+          <Icon icon="p-diff" size={14} aria-hidden="true" />
           {split ? 'Hide changes' : 'Changes beside output'}
         </button>}
         <div className={cn('flex items-center gap-1.5 self-center', !(wide && showsDiff) && 'ml-auto')}>

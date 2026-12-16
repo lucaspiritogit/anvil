@@ -63,7 +63,7 @@ test('line comments go to the agent and a held Ship commits and pushes the task'
   await review.getByRole('button', { name: 'Add comment', exact: true }).click()
   await expect(review.getByText('Keep this spacing consistent', { exact: true })).toBeVisible()
   await expect(review.getByText('1 note waiting in the message box')).toBeVisible()
-  await expect(notes.getByRole('listitem')).toHaveText(['sidebar.ts:2Keep this spacing consistent×'])
+  await expect(notes.getByRole('listitem')).toHaveText(['sidebar.ts:2Keep this spacing consistent'])
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled()
   await notes.getByRole('button', { name: 'Remove note: Keep this spacing consistent' }).click()
   await expect(review.getByText('Keep this spacing consistent', { exact: true })).toHaveCount(0)

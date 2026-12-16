@@ -1,5 +1,6 @@
 import type { JSX, ReactNode } from 'react'
 import type { DeliveryStatus, Task } from '@anvil/protocol/types'
+import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { cn, deliveryTone, dot, statusTone } from '../../ui'
 import { AsciiField } from '../AsciiField'
@@ -36,7 +37,8 @@ export function FailureNote({ task }: { task: Task }): JSX.Element {
   const error = (task.error ?? task.deliveryError)?.trim()
   return (
     <div role="alert" className="border-b border-line px-4 py-3">
-      <p className={cn('text-[13.5px] font-medium', task.status === 'cancelled' ? 'text-dim' : 'text-danger-text')}>
+      <p className={cn('flex items-center gap-1.5 text-[13.5px] font-medium', task.status === 'cancelled' ? 'text-dim' : 'text-danger-text')}>
+        <Icon icon={task.status === 'cancelled' ? 'p-stop' : task.status === 'pending' ? 'p-clock' : 'p-warn'} size={14} aria-hidden="true" />
         {task.status === 'cancelled' ? 'Cancelled' : task.status === 'pending' ? 'Paused' : 'Failed'}
       </p>
       {error && <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px] text-danger-text [overflow-wrap:anywhere]">{error}</pre>}
@@ -46,7 +48,10 @@ export function FailureNote({ task }: { task: Task }): JSX.Element {
 
 function SessionChildren({ children, deliveryLabels }: { children: Task[]; deliveryLabels: Record<DeliveryStatus, string> }): JSX.Element {
   const openTask = useStore((s) => s.openTask)
-  if (children.length === 0) return <div className={STATE_WRAP}><Heading tone="text-soft">No child task has changes yet.</Heading></div>
+  if (children.length === 0) return <div className={STATE_WRAP}>
+    <Icon icon="p-inbox" size={16} aria-hidden="true" className="text-faint" />
+    <Heading tone="text-soft">No child task has changes yet.</Heading>
+  </div>
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <p className="border-b border-line px-4 py-2 text-xs text-dim">Changes in child tasks</p>
@@ -99,14 +104,14 @@ export function ChangesEmptyState({ state, task, children, deliveryLabels }: {
     case 'idle':
       return <div className={STATE_WRAP}>
         <span className="flex items-center gap-2 text-[14px] text-soft">
-          <StatusGlyph glyph="queued" className={statusTone('pending')} />
+          <Icon icon="p-clock" size={16} aria-hidden="true" className={statusTone('pending')} />
           <span>Queued</span>
         </span>
       </div>
     case 'no_changes':
       return <div className={STATE_WRAP}>
         <span className="flex items-center gap-2 text-[14px] font-medium text-fg">
-          <StatusGlyph glyph="done" className="text-ok" />
+          <Icon icon="p-check" size={16} aria-hidden="true" className="text-ok" />
           <span>No code changes.</span>
         </span>
         {lastMessage && <Dimmed text={lastMessage} />}
@@ -118,6 +123,7 @@ export function ChangesEmptyState({ state, task, children, deliveryLabels }: {
       </div>
     case 'unavailable':
       return <div className={STATE_WRAP}>
+        <Icon icon="p-inbox" size={16} aria-hidden="true" className="text-faint" />
         <Heading tone="text-soft">{deliveryLabels[task.deliveryStatus]}</Heading>
       </div>
   }

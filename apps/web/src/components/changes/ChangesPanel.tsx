@@ -10,7 +10,7 @@ import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
 import { MessageMarkdown } from '../MessageMarkdown'
 import { RiskFlags } from '../RiskFlags'
-import { ChangeKindMarker, ChangesFileList, FilePath, LineStats, ReviewProgress, VIEWED_CHECKBOX, type ChangedFile } from './ChangesFileList'
+import { ChangeKindMarker, ChangesFileList, FilePath, LineStats, ReviewProgress, ViewedCheckbox, type ChangedFile } from './ChangesFileList'
 import { ChangesEmptyState, FailureNote, LiveIndicator } from './ChangesEmptyState'
 import { changesEmptyState, childTasksWithChanges, fileChangeKind, fileLineStats, jumpToFile, loadViewed, patchKey, reviewProgress, saveViewed, withMember } from './review-state'
 
@@ -118,19 +118,14 @@ const PatchFiles = lazy(async () => {
             className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => onToggleCollapsed(name)}
           >
-            <Icon icon="chevron-right" size={12} aria-hidden="true"
+            <Icon icon="p-chev" size={14} aria-hidden="true"
               className={cn('shrink-0 text-dim transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
             <ChangeKindMarker kind={summary.kind} />
             <FilePath name={name} dimmed={viewed} className="flex-1" />
           </button>
           <LineStats additions={summary.additions} deletions={summary.deletions} />
           <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-dim hover:text-fg">
-            <input
-              type="checkbox"
-              className={VIEWED_CHECKBOX}
-              checked={viewed}
-              onChange={(event) => onMarkViewed(name, event.target.checked)}
-            />
+            <ViewedCheckbox checked={viewed} onChange={(checked) => onMarkViewed(name, checked)} />
             Viewed
           </label>
         </div>
@@ -250,7 +245,7 @@ const PatchFiles = lazy(async () => {
         return byFile
       }, [comments, draft])
 
-      if (files.length === 0) return <p className="p-5 text-sm text-dim">No file changes in this range.</p>
+      if (files.length === 0) return <p className="flex items-center gap-2 p-5 text-sm text-dim"><Icon icon="p-inbox" size={16} aria-hidden="true" />No file changes in this range.</p>
       return (
         <div className="flex flex-1 flex-col min-h-0 min-w-0">
           <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-2 text-xs text-dim">
@@ -265,7 +260,7 @@ const PatchFiles = lazy(async () => {
               className="ml-auto flex h-7 items-center gap-1.5 rounded-[8px] border border-line-strong px-2.5 text-xs text-soft transition-colors duration-[120ms] hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
               onClick={toggleAll}
             >
-              <Icon icon="chevrons-up-down" size={12} aria-hidden="true" />
+              <Icon icon={allCollapsed ? 'p-expand' : 'p-collapse'} size={14} aria-hidden="true" />
               {allCollapsed ? 'Expand all' : 'Collapse all'}
             </button>
           </div>
@@ -312,7 +307,7 @@ function AgentNote({ text, cwd, final }: { text: string; cwd?: string; final: bo
   return (
     <div className="border-b border-line px-4 py-3">
       <div className="mb-1.5 flex items-center gap-1.5 text-xs text-dim">
-        <Icon icon="bot" size={13} aria-hidden="true" className="text-accent" />
+        <Icon icon="p-assistant" size={14} aria-hidden="true" className="text-accent" />
         {final ? 'Agent summary' : 'Latest from agent'}
       </div>
       <div ref={bodyRef} className={cn('min-w-0 break-words text-[13.5px] leading-[21px] text-soft [overflow-wrap:anywhere] [&>*+*]:mt-2', !expanded && 'line-clamp-4')}>
@@ -449,7 +444,7 @@ export function ChangesPanel({
         {(!diff || !opened) && !diffError && <LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
           <p>{diffError}</p>
-          <button className={cn(btn.ghost, 'mt-3')} onClick={() => void loadTaskDiff(task.id)}>Retry</button>
+          <button className={cn(btn.ghost, 'mt-3 inline-flex items-center gap-1.5')} onClick={() => void loadTaskDiff(task.id)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry</button>
         </div>}
         {diff && opened && <Suspense fallback={<LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}>
           {!approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
