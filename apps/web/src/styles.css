@@ -204,9 +204,15 @@
   }
 
   .step-tile {
-    background: color-mix(in srgb, var(--step-color) 18%, var(--color-canvas));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--step-color) 45%, transparent);
     color: var(--step-color);
+  }
+
+  .step-tile::before {
+    content: '';
+    position: absolute;
+    inset: 4px 3px;
+    z-index: -1;
+    background: var(--color-canvas);
   }
 
   .step-chip {

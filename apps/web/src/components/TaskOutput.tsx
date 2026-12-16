@@ -1229,8 +1229,8 @@ function railProps(kind: StepKind, failed: boolean, start: boolean, end: boolean
 function StepTile({ kind, failed = false, running = false }: { kind: StepKind; failed?: boolean; running?: boolean }): JSX.Element {
   const style = STEP_STYLE[failed ? 'error' : kind]
   return (
-    <span aria-hidden="true" className={cn('step-tile relative z-[1] grid size-6 place-items-center rounded-ui-sm font-mono text-[13px] font-semibold leading-none', running && 'motion-safe:animate-blink')}>
-      <Icon icon={style.icon} size={14} />
+    <span aria-hidden="true" className={cn('step-tile relative isolate z-[1] grid size-6 place-items-center leading-none', running && 'motion-safe:animate-blink')}>
+      <Icon icon={style.icon} size={15} />
     </span>
   )
 }
