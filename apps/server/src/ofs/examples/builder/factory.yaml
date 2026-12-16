@@ -1,0 +1,18 @@
+schemaVersion: "0.2.0"
+name: Builder
+description: One agent answers or makes the change and reports its checks.
+repositories: []
+workerDefaults:
+  harness:
+    type: codex
+    model: ""
+blueprint:
+  worker: builder
+  start:
+    to: work
+  stages:
+    work:
+      worker: builder
+      prompt: Answer the request or make the requested change and run focused checks.
+      outputs: Answer or diff, supporting evidence, checks skipped and remaining questions.
+      to: end

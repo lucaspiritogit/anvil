@@ -1,0 +1,64 @@
+schemaVersion: "0.2.0"
+name: Factory
+description: Plan larger changes with you and verify every edit.
+repositories: []
+workerDefaults:
+  harness:
+    type: codex
+    model: ""
+blueprint:
+  worker: coordinator
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: coordinator
+      prompt:
+        file: stages/triage.md
+      outputs: Scope, evidence, proposed route and rationale, or a sourced answer.
+      gates:
+        clarify:
+          when: Scope is uncertain, no route fits or several routes remain plausible.
+          prompt: Ask one concrete question that resolves the competing interpretations.
+          outputs: The missing scope or intent, in the requester's own words.
+      to:
+        - stage: plan
+          x-anvil-label: Shared change
+          when: The requested change spans services or changes a shared contract.
+        - stage: implement
+          x-anvil-label: Small fix
+          when: The change is understood, small, confined to one service and preserves shared contracts.
+        - stage: end
+          x-anvil-label: Answer only
+          when: The requester only wants an answer and the answer is ready.
+    plan:
+      worker: coordinator
+      inputs: Request, triage evidence, clarification and any requested revisions.
+      prompt: Propose the smallest safe change, its affected services and how to verify it.
+      outputs: A reviewable plan with a list of services, risks and checks.
+      gates:
+        signoff:
+          prompt: Review this plan before editing. Approve, request revisions or stop.
+          outputs: Approve, revise with feedback, or stop.
+      to:
+        - stage: implement
+          x-anvil-label: Approved
+          when: The signoff response approves this plan.
+        - stage: plan
+          x-anvil-label: Revise
+          when: The signoff response requests revisions and includes feedback.
+        - stage: end
+          x-anvil-label: Stop
+          when: The signoff response asks to stop without editing.
+    implement:
+      worker: builder
+      inputs: Request, scope, any clarification and the approved plan if one was required.
+      prompt: Make the agreed change and run focused checks. Stop if the scope expands.
+      outputs: Diff, test commands and results, artifact references and unresolved risks.
+      to: verify
+    verify:
+      worker: checker
+      inputs: Request, scope, applicable plan, diff and builder evidence.
+      prompt: Compare the diff with the request. Check the claims and cite any gaps.
+      outputs: Findings with file and test references, failed checks and unknowns.
+      to: end

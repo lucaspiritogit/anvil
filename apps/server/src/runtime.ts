@@ -54,6 +54,7 @@ import type { HeadlessAccessMode } from '@anvil/protocol/types'
 import { IssueToolServer } from './issue-tools/server'
 import { CrewToolServer } from './orchestration/tools'
 import { registerCrewEngine, type CrewEngine } from './orchestration/engine'
+import { registerFactoryHandlers } from './factories'
 import { registerCrewHandlers } from './handlers/crews'
 import { PortForwardManager } from './port-forwards'
 import { PortToolServer, type PortToolConnection } from './port-tools/server'
@@ -271,6 +272,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, journal }, finishTask)
   const crews = registerCrewEngine({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, finishTask, journal })
   crewEngine = crews
+  registerFactoryHandlers(ipc, dataDirectory, (id) => store.getWorkspaceDirectory(id))
   registerCrewHandlers(ipc, crews)
 
   const wallpaperLibraries = new Map<string, WallpaperLibrary>()

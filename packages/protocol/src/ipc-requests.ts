@@ -96,6 +96,12 @@ export interface IpcRequests {
   'crews:pick': { taskId: string; workerId: string }
   'crews:resolve': import('./crews').CrewResolveInput
   'crews:fix': import('./crews').CrewFixInput
+  'factories:list': string
+  'factories:get': { id: string }
+  'factories:create': import('./factories').FactoryCreation
+  'factories:select': import('./factories').FactoryVersion & { workspaceId: string }
+  'factories:preview': import('./factories').FactoryDraft
+  'factories:save': import('./factories').FactoryDraft
   'crews:skills': undefined
   'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
   'tasks:queue:remove': { taskId: string; id: string }

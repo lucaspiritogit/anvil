@@ -1,0 +1,135 @@
+import { expect, test } from 'vitest'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { FactoryDocument, FactoryInspection, FactoryLibrary } from '@anvil/protocol/factories'
+import { registerFactoryHandlers } from '../apps/server/src/factories'
+import { createHandlerRegistry } from '../apps/server/src/handler-registry'
+
+function setup(home = mkdtempSync(join(process.env.ANVIL_TEST_HOME!, 'ofs-'))) {
+  const registry = createHandlerRegistry()
+  for (const id of ['one', 'two']) mkdirSync(join(home, id), { recursive: true })
+  registerFactoryHandlers(registry, home, id => join(home, id))
+  const invoke = registry.invoke
+  const list = (workspace = 'one') => invoke('factories:list', workspace) as FactoryLibrary
+  const get = (id: string) => invoke('factories:get', { id }) as FactoryDocument
+  return { invoke, get, list, home, root: join(home, 'factories') }
+}
+
+test('seeds once without replacing user files or activating a factory', () => {
+  const { list, get, home, root } = setup()
+  expect(list().items.map(i => i.name)).toEqual(['Builder', 'Factory'])
+  expect(list().active).toBeNull()
+  expect(get('builder').errors).toEqual([])
+  const factory = get('factory')
+  expect(factory.errors).toEqual([])
+  expect(factory.blueprint?.stages.verify.worker).toBe('checker')
+  expect(Object.keys(factory.files).some(p => p.startsWith('scorers/'))).toBe(false)
+  rmSync(join(root, 'builder'), { recursive: true })
+  expect(setup(home).list().items).toHaveLength(1)
+  const existing = setup()
+  mkdirSync(join(existing.root, 'builder'), { recursive: true })
+  writeFileSync(join(existing.root, 'builder/factory.yaml'), 'mine')
+  expect(existing.get('builder').files['factory.yaml']).toBe('mine')
+})
+
+test('create, duplicate, discover, switch and remember by folder per workspace', () => {
+  const { list, invoke, get, root, home } = setup()
+  const created = invoke('factories:create', { name: 'My factory' }) as FactoryDocument
+  expect(created.errors).toEqual([])
+  expect(created.id).toBe('my-factory')
+  const source = { id: 'factory', revision: get('factory').revision }
+  const copy = invoke('factories:create', { name: 'Copy', source }) as FactoryDocument
+  expect(copy.blueprint).toEqual(get('factory').blueprint)
+  expect(copy.name).toBe('Copy')
+  expect(() => invoke('factories:create', { name: 'Copy' })).toThrow(/exists/)
+  expect(list().active).toBeNull()
+  for (const id of ['copy', 'builder']) {
+    invoke('factories:select', { workspaceId: 'one', id, revision: get(id).revision })
+    expect(setup(home).list().active).toBe(id)
+    expect(list('two').active).toBeNull()
+  }
+  rmSync(join(root, 'builder'), { recursive: true })
+  expect(list().active).toBe('builder')
+  expect(list().items.some(item => item.id === 'my-factory')).toBe(true)
+})
+
+test('preview, save related files, preserve extensions and protect external edits', () => {
+  const { invoke, get, root } = setup()
+  const { id, files, revision } = get('builder')
+  const edits = {
+    'factory.yaml': files['factory.yaml'].replace(/prompt: .+/, 'prompt: { file: stages/new.md }') + 'x-local: { key: value }\n',
+    'stages/new.md': 'New prompt'
+  }
+  const draft = { id, revision, edits }
+  expect((invoke('factories:preview', draft) as FactoryInspection).errors).toEqual([])
+  expect(get(id).revision).toBe(revision)
+  invoke('factories:save', draft)
+  expect(get(id).files).toMatchObject(edits)
+  const saved = get(id)
+  writeFileSync(join(root, id, 'stages/new.md'), 'External change')
+  for (const action of ['preview', 'save']) {
+    expect(() => invoke('factories:' + action, { ...draft, revision: saved.revision })).toThrow(/changed on disk/)
+  }
+  expect(get(id).files['stages/new.md']).toBe('External change')
+  expect(() => invoke('factories:select', { workspaceId: 'one', id, revision })).toThrow(/changed on disk/)
+})
+
+test('schema, frontmatter, references, reachability and unsupported scopes block saving', () => {
+  const { invoke, get } = setup()
+  const { id, files, revision } = get('builder')
+  const yaml = files['factory.yaml']
+  for (const value of [
+    yaml + 'name: again', yaml.replace('0.2.0', '1.0.0'), yaml + 'unknown: true',
+    yaml.replace('to: work', 'to: missing'), yaml.replace('to: end', 'to: work'),
+    yaml.replace('worker: builder', 'worker: other'), yaml.replace(/prompt: .+/, 'prompt: { file: ../bad.md }'),
+    yaml.replace(/blueprint:[\s\S]+/, 'blueprint: { extends: warp/shared@latest }'),
+    yaml.replace(/prompt: .+/, 'start: { to: child }\n      stages: { child: { worker: builder, prompt: Hello, to: end } }')
+  ]) {
+    expect(() => invoke('factories:save', { id, revision, edits: { 'factory.yaml': value } })).toThrow()
+  }
+  expect(() => invoke('factories:save', { id, revision, edits: { 'workers/builder/worker.md': 'bad' } })).toThrow(/frontmatter/)
+  expect(get(id).revision).toBe(revision)
+})
+
+test('reject traversal, symlinks and conflicting edits without touching other files', () => {
+  const { get, invoke, home, root } = setup()
+  const { id, revision } = get('builder')
+  for (const path of ['../bad.md', '/bad.md', '.env', 'nested/../../bad.md', 'bad.js', 'C:\\bad.md', 'FACTORY.yaml']) {
+    expect(() => invoke('factories:save', { id, revision, edits: { [path]: 'no' } })).toThrow()
+  }
+  expect(() => get('..')).toThrow()
+  const outside = join(home, 'outside.md')
+  writeFileSync(outside, 'original')
+  symlinkSync(outside, join(root, id, 'linked.md'))
+  expect(() => get(id)).toThrow(/Symlinks/)
+  expect(readFileSync(outside, 'utf8')).toBe('original')
+  expect(get('factory').errors).toEqual([])
+})
+
+test('reads an existing folder, validates a branched start and keeps the active ID on rename', () => {
+  const { root, get, list, invoke } = setup()
+  const original = get('builder')
+  const id = 'Local draft'
+  mkdirSync(join(root, id, 'workers', 'builder'), { recursive: true })
+  const yaml = original.files['factory.yaml']
+    .replace('to: work', 'to: [{ stage: work, when: Ready, x-local: true }]')
+    .replace('name: Builder', 'name: Own')
+  writeFileSync(join(root, id, 'factory.yaml'), yaml)
+  writeFileSync(join(root, id, 'workers/builder/worker.md'), original.files['workers/builder/worker.md'])
+  expect(list().items.find(i => i.id === id)?.name).toBe('Own')
+  const { revision } = get(id)
+  invoke('factories:select', { workspaceId: 'one', id, revision })
+  invoke('factories:save', { id, revision, edits: { 'factory.yaml': yaml.replace('name: Own', 'name: Renamed') } })
+  expect(list().active).toBe(id)
+  expect(get(id).name).toBe('Renamed')
+  expect(get(id).blueprint?.start.to).toEqual([{ stage: 'work', when: 'Ready', 'x-local': true }])
+})
+
+test('refuses a symlinked library and a linked workspace selection', () => {
+  const { home, root, list } = setup()
+  symlinkSync(join(home, 'two'), root, 'junction')
+  expect(() => list()).toThrow(/symlinks/)
+  rmSync(root)
+  symlinkSync(join(home, 'two'), join(home, 'one', '.active-factory'), 'junction')
+  expect(() => list()).toThrow(/links/)
+})

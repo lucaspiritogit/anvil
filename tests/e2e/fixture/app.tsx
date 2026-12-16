@@ -583,7 +583,13 @@ const fixtureServerUpdate: ServerUpdateState = {
   currentVersion: '0.0.0', latestVersion: null, available: false, installable: false, phase: 'idle', progress: null, error: null, checkedAt: null
 }
 
+const unavailableFactory = async (): Promise<never> => { throw new Error('Factories unavailable in fixture') }
+
 window.anvil = {
+  factories: {
+    list: async () => ({ items: [], root: '/factories', active: null }),
+    get: unavailableFactory, create: unavailableFactory, select: unavailableFactory, preview: unavailableFactory, save: unavailableFactory
+  },
   terminals: {
     create: async (input) => {
       const sessionId = `project-${input.projectId}-${++projectTerminalSequence}`

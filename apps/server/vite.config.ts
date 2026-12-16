@@ -20,6 +20,11 @@ const copyRuntimeAssets: Plugin = {
   name: 'copy-runtime-assets',
   async closeBundle() {
     await cp(
+      resolve(import.meta.dirname, 'src/ofs'),
+      resolve(import.meta.dirname, '../../out/server/ofs'),
+      { recursive: true }
+    )
+    await cp(
       resolve(import.meta.dirname, 'src/db/migrations'),
       resolve(import.meta.dirname, '../../out/server/db/migrations'),
       { recursive: true }

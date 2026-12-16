@@ -30,6 +30,8 @@ import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-reque
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
 import { DEFAULT_CREW_DEFAULTS, type CrewDefaults } from '@anvil/protocol/crews'
+import { FactoryLibrary } from './FactoryLibrary'
+import { DeleteConfirmationDialog } from './DeleteConfirmationDialog'
 import { WorkflowLibrary } from './WorkflowLibrary'
 
 const DiffThemePreview = lazy(async () => ({
@@ -604,6 +606,13 @@ export function SettingsPage(): JSX.Element {
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0]
 
+  const [activeFactory, setActiveFactory] = useState<string | null>(null)
+  const [factoryDirty, setFactoryDirty] = useState(false)
+  const [discard, setDiscard] = useState<(() => void) | null>(null)
+  const guard = (action: () => void) => {
+    if (factoryDirty) setDiscard(() => action)
+    else action()
+  }
   const currentSection = SETTINGS_SECTIONS.find((item) => item.id === section)!
 
   const statusTone = failed.length > 0 ? 'bg-danger-tint text-danger-text' : saving ? 'bg-run-tint text-run-text' : saved ? 'bg-ok-tint text-ok-text' : 'bg-overlay text-dim'
@@ -611,17 +620,21 @@ export function SettingsPage(): JSX.Element {
   return (
     <dialog ref={dialogRef} data-testid="settings-page" aria-label="Settings"
       className="m-auto h-[min(760px,calc(100dvh-72px))] max-h-none w-[min(1024px,calc(100vw-80px))] max-w-none overflow-hidden border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
-      onCancel={(event) => { event.preventDefault(); setSettingsOpen(false) }}
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.preventDefault()
+        guard(() => setSettingsOpen(false))
+      }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return
         const bounds = event.currentTarget.getBoundingClientRect()
-        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) setSettingsOpen(false)
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) guard(() => setSettingsOpen(false))
       }}>
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-raised px-4">
         <Icon icon="settings" size={16} className="text-accent" />
         <h1 className="font-mono text-sm font-semibold">Settings</h1>
         <kbd aria-hidden="true" className="ml-auto border border-line-strong px-1.5 font-mono text-[10px] text-dim">esc</kbd>
-        <button type="button" aria-label="Back to workspace" title="Close settings" onClick={() => setSettingsOpen(false)}
+        <button type="button" aria-label="Back to workspace" title="Close settings" onClick={() => guard(() => setSettingsOpen(false))}
           className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
           <Icon icon="x" size={16} />
         </button>
@@ -632,7 +645,7 @@ export function SettingsPage(): JSX.Element {
             <button type="button" key={item.id} aria-current={section === item.id ? 'page' : undefined}
               className={cn('flex h-10 shrink-0 items-center gap-2.5 whitespace-nowrap px-4 text-[13px] focus-visible:-outline-offset-2 focus-visible:outline-accent',
                 section === item.id ? 'row-selected text-fg' : 'text-dim hover:bg-hover hover:text-fg')}
-              onClick={() => selectSection(item.id)}>
+              onClick={() => { if (item.id !== section) guard(() => selectSection(item.id)) }}>
               <Icon icon={item.icon} size={16} aria-hidden="true" />
               {item.label}
             </button>
@@ -642,10 +655,11 @@ export function SettingsPage(): JSX.Element {
         <div className="mx-auto max-w-[760px]">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <p className="min-w-0 break-words font-mono text-[11px] tracking-[0.12em] text-dim uppercase" aria-label="Settings workspace">Workspace: <span className="text-fg normal-case tracking-normal">{workspaceName}</span></p>
+            {section === 'factories' ? <span className="max-w-[55%] truncate font-mono text-[11px] text-dim">Active · {activeFactory ?? 'None'}</span> :
             <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1.5 px-2 font-mono text-[11px]', statusTone)}>
               <span aria-hidden="true">{failed.length > 0 ? '✕' : saving ? '⠿' : saved ? '✓' : '·'}</span>
               <span role="status">{saving ? 'Saving settings…' : saved ? 'Saved' : 'Changes save automatically.'}</span>
-            </span>
+            </span>}
           </div>
           <h2 id="settings-section-title" className="font-mono text-[22px] font-semibold tracking-[-0.02em]">{currentSection.label}</h2>
           <p className="mb-6 mt-2 text-sm leading-normal text-dim">{currentSection.description}</p>
@@ -815,7 +829,8 @@ export function SettingsPage(): JSX.Element {
               </div>
             </SettingsPanel>}
             {section === 'connections' && <ConnectionsSettings workspaceId={workspaceId} />}
-            {section === 'crews' && <WorkflowLibrary defaults={crewDefaults} agents={agents}
+            {section === 'factories' && workspaceId && <FactoryLibrary workspaceId={workspaceId} onActive={setActiveFactory} onDirty={setFactoryDirty} guard={guard} />}
+            {section === 'crews' && <WorkflowLibrary onFactories={() => selectSection('factories')} defaults={crewDefaults} agents={agents}
               fallback={{ agentId: composer.agentId || settings?.defaultAgentId || 'codex', model: composer.modelsByAgent[composer.agentId] || undefined }}
               onChange={(next) => {
                 setCrewDefaults(next)
@@ -887,6 +902,8 @@ export function SettingsPage(): JSX.Element {
         </div>
       </main>
       </div>
+      {discard && <DeleteConfirmationDialog title="Discard factory changes?" name="" description="Your unsaved edits and new files will be lost."
+        fileNotice="Saved files will stay on disk." confirmLabel="Discard changes" onConfirm={async () => discard()} onClose={() => setDiscard(null)} />}
     </dialog>
   )
 }

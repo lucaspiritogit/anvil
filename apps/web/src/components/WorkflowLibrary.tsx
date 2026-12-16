@@ -76,7 +76,8 @@ export function presetError(defaults: CrewDefaults, name: string, original?: Cre
   return ''
 }
 
-export function WorkflowLibrary({ defaults, agents, fallback, onChange }: {
+export function WorkflowLibrary({ defaults, agents, fallback, onChange, onFactories }: {
+  onFactories: () => void
   defaults: CrewDefaults
   agents: AgentDefinition[]
   fallback: CrewSeat
@@ -143,6 +144,9 @@ export function WorkflowLibrary({ defaults, agents, fallback, onChange }: {
         setDraft(preset ?? { name: '', pattern, workflow: crewWorkflowFor(pattern, defaults.workflow, fallback) })
       }} />
     </section>
+    <button type="button" onClick={onFactories} className="flex items-center gap-2 text-xs text-dim hover:text-fg focus-visible:outline-accent">
+      <Icon icon="layers" size={14} /> Manage Open Factory blueprints in Factories <Icon icon="chevron-right" size={13} />
+    </button>
     <section className="divide-y divide-line border border-line bg-raised">
       <details className="p-4" ref={roleDefaults}>
         <summary className="cursor-pointer text-sm">Role defaults</summary>

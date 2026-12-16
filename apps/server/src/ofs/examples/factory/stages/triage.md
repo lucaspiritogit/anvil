@@ -1,0 +1,1 @@
+Inspect the request and relevant files without editing. Answer questions with sources. For changes, identify affected services and shared contracts. Ask about unclear scope and reassess before routing.

@@ -163,6 +163,13 @@ const composer = object({
   reasoningByAgentModel: stringRecord
 })
 
+const factoryVersion = { id: text(255), revision: text(64, true, /^[a-f0-9]{64}$/) }
+const factoryEdits: Check<Record<string, string>> = (value, field) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 2000) invalid(field, 'must be a file map')
+  return Object.fromEntries(Object.entries(value).map(([path, contents]) =>
+    [text(1024)(path, field), text(4 * 1024 * 1024, false)(contents, field)]))
+}
+
 const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'app:machine-name': none,
   'app:caffeine': none,
@@ -324,6 +331,12 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'crews:pick': object({ taskId: id, workerId: id }),
   'crews:resolve': object({ taskId: id, keys: array(text(200), 500), state: oneOf('open', 'dismissed') }),
   'crews:fix': object({ taskId: id, keys: array(text(200), 500) }),
+  'factories:list': id,
+  'factories:get': object({ id: factoryVersion.id }),
+  'factories:create': object({ name: text(100), source: optional(object(factoryVersion)) }),
+  'factories:select': object({ workspaceId: id, ...factoryVersion }),
+  'factories:preview': object({ ...factoryVersion, edits: factoryEdits }),
+  'factories:save': object({ ...factoryVersion, edits: factoryEdits }),
   'crews:skills': none,
   'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),
