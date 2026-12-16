@@ -212,7 +212,7 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
       }}
     >
       <button
-        className={cn(btn.primary, 'relative inline-flex touch-none items-center gap-1.5 overflow-hidden select-none', checksFailed ? 'bg-warn' : 'bg-ok')}
+        className={cn(btn.primary, 'relative inline-flex touch-none items-center gap-1.5 overflow-hidden rounded-l-ui-md select-none', checksFailed ? 'bg-warn' : 'bg-ok')}
         disabled={disabled || busy !== null}
         aria-label={shipping ? 'Shipping…' : label}
         title={disabledReason ?? [
@@ -238,22 +238,22 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
         <span className="relative grid">
           <span aria-hidden={hold > 0 || shipping} className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5', (hold > 0 || shipping) && 'invisible')}>
             <Icon icon="arrow-big-up" size={14} aria-hidden="true" />
-            {label}
+            <span data-ship-label>{label}</span>
             {offBase && <Icon icon="git-branch" size={13} aria-label={`Started from ${task.baseBranch}`} className="text-canvas/80" />}
           </span>
           <span aria-hidden="true" className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5', (hold === 0 || shipping) && 'invisible')}>
             <Icon icon="arrow-big-up" size={14} aria-hidden="true" />
-            Keep holding…
+            <span data-ship-label>Keep holding…</span>
           </span>
           <span aria-hidden="true" className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5', !shipping && 'invisible')}>
-            {shipping ? <ShippingAscii /> : <span className="font-mono text-[11px] leading-none whitespace-pre">[{' '.repeat(TRACK)}]</span>}
-            Shipping…
+            {shipping ? <ShippingAscii /> : <span data-ship-label className="font-mono text-[11px] leading-none whitespace-pre">[{' '.repeat(TRACK)}]</span>}
+            <span data-ship-label>Shipping…</span>
           </span>
         </span>
       </button>
       <button
         ref={toggleRef}
-        className={cn(btn.primary, 'border-l border-canvas/25 px-2', checksFailed ? 'bg-warn' : 'bg-ok')}
+        className={cn(btn.primary, 'rounded-r-ui-md border-l border-canvas/25 px-2', checksFailed ? 'bg-warn' : 'bg-ok')}
         disabled={disabled || busy !== null}
         title={disabledReason ?? 'More ship actions'}
         aria-label="More ship actions"

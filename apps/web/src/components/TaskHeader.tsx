@@ -56,18 +56,18 @@ export function TaskStatusPill({ task }: { task: Task }): JSX.Element {
   const kind = taskStatusKind(task, seenAt)
   const style = TASK_STATUS[kind]
   return (
-    <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium', style.tint, style.text)}>
+    <span title={style.label} className={cn('inline-flex h-[22px] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium', style.tint, style.text)}>
       {kind === 'running'
-        ? <StatusGlyph glyph="running" className="text-[12px]" />
-        : <span aria-hidden="true" className={cn('size-1.5 rounded-full', style.bg)} />}
-      {style.label}
+        ? <StatusGlyph glyph="running" className="shrink-0 text-[12px]" />
+        : <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', style.bg)} />}
+      <span className="min-w-0 truncate">{style.label}</span>
     </span>
   )
 }
 
 function MetaItem({ icon, label, title, children }: { icon?: IconName; label?: string; title?: string; children: ReactNode }): JSX.Element {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap" title={title}>
+    <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" title={title}>
       {icon && <Icon icon={icon} size={14} aria-hidden="true" className="shrink-0 text-faint" />}
       {label && <span className="text-dim">{label}</span>}
       <span className="min-w-0 truncate tabular-nums text-fg">{children}</span>
@@ -80,8 +80,8 @@ function TaskMeta({ task }: { task: Task }): JSX.Element {
   const now = useTaskClock(task)
   const total = taskTokenTotal(task)
   return (
-    <div aria-label="Task statistics" role="group" className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px]">
-      <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap" title={task.model ? `${task.agentLabel} · ${task.model}` : task.agentLabel}>
+    <div aria-label="Task statistics" role="group" className="flex min-w-0 items-center gap-x-5 overflow-x-auto whitespace-nowrap pr-6 text-[12.5px] [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] @max-[560px]:gap-x-4 [&::-webkit-scrollbar]:hidden">
+      <span className="flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap" title={task.model ? `${task.agentLabel} · ${task.model}` : task.agentLabel}>
         <AgentIcon agentId={task.agentId} label={task.agentLabel} size={13} />
         <span className="min-w-0 truncate text-fg">{modelLabel || task.agentLabel}</span>
       </span>
@@ -89,13 +89,13 @@ function TaskMeta({ task }: { task: Task }): JSX.Element {
       <MetaItem label="Tokens" title={`${total.toLocaleString('en')} tokens. ${tokenBreakdown(task)}`}>{formatTokensCompact(total)}</MetaItem>
       <MetaItem label="Cost">{formatCost(task.costUsd)}</MetaItem>
       {task.branchName && (
-        <span className="flex min-w-0 items-center gap-1.5 font-mono text-dim">
+        <span className="flex shrink-0 items-center gap-1.5 font-mono text-dim">
           <Icon icon="p-branch" size={14} aria-hidden="true" className="shrink-0 text-faint" />
-          {task.baseBranch && <span className="min-w-0 truncate" title={task.baseBranch}>{task.baseBranch} ←</span>}
+          {task.baseBranch && <span className="shrink-0 @max-[560px]:hidden" title={task.baseBranch}>{task.baseBranch} ←</span>}
           <CopyableText label="branch name" value={task.branchName} />
         </span>
       )}
-      <span className="flex min-w-0 items-center gap-1.5 font-mono text-dim">
+      <span className="flex shrink-0 items-center gap-1.5 font-mono text-dim @max-[640px]:hidden">
         <span className="shrink-0">ID</span>
         <CopyableText label="task ID" value={task.id} />
       </span>
@@ -144,10 +144,10 @@ export interface TaskDetailsToggle {
 function DetailsButton({ details }: { details: TaskDetailsToggle }): JSX.Element {
   const label = planProgressLabel(details.plan)
   return (
-    <button type="button" className={cn(toolbar.action, 'h-7 rounded-ui-md! border border-line text-[12.5px]', details.plan ? 'px-2.5' : 'w-7 px-0')} aria-expanded={details.open}
+    <button type="button" className={cn(toolbar.action, 'h-7 rounded-ui-md! border border-line text-[12.5px]', details.plan ? 'px-2.5 @max-[640px]:px-2 @max-[480px]:w-7 @max-[480px]:px-0' : 'w-7 px-0')} aria-expanded={details.open}
       aria-controls={details.open ? 'task-details' : undefined} aria-label={label} title={details.open ? 'Hide details' : 'Show details'} onClick={details.onToggle}>
       {details.plan
-        ? <><Icon icon="p-todo" size={14} aria-hidden="true" /><span>Plan</span><span className="font-mono tabular-nums text-fg">{details.plan.done}/{details.plan.total}</span></>
+        ? <><Icon icon="p-todo" size={14} aria-hidden="true" /><span className="@max-[640px]:hidden">Plan</span><span className="font-mono tabular-nums text-fg @max-[480px]:hidden">{details.plan.done}/{details.plan.total}</span></>
         : <Icon icon="p-todo" size={15} aria-hidden="true" />}
     </button>
   )
@@ -164,15 +164,17 @@ export function TaskHeader({ task, projectName, workspaceName, status, actions, 
   return (
     <header className="shrink-0 px-5 pt-3 pb-2.5 @max-[760px]:px-4 @max-[760px]:pt-2">
       <Breadcrumb task={task} projectName={projectName} workspaceName={workspaceName} />
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="min-w-0 max-w-full truncate font-mono text-[16px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}>
-          <SessionTitle key={task.id} task={task} />
-        </h1>
-        <span aria-label="Task status" className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
-          <TaskStatusPill task={task} />
-          {status}
-        </span>
-        <span className="ml-auto flex shrink-0 flex-wrap items-center gap-2 text-xs">
+      <div className="mt-1 flex min-w-0 items-center gap-3 @max-[480px]:gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-3 @max-[480px]:gap-2">
+          <h1 className="min-w-[min(11ch,40%)] shrink truncate font-mono text-[16px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}>
+            <SessionTitle key={task.id} task={task} />
+          </h1>
+          <span aria-label="Task status" className="flex min-w-[34px] flex-[1_1_auto] items-center gap-2 whitespace-nowrap text-[12.5px]">
+            <TaskStatusPill task={task} />
+            {status && <span className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap [contain:inline-size] [&>*]:min-w-0 [&>*]:truncate @max-[480px]:hidden">{status}</span>}
+          </span>
+        </div>
+        <span className="flex shrink-0 items-center gap-2 text-xs @max-[480px]:gap-1.5 @max-[480px]:[&_[data-ship-label]]:hidden">
           {actions}
           {details && <DetailsButton details={details} />}
           <HeaderActions task={task} />
