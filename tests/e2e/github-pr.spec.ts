@@ -40,7 +40,7 @@ test('Open PR previews the remote, drafts editable fields, and shows created PR 
   await expect(page.getByLabel('Task status', { exact: true })).toContainText('Open PR')
   await expect(page.getByLabel('Task status', { exact: true })).not.toContainText('Ready to ship')
   await expect(page.getByLabel('Task status', { exact: true }).getByText('Open PR', { exact: true })).toHaveCSS('color', 'rgb(95, 211, 138)')
-  await expect(page.getByLabel('Task status', { exact: true }).locator('path')).toHaveAttribute('d', /M15 6C12\.6131/)
+  await expect(page.getByLabel('Task status', { exact: true }).locator('path')).toHaveAttribute('d', /^M4\.5 5v6M11\.5 11V6\.5/)
   await expect(ship).toBeEnabled()
   await expect(more).toBeFocused()
   await page.getByRole('button', { name: 'Board', exact: true }).click()
