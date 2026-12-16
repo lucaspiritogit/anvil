@@ -10,7 +10,7 @@ import { useToasts } from '../state/toasts'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
 import { useMachineNames } from '../hooks/use-machine-names'
 import { taskName } from '../task-name'
-import { btn, cn, ISSUE_STATUS, modal } from '../ui'
+import { btn, cn, ISSUE_STATUS } from '../ui'
 import { AgentIcon } from './AgentIcon'
 import { StatusGlyph, type StatusGlyphName } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -429,15 +429,68 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
   </div>
 }
 
-function Pill({ label, children }: { label: string; children: ReactNode }): JSX.Element {
-  return <label className="relative inline-flex h-7 items-center gap-1.5 border border-line-strong bg-raised pr-6 pl-2 text-xs text-soft hover:bg-hover focus-within:border-accent">
-    <span className="sr-only">{label}</span>
-    {children}
-    <Icon icon="chevron-down" size={12} className="pointer-events-none absolute right-1.5 text-dim" aria-hidden="true" />
-  </label>
+const ticketPanel = 'no-drag m-auto w-[min(980px,95vw)] overflow-hidden rounded-xl border border-line-strong bg-overlay p-0 text-fg shadow-2xl backdrop:bg-black/60'
+const ticketBody = 'grid min-h-0 overflow-y-auto sm:grid-cols-[minmax(0,1fr)_clamp(236px,30vw,290px)] sm:overflow-hidden'
+const ticketContent = 'min-w-0 px-5 py-6 [overflow-wrap:anywhere] sm:overflow-y-auto lg:px-9 lg:py-8'
+const ticketTitle = 'text-[24px] font-semibold leading-tight tracking-tight'
+const propertySelect = 'min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent pr-5 outline-none [&>option]:bg-overlay'
+
+function Properties({ children }: { children: ReactNode }): JSX.Element {
+  return <aside className="border-t border-line bg-raised/60 px-3 py-6 sm:overflow-y-auto sm:border-t-0 sm:border-l lg:px-5 lg:py-8">
+    <h3 className="mb-4 text-sm font-semibold">Properties</h3>
+    <dl className="grid grid-cols-[70px_minmax(0,1fr)] items-center gap-x-1 gap-y-1.5 text-[13px]">{children}</dl>
+  </aside>
 }
 
-const PILL_SELECT = 'appearance-none bg-transparent outline-none [&>option]:bg-overlay'
+function Property({ label, editable, children }: { label: string; editable?: boolean; children: ReactNode }): JSX.Element {
+  const Tag = editable ? 'label' : 'div'
+  return <>
+    <dt className="text-dim">{label}</dt>
+    <dd className="min-w-0">
+      <Tag className={cn('relative flex min-h-8 items-center gap-2 rounded-md px-2 text-soft [overflow-wrap:anywhere] [&>svg]:shrink-0',
+        editable && 'cursor-pointer hover:bg-hover focus-within:ring-1 focus-within:ring-accent')}>
+        {children}
+        {editable && <Icon icon="chevron-down" size={12} className="pointer-events-none absolute right-2 text-dim" />}
+      </Tag>
+    </dd>
+  </>
+}
+
+function Description({ text }: { text: string }): JSX.Element {
+  const ref = useRef<HTMLParagraphElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [long, setLong] = useState(false)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const observer = new ResizeObserver(() => setLong(element.scrollHeight > 132))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [text])
+  return <>
+    <div className={cn(!expanded && 'max-h-[132px] overflow-hidden')}>
+      <p ref={ref} className="whitespace-pre-wrap text-sm leading-[22px] text-soft">{text || 'No description'}</p>
+    </div>
+    {long && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+      className="mt-2 inline-flex items-center gap-1 text-[13px] font-medium text-dim hover:text-fg">
+      Show {expanded ? 'less' : 'more'}<Icon icon={expanded ? 'chevron-up' : 'chevron-down'} size={14} />
+    </button>}
+  </>
+}
+
+function Activity({ events }: { events: [number | undefined, string, ReactNode][] }): JSX.Element {
+  return <section className="mt-7 border-t border-line pt-5">
+    <h3 className="mb-3 text-sm font-semibold">Activity</h3>
+    <ol>{events.filter(([at]) => at !== undefined).sort(([a], [b]) => a! - b!).map(([at, label, icon]) =>
+      <li key={label} className="relative flex min-h-9 items-center gap-3 text-[13px] text-soft before:absolute before:top-1/2 before:left-3 before:h-full before:w-px before:bg-line-strong last:before:hidden">
+        <span className="relative grid size-6 shrink-0 place-items-center rounded-full border border-line-strong bg-overlay text-dim">{icon}</span>
+        {label}
+        <time className="ml-auto text-right text-xs tabular-nums text-dim" title={new Date(at!).toLocaleString()}>
+          {new Date(at!).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+        </time>
+      </li>)}</ol>
+  </section>
+}
 
 function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, projects, starting, onStart, onClose }: {
   workspaceId: string
@@ -450,8 +503,9 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
   onClose: () => void
 }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
-  const titleRef = useRef<HTMLInputElement>(null)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
   const [title, setTitle] = useState(card?.title ?? '')
+  const [writing, setWriting] = useState(!card)
   const [description, setDescription] = useState(card?.description ?? '')
   const [status, setStatus] = useState<BoardCardStatus>(card?.status ?? initialStatus)
   const [priority, setPriority] = useState<BoardCardPriority>(card?.priority ?? 'none')
@@ -462,7 +516,7 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
 
   useEffect(() => {
     dialog.current?.showModal()
-    titleRef.current?.focus()
+    if (!card) titleRef.current?.focus()
     return () => dialog.current?.close()
   }, [])
 
@@ -496,11 +550,11 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
   }
 
   return <dialog ref={dialog} aria-labelledby="board-card-dialog-title"
-    className={cn(modal.panel, modal.width.wide, 'no-drag m-auto p-0 text-fg backdrop:bg-black/55')}
+    className={ticketPanel}
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}>
-    <form onSubmit={(event) => { event.preventDefault(); void save(false) }}
+    <form className="flex max-h-[88dvh] flex-col" onSubmit={(event) => { event.preventDefault(); void save(false) }}
       onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(false) } }}>
-      <div className="flex h-11 items-center gap-2 border-b border-line px-4 font-mono text-[11px] text-dim">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-5 text-xs text-dim">
         <Icon icon="p-task" size={16} className="shrink-0 text-accent" />
         <span className="truncate text-soft">{projectName}</span>
         <span aria-hidden="true">›</span>
@@ -509,37 +563,54 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
           <Icon icon="x" size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className="px-6 pt-5">
-        <input ref={titleRef} aria-label="Task title" placeholder="Task title" value={title} maxLength={500}
-          onChange={(event) => setTitle(event.target.value)}
-          className="w-full bg-transparent text-xl font-semibold tracking-[-0.01em] text-fg outline-none placeholder:text-faint" />
-        <textarea aria-label="Description" placeholder="Add description…" rows={6} value={description} maxLength={20_000}
-          onChange={(event) => setDescription(event.target.value)}
-          className="mt-2 w-full resize-none bg-transparent text-sm leading-relaxed text-soft outline-none placeholder:text-faint" />
-        <div className="mt-2 mb-4 flex flex-wrap gap-2">
-          <Pill label="Status">
+      <div className={ticketBody}>
+        <div className={ticketContent}>
+          <textarea ref={titleRef} aria-label="Task title" placeholder="Task title" value={title} maxLength={500} rows={1}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void save(false) } }}
+            onChange={(event) => setTitle(event.target.value.replace(/[\r\n]+/g, ' '))}
+            className={cn(ticketTitle, 'block w-full resize-none overflow-hidden bg-transparent outline-none placeholder:text-faint [field-sizing:content]')} />
+          <div className="mt-5 min-h-32">
+            {writing ? <>
+              {card && <button type="button" onClick={() => setWriting(false)} className="mb-2 flex items-center gap-1.5 text-xs text-dim hover:text-fg">
+                <Icon icon="check" size={12} />Done editing
+              </button>}
+              <textarea aria-label="Description" placeholder="Add description…" rows={5} value={description} maxLength={20_000}
+              autoFocus={Boolean(card)}
+              onChange={(event) => setDescription(event.target.value)}
+              className="block min-h-32 w-full resize-none bg-transparent text-sm leading-[22px] text-soft outline-none placeholder:text-faint [field-sizing:content]" />
+            </> : <>
+                <button type="button" onClick={() => setWriting(true)} className="mb-2 flex items-center gap-1.5 text-xs text-dim hover:text-fg">
+                  <Icon icon="pencil" size={12} />Edit description
+                </button>
+                <Description text={description} />
+              </>}
+          </div>
+          {card && <Activity events={[[card.createdAt, 'Task created', <Icon icon="plus" size={13} />]]} />}
+        </div>
+        <Properties>
+          <Property editable label="Status">
             <Glyph {...COLUMN_GLYPH[status]} label={columnLabel(status)} />
-            <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value as BoardCardStatus)} className={PILL_SELECT}>
+            <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value as BoardCardStatus)} className={propertySelect}>
               {BOARD_COLUMNS.filter(({ id }) => id !== 'in-progress').map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
-          </Pill>
-          <Pill label="Priority">
-            {priority !== 'none' && <PriorityIcon priority={priority} />}
-            <select aria-label="Priority" value={priority} onChange={(event) => setPriority(event.target.value as BoardCardPriority)} className={PILL_SELECT}>
+          </Property>
+          <Property editable label="Priority">
+            {priority === 'none' ? <Icon icon="chart-no-axes-combined" size={14} /> : <PriorityIcon priority={priority} />}
+            <select aria-label="Priority" value={priority} onChange={(event) => setPriority(event.target.value as BoardCardPriority)} className={propertySelect}>
               {PRIORITIES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
             </select>
-          </Pill>
-          <Pill label="Project">
+          </Property>
+          <Property editable label="Project">
             <Icon icon="folder" size={12} className="text-dim" aria-hidden="true" />
-            <select aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} className={PILL_SELECT}>
+            <select aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} className={propertySelect}>
               <option value="">No project</option>
               {projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select>
-          </Pill>
-        </div>
-        {error && <p role="alert" className="mb-3 text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
+          </Property>
+        </Properties>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+      {error && <p role="alert" className="p-3 text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-3">
         {card && <button type="button" className={btn.danger} disabled={busy || starting} onClick={() => void remove()}>Delete</button>}
         <kbd aria-hidden="true" className="ml-auto font-mono text-[11px] text-faint">{IS_MAC ? '⌘↵' : 'Ctrl+↵'}</kbd>
         <button type="button" className={cn(btn.ghost, 'inline-flex items-center gap-1.5')} disabled={!title.trim() || busy || starting}
@@ -579,10 +650,10 @@ function BoardWorkDialog({ item, column, project, onMove, onClose, onOutput }: {
   }, [])
 
   return <dialog ref={dialog} aria-labelledby="board-detail-title"
-    className={cn(modal.panel, modal.width.wide, 'no-drag m-auto overflow-hidden p-0 text-fg shadow-2xl backdrop:bg-black/55')}
+    className={ticketPanel}
     onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="flex max-h-[86vh] flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4 text-xs text-dim">
+    <div className="flex max-h-[88dvh] flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-5 text-xs text-dim">
         <Icon icon="p-task" size={16} className="shrink-0 text-accent" />
         <span className="truncate">{project?.name ?? 'No project'}</span>
         <span aria-hidden="true">/</span>
@@ -592,42 +663,51 @@ function BoardWorkDialog({ item, column, project, onMove, onClose, onOutput }: {
           <Icon icon="x" size={14} />
         </button>
       </header>
-      <div className="min-h-0 overflow-y-auto px-6 py-5 [overflow-wrap:anywhere]">
-        <h2 id="board-detail-title" className="text-xl font-semibold leading-snug tracking-tight">{title}</h2>
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-soft">
-          <Pill label="Board lane">
+      <div className={ticketBody}>
+        <div className={ticketContent}>
+          <h2 id="board-detail-title" className={ticketTitle}>{title}</h2>
+          <div className="mt-5">
+            <Description text={(issue?.description ?? task.prompt).trim()} />
+          </div>
+          {issues && issues.length > 0 && <section className="mt-6 border-t border-line pt-4">
+            <h3 className="mb-2 text-xs font-medium text-dim">Sub-issues · {issues.filter((entry) => entry.status === 'complete').length}/{issues.length}</h3>
+            <ul className="space-y-2">{issues.map((entry) => <li key={entry.id} className="flex items-center gap-2 text-[13px]">
+              <Glyph glyph={ISSUE_GLYPH[entry.status]} tone={ISSUE_STATUS[entry.status].tone} label={ISSUE_STATUS[entry.status].label} />
+              {entry.title}
+            </li>)}</ul>
+          </section>}
+          {issue && issue.checklist.length > 0 && <section className="mt-5">
+            <h3 className="text-xs font-medium text-dim">Checklist</h3>
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-sm">{issue.checklist.map((entry, index) => <li key={index}>{entry}</li>)}</ul>
+          </section>}
+          {issue?.validation && <p className="mt-4 whitespace-pre-wrap text-sm text-soft">{issue.validation}</p>}
+          <Activity events={issue ? [
+            [task.startedAt, 'Parent task started', <Icon icon="layers" size={13} />],
+            [issue.startedAt, 'Issue started', <Icon icon="play" size={11} />],
+            [issue.completedAt, 'Issue completed', <Icon icon="check" size={14} className="text-ok" />]
+          ] : [
+            [task.startedAt, 'Task started', <Icon icon="play" size={11} />],
+            [task.endedAt, 'Agent run ended', <Icon icon="terminal" size={13} />],
+            [task.reviewedAt, 'Task reviewed', <Icon icon="shield-check" size={14} />],
+            [task.settledAt, 'Task settled', <Icon icon="check" size={14} className="text-ok" />]
+          ]} />
+        </div>
+        <Properties>
+          <Property editable label="Board lane">
             <Glyph {...COLUMN_GLYPH[column]} label={columnLabel(column)} />
-            <select aria-label="Board lane" value={column} className={PILL_SELECT}
+            <select aria-label="Board lane" value={column} className={propertySelect}
               onChange={(event) => onMove(event.target.value as BoardColumnId)}>
               {BOARD_COLUMNS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
-          </Pill>
-          <span className="inline-flex h-7 items-center gap-1.5 border border-line px-2">
-            <AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />{task.agentLabel}
-          </span>
-          {issue && <span className="inline-flex items-center gap-1.5 capitalize"><PriorityIcon priority={issue.priority} />{issue.priority}</span>}
-          {issue?.labels.map((label) => <Chip key={label}>{label}</Chip>)}
-        </div>
-        <p className="mt-5 whitespace-pre-wrap text-sm leading-relaxed text-soft">{(issue?.description ?? task.prompt).trim() || 'No description'}</p>
-        {issues && issues.length > 0 && <section className="mt-6 border-t border-line pt-4">
-          <h3 className="mb-2 text-xs font-medium text-dim">Sub-issues · {issues.filter((entry) => entry.status === 'complete').length}/{issues.length}</h3>
-          <ul className="space-y-2">{issues.map((entry) => <li key={entry.id} className="flex items-center gap-2 text-[13px]">
-            <Glyph glyph={ISSUE_GLYPH[entry.status]} tone={ISSUE_STATUS[entry.status].tone} label={ISSUE_STATUS[entry.status].label} />
-            {entry.title}
-          </li>)}</ul>
-        </section>}
-        {issue && issue.checklist.length > 0 && <section className="mt-5">
-          <h3 className="text-xs font-medium text-dim">Checklist</h3>
-          <ul className="mt-2 list-disc space-y-1 pl-4 text-sm">{issue.checklist.map((entry, index) => <li key={index}>{entry}</li>)}</ul>
-        </section>}
-        {issue?.validation && <p className="mt-4 whitespace-pre-wrap text-sm text-soft">{issue.validation}</p>}
-        <dl className="mt-6 grid grid-cols-[auto_1fr] items-center gap-x-5 gap-y-2 border-t border-line pt-4 text-xs text-soft">
-          <dt className="text-dim">{issue ? 'Issue status' : 'Task status'}</dt>
-          <dd className="flex items-center gap-2"><Glyph {...status} />{status.label}</dd>
-          {task.model && <><dt className="text-dim">Model</dt><dd className="font-mono">{task.model}</dd></>}
-          {task.branchName && <><dt className="text-dim">Branch</dt><dd className="font-mono">{task.branchName}</dd></>}
-          <dt className="text-dim">Task started</dt><dd>{new Date(task.startedAt).toLocaleString()}</dd>
-        </dl>
+          </Property>
+          <Property label="Status"><Glyph {...status} />{status.label}</Property>
+          {issue && <Property label="Priority"><PriorityIcon priority={issue.priority} /><span className="capitalize">{issue.priority}</span></Property>}
+          <Property label="Project"><Icon icon="folder" size={14} />{project?.name ?? 'No project'}</Property>
+          <Property label="Agent"><AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />{task.agentLabel}</Property>
+          {task.model && <Property label="Model"><Icon icon="brain" size={14} />{task.model}</Property>}
+          {task.branchName && <Property label="Branch"><Icon icon="git-branch" size={14} /><span className="font-mono text-xs">{task.branchName}</span></Property>}
+          {!!issue?.labels.length && <Property label="Labels"><div className="flex flex-wrap gap-1">{issue.labels.map((label) => <Chip key={label}>{label}</Chip>)}</div></Property>}
+        </Properties>
       </div>
       <footer className="flex shrink-0 justify-end border-t border-line px-4 py-3">
         <button type="button" className={cn(btn.primary, 'inline-flex items-center gap-2')} onClick={onOutput}>
