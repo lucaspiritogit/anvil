@@ -1,6 +1,6 @@
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { useStore, type TaskPanel } from '../state/store'
 import { btn, cn, toolbar, deliveryTone, field, ISSUE_STATUS } from '../ui'
@@ -585,6 +585,19 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     </section>
   )
 
+  const floating = !isTaskSettled(task)
+  const composerRef = useRef<HTMLDivElement>(null)
+  const [composerHeight, setComposerHeight] = useState(0)
+  useLayoutEffect(() => {
+    const element = composerRef.current
+    if (!element) return
+    const measure = (): void => setComposerHeight(element.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [floating])
+
   return (
     <div ref={rootRef} className="@container relative flex flex-col h-full min-w-0 min-h-0 overflow-hidden">
       {pullRequestTaskId === task.id && (
@@ -676,7 +689,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         </div>
       </div>
 
-      <div className="relative flex flex-1 min-h-0 min-w-0">
+      <div className="relative flex flex-1 min-h-0 min-w-0 flex-col">
+      <div className="relative flex flex-1 min-h-0 min-w-0" style={floating && visiblePanel !== 'output' ? { paddingBottom: composerHeight } : undefined}>
         {worktree && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
         {crewTask && <CrewPanel task={task} presentation={presentation} snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
           onOpenChanges={showsDiff && !split ? openChanges : undefined} />}
@@ -685,14 +699,14 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
         <ChatBrowser.Provider value={{ taskId: task.id, show: () => browser.setShown(true) }}>
           <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
-            crew={outputCrew} plan={plan} />
+            crew={outputCrew} plan={plan} bottomInset={floating ? composerHeight : 0} />
         </ChatBrowser.Provider>
 
         {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)}
           hint="The agent shares this browser through anvil_browser." />}
       </div>
 
-      {isTaskSettled(task) ? <ArchivedSession key={task.id} taskId={task.id} /> : <TaskSteeringComposer
+      {floating ? <div ref={composerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-20"><TaskSteeringComposer
         key={`composer-${task.id}`}
         task={task}
         workers={crewTask ? crew.snapshot?.workers : undefined}
@@ -710,7 +724,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           danger: Boolean(task.contextCompactionError || /context[._ ]window|context window|context length/i.test(task.error ?? '')),
           onCompact: () => void compact()
         }}
-      />}
+      /></div> : <ArchivedSession key={task.id} taskId={task.id} />}
+      </div>
       </div>
       {split && <>
         <ResizeHandle containerRef={rootRef} width={paneWidth} onResize={(width) => {

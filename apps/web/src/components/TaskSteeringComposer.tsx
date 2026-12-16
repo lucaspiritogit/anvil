@@ -6,6 +6,7 @@ import { useAgentModels, useModelLabel } from '../state/agent-models'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { clearComposerScreenshots, removeComposerScreenshot, setComposerScreenshotTarget, useComposerScreenshotDraft, useComposerScreenshots, type ComposerScreenshot } from '../state/composer-screenshots'
 import { useTaskMediaUrl } from './media/use-task-media-url'
 import { Icon } from '../icons'
@@ -221,7 +222,6 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const canSteer = running && Boolean(supported)
   const unavailable = !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
   const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length || attachments.ready.length)
-  const stopMode = running && !hasContent
   const send = async (queue = false): Promise<void> => {
     if (pending.current || unavailable || !hasContent || attachments.pending) return
     pending.current = true
@@ -261,13 +261,38 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       setStopping(false)
     }
   }
+  const session = isSessionTask(task)
   const placeholder = notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
-    : running ? 'Steer the agent… (Alt+Enter queues)' : 'Follow up…'
-  const primaryLabel = running ? (canSteer ? 'steer' : 'queue') : 'send'
+    : running ? `Message this ${session ? 'session' : 'task'} while it runs…` : 'Follow up…'
   const primaryTitle = running
-    ? canSteer ? 'Steer: add to the current turn (Enter)' : 'Queue: send after the current turn (Enter)'
-    : 'Send message'
+    ? canSteer ? 'Steer: add to the current turn (↵ · ⌥↵ queues)' : 'Queue: send after the current turn (↵)'
+    : 'Send message (↵)'
+  const startTask = useStore((state) => state.startTask)
+  const startChild = async (): Promise<void> => {
+    if (pending.current || unavailable || !message.trim() || attachments.pending) return
+    pending.current = true
+    setSending(true)
+    setError(null)
+    try {
+      await startTask({
+        projectId: task.projectId ?? null,
+        parentTaskId: task.id,
+        agentId: task.agentId,
+        prompt: message.trim(),
+        ...(model ? { model } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(attachments.ready.length ? { attachments: attachments.ready } : {})
+      })
+      draft.clearSubmitted()
+      attachments.reset()
+    } catch (failure) {
+      setError(errorText(failure))
+    } finally {
+      pending.current = false
+      setSending(false)
+    }
+  }
   const nextTurnHint = running ? 'Applies from the next turn' : undefined
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
@@ -277,10 +302,13 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   ]
   const slash = useComposerSlashCommands({ agentId: task.agentId, workspaceId: task.workspaceId, taskId: task.id }, slashSettings, message, setMessage, textarea)
 
+  const iconButton = 'grid size-8 shrink-0 place-items-center rounded-[10px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
+  const sendDisabled = sending || unavailable || !hasContent || attachments.pending
+
   return (
     <form
       aria-label="Steer task"
-      className="shrink-0 px-5 pt-2 pb-3"
+      className="px-5 pb-3.5 @max-[760px]:px-2.5 @max-[760px]:pb-2.5"
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files') || unavailable) return
         event.preventDefault()
@@ -295,7 +323,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       }}
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
-      <div className={`border border-l-2 border-l-accent bg-raised transition-colors focus-within:border-accent ${dragging ? 'border-accent' : 'border-line-strong'}`}>
+      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-[12px] border bg-raised/95 shadow-[0_12px_32px_rgb(0_0_0/0.55)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
         <QueuedPrompts task={task} running={running} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
@@ -326,12 +354,10 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
           <span role="status" className="font-mono text-[11px] text-ok">{notice}</span>
         </div>}
         {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} className="border-x-0 border-t-0 border-dashed" />}
-        <div className="flex min-w-0 flex-wrap items-end gap-x-3 py-1 pr-2 pl-3">
-        <span aria-hidden="true" className="flex h-8 items-center self-start font-mono text-sm text-ember-400 select-none">›</span>
         <textarea
           ref={textarea}
           aria-label="Message to agent"
-          className="block max-h-40 min-h-8 min-w-0 flex-[1_1_280px] resize-none overflow-y-auto bg-transparent py-1.5 text-sm leading-5 text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
+          className="block max-h-44 min-h-11 w-full resize-none overflow-y-auto bg-transparent px-3.5 pt-2.5 pb-1 text-[14px] leading-[21px] text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
           rows={1}
           value={message}
           disabled={sending || unavailable}
@@ -354,8 +380,30 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             }
           }}
         />
-        <div className="ml-auto flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 font-mono text-[11px] text-dim">
-          {agent ? <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1 pt-0.5 pr-2 pb-2 pl-2 font-mono text-[12px] text-dim">
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => {
+              attachments.attach(Array.from(event.currentTarget.files ?? []))
+              event.currentTarget.value = ''
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Attach file"
+            title="Attach file (or paste / drop files)"
+            className={iconButton}
+            disabled={sending || unavailable}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Icon icon="plus" size={15} aria-hidden="true" />
+          </button>
+          {agent ? <span className="flex min-w-0 shrink items-center">
             <ComposerModelPicker
               agentId={agent.id}
               agents={[agent]}
@@ -367,72 +415,54 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               openRequest={modelOpenRequest}
               effort={{ value: reasoningEffort, options: reasoningOptions, onChange: (_, __, effort) => setChosenEffort(effort) }}
             />
-          </span> : <span className="min-w-0 truncate">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
-          <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          </span> : <span className="min-w-0 truncate px-2">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
+          {session && <button
+            type="button"
+            title="Start the message as a new task in this session"
+            className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-[10px] px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"
+            disabled={sending || unavailable || !message.trim() || attachments.pending}
+            onClick={() => void startChild()}
+          >
+            <Icon icon="git-branch" size={13} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">As new task</span>
+          </button>}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
             {contextControl && <TaskContextControl {...contextControl} />}
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              className="sr-only"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(event) => {
-                attachments.attach(Array.from(event.currentTarget.files ?? []))
-                event.currentTarget.value = ''
-              }}
-            />
-            <button
-              type="button"
-              aria-label="Attach file"
-              title="Attach file (or paste / drop files)"
-              className="grid size-6 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint"
-              disabled={sending || unavailable}
-              onClick={() => fileInput.current?.click()}
-            >
-              <Icon icon="plus" size={14} aria-hidden="true" />
-            </button>
             {canSteer && <button
               type="button"
               aria-label="Queue message"
-              title="Queue: send after the current turn (Alt+Enter)"
-              className="inline-flex h-6 items-center gap-1.5 px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint"
+              title="Queue: send after the current turn (⌥↵)"
+              className={iconButton}
               disabled={sending || !hasContent || attachments.pending}
               onClick={() => void send(true)}
             >
-              <span aria-hidden="true">+</span>
-              <span aria-hidden="true">queue</span>
+              <Icon icon="list-end" size={15} aria-hidden="true" />
             </button>}
-            {stopMode ? (
-              <button
-                type="button"
-                aria-label="Stop task"
-                title="Stop task"
-                className="inline-flex h-6 items-center gap-1.5 px-2 text-danger-text hover:bg-danger-tint focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint"
-                disabled={stopping}
-                onClick={() => void stop()}
-              >
-                <span aria-hidden="true">■</span>
-                <span aria-hidden="true">{stopping ? 'stopping…' : 'stop'}</span>
-              </button>
-            ) : (
-              <button
-                type="submit"
-                aria-label={running ? (canSteer ? 'Steer message' : 'Queue message') : 'Send message'}
-                title={primaryTitle}
-                className="inline-flex h-6 items-center gap-1.5 px-2.5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent enabled:bg-accent enabled:text-canvas enabled:hover:brightness-110 disabled:border disabled:border-line disabled:font-normal disabled:text-dim"
-                disabled={sending || unavailable || !hasContent || attachments.pending}
-              >
-                {sending ? <StatusGlyph glyph="running" /> : <span aria-hidden="true">↵</span>}
-                <span aria-hidden="true">{primaryLabel}</span>
-              </button>
-            )}
+            {running && <button
+              type="button"
+              aria-label="Stop task"
+              title={stopping ? 'Stopping…' : 'Stop task'}
+              className={`${iconButton} hover:text-danger-text`}
+              disabled={stopping}
+              onClick={() => void stop()}
+            >
+              {stopping ? <StatusGlyph glyph="running" /> : <Icon icon="stop" size={14} aria-hidden="true" />}
+            </button>}
+            <button
+              type="submit"
+              aria-label={running ? (canSteer ? 'Steer message' : 'Queue message') : 'Send message'}
+              aria-keyshortcuts="Enter"
+              title={primaryTitle}
+              className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-accent text-canvas transition-opacity hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:hover:brightness-100"
+              disabled={sendDisabled}
+            >
+              {sending ? <StatusGlyph glyph="running" /> : <Icon icon="arrow-up" size={16} aria-hidden="true" />}
+            </button>
           </span>
         </div>
-        </div>
+        {attachments.attachmentError && <p role="alert" className="border-t border-line px-3.5 py-1.5 text-xs text-danger">{attachments.attachmentError}</p>}
+        {(error || contextControl?.error) && <p role="alert" className="max-h-16 overflow-y-auto border-t border-line px-3.5 py-1.5 text-xs text-danger">{error || contextControl?.error}</p>}
       </div>
-      {attachments.attachmentError && <p role="alert" className="mt-1.5 text-xs text-danger">{attachments.attachmentError}</p>}
-      {(error || contextControl?.error) && <p role="alert" className="mt-1.5 max-h-16 overflow-y-auto text-xs text-danger">{error || contextControl?.error}</p>}
     </form>
   )
 }

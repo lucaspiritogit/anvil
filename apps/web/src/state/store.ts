@@ -225,7 +225,7 @@ interface AnvilState {
   sendComments: (taskId: string) => Promise<void>
 
   loadAgentModels: (agentId: string) => Promise<void>
-  startTask: (input: { machineId?: string; projectId?: string | null; kind?: TaskKind; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
+  startTask: (input: { machineId?: string; projectId?: string | null; kind?: TaskKind; parentTaskId?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
   steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string; media?: string[]; targets?: string[] }) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
@@ -672,7 +672,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ machineId, projectId: requestedProjectId, kind, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
+  startTask: async ({ machineId, projectId: requestedProjectId, kind, parentTaskId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
@@ -682,6 +682,7 @@ export const useStore = create<AnvilState>((set, get) => ({
       workspaceId,
       ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
       ...(kind === 'session' ? { kind } : {}),
+      ...(parentTaskId ? { parentTaskId } : {}),
       ...(startBase ? { startBase } : {}),
       ...(images?.length ? { images } : {}),
       ...(attachments?.length ? { attachments } : {}),

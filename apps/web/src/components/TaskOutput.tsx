@@ -45,6 +45,7 @@ interface TaskOutputProps {
   plan?: OutputPlan | null
   /** Shown inside another surface, such as a dialog: no tab panel id and no worker picker. */
   embedded?: boolean
+  bottomInset?: number
 }
 
 export interface OutputPlan {
@@ -59,13 +60,13 @@ export interface CrewOutputFilter {
   onChange: (workerId: string | null) => void
 }
 
-export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew, plan, embedded }: TaskOutputProps): JSX.Element {
+export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew, plan, embedded, bottomInset }: TaskOutputProps): JSX.Element {
   const frozenEvents = useRef<TaskEvent[] | undefined>(undefined)
   const events = useStore(useCallback((state) => visible ? state.eventsByTask[task.id] : frozenEvents.current, [task.id, visible]))
   useLayoutEffect(() => {
     if (visible) frozenEvents.current = events
   }, [events, visible])
-  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} plan={plan} embedded={embedded} />
+  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} plan={plan} embedded={embedded} bottomInset={bottomInset} />
 }, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible || sameProps(previous, next))
 
 function sameProps(previous: TaskOutputProps, next: TaskOutputProps): boolean {
@@ -91,8 +92,9 @@ function storedOutputDetails(): { edits: boolean; results: boolean } {
   }
 }
 
-function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, plan, embedded }: {
+function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, plan, embedded, bottomInset = 0 }: {
   plan?: OutputPlan | null
+  bottomInset?: number
   task: Task
   visible: boolean
   presentation: ReturnType<typeof taskIssuePresentation>
@@ -574,6 +576,12 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     else fail()
   }, [jumpTarget, visible, opening, history, items, mode, rows, eventHidden])
 
+  useLayoutEffect(() => {
+    const output = outputRef.current
+    if (!output || !visible || !follow || history?.followingLatest !== true) return
+    output.scrollTop = output.scrollHeight
+  }, [bottomInset])
+
   const scrollToTail = (): void => {
     const output = outputRef.current
     if (!output) return
@@ -703,7 +711,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         </div>}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={outputRef} role="log" aria-label="Task output" aria-busy={!!history?.loading} tabIndex={0}
-            className="relative flex-1 min-h-0 min-w-0 px-5 pb-4 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            style={{ paddingBottom: bottomInset + 16 }}
+            className="relative flex-1 min-h-0 min-w-0 px-5 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onScroll={(event) => {
               if (!visible || restoringAnchor.current) return
               const output = event.currentTarget
@@ -767,8 +776,9 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             </div>
           </div>
           {(!follow || history?.hasNewer || history?.followingLatest === false) && <button type="button"
+            style={{ bottom: bottomInset + 12 }}
             disabled={!!history?.loading} title={live ? 'Return to the live end of the output' : 'Return to the latest output'}
-            className="absolute bottom-3 left-1/2 z-10 flex h-7 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-[10px] border border-line-strong bg-overlay px-3 text-[12px] text-fg shadow-[0_0_0_1px_var(--color-void)] hover:bg-hover disabled:opacity-45 motion-safe:animate-row-in focus-visible:outline focus-visible:outline-accent"
+            className="absolute left-1/2 z-30 flex h-7 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-[10px] border border-line-strong bg-overlay px-3 text-[12px] text-fg shadow-[0_0_0_1px_var(--color-void)] hover:bg-hover disabled:opacity-45 motion-safe:animate-row-in focus-visible:outline focus-visible:outline-accent"
             onClick={() => {
               if (history?.hasNewer || history?.followingLatest === false) load('latest')
               else scrollToTail()
