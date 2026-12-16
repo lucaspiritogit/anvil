@@ -56,6 +56,46 @@ import plug from './icons/plug.svg?raw'
 import info from './icons/info.svg?raw'
 import triangleAlert from './icons/triangle-alert.svg?raw'
 import user from './icons/user.svg?raw'
+import pChev from './icons/prototype/chev.svg?raw'
+import pShell from './icons/prototype/shell.svg?raw'
+import pThought from './icons/prototype/thought.svg?raw'
+import pTool from './icons/prototype/tool.svg?raw'
+import pRead from './icons/prototype/read.svg?raw'
+import pEdit from './icons/prototype/edit.svg?raw'
+import pWrite from './icons/prototype/write.svg?raw'
+import pSearch from './icons/prototype/search.svg?raw'
+import pTodo from './icons/prototype/todo.svg?raw'
+import pSystem from './icons/prototype/system.svg?raw'
+import pAssistant from './icons/prototype/assistant.svg?raw'
+import pUser from './icons/prototype/user.svg?raw'
+import pCheck from './icons/prototype/check.svg?raw'
+import pX from './icons/prototype/x.svg?raw'
+import pFiles from './icons/prototype/files.svg?raw'
+import pTest from './icons/prototype/test.svg?raw'
+import pClock from './icons/prototype/clock.svg?raw'
+import pCoin from './icons/prototype/coin.svg?raw'
+import pCopy from './icons/prototype/copy.svg?raw'
+import pBranch from './icons/prototype/branch.svg?raw'
+import pCpu from './icons/prototype/cpu.svg?raw'
+import pThread from './icons/prototype/thread.svg?raw'
+import pOpen from './icons/prototype/open.svg?raw'
+import pStop from './icons/prototype/stop.svg?raw'
+import pRetry from './icons/prototype/retry.svg?raw'
+import pInbox from './icons/prototype/inbox.svg?raw'
+import pDiff from './icons/prototype/diff.svg?raw'
+import pPr from './icons/prototype/pr.svg?raw'
+import pAttach from './icons/prototype/attach.svg?raw'
+import pCollapse from './icons/prototype/collapse.svg?raw'
+import pExpand from './icons/prototype/expand.svg?raw'
+import pLive from './icons/prototype/live.svg?raw'
+import pWarn from './icons/prototype/warn.svg?raw'
+import pPlus from './icons/prototype/plus.svg?raw'
+import pMachine from './icons/prototype/machine.svg?raw'
+import pPlay from './icons/prototype/play.svg?raw'
+import pUp from './icons/prototype/up.svg?raw'
+import pKcmd from './icons/prototype/kcmd.svg?raw'
+import pKret from './icons/prototype/kret.svg?raw'
+import pKshift from './icons/prototype/kshift.svg?raw'
 
 // Only bundled artwork enters this map. Inline SVG keeps currentColor and sizing
 // consistent with the surrounding controls without an icon runtime dependency.
@@ -65,6 +105,49 @@ function body(svg: string): string {
   const stroke = svg.slice(start, end).includes('stroke="currentColor"') ? 'currentColor' : 'none'
   // Preserve the export's root stroke so transparent background rects stay invisible.
   return `<g stroke="${stroke}">${svg.slice(end + 1, svg.lastIndexOf('</svg>'))}</g>`
+}
+
+const prototypeArtwork = {
+  'p-chev': body(pChev),
+  'p-shell': body(pShell),
+  'p-thought': body(pThought),
+  'p-tool': body(pTool),
+  'p-read': body(pRead),
+  'p-edit': body(pEdit),
+  'p-write': body(pWrite),
+  'p-search': body(pSearch),
+  'p-todo': body(pTodo),
+  'p-system': body(pSystem),
+  'p-assistant': body(pAssistant),
+  'p-user': body(pUser),
+  'p-check': body(pCheck),
+  'p-x': body(pX),
+  'p-files': body(pFiles),
+  'p-test': body(pTest),
+  'p-clock': body(pClock),
+  'p-coin': body(pCoin),
+  'p-copy': body(pCopy),
+  'p-branch': body(pBranch),
+  'p-cpu': body(pCpu),
+  'p-thread': body(pThread),
+  'p-open': body(pOpen),
+  'p-stop': body(pStop),
+  'p-retry': body(pRetry),
+  'p-inbox': body(pInbox),
+  'p-diff': body(pDiff),
+  'p-pr': body(pPr),
+  'p-attach': body(pAttach),
+  'p-collapse': body(pCollapse),
+  'p-expand': body(pExpand),
+  'p-live': body(pLive),
+  'p-warn': body(pWarn),
+  'p-plus': body(pPlus),
+  'p-machine': body(pMachine),
+  'p-play': body(pPlay),
+  'p-up': body(pUp),
+  'p-kcmd': body(pKcmd),
+  'p-kret': body(pKret),
+  'p-kshift': body(pKshift)
 }
 
 const artwork = {
@@ -137,10 +220,15 @@ const artwork = {
   'triangle-alert': body(triangleAlert),
   user: body(user),
   clock: '<circle stroke="currentColor" cx="12" cy="12" r="9"/><path stroke="currentColor" d="M12 7v5l3 2"/>',
-  ellipsis: '<circle fill="currentColor" cx="5" cy="12" r="1.5"/><circle fill="currentColor" cx="12" cy="12" r="1.5"/><circle fill="currentColor" cx="19" cy="12" r="1.5"/>'
+  ellipsis: '<circle fill="currentColor" cx="5" cy="12" r="1.5"/><circle fill="currentColor" cx="12" cy="12" r="1.5"/><circle fill="currentColor" cx="19" cy="12" r="1.5"/>',
+  ...prototypeArtwork
 }
 
+export type PrototypeIconName = keyof typeof prototypeArtwork
+
 export type IconName = keyof typeof artwork
+
+const prototypeNames = new Set<string>(Object.keys(prototypeArtwork))
 
 // Keep this prop stable across renders. Replacing the SVG children on input blur
 // would remove the pointer target between mousedown and mouseup and lose clicks.
@@ -154,14 +242,15 @@ type IconProps = Omit<SVGProps<SVGSVGElement>, 'children' | 'dangerouslySetInner
 }
 
 export function Icon({ icon, size = 24, ...props }: IconProps): JSX.Element {
+  const grid16 = prototypeNames.has(icon)
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox={grid16 ? '0 0 16 16' : '0 0 24 24'}
       fill="none"
-      strokeWidth={2}
+      strokeWidth={grid16 ? 1.5 : 2}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
