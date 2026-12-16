@@ -1,3 +1,4 @@
+import { setStageModel, setWorkerModel } from '../apps/web/src/components/factory-models'
 import { sessionRequest } from '../apps/server/src/tasks/factory-run'
 import { registerFactoryHandlers } from '../apps/server/src/factories'
 import type { FactoryDocument, SessionRouting } from '@anvil/protocol/factories'
@@ -747,4 +748,58 @@ test('only supplies matching project IDs for non-chat requests', () => {
   expect(prompt).toContain('"id":"r1"')
   expect(prompt).not.toContain('Invoice')
   expect(sessionRequest('Update receipt', { sessionMode: 'chat' }, projects)).not.toContain('"id":"r1"')
+})
+
+test('pins worker defaults and step overrides across provider switches, revisions and approvals', async () => {
+  const f = fixture()
+  const doc = f.registry.invoke('factories:get', { id: 'factory' }) as FactoryDocument
+  const path = 'workers/coordinator/worker.md'
+  const builder = 'workers/builder/worker.md'
+  const claude = { agentId: 'claude', model: 'sonnet' }
+  const saved = f.registry.invoke('factories:save', { id: doc.id, revision: doc.revision, edits: {
+    [path]: setWorkerModel(doc.files[path], claude),
+    [builder]: setWorkerModel(doc.files[builder], claude),
+    'factory.yaml': setStageModel(doc.files['factory.yaml'], 'plan', { agentId: 'codex', model: 'gpt-6-luna' })
+  } }) as FactoryDocument
+  const task = await f.start({ factoryId: 'factory', prompt: 'Change the shared API', model: 'original', reasoningEffort: 'high' })
+  const current = () => f.agents.starts.at(-1)
+  expect(current()).toMatchObject({ agent: { id: 'claude' }, model: 'sonnet', readOnly: true })
+  expect(current().reasoningEffort).toBeUndefined()
+  expect(current().prompt).toContain('Read, Glob and Grep')
+  f.registry.invoke('factories:save', { id: doc.id, revision: saved.revision, edits: { [builder]: doc.files[builder] } })
+  await f.finish(task.id, 'Shared change.\nANVIL_ROUTE 1')
+  expect(current()).toMatchObject({ agent: { id: 'codex' }, model: 'gpt-6-luna' })
+  expect(current().reasoningEffort).toBeUndefined()
+  f.agents.emit('session', { taskId: task.id, sessionId: 'plan-thread' })
+  await f.finish(task.id, 'Update both files.')
+  const decide = (gateDecision: 'approve' | 'revise') => f.registry.invoke('tasks:steer', {
+    taskId: task.id, message: 'Add a test', gateOpenedAt: f.store.getTask(task.id)!.endedAt, gateDecision
+  })
+  await decide('revise')
+  expect(current()).toMatchObject({ agent: { id: 'codex' }, model: 'gpt-6-luna' })
+  await f.finish(task.id, 'Update both files and test.')
+  await decide('approve')
+  expect(current()).toMatchObject({ agent: { id: 'claude' }, model: 'sonnet', readOnly: false })
+  expect(current().resumeSessionId).toBeUndefined()
+  const usage = { taskId: task.id, inputTokens: 7, outputTokens: 3, cachedTokens: 0, totalTokens: 10, costUsd: null }
+  f.agents.emit('usage', usage)
+  await f.finish(task.id, 'Implemented.')
+  expect(current()).toMatchObject({ agent: { id: 'codex' }, model: 'original', reasoningEffort: 'high' })
+  expect(f.store.getTask(task.id)).toMatchObject({ agentLabel: 'Codex', agentId: 'codex', model: 'original' })
+  f.agents.emit('usage', usage)
+  expect(f.store.getTurnUsage(task.id).map(turn => [turn.agentId, turn.model])).toEqual([['claude', 'sonnet'], ['codex', 'original']])
+})
+
+test('restores the Claude session default after a step with a specific Codex model', async () => {
+  const f = fixture()
+  const doc = f.registry.invoke('factories:get', { id: 'factory' }) as FactoryDocument
+  f.registry.invoke('factories:save', { id: doc.id, revision: doc.revision, edits: {
+    'factory.yaml': setStageModel(doc.files['factory.yaml'], 'triage', { agentId: 'codex', model: 'gpt-6-luna' })
+  } })
+  const task = await f.start({ agentId: 'claude', factoryId: 'factory', prompt: 'Change the shared API' })
+  expect(f.agents.starts.at(-1)).toMatchObject({ agent: { id: 'codex' }, model: 'gpt-6-luna' })
+  await f.finish(task.id, 'Shared change.\nANVIL_ROUTE 1')
+  expect(f.agents.starts.at(-1).agent.id).toBe('claude')
+  expect(f.agents.starts.at(-1).model).toBeUndefined()
+  expect(f.store.getTask(task.id)?.model).toBeUndefined()
 })

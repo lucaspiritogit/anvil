@@ -146,7 +146,8 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
     const next = { ...edits, [path]: text }
     if (text === item?.files[path]) delete next[path]
     setError('')
-    setPreview(undefined)
+    if (source) setPreview(undefined)
+    else setPreview(result)
     setEdits(next)
   }
 
@@ -251,7 +252,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
         </div>}
         {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
           <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
-        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} />}
+        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} change={change} defaultModel={result.defaultModel} workerModels={result.workerModels} />}
       </div> : <p className="p-3 text-dim">{busy ? 'Loading factories…' : 'Create a factory or add an existing folder to the library.'}</p>}
       {library && <details className="mt-3 text-xs text-dim">
         <summary className="cursor-pointer hover:text-fg">Use an existing folder</summary>

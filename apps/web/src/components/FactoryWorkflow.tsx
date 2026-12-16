@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { factoryRoutes, type FactoryBlueprint, type FactoryFiles } from '@anvil/protocol/factories'
+import { factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection } from '@anvil/protocol/factories'
+import { FactoryModelPicker } from './FactoryModelPicker'
+import { setStageModel, setWorkerModel } from './factory-models'
+import { describeModel } from '../model-options'
 import { Icon } from '../icons'
 import { btn, cn } from '../ui'
 
@@ -40,7 +43,8 @@ function layout(blueprint: FactoryBlueprint) {
   return { ids, last, width, height, mid, routes, x }
 }
 
-export function FactoryWorkflow({ blueprint, files, edit }: {
+export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, workerModels }: Pick<FactoryInspection, 'defaultModel' | 'workerModels'> & {
+  change: (path: string, text: string) => void
   blueprint: FactoryBlueprint
   files: FactoryFiles
   edit: (path: string, stage?: string) => void
@@ -70,6 +74,10 @@ export function FactoryWorkflow({ blueprint, files, edit }: {
   const editYaml = () => edit('factory.yaml', current)
   const hasGates = Object.values(stages).some(s => Object.keys(s.gates ?? {}).length)
   const prompt = stage?.prompt
+  const worker = stage?.worker ?? blueprint.worker
+  const workerPath = 'workers/' + worker + '/worker.md'
+  const workerModel = workerModels?.[worker]
+  const shared = Object.values(stages).filter(node => node.worker === worker).length
   return <>
     <div className="analytics-grid overflow-auto" ref={board}>
       <div className="relative mx-auto" style={{ width, height, zoom }}>
@@ -98,8 +106,10 @@ export function FactoryWorkflow({ blueprint, files, edit }: {
         </svg>
         {ids.map((id, i) => {
           const node = stages[id]
+          const choice = node && (node['x-anvil-model'] ?? workerModels?.[node.worker] ?? defaultModel)
+          const modelName = choice && describeModel(choice.model, choice.agentId).name
           const gated = Object.keys(node?.gates ?? {}).length > 0
-          return <button type="button" key={id} disabled={i === last} aria-pressed={current === id} title={node ? name(id) + ' · ' + node.worker : name(id)}
+          return <button type="button" key={id} disabled={i === last} aria-pressed={current === id} title={node ? [name(id), node.worker, modelName].filter(Boolean).join(' · ') : name(id)}
             onClick={() => select(id)} style={{ top: mid, left: x(i) }}
             className={cn('absolute -translate-x-1/2 -translate-y-1/2 border focus-visible:outline-accent',
               current === id ? 'border-accent bg-ember-950' : 'border-line-strong bg-raised enabled:hover:border-dim',
@@ -109,7 +119,8 @@ export function FactoryWorkflow({ blueprint, files, edit }: {
                 <span className="truncate">{name(id)}</span>
                 {gated && <span aria-label="Human gate" className="text-warn"><Icon icon="user" size={14} /></span>}
               </span>
-              <span className="mt-1 flex items-center gap-1.5 text-xs text-dim"><Icon icon="bot" size={13} className="shrink-0" /><span className="truncate">{title(node.worker)}</span></span>
+              <span className="flex items-center gap-1.5 text-xs text-dim"><Icon icon="bot" size={13} className="shrink-0" /><span className="truncate">{title(node.worker)}</span></span>
+              {modelName && <span className="block truncate text-[10px] text-ember-400">{modelName}</span>}
             </> : name(id)}
           </button>
         })}
@@ -132,6 +143,13 @@ export function FactoryWorkflow({ blueprint, files, edit }: {
         {stage && <button className="flex items-center gap-1.5 text-xs text-dim hover:text-fg" onClick={() => edit('workers/' + stage.worker + '/worker.md')}>
           <Icon icon="bot" size={14} />{title(stage.worker)}<Icon icon="file-text" size={12} />
         </button>}
+        <div className="space-y-2 rounded-ui-md border border-line bg-canvas p-2.5">
+          {stage && <FactoryModelPicker label="This step" value={stage['x-anvil-model']} inherited={workerModel ?? defaultModel}
+            onChange={selection => change('factory.yaml', setStageModel(files['factory.yaml'], current, selection))} />}
+          <FactoryModelPicker label={title(worker) + ' default'} value={workerModel} inherited={defaultModel}
+            onChange={selection => change(workerPath, setWorkerModel(files[workerPath], selection))} />
+          <p className="text-xs text-dim">{shared > 1 ? title(worker) + ' runs ' + shared + ' steps. ' : ''}A step selection overrides the worker default.</p>
+        </div>
         <p className="whitespace-pre-wrap text-soft">{typeof prompt === 'object' ? files[prompt.file].trim() : prompt ?? 'Entry routes are checked in order.'}</p>
         {Object.entries(stage?.gates ?? {}).map(([key, gate]) => <details key={current + key} className="text-xs">
           <summary className="cursor-pointer text-warn">{title(key)} · {gate.when ? 'Conditional' : 'Required'} human gate</summary>

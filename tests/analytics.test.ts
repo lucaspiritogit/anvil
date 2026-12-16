@@ -280,3 +280,27 @@ test('rejects malformed, non-finite, unsafe, empty and inverted ranges', () => {
     expect(() => ipc.invoke('analytics:get', input)).toThrow('Invalid IPC request')
   }
 })
+
+test('attributes usage to each model used by a single factory run', () => {
+  const { store, analytics } = fixture()
+  addProject(store, 'project-a')
+  addTask(store, { id: 'mixed', startedAt: 120, totalTokens: 40, costUsd: 0.15, model: 'luna' })
+  for (const [id, agentId, model, totalTokens, costUsd] of [
+    ['plan', 'codex', 'luna', 10, null],
+    ['build', 'claude', 'sonnet', 25, 0.15],
+    ['verify', 'codex', 'luna', 5, null]
+  ] as const) {
+    store.saveTurnUsage({ id, taskId: 'mixed', agentId, model, workerId: null, startedAt: 120, updatedAt: 121,
+      inputTokens: totalTokens, cachedTokens: 0, outputTokens: 0, totalTokens, costUsd })
+  }
+  const result = analytics(100, 200)
+  expect(result.tasks.total).toBe(1)
+  expect(result.breakdowns.providers).toMatchObject([
+    { key: 'claude', label: 'Claude', totalTokens: 25, taskCount: 1, reportedCostUsd: 0.15 },
+    { key: 'codex', label: 'Codex', totalTokens: 15, taskCount: 1, reportedCostUsd: 0 }
+  ])
+  expect(result.breakdowns.models).toMatchObject([
+    { key: 'luna', totalTokens: 15, taskCount: 1 },
+    { key: 'sonnet', totalTokens: 25, taskCount: 1 }
+  ])
+})

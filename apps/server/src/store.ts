@@ -814,19 +814,39 @@ export class Store {
       totalTokens: number
       reportedCostUsd: number
     }): AnalyticsBreakdown => ({ ...row })
+    const recorded = db.select({
+      taskId: taskTurnUsage.taskId,
+      tokens: sql<number>`sum(${taskTurnUsage.totalTokens})`.as('recorded_tokens')
+    }).from(taskTurnUsage).groupBy(taskTurnUsage.taskId).as('recorded')
+    const attributed = db.select({
+      id: tasks.id,
+      provider: sql<string>`coalesce(${taskTurnUsage.agentId}, ${tasks.agentId})`.as('provider'),
+      agentLabel: tasks.agentLabel,
+      model: sql<string | null>`case when ${taskTurnUsage.id} is null then ${tasks.model} else ${taskTurnUsage.model} end`.as('used_model'),
+      tokens: sql<number>`coalesce(${taskTurnUsage.totalTokens}, ${tasks.totalTokens})`.as('used_tokens'),
+      cost: sql<number>`case when ${taskTurnUsage.id} is null then ${tasks.costUsd} else ${taskTurnUsage.costUsd} end`.as('used_cost')
+    }).from(tasks)
+      .leftJoin(recorded, and(eq(recorded.taskId, tasks.id), eq(recorded.tokens, tasks.totalTokens)))
+      .leftJoin(taskTurnUsage, eq(taskTurnUsage.taskId, recorded.taskId))
+      .where(scope).as('attributed')
+    const usageTotals = {
+      taskCount: sql<number>`count(distinct ${attributed.id})`.mapWith(Number),
+      totalTokens: sql<number>`sum(${attributed.tokens})`.mapWith(Number),
+      reportedCostUsd: sql<number>`coalesce(sum(${attributed.cost}), 0)`.mapWith(Number)
+    }
     const providers = db.select({
-      key: tasks.agentId,
-      label: tasks.agentLabel,
-      ...groupedTotals()
-    }).from(tasks).where(scope).groupBy(tasks.agentId, tasks.agentLabel).all()
-      .map(toBreakdown).sort(compareAnalyticsBreakdown)
+      key: attributed.provider,
+      label: sql<string>`min(${attributed.agentLabel})`,
+      ...usageTotals
+    }).from(attributed).groupBy(attributed.provider).all()
+      .map(row => ({ ...row, label: getAgent(row.key)?.label ?? row.label })).sort(compareAnalyticsBreakdown)
     const models = db.select({
-      key: tasks.model,
-      label: tasks.model,
-      agentId: sql<string | null>`case when count(distinct ${tasks.agentId}) = 1 then min(${tasks.agentId}) else null end`,
-      ...groupedTotals()
-    }).from(tasks).where(and(scope, isNotNull(tasks.model), sql`trim(${tasks.model}) <> ''`))
-      .groupBy(tasks.model).all()
+      key: attributed.model,
+      label: attributed.model,
+      agentId: sql<string | null>`case when count(distinct ${attributed.provider}) = 1 then min(${attributed.provider}) else null end`,
+      ...usageTotals
+    }).from(attributed).where(and(isNotNull(attributed.model), sql`trim(${attributed.model}) <> ''`))
+      .groupBy(attributed.model).all()
       .filter((row): row is typeof row & { key: string; label: string } => row.key !== null && row.label !== null)
       .map(({ agentId, ...row }) => ({ ...toBreakdown(row), ...(agentId ? { agentId } : {}) }))
       .sort(compareAnalyticsBreakdown)

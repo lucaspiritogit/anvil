@@ -1,5 +1,5 @@
 import type { GateDecision, SessionRouting } from '@anvil/protocol/factories'
-import { factoryReadOnly, replyToFactory, stagePrompt } from './factory-run'
+import { activeAssignment, factoryReadOnly, replyToFactory, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -36,7 +36,7 @@ export async function resumeTaskTurn(
   validate(task)
   const workspace = resolveTaskWorkspace(store, task.id)
   if (task.settledAt !== undefined) throw new Error('This task is archived and cannot be resumed')
-  const agent = getAgent(task.agentId)
+  let agent = getAgent(task.agentId)
   if (!agent) throw new Error(`Unknown agent: ${task.agentId}`)
   if (task.sessionId && !agent.executionProtocol && !agent.resumeArgs) throw new Error('This agent cannot resume its saved session')
   const project = store.getProjects(task?.workspaceId).find((item) => item.id === task.projectId)
@@ -99,12 +99,19 @@ export async function resumeTaskTurn(
         if (settings.reasoningEffort !== undefined) state = { ...state, reasoningEffort: settings.reasoningEffort }
         if (settings.routing) state = { ...state, routing: settings.routing }
         if (settings.factoryReply && factory && factory.run.stage !== 'end') {
-          state = { ...state, factory: replyToFactory(factory, settings.factoryReply, settings.gateDecision) }
+          const next = replyToFactory(factory, settings.factoryReply, settings.gateDecision)
+          const assignment = activeAssignment(next)
+          state = { ...state, factory: next, ...(assignment ? { reasoningEffort: assignment.reasoningEffort } : {}) }
         }
         if (state !== resumed) store.saveTaskExecution(state)
       }
+      const assignment = activeAssignment(state?.factory)
+      if (assignment) {
+        agent = getAgent(assignment.agentId)
+        if (!agent) throw Error('Unknown factory agent: ' + assignment.agentId)
+      }
       const request = state?.factory && state.factory.run.stage !== 'end' && settings?.factoryReply
-        ? stagePrompt(current, state.factory, current.prompt)
+        ? stagePrompt({ ...current, ...assignment }, state.factory, current.prompt)
         : prompt(current, state)
       turn = session?.(current, request)
       const message = turn?.prompt ?? request
@@ -117,7 +124,8 @@ export async function resumeTaskTurn(
       guard()
       running = store.updateTask(task.id, {
         ...(newWorker ? { sessionId: undefined, contextUsed: null, contextSize: null } : {}),
-        ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), status: 'running', endedAt: undefined, exitCode: null, error: undefined,
+        ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), ...assignment,
+        status: 'running', endedAt: undefined, exitCode: null, error: undefined,
         deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined,
         ...(turn ? { sessionTurns: (current.sessionTurns ?? 0) + 1 } : {})
       })!

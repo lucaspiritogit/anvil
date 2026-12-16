@@ -1,4 +1,4 @@
-import { prepareFactory, validateRouting } from '../tasks/factory-run'
+import { activeAssignment, prepareFactory, validateRouting } from '../tasks/factory-run'
 import { resolveTaskFactory } from '../factories'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
@@ -239,7 +239,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const delegated = !session && !input.crew && parent && isSessionTask(parent)
       const runTitle = delegated ? input.runTitle?.trim().replace(/\s+/g, ' ') : undefined
       const document = input.factoryId !== undefined || delegated ? resolveTaskFactory(store, workspaceId, input.factoryId) : undefined
-      const factory = !session && document ? prepareFactory(document) : undefined
       if (!project) {
         if (input.checkoutMode === 'worktree') throw new Error('Worktree tasks require a project')
         if (input.startBase !== undefined) throw new Error('Task start bases require a project')
@@ -255,8 +254,15 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         if (!project) throw new Error('Crews need a project')
         validateCrewStart(input.crew)
       }
-      const agent = getAgent(input.agentId)
-      if (!agent) throw new Error(`Unknown agent: ${input.agentId}`)
+      const requested = getAgent(input.agentId)
+      if (!requested) throw new Error(`Unknown agent: ${input.agentId}`)
+      const fallback = {
+        agentId: requested.id, agentLabel: requested.label, model: input.model || requested.defaultModel,
+        reasoningEffort: input.reasoningEffort
+      }
+      const factory = !session && document ? prepareFactory(document, fallback) : undefined
+      const assignment = activeAssignment(factory) ?? fallback
+      const agent = getAgent(assignment.agentId)!
 
       const supportsInlineImages = ['acp', 'codex-app-server', 'claude-code'].includes(agent.executionProtocol ?? '')
       if (explicitImages?.length && !supportsInlineImages) {
@@ -266,7 +272,6 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         ...(explicitImages ?? []),
         ...(attachments && supportsInlineImages ? extractVisionImages(attachments) : [])
       ]
-      const model = input.model || agent.defaultModel
       const checkoutMode = session ? 'local' : input.checkoutMode ?? (project ? 'worktree' : 'local')
       if (checkoutMode === 'local' && input.startBase !== undefined) throw new Error('Local checkout tasks cannot choose a worktree start base')
       const taskId = randomUUID()
@@ -281,10 +286,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         workspaceId,
         ...(project ? { projectId: project.id } : {}),
         ...(input.crew ? { crewPattern: input.crew.pattern === 'auto' ? 'single' as const : input.crew.pattern } : {}),
-        agentId: agent.id,
-        agentLabel: agent.label,
-        model,
-        ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+        ...assignment,
         prompt: taskPrompt,
         title: runTitle || titleFor(input.prompt),
         ...(!runTitle ? { titlePending: true } : {}),
@@ -315,7 +317,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         initializeTask(task.id, cwd, {
           ...(factory ? { factory } : {}),
           ...(session ? { routing: { sessionMode: input.sessionMode ?? 'auto', factoryId: input.factoryId } } : {}),
-          reasoningEffort: input.reasoningEffort,
+          reasoningEffort: assignment.reasoningEffort,
           ...(images.length ? { hasImages: true } : {}),
           ...(attachments?.length ? { hasAttachments: true } : {})
         })

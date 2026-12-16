@@ -1,4 +1,4 @@
-import { advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
+import { activeAssignment, advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -314,14 +314,18 @@ export function registerTaskExecution(
       if (state.factory && state.factory.run.stage !== 'end') {
         const factory = advanceFactory(state.factory, info.result?.output ?? '')
         const phase = factory.run.waitingFor ? 'blocked' : factory.run.stage === 'end' ? 'complete' : 'working'
-        store.saveTaskExecution({ ...state, factory, phase })
+        const assignment = activeAssignment(factory)
+        const reasoningEffort = assignment ? assignment.reasoningEffort : state.reasoningEffort
+        store.saveTaskExecution({ ...state, factory, phase, reasoningEffort })
         if (factory.run.waitingFor) {
           recordSystemEvent(info.taskId, 'Waiting for your reply: ' + factory.run.waitingFor)
           store.updateTask(info.taskId, { status: 'pending', endedAt: Date.now(), deliveryStatus: 'unavailable' })
           return
         }
         if (factory.run.stage !== 'end') {
-          const task = store.updateTask(info.taskId, { sessionId: undefined, contextUsed: null, contextSize: null })!
+          const task = store.updateTask(info.taskId, {
+            ...assignment, sessionId: undefined, contextUsed: null, contextSize: null, contextCompactionError: null
+          })!
           const agent = getAgent(task.agentId)
           if (!agent) throw Error('Factory agent is unavailable')
           const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
@@ -329,7 +333,7 @@ export function registerTaskExecution(
           agentProcesses.start({
             taskId: task.id, agent, workspace: resolveTaskWorkspace(store, task.id),
             cwd: task.cwd, projectPath: task.projectId ? state.projectPath : undefined,
-            model: task.model, reasoningEffort: state.reasoningEffort, issueTracker: false,
+            model: task.model, reasoningEffort, issueTracker: false,
             readOnly: factoryReadOnly(factory),
             images: state.hasImages ? store.taskImages.read(task.id) : undefined,
             prompt: stagePrompt(task, factory, promptWithAttachments(task.prompt, attachments)),

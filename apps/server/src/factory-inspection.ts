@@ -3,17 +3,22 @@ import { join } from 'node:path'
 import Ajv from 'ajv/dist/2020.js'
 import formats from 'ajv-formats'
 import { parse } from 'yaml'
-import { factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection } from '@anvil/protocol/factories'
+import { getAgent } from './agents/registry'
+import { factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection, type FactoryModel } from '@anvil/protocol/factories'
 
 type Repository = { owner: string; name: string }
+type ModelSettings = {
+  model?: string | null
+  harness?: { type?: string | null; model?: string | null; reasoningLevel?: string | null }
+}
 type Manifest = {
   name: string
   description?: string
   repositories: Repository[]
-  workerDefaults: { runner?: string }
+  workerDefaults: ModelSettings & { runner?: string }
   blueprint?: FactoryBlueprint & { extends?: string }
 }
-type Worker = {
+type Worker = ModelSettings & {
   workerRole?: string
   extends?: string
   spawnableBy?: string[]
@@ -61,6 +66,26 @@ function resource(type: string, raw: string): unknown {
   return data
 }
 
+function configuredModel(settings: ModelSettings, defaults?: ModelSettings): FactoryModel | undefined {
+  const harness = settings.harness
+  const type = harness?.type ?? defaults?.harness?.type ?? 'codex'
+  const agentId = type === 'claude-code' ? 'claude' : type
+  const inherited = type === defaults?.harness?.type ? defaults?.harness?.model ?? defaults?.model : undefined
+  const model = settings.model ?? harness?.model ?? (harness?.type || harness?.reasoningLevel ? inherited : undefined)
+  if (!model) return undefined
+  const reasoningEffort = harness?.reasoningLevel
+  return { agentId, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+}
+
+function validateModel(value: unknown, path: string, errors: string[]) {
+  const selection = value as Partial<FactoryModel> | null
+  if (!selection || !getAgent(selection.agentId ?? '') ||
+    typeof selection.model !== 'string' || !selection.model.trim() || selection.model.length > 512 ||
+    (selection.reasoningEffort !== undefined && (typeof selection.reasoningEffort !== 'string' || !selection.reasoningEffort.trim()))) {
+    errors.push(path + ' · Choose a supported provider and a non-empty model')
+  }
+}
+
 export function inspectFactory(files: FactoryFiles): FactoryInspection {
   const errors: string[] = []
   const workers = new Map<string, Worker>()
@@ -84,7 +109,15 @@ export function inspectFactory(files: FactoryFiles): FactoryInspection {
   if (foremen.length !== 1) errors.push('Define exactly one foreman in workers/')
   if (!config) return { errors }
   const { name, description, blueprint } = config
+  const defaultModel = configuredModel(config.workerDefaults)
+  if (defaultModel) validateModel(defaultModel, 'workerDefaults', errors)
+  const workerModels: Record<string, FactoryModel> = Object.create(null)
   for (const [id, worker] of workers) {
+    const model = configuredModel(worker, config.workerDefaults)
+    if (model) {
+      validateModel(model, id, errors)
+      workerModels[id] = model
+    }
     if (worker.extends) errors.push(id + ' · Imported workers are unsupported')
     if (blueprint && worker.spawnableBy) errors.push(id + ' · Remove spawnableBy when using a blueprint')
     const runner = worker.runner ?? config.workerDefaults.runner
@@ -102,6 +135,7 @@ export function inspectFactory(files: FactoryFiles): FactoryInspection {
   if (foremen[0] !== blueprint.worker) errors.push('The blueprint worker must be the foreman')
   const graph = new Map(Object.entries(blueprint.stages))
   for (const [id, stage] of graph) {
+    if (stage['x-anvil-model'] !== undefined) validateModel(stage['x-anvil-model'], id, errors)
     if (!stage.prompt) errors.push(id + ' · Nested or imported stages are unsupported')
     else if (typeof stage.prompt !== 'string' && !Object.hasOwn(files, stage.prompt.file)) {
       errors.push(id + ' · Missing prompt ' + stage.prompt.file)
@@ -122,5 +156,5 @@ export function inspectFactory(files: FactoryFiles): FactoryInspection {
     if (stage) for (const edge of factoryRoutes(stage.to)) seen.add(edge.stage)
   }
   if (!seen.has('end')) errors.push('End is unreachable from Start')
-  return { name, description, blueprint: errors.length ? undefined : blueprint, errors }
+  return { name, description, defaultModel, workerModels, blueprint: errors.length ? undefined : blueprint, errors }
 }

@@ -3,7 +3,7 @@ import { factoryRoutes, type FactoryDocument, type FactoryExecution, type Factor
 import type { Project, Task } from '@anvil/protocol/types'
 import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
-import { GIT_SYSTEM_PROMPT } from '../agents/registry'
+import { getAgent, GIT_SYSTEM_PROMPT } from '../agents/registry'
 import { clipMiddle } from './task-report'
 
 export function validateRouting(session: boolean, input: SessionRouting): void {
@@ -35,18 +35,46 @@ export function sessionRequest(message: string, routing?: SessionRouting, projec
   ].join('\n')
 }
 
-export function prepareFactory(document: FactoryDocument): FactoryExecution {
+type Assignment = Pick<Task, 'agentId' | 'agentLabel' | 'model' | 'reasoningEffort'>
+
+export function activeAssignment(factory?: FactoryExecution): Assignment | undefined {
+  if (!factory) return undefined
+  const assignment = factory.assignments?.[factory.run.stage]
+  if (!assignment) return undefined
+  return { ...assignment, model: assignment.model, reasoningEffort: assignment.reasoningEffort }
+}
+
+export function prepareFactory(document: FactoryDocument, fallback?: Assignment): FactoryExecution {
   const { id, name, revision, files } = document
   if (!document.blueprint) throw Error('Factory has no executable blueprint')
   const blueprint = structuredClone(document.blueprint)
   const workers: Record<string, string> = Object.create(null)
+  const assignments: Record<string, Assignment> = Object.create(null)
+  if (fallback) {
+    for (const key of ['start', ...Object.keys(blueprint.stages)]) {
+      const stage = key === 'start' ? undefined : blueprint.stages[key]
+      const worker = stage?.worker ?? blueprint.worker
+      const choice = stage?.['x-anvil-model'] ?? document.workerModels?.[worker] ?? document.defaultModel
+      if (!choice) {
+        assignments[key] = fallback
+        continue
+      }
+      const agent = getAgent(choice.agentId)
+      if (!agent) throw Error('Unknown factory agent: ' + choice.agentId)
+      const sameModel = choice.agentId === fallback.agentId && choice.model === fallback.model
+      assignments[key] = {
+        agentId: agent.id, agentLabel: agent.label, model: choice.model,
+        reasoningEffort: choice.reasoningEffort ?? (sameModel ? fallback.reasoningEffort : undefined)
+      }
+    }
+  }
   for (const stage of Object.values(blueprint.stages)) {
     if (typeof stage.prompt !== 'string') stage.prompt = files[stage.prompt.file]
     workers[stage.worker] = files['workers/' + stage.worker + '/worker.md']
   }
   workers[blueprint.worker] = files['workers/' + blueprint.worker + '/worker.md']
   const stage = typeof blueprint.start.to === 'string' ? blueprint.start.to : 'start'
-  return { run: { id, name: name ?? id, revision, stage }, blueprint, workers, history: [], answered: [], steps: 0 }
+  return { run: { id, name: name ?? id, revision, stage }, blueprint, workers, assignments, history: [], answered: [], steps: 0 }
 }
 
 function stageDetails(factory: FactoryExecution) {
@@ -116,7 +144,8 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
   const approval = required && gateType(required) === 'approval'
   return [
     'Execute only the current factory stage. Do not create tasks, run later stages or use request_user_input. Anvil collects human decisions.',
-    readOnly ? 'Read only. Shell reads are allowed. Do not edit or commit.'
+    readOnly && task.agentId === 'claude' ? 'Read only. Use Read, Glob and Grep to inspect files. Do not edit or commit.'
+      : readOnly ? 'Read only. Shell reads are allowed. Do not edit or commit.'
       : role === 'verify' ? verificationInstructions(task)
       : isLocalTask(task) ? 'Do not commit or push unless explicitly requested.' : GIT_SYSTEM_PROMPT,
     'Factory: ' + factory.run.name + ' / stage: ' + factory.run.stage + ' / worker: ' + worker,
@@ -128,7 +157,7 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
     stage?.outputs && 'Outputs: ' + stage.outputs,
     'Run commands from the supplied working directory using relative paths. Do not reconstruct the checkout path. Batch related reads in one tool call. Keep the handoff concise.',
     task.agentId === 'codex' && readOnly && 'For missing evidence use exec_command now. In code mode call functions.exec with text(await tools.exec_command({cmd:"git ls-files | head -80"})), then read the relevant files. A read-only checkout permits inspection.',
-    readOnly && 'Use verified file evidence from earlier handoffs. Investigate missing facts with targeted shell searches and reads before asking the user. Cite paths and observed behavior for the next worker.',
+    readOnly && 'Use verified file evidence from earlier handoffs. Investigate missing facts with targeted searches and reads before asking the user. Cite paths and observed behavior for the next worker.',
     !readOnly && role === 'implement' && 'Start from the identified files. Check current contents before editing. Report changed paths, exact check commands, results and remaining risks for verification.',
     decision && 'Use the human reply already provided to resolve this decision: ' + decision.outputs,
     decision && 'Only if the reply leaves a blocking ambiguity, ask one specific question and end with exactly ANVIL_REASK 1. Never infer approval.',

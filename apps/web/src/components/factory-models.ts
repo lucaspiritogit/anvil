@@ -1,0 +1,35 @@
+import { parseDocument } from 'yaml'
+import type { FactoryModel } from '@anvil/protocol/factories'
+
+function render(source: string, document: ReturnType<typeof parseDocument>) {
+  const yaml = document.toString({ lineWidth: 0 })
+  return source.includes('\r\n') ? yaml.replaceAll('\n', '\r\n') : yaml
+}
+
+export function setStageModel(source: string, stage: string, selection?: FactoryModel) {
+  const document = parseDocument(source)
+  const path = ['blueprint', 'stages', stage, 'x-anvil-model']
+  if (selection) document.setIn(path, selection)
+  else document.deleteIn(path)
+  return render(source, document)
+}
+
+export function setWorkerModel(source: string, selection?: FactoryModel) {
+  const header = /^---\r?\n([\s\S]*?)^---(?:\r?\n|$)/m.exec(source)
+  if (!header || header.index !== 0) throw Error('Missing worker frontmatter')
+  const document = parseDocument(header[1])
+  document.delete('model')
+  if (document.get('harness') === null) document.delete('harness')
+  if (selection) {
+    const harness = selection.agentId === 'claude' ? 'claude-code' : selection.agentId
+    document.setIn(['harness', 'type'], harness)
+    document.setIn(['harness', 'model'], selection.model)
+    document.deleteIn(['harness', 'reasoningLevel'])
+  } else if (document.has('harness')) {
+    for (const key of ['type', 'model', 'reasoningLevel']) document.deleteIn(['harness', key])
+    const remaining = document.toJS({ maxAliasCount: 0 }).harness
+    if (!Object.keys(remaining).length) document.delete('harness')
+  }
+  const newline = source.startsWith('---\r\n') ? '\r\n' : '\n'
+  return '---' + newline + render(source, document) + '---' + newline + source.slice(header[0].length)
+}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
+import { describeModel } from '../model-options'
 import { formatDuration } from '../format'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
@@ -95,7 +96,7 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
             Open task<Icon icon="chevron-right" size={13} aria-hidden="true" />
           </span>
         </span>
-        {pinned && <span className="mt-0.5 block truncate text-dim">{[factory?.name, factory?.stage === 'end' ? undefined : factory?.stage, project].filter(Boolean).join(' · ')}</span>}
+        {pinned && <span className="mt-0.5 block truncate text-dim">{[factory?.name, factory?.stage === 'end' ? undefined : factory?.stage, project, task.status === 'running' && (task.model ? describeModel(task.model, task.agentId).name : task.agentLabel)].filter(Boolean).join(' · ')}</span>}
         {pinned && task.status === 'running' && <RunProgress key={JSON.stringify([task.id, factory?.stage, task.sessionId])} task={task} />}
       </button>
       {current && !target && <button type="button" className={cn(btn.ghost, 'text-xs')} aria-label={'Steer ' + title}

@@ -1,6 +1,12 @@
 export type FactoryFiles = Record<string, string>
 export type FactoryRoutes = string | { stage: string; when: string; 'x-anvil-label'?: unknown }[]
+export type FactoryModel = {
+  agentId: string
+  model: string
+  reasoningEffort?: string
+}
 export type FactoryStage = {
+  'x-anvil-model'?: FactoryModel
   worker: string
   displayName?: string
   prompt: string | { file: string }
@@ -17,6 +23,8 @@ export type FactoryBlueprint = {
 export type FactoryInspection = {
   name?: string
   description?: string
+  defaultModel?: FactoryModel
+  workerModels?: Record<string, FactoryModel>
   blueprint?: FactoryBlueprint
   errors: string[]
 }
@@ -53,6 +61,7 @@ export interface FactoryExecution {
   run: FactoryRun
   blueprint: FactoryBlueprint
   workers: Record<string, string>
+  assignments?: Record<string, { agentId: string; agentLabel: string; model?: string; reasoningEffort?: string }>
   history: string[]
   gate?: string
   answered: string[]

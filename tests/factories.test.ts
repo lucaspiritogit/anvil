@@ -1,3 +1,4 @@
+import { setStageModel, setWorkerModel } from '../apps/web/src/components/factory-models'
 import { expect, test } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -132,4 +133,26 @@ test('refuses a symlinked library and a linked workspace selection', () => {
   rmSync(root)
   symlinkSync(join(home, 'two'), join(home, 'one', '.active-factory'), 'junction')
   expect(() => list()).toThrow(/links/)
+})
+
+test('round trips model choices and resets without dropping worker instructions or workflow extensions', () => {
+  const { get, invoke } = setup()
+  const { id, files, revision } = get('factory')
+  const path = 'workers/coordinator/worker.md'
+  const choice = { agentId: 'claude', model: 'sonnet' }
+  const worker = setWorkerModel(files[path], choice)
+  expect(worker).toContain('type: claude-code')
+  expect(worker).toContain(files[path].split('---\n').at(-1))
+  const source = setStageModel(files['factory.yaml'] + 'x-local: keep\n', 'plan', choice)
+  const inspect = (yaml: string, text: string) => invoke('factories:preview', {
+    id, revision, edits: { 'factory.yaml': yaml, [path]: text }
+  }) as FactoryInspection
+  expect(inspect(source, worker)).toMatchObject({ errors: [], workerModels: { coordinator: choice } })
+  const reset = setStageModel(source, 'plan')
+  expect(reset).toContain('x-local: keep')
+  const cleared = inspect(reset, setWorkerModel(worker))
+  expect(cleared.errors).toEqual([])
+  expect(cleared.workerModels?.coordinator).toBeUndefined()
+  expect(cleared.blueprint?.stages.plan['x-anvil-model']).toBeUndefined()
+  expect(inspect(setStageModel(source, 'plan', { agentId: 'unknown', model: 'x' }), worker).errors).toHaveLength(1)
 })
