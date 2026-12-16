@@ -616,9 +616,10 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         <div role="toolbar" aria-label="Output filters" className="shrink-0 border-b border-line">
           <div className="flex min-w-0 items-center gap-3 px-5 py-2">
             <div role="group" aria-label="Output mode" className="flex shrink-0 border border-line-strong">
-              {OUTPUT_MODES.map(({ value, label }) => (
+              {OUTPUT_MODES.map(({ value, label, icon }) => (
                 <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}
-                  className={cn('px-2.5 py-1 text-[12.5px] leading-[18px]', mode === value ? 'bg-hover text-fg shadow-[inset_0_-2px_var(--color-accent)]' : 'text-dim hover:text-fg')}>
+                  className={cn('flex items-center gap-1.5 px-2.5 py-1 text-[12.5px] leading-[18px]', mode === value ? 'bg-hover text-fg shadow-[inset_0_-2px_var(--color-accent)]' : 'text-dim hover:text-fg')}>
+                  <Icon icon={icon} size={14} aria-hidden="true" className="max-[520px]:hidden" />
                   {label}
                 </button>
               ))}
@@ -638,14 +639,14 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                   style={stepColor(TYPE_KIND[type])}
                   className={cn('flex shrink-0 items-center gap-1.5 px-1.5 py-1 text-[12.5px] leading-[18px] transition-colors hover:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
                     hidden ? 'text-faint line-through' : 'text-soft hover:text-fg')}>
-                  <Icon icon={STEP_STYLE[TYPE_KIND[type]].icon} size={12} aria-hidden="true" className={hidden ? undefined : '[color:var(--step-color)]'} />
+                  <Icon icon={STEP_STYLE[TYPE_KIND[type]].icon} size={14} aria-hidden="true" className={hidden ? undefined : '[color:var(--step-color)]'} />
                   <span className="max-[1100px]:hidden">{STEP_TYPE_LABEL[type]}</span>
                   <span aria-hidden="true" className="font-mono text-[11px] text-dim">{count}</span>
                 </button>
               })}
             </div>
             <label title="Filter steps" className="flex shrink-0 items-center gap-2 py-1 text-dim focus-within:text-fg">
-              <Icon icon="search" size={13} aria-hidden="true" />
+              <Icon icon="p-search" size={14} aria-hidden="true" />
               <input type="text" value={query} aria-label="Filter output" placeholder="Filter steps"
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -658,7 +659,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             </label>
             <button aria-expanded={filtersOpen} aria-label="Filters" title="Event filters and defaults" onClick={() => setFiltersOpen(!filtersOpen)}
               className={cn('relative flex size-7 shrink-0 items-center justify-center hover:bg-hover', filtersOpen || silentCategories.size || workerFilter ? 'text-accent' : 'text-dim hover:text-fg')}>
-              <Icon icon="layers" size={14} aria-hidden="true" />
+              <Icon icon={filtersOpen ? 'p-collapse' : 'p-expand'} size={14} aria-hidden="true" />
               {silentCategories.size > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 bg-accent" />}
             </button>
           </div>
@@ -681,8 +682,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                     else next.add(category)
                     return next
                   })}>
-                  <span aria-hidden className={cn('flex w-3 shrink-0 items-center justify-center', category === 'mcp_tool' ? 'text-warn' : KIND_TONE[category])}>
-                    <Icon icon={category === 'mcp_tool' ? MCP_ICON : KIND_ICON[category]} size={12} />
+                  <span aria-hidden className={cn('flex w-3.5 shrink-0 items-center justify-center', category === 'mcp_tool' ? 'text-warn' : KIND_TONE[category])}>
+                    <Icon icon={category === 'mcp_tool' ? MCP_ICON : KIND_ICON[category]} size={14} />
                   </span>
                   {label}
                   <span aria-hidden className={silent ? 'text-faint/60' : 'text-dim'}>{categoryCounts.get(category) ?? 0}</span>
@@ -709,7 +710,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         </div>
         {history?.error && <div role="alert" className="shrink-0 px-5 py-2 text-xs text-danger">
           {history.error}
-          <button className={cn(btn.ghost, 'ml-3')} onClick={() => load(attempt.current)}>Retry output</button>
+          <button className={cn(btn.ghost, 'ml-3 inline-flex items-center gap-1.5')} onClick={() => load(attempt.current)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry output</button>
         </div>}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={outputRef} role="log" aria-label="Task output" aria-busy={!!history?.loading} tabIndex={0}
@@ -793,7 +794,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               if (history?.hasNewer || history?.followingLatest === false) load('latest')
               else scrollToTail()
             }}>
-            {live ? <StreamCursor className="text-run" /> : <Icon icon="chevron-down" size={13} aria-hidden="true" className="text-dim" />}
+            {live ? <StreamCursor className="text-run" /> : <Icon icon="p-expand" size={14} aria-hidden="true" className="text-dim" />}
             <span className="tabular-nums">{jumpLabel(history?.followingLatest ? newCount : 0, live)}</span>
           </button>}
         </div>
@@ -863,7 +864,7 @@ function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
   return (
     <section role="region" aria-label="Task prompt" tabIndex={0} className="bg-raised px-4 py-3 font-sans shadow-[inset_2px_0_0_0_var(--color-accent)] focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent">
       <div className="mb-1 flex items-center gap-3 font-mono text-[11px] text-dim">
-        <span className="flex items-center gap-1.5"><Icon icon="user" size={12} aria-hidden="true" />You</span>
+        <span className="flex items-center gap-1.5"><Icon icon="p-user" size={14} aria-hidden="true" />You</span>
         {(clamped || expanded) && <button className="text-ember-400 hover:text-ember-300 hover:underline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
           {expanded ? 'Show less' : 'Show more'}
         </button>}
@@ -895,20 +896,20 @@ const KIND_TONE: Record<TaskEventCategory, string> = {
 }
 
 const KIND_ICON: Record<TaskEventCategory, IconName> = {
-  message: 'bot',
-  thinking: 'brain',
-  tool_use: 'wrench',
-  tool_result: 'check',
-  system: 'info',
-  error: 'x'
+  message: 'p-assistant',
+  thinking: 'p-thought',
+  tool_use: 'p-tool',
+  tool_result: 'p-check',
+  system: 'p-system',
+  error: 'p-x'
 }
 
-const MCP_ICON: IconName = 'plug'
+const MCP_ICON: IconName = 'p-cpu'
 
-const OUTPUT_MODES: { value: OutputMode; label: string }[] = [
-  { value: 'focus', label: 'Focus' },
-  { value: 'all', label: 'All steps' },
-  { value: 'raw', label: 'Raw' }
+const OUTPUT_MODES: { value: OutputMode; label: string; icon: IconName }[] = [
+  { value: 'focus', label: 'Focus', icon: 'p-collapse' },
+  { value: 'all', label: 'All steps', icon: 'p-expand' },
+  { value: 'raw', label: 'Raw', icon: 'p-shell' }
 ]
 
 const TYPE_KIND: Record<StepType, StepKind> = {
@@ -944,7 +945,7 @@ const LINE_CLAMP: Record<number, string> = {
 const OUTPUT_PREVIEW_LINES = 4
 const STEP_INDENT = 'ml-[calc(7ch+10px)]'
 const STEP_BLOCK = 'mt-2 mb-0.5 bg-raised font-mono text-xs leading-5 step-chip'
-const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3.5 text-left font-mono text-[11px] text-dim before:text-[13px] before:content-['›'] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
+const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3.5 text-left font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
 const ROW_FOCUS = 'outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
 function isStepRow(row: Row): boolean {
@@ -997,12 +998,12 @@ function CopyButton({ copied, onCopy, placement = 'row' }: { copied: boolean; on
         event.stopPropagation()
         onCopy()
       }}
-      className={cn('z-10 flex size-5 shrink-0 items-center justify-center border border-line-strong bg-overlay text-dim transition-opacity hover:text-fg focus-visible:opacity-100',
+      className={cn('z-10 flex size-6 shrink-0 items-center justify-center border border-line-strong bg-overlay text-dim transition-opacity hover:text-fg focus-visible:opacity-100',
         placement === 'row' && 'absolute right-0 top-0.5',
         placement === 'result' && 'absolute right-1 top-1',
         placement === 'inline' && 'self-center',
         copied ? 'opacity-100 text-ok' : placement === 'result' ? 'opacity-0 group-hover/result:opacity-100' : 'opacity-0 group-hover:opacity-100')}>
-      <Icon icon={copied ? 'check' : 'copy'} size={11} aria-hidden="true" />
+      <Icon icon={copied ? 'p-check' : 'p-copy'} size={14} aria-hidden="true" />
     </button>
   )
 }
@@ -1108,7 +1109,7 @@ function DetailToggle({ label, shortcut, pressed, onToggle }: { label: string; s
     <button type="button" aria-pressed={pressed} title={`${pressed ? 'Hide' : 'Show'} ${label} by default (${shortcut})`} onClick={onToggle}
       className={cn('flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] leading-[16.5px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
         pressed ? 'border-accent bg-ember-950 text-ember-300' : 'border-line-strong bg-overlay text-dim hover:text-fg')}>
-      <span aria-hidden="true" className={cn("grid size-3 place-items-center border text-[9px] leading-none", pressed ? "border-accent text-accent after:content-['✓']" : 'border-dim')} />
+      <span aria-hidden="true" className={cn('grid size-3.5 place-items-center border', pressed ? 'border-accent text-accent' : 'border-dim')}>{pressed && <Icon icon="p-check" size={12} />}</span>
       {label}
     </button>
   )
@@ -1146,6 +1147,7 @@ function EditDiff({ edits, cwd, onOpenChanges }: { edits: TaskEventEdit[]; cwd: 
               <code className="overflow-hidden text-ellipsis font-[inherit]" title={line.text}>{line.text || ' '}</code>
             </div>)}
           {hiddenChanges > 0 && <button type="button" onClick={() => setComplete((current) => new Set(current).add(edit.path))} className={cn(STEP_TOGGLE, 'mt-1.5')}>
+            <Icon icon="p-chev" size={14} aria-hidden="true" />
             Show {hiddenChanges} more line{hiddenChanges === 1 ? '' : 's'}
           </button>}
           {hiddenChanges === 0 && omitted > 0 && <div className="mt-1.5 flex h-[26px] items-center gap-3 border-t border-line px-3.5 text-[11px] text-dim">
@@ -1189,6 +1191,7 @@ function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
         <ClampedText text={result.text} lines={OUTPUT_PREVIEW_LINES} expanded={more} className={failed ? 'text-danger-text' : 'text-soft'} />
       </div>}
       {toggle && <button type="button" aria-expanded={more} className={cn(STEP_TOGGLE, 'mt-1.5')} onClick={() => setMore((value) => !value)}>
+        <Icon icon="p-chev" size={14} aria-hidden="true" className={cn('transition-transform duration-150', more && 'rotate-90')} />
         {more ? 'Show less' : `Show ${extra} more line${extra === 1 ? '' : 's'}`}
       </button>}
       <CopyButton copied={copied} placement="result" onCopy={() => onCopy(result.id, result.text)} />
@@ -1197,18 +1200,18 @@ function ToolOutput({ result, input, open, hidden, copied, onCopy }: {
 }
 
 const STEP_STYLE: Record<StepKind, { label: string; color: string; icon: IconName }> = {
-  think: { label: 'Think', color: 'var(--color-review)', icon: 'brain' },
-  search: { label: 'Search', color: 'var(--color-cyan)', icon: 'search' },
-  read: { label: 'Read', color: 'var(--color-run)', icon: 'file' },
-  edit: { label: 'Edit', color: 'var(--color-ember-400)', icon: 'pencil' },
-  shell: { label: 'Shell', color: 'var(--color-warn)', icon: 'terminal' },
-  msg: { label: 'Message', color: 'var(--color-accent)', icon: 'bot' },
-  tool: { label: 'Tool', color: 'var(--color-soft)', icon: 'wrench' },
+  think: { label: 'Think', color: 'var(--color-review)', icon: 'p-thought' },
+  search: { label: 'Search', color: 'var(--color-cyan)', icon: 'p-search' },
+  read: { label: 'Read', color: 'var(--color-run)', icon: 'p-read' },
+  edit: { label: 'Edit', color: 'var(--color-ember-400)', icon: 'p-edit' },
+  shell: { label: 'Shell', color: 'var(--color-warn)', icon: 'p-shell' },
+  msg: { label: 'Message', color: 'var(--color-accent)', icon: 'p-assistant' },
+  tool: { label: 'Tool', color: 'var(--color-soft)', icon: 'p-tool' },
   mcp: { label: 'MCP', color: 'var(--color-soft)', icon: MCP_ICON },
-  system: { label: 'System', color: 'var(--color-ok)', icon: 'info' },
-  error: { label: 'Error', color: 'var(--color-danger)', icon: 'x' },
-  note: { label: 'Note', color: 'var(--color-warn)', icon: 'triangle-alert' },
-  result: { label: 'Result', color: 'var(--color-cyan)', icon: 'check' }
+  system: { label: 'System', color: 'var(--color-ok)', icon: 'p-system' },
+  error: { label: 'Error', color: 'var(--color-danger)', icon: 'p-x' },
+  note: { label: 'Note', color: 'var(--color-warn)', icon: 'p-warn' },
+  result: { label: 'Result', color: 'var(--color-cyan)', icon: 'p-check' }
 }
 
 const RAIL_ROW = 'step-rail relative grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 py-[7px]'
@@ -1227,7 +1230,7 @@ function StepTile({ kind, failed = false, running = false }: { kind: StepKind; f
   const style = STEP_STYLE[failed ? 'error' : kind]
   return (
     <span aria-hidden="true" className={cn('step-tile relative z-[1] grid size-6 place-items-center font-mono text-[13px] font-semibold leading-none', running && 'motion-safe:animate-blink')}>
-      <Icon icon={style.icon} size={13} />
+      <Icon icon={style.icon} size={14} />
     </span>
   )
 }
@@ -1240,7 +1243,7 @@ function PermissionBadge({ permission }: { permission: Permission }): JSX.Elemen
   const allowed = permission === 'allowed'
   return (
     <span className={cn('inline-flex h-[18px] items-center gap-1 px-1.5', allowed ? 'bg-ok/13 text-ok' : 'bg-danger/13 text-danger-text')}>
-      <Icon icon={allowed ? 'shield-check' : 'ban'} size={11} aria-hidden="true" />
+      <Icon icon={allowed ? 'p-check' : 'p-x'} size={12} aria-hidden="true" />
       {allowed ? 'allowed' : 'denied'}
     </span>
   )
@@ -1401,7 +1404,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
           <div className="flex min-h-6 min-w-0 items-center gap-2.5">
             <span className={cn(STEP_LABEL, '[color:var(--step-color)]')}>{STEP_STYLE.think.label}</span>
             <span className="min-w-0 truncate text-[13.5px] text-soft group-hover:text-fg">{thinking}</span>
-            <Icon icon="chevron-right" size={12} aria-hidden="true" className={cn('shrink-0 text-dim transition-transform duration-150', expanded && 'rotate-90')} />
+            <Icon icon="p-chev" size={14} aria-hidden="true" className={cn('shrink-0 text-dim transition-transform duration-150', expanded && 'rotate-90')} />
             <span className={STEP_META}>
               <StepTimeLabel ts={event.ts} />
               <CopyButton copied={copied} placement="inline" onCopy={() => onCopy(event.id, event.text)} />
@@ -1414,7 +1417,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
           : category === 'message' && !uncommitted ? result
             ? <section aria-label="Result" className="relative border-l-2 border-accent bg-raised py-3 pl-4 pr-8">
               <div className="mb-1.5 flex items-center gap-2 text-[12px] text-dim">
-                <Icon icon="bot" size={12} aria-hidden="true" className="text-accent" />
+                <Icon icon="p-assistant" size={14} aria-hidden="true" className="text-accent" />
                 <span>Result</span>
                 <StepTimeLabel ts={event.ts} />
               </div>
@@ -1462,7 +1465,7 @@ function FoldRow({ fold, railStart, railEnd, onToggle }: {
         onClick={() => onToggle(fold.key)}
         className="group flex min-h-6 w-full min-w-0 items-center gap-2.5 text-left text-[13px] text-dim hover:text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent">
         <span className="min-w-0 truncate">{fold.label}</span>
-        <Icon icon="chevron-right" size={12} aria-hidden="true" className={cn('shrink-0 text-faint transition-transform duration-150 group-hover:text-dim', fold.open && 'rotate-90')} />
+        <Icon icon="p-chev" size={14} aria-hidden="true" className={cn('shrink-0 text-faint transition-transform duration-150 group-hover:text-dim', fold.open && 'rotate-90')} />
       </button>
     </div>
   )
@@ -1476,7 +1479,7 @@ function RawLog({ lines, copied, onCopy }: { lines: RawLine[]; copied: boolean; 
       <div className="mb-1.5 flex items-center gap-3 text-[12px] text-dim">
         <span>{lines.length} event{lines.length === 1 ? '' : 's'}</span>
         <button type="button" onClick={onCopy} className="ml-auto flex items-center gap-1.5 hover:text-fg">
-          <Icon icon={copied ? 'check' : 'copy'} size={12} aria-hidden="true" className={copied ? 'text-ok' : undefined} />
+          <Icon icon={copied ? 'p-check' : 'p-copy'} size={14} aria-hidden="true" className={copied ? 'text-ok' : undefined} />
           {copied ? 'Copied' : 'Copy log'}
         </button>
       </div>

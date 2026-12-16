@@ -327,7 +327,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>
         ) : worktree && !done ? (
           <span className={cn('flex items-center gap-1.5', openPullRequest ? 'text-ok' : deliveryTone(task.deliveryStatus))}>
-            {openPullRequest && <Icon icon="git-branch" size={14} aria-hidden="true" />}
+            {openPullRequest && <Icon icon="p-pr" size={14} aria-hidden="true" />}
             {openPullRequest ? 'Open PR' : DELIVERY_LABEL[task.deliveryStatus]}
           </span>
         ) : undefined}

@@ -106,7 +106,7 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
       <div className="flex h-11 shrink-0 items-center border-b border-line pl-4 pr-2">
         <h2 className="text-[13.5px] font-semibold">Details</h2>
         <button type="button" className={cn(toolbar.icon, 'ml-auto size-7')} aria-label="Close details" title="Close details (Esc)" onClick={onClose}>
-          <Icon icon="x" size={15} aria-hidden="true" />
+          <Icon icon="p-x" size={15} aria-hidden="true" />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">

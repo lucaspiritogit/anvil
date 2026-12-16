@@ -24,14 +24,14 @@ function AttachmentChip({ item, disabled, onRemove }: { item: ComposerAttachment
     <li className={`flex max-w-full min-w-0 items-center gap-1.5 border bg-overlay py-0.5 pr-1 pl-1 text-xs ${item.status === 'error' ? 'border-danger/60' : 'border-line-strong'}`}
       title={item.error ? `${item.filename}: ${item.error}` : item.filename}>
       <span className="grid size-5 shrink-0 place-items-center overflow-hidden border border-line bg-raised text-dim">
-        {item.preview ? <img src={item.preview} alt="" draggable={false} className="size-full object-cover" /> : <Icon icon="file" size={12} aria-hidden="true" />}
+        {item.preview ? <img src={item.preview} alt="" draggable={false} className="size-full object-cover" /> : <Icon icon="p-read" size={12} aria-hidden="true" />}
       </span>
       <span className="min-w-0 max-w-48 truncate font-mono text-[11px] text-soft">{item.filename}</span>
       {item.status === 'reading' && <span role="status" className="font-mono text-[11px] text-dim">reading…</span>}
       {item.error && <span role="alert" className="min-w-0 truncate text-[11px] text-danger">{item.error}</span>}
       <button type="button" aria-label={`Remove ${item.filename}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         disabled={disabled} onClick={onRemove}>
-        <span aria-hidden="true">×</span>
+        <Icon icon="p-x" size={14} aria-hidden="true" />
       </button>
     </li>
   )
@@ -47,7 +47,7 @@ function ScreenshotChip({ item, disabled }: { item: ComposerScreenshot; disabled
       <span className="min-w-0 truncate font-mono text-[11px] text-soft">{item.media.source}</span>
       <button type="button" aria-label={`Remove screenshot from ${item.media.source}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         disabled={disabled} onClick={() => removeComposerScreenshot(item.taskId, item.media.id)}>
-        <span aria-hidden="true">×</span>
+        <Icon icon="p-x" size={14} aria-hidden="true" />
       </button>
     </li>
   )
@@ -119,11 +119,11 @@ function QueuedPrompts({ task, running, onError }: {
           {item.media?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
           {running && <button type="button" aria-label={`Steer now: ${item.message}`} title="Steer now: add it to the running turn"
             className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
-            <span aria-hidden="true">↳</span>
+            <Icon icon="p-kret" size={14} aria-hidden="true" className="-scale-x-100" />
           </button>}
           <button type="button" aria-label={`Remove queued message: ${item.message}`} title="Remove from the queue"
             className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void remove(item)}>
-            <span aria-hidden="true">×</span>
+            <Icon icon="p-x" size={14} aria-hidden="true" />
           </button>
         </li>)}
       </ul>
@@ -136,7 +136,7 @@ function QueuedPrompts({ task, running, onError }: {
               {running && <button type="button" className={actionClass} disabled={busy} onClick={() => void steerNow(open)}>steer now</button>}
               <button type="button" className={actionClass} disabled={busy} onClick={() => void remove(open)}>remove</button>
               <button type="button" aria-label="Close queued message" className={actionClass} onClick={() => setOpenId(null)}>
-                <span aria-hidden="true">×</span>
+                <Icon icon="p-x" size={14} aria-hidden="true" />
               </button>
             </> : <>
               <button type="button" className={actionClass} disabled={busy} onClick={() => setDraft(null)}>cancel</button>
@@ -331,7 +331,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             <span className="min-w-0 truncate text-soft">{note.body}</span>
             {onRemoveNote && <button type="button" aria-label={`Remove note: ${note.body}`} className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg"
               disabled={sending} onClick={() => onRemoveNote(note.id)}>
-              <span aria-hidden="true">×</span>
+              <Icon icon="p-x" size={14} aria-hidden="true" />
             </button>}
           </li>)}
         </ul>}
@@ -345,7 +345,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             <button type="button" aria-label={`Send to the whole crew instead of ${target.label}`} title="Send to the whole crew instead"
               className="grid size-5 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
               disabled={sending} onClick={() => setComposerScreenshotTarget(task.id, null)}>
-              <span aria-hidden="true">×</span>
+              <Icon icon="p-x" size={14} aria-hidden="true" />
             </button>
           </p>}
           {screenshots.items.length > 0 && <ul aria-label="Screenshots for the agent" className="contents">
@@ -401,7 +401,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             disabled={sending || unavailable}
             onClick={() => fileInput.current?.click()}
           >
-            <Icon icon="plus" size={15} aria-hidden="true" />
+            <Icon icon="p-plus" size={16} aria-hidden="true" />
           </button>
           {agent ? <span className="flex min-w-0 shrink items-center">
             <ComposerModelPicker
@@ -423,7 +423,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             disabled={sending || unavailable || !message.trim() || attachments.pending}
             onClick={() => void startChild()}
           >
-            <Icon icon="git-branch" size={13} aria-hidden="true" className="shrink-0" />
+            <Icon icon="p-branch" size={14} aria-hidden="true" className="shrink-0" />
             <span className="truncate">As new task</span>
           </button>}
           <span className="ml-auto flex shrink-0 items-center gap-1">
@@ -446,7 +446,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               disabled={stopping}
               onClick={() => void stop()}
             >
-              {stopping ? <StatusGlyph glyph="running" /> : <Icon icon="stop" size={14} aria-hidden="true" />}
+              {stopping ? <StatusGlyph glyph="running" /> : <Icon icon="p-stop" size={15} aria-hidden="true" />}
             </button>}
             <button
               type="submit"
@@ -456,7 +456,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-accent text-canvas transition-opacity hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:hover:brightness-100"
               disabled={sendDisabled}
             >
-              {sending ? <StatusGlyph glyph="running" /> : <Icon icon="arrow-up" size={16} aria-hidden="true" />}
+              {sending ? <StatusGlyph glyph="running" /> : <Icon icon="p-up" size={16} aria-hidden="true" />}
             </button>
           </span>
         </div>

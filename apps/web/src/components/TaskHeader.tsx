@@ -35,7 +35,7 @@ function Breadcrumb({ task, projectName, workspaceName }: { task: Task; projectN
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-dim">
       <span className="min-w-0 truncate" title={`${workspaceName} / ${crumb.project}`}>{crumb.project}</span>
-      {crumb.tail.kind !== 'none' && <Icon icon="chevron-right" size={11} aria-hidden="true" className="shrink-0 text-faint" />}
+      {crumb.tail.kind !== 'none' && <Icon icon="p-chev" size={14} aria-hidden="true" className="shrink-0 text-faint" />}
       {crumb.tail.kind === 'session' && (
         <button
           type="button"
@@ -68,7 +68,7 @@ export function TaskStatusPill({ task }: { task: Task }): JSX.Element {
 function MetaItem({ icon, label, title, children }: { icon?: IconName; label?: string; title?: string; children: ReactNode }): JSX.Element {
   return (
     <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap" title={title}>
-      {icon && <Icon icon={icon} size={13} aria-hidden="true" className="shrink-0 text-faint" />}
+      {icon && <Icon icon={icon} size={14} aria-hidden="true" className="shrink-0 text-faint" />}
       {label && <span className="text-dim">{label}</span>}
       <span className="min-w-0 truncate tabular-nums text-fg">{children}</span>
     </span>
@@ -85,12 +85,12 @@ function TaskMeta({ task }: { task: Task }): JSX.Element {
         <AgentIcon agentId={task.agentId} label={task.agentLabel} size={13} />
         <span className="min-w-0 truncate text-fg">{modelLabel || task.agentLabel}</span>
       </span>
-      <MetaItem icon="clock" title="Working time">{formatDuration(task, now)}</MetaItem>
+      <MetaItem icon="p-clock" title="Working time">{formatDuration(task, now)}</MetaItem>
       <MetaItem label="Tokens" title={`${total.toLocaleString('en')} tokens. ${tokenBreakdown(task)}`}>{formatTokensCompact(total)}</MetaItem>
       <MetaItem label="Cost">{formatCost(task.costUsd)}</MetaItem>
       {task.branchName && (
         <span className="flex min-w-0 items-center gap-1.5 font-mono text-dim">
-          <Icon icon="git-branch" size={13} aria-hidden="true" className="shrink-0 text-faint" />
+          <Icon icon="p-branch" size={14} aria-hidden="true" className="shrink-0 text-faint" />
           {task.baseBranch && <span className="min-w-0 truncate" title={task.baseBranch}>{task.baseBranch} ←</span>}
           <CopyableText label="branch name" value={task.branchName} />
         </span>
@@ -125,7 +125,7 @@ function HeaderActions({ task }: { task: Task }): JSX.Element {
   }
   return (
     <span className="flex shrink-0 items-center gap-0.5">
-      {pullRequest && <HeaderIconButton icon="git-branch" label="Open pull request" onClick={() => {
+      {pullRequest && <HeaderIconButton icon="p-pr" label="Open pull request" onClick={() => {
         void window.anvil.github.openUrl(pullRequest.url).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
       }} />}
       {canSettleTask(task) && <HeaderIconButton icon="archive" label={`Archive ${taskName(task)}`} disabled={archiving} onClick={() => void archive()} />}
@@ -147,8 +147,8 @@ function DetailsButton({ details }: { details: TaskDetailsToggle }): JSX.Element
     <button type="button" className={cn(toolbar.action, 'h-7 rounded-[10px] border border-line text-[12.5px]', details.plan ? 'px-2.5' : 'w-7 px-0')} aria-expanded={details.open}
       aria-controls={details.open ? 'task-details' : undefined} aria-label={label} title={details.open ? 'Hide details' : 'Show details'} onClick={details.onToggle}>
       {details.plan
-        ? <><span>Plan</span><span className="font-mono tabular-nums text-fg">{details.plan.done}/{details.plan.total}</span></>
-        : <Icon icon="table-of-contents" size={15} aria-hidden="true" />}
+        ? <><Icon icon="p-todo" size={14} aria-hidden="true" /><span>Plan</span><span className="font-mono tabular-nums text-fg">{details.plan.done}/{details.plan.total}</span></>
+        : <Icon icon="p-todo" size={15} aria-hidden="true" />}
     </button>
   )
 }
