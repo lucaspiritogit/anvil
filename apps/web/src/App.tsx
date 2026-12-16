@@ -32,7 +32,7 @@ export function App(): JSX.Element {
   const [terminalCreated, setTerminalCreated] = useState(false)
   const [terminalSummary, setTerminalSummary] = useState<TerminalDockSummary | null>(null)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
-  const [mobileNavigation, setMobileNavigation] = useState(() => window.matchMedia('(max-width: 700px)').matches)
+  const [mobileNavigation, setMobileNavigation] = useState(() => window.matchMedia('(width < 700px)').matches)
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false)
   const projectId = useStore((s) => s.activeProjectId)
   const activeProject = useStore((s) => s.projects.find((project) => project.id === s.activeProjectId))
@@ -117,7 +117,7 @@ export function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 700px)')
+    const media = window.matchMedia('(width < 700px)')
     const onChange = (event: MediaQueryListEvent): void => {
       setMobileNavigation(event.matches)
       if (!event.matches) setMobileNavigationOpen(false)
