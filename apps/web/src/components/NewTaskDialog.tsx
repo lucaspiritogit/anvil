@@ -71,7 +71,7 @@ function NewTaskDialogBody({ parentTaskId, onClose }: { parentTaskId?: string; o
   const [machineId, setMachineId] = useComposerMachine()
   const attachments = useComposerAttachments()
   const preferences = useComposerPreferences()
-  const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
+  const gitStatus = useStore((state) => projectId ? state.gitStatusByProject[projectId] : undefined)
   const loadGitStatus = useStore((state) => state.loadGitStatus)
   const agent = agents.find((candidate) => candidate.id === preferences.agentId)
   const agentId = agent?.id ?? ''
@@ -89,7 +89,7 @@ function NewTaskDialogBody({ parentTaskId, onClose }: { parentTaskId?: string; o
   const sessions = tasks.filter((task) => isSessionTask(task) && !task.settledAt && (task.projectId ?? null) === projectId)
   const session = sessions.find((task) => task.id === sessionId)
   const mode = useComposerMode({ session: false, child: Boolean(session), enabled: !machineId, disabled: busy })
-  const choices = checkoutChoices(branches, isRepository !== false, Boolean(project))
+  const choices = checkoutChoices(branches, gitStatus, Boolean(project))
   const selectedCheckout = choices.find((choice) => choice.id === checkout) ?? choices[0]
 
   useLayoutEffect(() => {

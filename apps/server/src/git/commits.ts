@@ -31,7 +31,9 @@ export async function createInitialCommit(repoRoot: string, branchRef: string): 
   try {
     await git(repoRoot, ['read-tree', '--empty'], [0], env)
     const tree = (await git(repoRoot, ['write-tree'], [0], env)).stdout.trim()
-    const commit = (await git(repoRoot, ['commit-tree', tree, '-m', 'Initial commit'], [0], env)).stdout.trim()
+    const commit = (await git(repoRoot, ['commit-tree', tree, '-m', 'Initial commit'], [0], env, {
+      name: 'Anvil', email: 'anvil@example.invalid'
+    })).stdout.trim()
     // Fail if another process initialized this branch in the meantime.
     await git(repoRoot, ['update-ref', branchRef, commit, ''])
     return commit

@@ -43,12 +43,12 @@ async function identityConfigured(cwd: string, env: NodeJS.ProcessEnv): Promise<
   return true
 }
 
-async function identityEnvironment(cwd: string, args: string[], env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+async function identityEnvironment(cwd: string, args: string[], env: NodeJS.ProcessEnv, defaultIdentity?: GitIdentity): Promise<NodeJS.ProcessEnv> {
   const fallback = identityFallback
-  if (!fallback || !COMMITTING_COMMANDS.has(subcommand(args) ?? '')) return {}
+  if ((!fallback && !defaultIdentity) || !COMMITTING_COMMANDS.has(subcommand(args) ?? '')) return {}
   if (IDENTITY_VARIABLES.every((variable) => env[variable])) return {}
   if (await identityConfigured(cwd, env)) return {}
-  const identity = await fallback(cwd).catch(() => undefined)
+  const identity = await fallback?.(cwd).catch(() => undefined) ?? defaultIdentity
   if (!identity) return {}
   return {
     GIT_AUTHOR_NAME: env.GIT_AUTHOR_NAME || identity.name,
@@ -62,13 +62,14 @@ export async function git(
   cwd: string,
   args: string[],
   acceptedCodes: number[] = [0],
-  env?: NodeJS.ProcessEnv
+  env?: NodeJS.ProcessEnv,
+  defaultIdentity?: GitIdentity
 ): Promise<GitResult> {
   const base = { ...process.env, GIT_OPTIONAL_LOCKS: '0', ...env }
   try {
     const result = await execFileAsync('git', ['-C', cwd, ...args], {
       encoding: 'utf8',
-      env: { ...base, ...await identityEnvironment(cwd, args, base) },
+      env: { ...base, ...await identityEnvironment(cwd, args, base, defaultIdentity) },
       windowsHide: true,
       maxBuffer: 32 * 1024 * 1024
     })

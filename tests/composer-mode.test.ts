@@ -1,6 +1,16 @@
 import { expect, test, vi } from 'vitest'
+import { checkoutChoices } from '../apps/web/src/components/new-task-checkout'
 import { composerModeInput } from '../apps/web/src/components/ComposerMode'
 import { useStore } from '../apps/web/src/state/store'
+
+test('new folders default to an isolated task without requesting a branch that does not exist yet', () => {
+  const folder = { isRepository: false, repoRoot: null, gitAvailable: true, pathExists: true }
+  const choices = checkoutChoices(null, folder)
+  expect(choices.map((choice) => choice.mode)).toEqual(['worktree', 'local'])
+  expect(choices[0]).not.toHaveProperty('startBase')
+  expect(checkoutChoices(null, { ...folder, gitAvailable: false }).map((choice) => choice.mode)).toEqual(['local'])
+  expect(checkoutChoices(null, undefined, false).map((choice) => choice.mode)).toEqual(['local'])
+})
 
 test('session modes apply to each message and never leak onto direct tasks', () => {
   expect(composerModeInput('auto', true)).toEqual({ sessionMode: 'auto' })

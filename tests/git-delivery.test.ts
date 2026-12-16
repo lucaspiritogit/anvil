@@ -31,6 +31,42 @@ async function fixture(initialCommit = true) {
   return { directory, repo, worktrees, manager, finish }
 }
 
+test('concurrent first tasks initialize Git once and leave existing project files untracked', async () => {
+  const { directory, manager } = await fixture()
+  const project = join(directory, 'new project')
+  await mkdir(project)
+  await writeFile(join(project, '.env'), 'SECRET=test\n')
+  const config = join(directory, 'no-identity')
+  await writeFile(config, '[user]\n  useConfigOnly = true\n')
+  vi.stubEnv('GIT_CONFIG_GLOBAL', config)
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+  for (const variable of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) vi.stubEnv(variable, undefined)
+  onTestCleanup(() => vi.unstubAllEnvs())
+  const tasks = await Promise.all(['first', 'second'].map((id) => manager.prepareBranch(project, id)))
+  expect(tasks.filter((task) => task.initializedRepository)).toHaveLength(1)
+  expect(tasks[0].baseCommit).toBe(tasks[1].baseCommit)
+  expect(tasks[0].cwd).not.toBe(tasks[1].cwd)
+  expect(git(project, 'show', '-s', '--format=%an', 'HEAD')).toBe('Anvil')
+  expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('1')
+  expect(git(project, 'ls-tree', '-r', 'HEAD')).toBe('')
+  expect(await readFile(join(project, '.env'), 'utf8')).toBe('SECRET=test\n')
+  for (const task of tasks) {
+    expect(git(task.cwd, 'branch', '--show-current')).toBe(task.branchName)
+    expect(existsSync(join(task.cwd, '.env'))).toBe(false)
+  }
+})
+
+test('does not initialize cancelled tasks or overwrite broken Git metadata', async () => {
+  const { directory, manager } = await fixture()
+  const project = join(directory, 'new')
+  await mkdir(project)
+  await expect(manager.prepareBranch(project, 'cancelled', () => { throw new Error('Stopped') })).rejects.toThrow('Stopped')
+  expect(existsSync(join(project, '.git'))).toBe(false)
+  await mkdir(join(project, '.git'))
+  await expect(manager.prepareBranch(project, 'broken')).rejects.toThrow(/invalid Git metadata/)
+  expect(existsSync(join(project, '.git', 'HEAD'))).toBe(false)
+})
+
 for (const staged of [false, true]) {
   test(`initializes an empty repository without copying or committing ${staged ? 'staged' : 'untracked'} project files`, async () => {
     const { repo, manager, finish } = await fixture(false)

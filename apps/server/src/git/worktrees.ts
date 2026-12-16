@@ -4,7 +4,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
 import type { FinalizedCheckout, FinalizeOptions, GitContext, PreparedCheckout } from './types'
 import { git } from './command'
-import { withRepoLock, repositoryRoot, commonGitDirectory, branchCheckout, checkoutBusy, requireBranchName } from './repository'
+import { ensureWorktreeRepository, withRepoLock, repositoryRoot, commonGitDirectory, branchCheckout, checkoutBusy, requireBranchName } from './repository'
 import { commitCheckout, createInitialCommit } from './commits'
 
 export function taskWorktree(context: GitContext, taskId: string): string {
@@ -75,7 +75,8 @@ export async function prepareBranch(
   check: () => void = () => {},
   base?: { commit: string; branch: string }
 ): Promise<PreparedCheckout> {
-  const repoRoot = await repositoryRoot(projectPath)
+  const worktree = taskWorktree(context, taskId)
+  const repoRoot = base ? await repositoryRoot(projectPath) : await ensureWorktreeRepository(context, projectPath, check)
   return withRepoLock(context, repoRoot, async () => {
     check()
     const head = await git(repoRoot, ['rev-parse', '--verify', 'HEAD'], [0, 128])
@@ -89,8 +90,7 @@ export async function prepareBranch(
     const baseBranch = base?.branch ?? ((await git(repoRoot, ['branch', '--show-current'])).stdout.trim() || baseCommit)
     const branchName = temporaryTaskBranch(taskId)
     check()
-    const worktree = taskWorktree(context, taskId)
-    await mkdir(dirname(taskWorktree(context, taskId)), { recursive: true })
+    await mkdir(dirname(worktree), { recursive: true })
     await git(repoRoot, ['worktree', 'add', '-b', branchName, worktree, baseCommit])
     return { cwd: await taskCwd(projectPath, repoRoot, worktree), baseCommit, baseBranch, branchName, initializedRepository }
   })

@@ -34,7 +34,8 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
   const addProjectFolder = useStore((state) => state.addProjectFolder)
   const cloneProject = useStore((state) => state.cloneProject)
   const removeProject = useStore((state) => state.removeProject)
-  const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
+  const gitStatus = useStore((state) => projectId ? state.gitStatusByProject[projectId] : undefined)
+  const isRepository = gitStatus?.isRepository
   const taskRevision = useStore((state) => state.tasks
     .filter((task) => task.projectId === projectId)
     .map((task) => [task.id, task.branchName, task.status, task.deliveryStatus, task.settledAt].join(':'))
@@ -104,7 +105,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
       active = false
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [projectId, workspaceSwitching, loadGitStatus])
+  }, [projectId, workspaceSwitching, loadGitStatus, isRepository ? null : taskRevision])
 
   useEffect(() => {
     if (workspaceSwitching) return
@@ -208,7 +209,11 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
     ?? (!startBase ? branches?.defaultWorktreeBase : null) ?? null
   const baseLabel = base?.name ?? (startBase ? 'unavailable branch' : branches ? 'default branch' : 'Loading base…')
   const worktree = checkoutMode === 'worktree'
-  const branchLabel = worktree ? `starting from ${baseLabel}` : localBranchLabel
+  const branchLabel = !worktree ? localBranchLabel
+    : gitStatus?.pathExists === false ? 'Folder unavailable'
+    : gitStatus?.gitAvailable === false ? 'Git unavailable'
+    : isRepository === false ? 'Initialize Git on start'
+    : `starting from ${baseLabel}`
   const locationLabel = worktree ? 'Isolated worktree' : 'Local checkout'
   const controlsDisabled = disabled || transitioning
   const branchDisabled = disabled || !projectId || !isRepository || !branches

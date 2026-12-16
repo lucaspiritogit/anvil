@@ -73,9 +73,10 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           })
           return preparedTask
         }
-        const git = await gitDelivery.status(project.path)
         requireRunningTask()
         if (isLocalTask(task)) {
+          const git = await gitDelivery.status(project.path)
+          requireRunningTask()
           const localTask = store.updateTask(task.id, {
             cwd: project.path,
             deliveryStatus: 'unavailable'
@@ -100,9 +101,6 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
             beforeDispatch: requireRunningTask
           })
           return localTask
-        }
-        if (!git.isRepository) {
-          throw new Error('An isolated worktree requires a Git repository')
         }
 
         const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined

@@ -61,7 +61,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const setTaskComposerKind = useStore((state) => state.setTaskComposerKind)
   const [machineId, setMachineId] = useComposerMachine()
   const taskComposerFocusRequest = useStore((state) => state.taskComposerFocusRequest)
-  const isRepository = useStore((state) => projectId ? state.gitStatusByProject[projectId]?.isRepository : false)
+  const gitStatus = useStore((state) => projectId ? state.gitStatusByProject[projectId] : undefined)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const composerRef = useRef<HTMLFormElement>(null)
@@ -138,7 +138,8 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   }, [taskComposerFocusRequest])
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree' && !session
-  const crewUnavailable = session ? 'Sessions run a single agent' : !projectId ? 'Crews need a project' : isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
+  const worktreeUnavailable = isolated && (gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
+  const crewUnavailable = session ? 'Sessions run a single agent' : !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
   const pattern = crewUnavailable ? 'single' : prefixed?.pattern ?? crewPattern
@@ -180,7 +181,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     />
   )
   const submit = async (): Promise<void> => {
-    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || switchingBranch || (isolated && isRepository === false) || submitting.current) return
+    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || switchingBranch || worktreeUnavailable || submitting.current) return
     submitting.current = true
     restorePromptFocus.current = document.activeElement === promptRef.current
     if (successTimer.current) clearTimeout(successTimer.current)
@@ -196,7 +197,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         agentId: primary.agentId,
         ...(session ? { kind: 'session' as const } : {}),
         checkoutMode: projectId && !session ? checkoutMode : 'local',
-        ...(isolated && startBase ? { startBase } : {}),
+        ...(isolated && gitStatus?.isRepository !== false && startBase ? { startBase } : {}),
         prompt: requestPrompt,
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
         model: primary.model,
@@ -243,7 +244,6 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     <div>
       <h1 className="mb-8 text-center text-3xl font-semibold tracking-tight text-fg max-[700px]:mb-5 max-[700px]:text-2xl">{session ? 'Start a session' : 'Let’s start building'}</h1>
       {preferences.saveError && <p role="alert" className="text-danger">{preferences.saveError}. Change a task option to retry saving.</p>}
-      {isolated && isRepository === false && <p role="alert" className="-mt-2 mb-3 text-xs text-danger">An isolated worktree requires a Git repository. Use the current checkout instead.</p>}
       <ProjectBranchSelector
         key={projectId ?? 'no-project'}
         projectId={projectId}
@@ -388,7 +388,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
                 aria-label={busy ? 'Starting…' : 'Send'}
                 title={busy ? 'Starting…' : 'Send'}
                 className="flex h-8 shrink-0 items-center gap-2 bg-accent px-2.5 text-[13px] font-semibold text-canvas transition-[filter,background-color] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-overlay disabled:text-faint @max-[420px]/composer:px-2"
-                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || busy || switchingBranch || (isolated && isRepository === false)}
+                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || busy || switchingBranch || worktreeUnavailable}
               >
                 <span aria-hidden="true" className="@max-[420px]/composer:hidden">Start</span>
                 <span aria-hidden="true" className="bg-canvas/20 px-1 font-mono text-[11px] font-medium">↵</span>

@@ -287,16 +287,6 @@ test('requires isolated Work tasks and routes their selected base', async () => 
   await expect(call('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Invalid', checkoutMode: 'local', startBase: 'origin/main' }))
     .rejects.toThrow(/Local checkout tasks cannot choose a worktree start base/)
 
-  GitDeliveryManager.repository = false
-  const nonGit: Task = await call('tasks:start', {
-    projectId: project.id, agentId: 'codex', prompt: 'Cannot isolate this task'
-  })
-  await tick()
-  expect(store.getTask(nonGit.id)).toMatchObject({
-    status: 'pending', deliveryStatus: 'failed', error: expect.stringMatching(/requires a Git repository/)
-  })
-  GitDeliveryManager.repository = true
-
   const based: Task = await call('tasks:start', {
     projectId: project.id, agentId: 'codex', prompt: 'Use remote base', startBase: 'origin/main'
   })
@@ -558,17 +548,30 @@ test('starts sessions in the current checkout and links tasks only to an existin
   expect(store.getTask((await start({ kind: 'task' })).id)).not.toHaveProperty('kind')
 })
 
-test('fails worktree tasks without a Git repository', async () => {
-  const { store, project, agentProcesses, call, tick } = setupIpc()
+test('starts isolated tasks in a project without Git', async () => {
+  const { store, project, agentProcesses, call, tick, gitDelivery } = setupIpc()
   GitDeliveryManager.repository = false
-  const quick: Task = await call('tasks:start', {
-    checkoutMode: 'worktree', projectId: project.id, agentId: 'codex', prompt: 'Cannot isolate this task'
+  const prepare = vi.spyOn(gitDelivery, 'prepareBranch')
+  const task: Task = await call('tasks:start', {
+    checkoutMode: 'worktree', projectId: project.id, agentId: 'codex', prompt: 'Create a new app'
   })
   await tick()
-  expect(store.getTask(quick.id)).toMatchObject({
-    status: 'pending', deliveryStatus: 'failed', error: expect.stringMatching(/requires a Git repository/)
-  })
-  expect(agentProcesses.starts).toEqual([])
+  expect(prepare).toHaveBeenCalledWith(project.path, task.id, expect.any(Function), undefined)
+  expect(store.getTask(task.id)).toMatchObject({ status: 'running', deliveryStatus: 'working', branchName: 'task' })
+  expect(agentProcesses.starts[0]).toMatchObject({ taskId: task.id, issueTracker: true })
+  GitDeliveryManager.repository = true
+})
+
+test('retries a task that failed before creating its first branch', async () => {
+  const { store, project, call, tick, gitDelivery } = setupIpc()
+  GitDeliveryManager.repository = false
+  const prepare = vi.spyOn(gitDelivery, 'prepareBranch').mockRejectedValueOnce(new Error('Preparation interrupted'))
+  const task: Task = await call('tasks:start', { projectId: project.id, agentId: 'codex', prompt: 'Create an app' })
+  await tick()
+  expect(store.getTask(task.id)).toMatchObject({ status: 'pending', deliveryStatus: 'failed' })
+  await call('tasks:steer', { taskId: task.id, message: 'Try again' })
+  expect(prepare).toHaveBeenCalledTimes(2)
+  expect(store.getTask(task.id)).toMatchObject({ status: 'running', deliveryStatus: 'working', branchName: 'task' })
   GitDeliveryManager.repository = true
 })
 

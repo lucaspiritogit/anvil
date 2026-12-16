@@ -30,7 +30,7 @@ function GitAlert({ project }: { project: Project }): JSX.Element | null {
   const detail = !status.pathExists
     ? 'The project folder no longer exists at this path.'
     : status.gitAvailable
-      ? 'Agents will run directly in the project folder. Task branches and reviewable diffs are skipped.'
+      ? 'Starting a worktree task initializes Git automatically. Existing files stay in this folder and are left uncommitted.'
       : 'Git could not be run on this machine, so task branches and reviewable diffs are skipped.'
 
   return (

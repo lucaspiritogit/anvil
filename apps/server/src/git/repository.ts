@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import type { ProjectGitStatus, ProjectBranches } from '@anvil/protocol/types'
 import type { GitContext } from './types'
 import { git } from './command'
@@ -9,6 +9,24 @@ import { temporaryTaskBranchPrefix } from '@anvil/protocol/task-branch'
 export async function repositoryRoot(projectPath: string): Promise<string> {
   const result = await git(projectPath, ['rev-parse', '--show-toplevel'])
   return realpath(result.stdout.trim())
+}
+
+export async function ensureWorktreeRepository(context: GitContext, projectPath: string, check: () => void): Promise<string> {
+  const directory = await realpath(projectPath)
+  return withLock(context, `init:${directory}`, async () => {
+    const result = await git(directory, ['rev-parse', '--show-toplevel'], [0, 128], { LC_ALL: 'C' })
+    if (result.exitCode === 0) return realpath(result.stdout.trim())
+    if (!result.stderr.startsWith('fatal: not a git repository (or any')) {
+      throw new Error(result.stderr.trim())
+    }
+    const metadata = await lstat(join(directory, '.git')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (metadata) throw new Error('The project contains invalid Git metadata. Check the .git file or directory.')
+    check()
+    await git(directory, ['init'])
+    return repositoryRoot(directory)
+  })
 }
 
 export async function commonGitDirectory(projectPath: string): Promise<string> {
@@ -162,6 +180,10 @@ export async function createProjectBranch(
 export async function withRepoLock<T>(context: GitContext, repoRoot: string, action: () => Promise<T>): Promise<T> {
   // Linked worktrees, subdirectories and symlink aliases share the common Git directory.
   const lockKey = await commonGitDirectory(repoRoot)
+  return withLock(context, lockKey, action)
+}
+
+async function withLock<T>(context: GitContext, lockKey: string, action: () => Promise<T>): Promise<T> {
   const previous = context.repoLocks.get(lockKey) ?? Promise.resolve()
   let release!: () => void
   const current = new Promise<void>((resolveLock) => {

@@ -43,8 +43,9 @@ export async function resumeTaskTurn(
   if (task.projectId !== undefined && !project) throw new Error('Project not found')
   if (!project && planned) throw new Error('Tasks without a project run in a local directory')
   const recordSetup = (text: string, failed: boolean): void => recordSystemEvent?.(task.id, text, undefined, failed ? 'error' : undefined)
+  let expected = task
   const guard = (): Task => {
-    const current = check()
+    const current = check(expected)
     validate(current)
     if (agentProcesses.isRunning(task.id)) throw new Error('This task is already running')
     requireProjectCheckoutAvailable(store, current)
@@ -63,9 +64,7 @@ export async function resumeTaskTurn(
     const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, task)
     if (!project && savedState && savedState.projectPath !== cwd) throw new Error('Task directory does not match its workspace')
     let location: Partial<Task> = { cwd }
-    const git = project ? await gitDelivery.status(project.path) : undefined
     if (planned && !usesManagedWorktree(task)) throw new Error('Planned tasks require an isolated worktree')
-    if (planned && !git?.isRepository) throw new Error('An isolated worktree requires a Git repository')
     if (project && usesManagedWorktree(task) && task.branchName) {
       const recreated = !task.cwd || !existsSync(task.cwd)
       const checkout = await gitDelivery.checkoutBranch(project.path, task.id, task.branchName, task.baseBranch, guard)
@@ -74,18 +73,23 @@ export async function resumeTaskTurn(
         await installDependencies(project, checkout.cwd, recordSetup)
         guard()
       }
-    } else if (project && usesManagedWorktree(task) && git?.isRepository) {
+    } else if (project && usesManagedWorktree(task)) {
       guard()
       const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
       const prepared = await gitDelivery.prepareBranch(project.path, task.id, () => { guard() }, base)
       location = { cwd: prepared.cwd, baseCommit: prepared.baseCommit, baseBranch: prepared.baseBranch, branchName: prepared.branchName }
       // Retain the temporary checkout even if dispatch is interrupted. The
       // next attempt must reuse it instead of creating another branch.
-      if (store.getTask(task.id)) store.updateTask(task.id, location)
+      if (store.getTask(task.id)) {
+        store.updateTask(task.id, location)
+        expected = { ...task, ...location }
+      }
       await installDependencies(project, prepared.cwd, recordSetup)
       guard()
     }
-    if (project && !usesManagedWorktree(task) && git?.isRepository) await gitDelivery.captureWorkingTree(task.id, project.path)
+    if (project && !usesManagedWorktree(task) && (await gitDelivery.status(project.path)).isRepository) {
+      await gitDelivery.captureWorkingTree(task.id, project.path)
+    }
     const current = guard()
     const previousState = store.getTaskExecution(task.id)
     let running: Task | undefined
