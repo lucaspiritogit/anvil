@@ -11,7 +11,7 @@ import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon, type IconName } from '../icons'
 import { StreamCursor, TaskActivity } from './TaskActivity'
-import { atBottom, followReceived, followScrolled, initialFollow, jumpLabel, pauseFollow, resumeFollow } from './output-follow'
+import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFollow, jumpLabel, pauseFollow, resumeFollow } from './output-follow'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -119,6 +119,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const wasVisible = useRef(false)
   const entering = useRef(false)
   const settlingEntry = useRef(false)
+  const entryTop = useRef(0)
   const [followState, setFollowState] = useState(initialFollow)
   const follow = followState.following
   const newCount = followState.newLines
@@ -395,6 +396,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
           return
         }
         current.scrollTop = current.scrollHeight
+        entryTop.current = current.scrollTop
         stableFrames = current.scrollHeight === previousHeight ? stableFrames + 1 : 0
         previousHeight = current.scrollHeight
         if (stableFrames < 3) {
@@ -714,8 +716,16 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             style={{ paddingBottom: bottomInset + 16 }}
             className="relative flex-1 min-h-0 min-w-0 px-5 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onScroll={(event) => {
-              if (!visible || restoringAnchor.current) return
               const output = event.currentTarget
+              if (visible && settlingEntry.current && output.scrollTop < entryTop.current - FOLLOW_THRESHOLD) {
+                window.cancelAnimationFrame(anchorFrame.current)
+                entering.current = false
+                settlingEntry.current = false
+                restoringAnchor.current = false
+                pending.current = null
+                setOpening(false)
+              }
+              if (!visible || restoringAnchor.current) return
               const metrics = { scrollTop: output.scrollTop, scrollHeight: output.scrollHeight, clientHeight: output.clientHeight }
               if (history?.followingLatest === true) setFollowState((current) => followScrolled(current, metrics, events?.length ?? 0))
               else setFollow(false)
