@@ -271,7 +271,7 @@ const PatchFiles = lazy(async () => {
           </div>
           <div className="flex min-h-0 flex-1 flex-col @min-[900px]/changes:flex-row">
             <ChangesFileList files={summaries} viewed={viewed} active={flash?.name ?? null} onJump={jumpTo} onMarkViewed={markViewed} />
-            <div ref={scrollerRef} data-diff-scroller className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
+            <div ref={scrollerRef} data-diff-scroller className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [--diffs-font-size:13.5px] [--diffs-line-height:21px]">
               {note}
               {files.map((file, index) => (
                 <PatchFileSection
