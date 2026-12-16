@@ -587,8 +587,12 @@ const unavailableFactory = async (): Promise<never> => { throw new Error('Factor
 
 window.anvil = {
   factories: {
-    list: async () => ({ items: [], root: '/factories', active: null }),
-    get: unavailableFactory, create: unavailableFactory, select: unavailableFactory, preview: unavailableFactory, save: unavailableFactory
+    list: async () => ({ items: [{ id: 'builder', name: 'Builder', stages: 1 }], root: '/factories', active: 'builder' }),
+    get: async id => ({
+      id, name: 'Builder', revision: '1', errors: [], files: { 'factory.yaml': 'name: Builder' },
+      blueprint: { worker: 'builder', start: { to: 'work' }, stages: { work: { worker: 'builder', prompt: 'Build it.', to: 'end' } } }
+    }),
+    create: unavailableFactory, select: unavailableFactory, preview: async () => ({ errors: [] }), save: unavailableFactory
   },
   terminals: {
     create: async (input) => {

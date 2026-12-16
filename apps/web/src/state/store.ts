@@ -181,6 +181,8 @@ interface AnvilState {
   taskComposerFocusRequest: number
   taskComposerKind: TaskKind
   newTaskDialog: { parentTaskId?: string } | null
+  factoriesOpen: boolean
+  setFactoriesOpen: (open: boolean) => void
   settingsOpen: boolean
   settingsSection: SettingsSectionId
   settingsProjectId: string | null
@@ -492,6 +494,8 @@ export const useStore = create<AnvilState>((set, get) => ({
   taskComposerFocusRequest: 0,
   taskComposerKind: 'task',
   newTaskDialog: null,
+  factoriesOpen: false,
+  setFactoriesOpen: (open) => set(open ? { factoriesOpen: true, settingsOpen: false, taskMenu: null } : { factoriesOpen: false }),
   settingsOpen: false,
   settingsSection: 'general',
   settingsProjectId: null,
@@ -1016,7 +1020,7 @@ export const useStore = create<AnvilState>((set, get) => ({
   showBoard: (sessionId) => set({ ...evictTaskEvents(), view: sessionId ? { kind: 'board', sessionId } : { kind: 'board' } }),
   showShipQueue: () => set({ ...evictTaskEvents(), view: { kind: 'ship-queue' } }),
   focusTaskComposer: (kind) => set((state) => {
-    if (!state.activeWorkspaceId || state.workspaceSwitching || state.settingsOpen || state.taskMenu) return state
+    if (!state.activeWorkspaceId || state.workspaceSwitching || state.factoriesOpen || state.settingsOpen || state.taskMenu) return state
     return {
       ...evictTaskEvents(),
       view: { kind: 'home' },
@@ -1026,7 +1030,7 @@ export const useStore = create<AnvilState>((set, get) => ({
   }),
   setTaskComposerKind: (kind) => set({ taskComposerKind: kind }),
   openNewTaskDialog: (parentTaskId) => set((state) => {
-    if (!state.activeWorkspaceId || state.workspaceSwitching || state.settingsOpen) return state
+    if (!state.activeWorkspaceId || state.workspaceSwitching || state.factoriesOpen || state.settingsOpen) return state
     return { newTaskDialog: parentTaskId ? { parentTaskId } : {} }
   }),
   closeNewTaskDialog: () => set({ newTaskDialog: null }),
@@ -1087,7 +1091,7 @@ export const useStore = create<AnvilState>((set, get) => ({
 
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSettingsOpen: (open) => set((state) => {
-    if (state.settingsOpen === open) return state
+    if (state.factoriesOpen || state.settingsOpen === open) return state
     return open
       ? { settingsOpen: true, settingsSection: 'general', settingsProjectId: state.activeProjectId }
       : { settingsOpen: false }

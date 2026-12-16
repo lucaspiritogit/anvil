@@ -110,6 +110,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const taskSeenAt = useStore((state) => state.taskSeenAt)
   const view = useStore((state) => state.view)
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
+  const setFactoriesOpen = useStore((state) => state.setFactoriesOpen)
   const showAnalytics = useStore((state) => state.showAnalytics)
   const showBoard = useStore((state) => state.showBoard)
   const showShipQueue = useStore((state) => state.showShipQueue)
@@ -197,7 +198,17 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         </button>
       </WindowTitlebar>
 
-      <div className="flex shrink-0 items-center gap-1 pl-1.5 pr-2 pt-1.5">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        className="mx-1.5 mt-1.5 flex h-8 shrink-0 items-center gap-2.5 px-2 text-[13px] font-medium text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:text-faint"
+        disabled={!workspaceId}
+        onClick={() => navigate(() => setFactoriesOpen(true))}
+      >
+        <Icon icon="layers" size={16} aria-hidden="true" />
+        Factories
+      </button>
+      <div className="flex shrink-0 items-center gap-1 pl-1.5 pr-2">
         <QuietSearch value={search} onChange={setSearch} />
         <button
           type="button"

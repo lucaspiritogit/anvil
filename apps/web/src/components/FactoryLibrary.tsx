@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import type { FactoryDocument, FactoryFiles as Files, FactoryInspection, FactoryLibrary as Library } from '@anvil/protocol/factories'
 import { Icon } from '../icons'
 import { btn, cn, field, modal } from '../ui'
+import { useStore } from '../state/store'
+import { DeleteConfirmationDialog } from './DeleteConfirmationDialog'
 import { FactoryWorkflow } from './FactoryWorkflow'
 import { MenuSelect } from './MenuSelect'
 
@@ -51,12 +53,11 @@ function NameDialog({ operation, initial, submit, close }: {
   </dialog>
 }
 
-export function FactoryLibrary({ workspaceId, onActive, onDirty, guard }: {
-  workspaceId: string
-  onActive: (name: string | null) => void
-  onDirty: (dirty: boolean) => void
-  guard: (action: () => void) => void
-}) {
+export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const setFactoriesOpen = useStore(s => s.setFactoriesOpen)
+  const workspaceName = useStore(s => s.workspaces.find(w => w.id === workspaceId)?.name)
+  const [discard, setDiscard] = useState<(() => void) | null>(null)
   const api = window.anvil.factories
   const [library, setLibrary] = useState<Library>()
   const [item, setItem] = useState<FactoryDocument>()
@@ -73,19 +74,28 @@ export function FactoryLibrary({ workspaceId, onActive, onDirty, guard }: {
   const files = { ...item?.files, ...edits }
   const result = dirty ? preview : item
   const active = library?.items.find(i => i.id === library.active)
-  useEffect(() => { onActive(active?.name ?? library?.active ?? null) }, [active, library, onActive])
+  function guard(action: () => void) {
+    if (dirty) setDiscard(() => action)
+    else action()
+  }
+  const close = () => guard(() => setFactoriesOpen(false))
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+
   const edit = (path: string, stage?: string) => {
     setLastPath(path)
     setSource({ path, stage })
   }
 
   useLayoutEffect(() => {
-    onDirty(dirty)
     if (!dirty) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true }
     window.addEventListener('beforeunload', warn)
-    return () => { window.removeEventListener('beforeunload', warn); onDirty(false) }
-  }, [dirty, onDirty])
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
   function reset(next?: FactoryDocument) {
     setItem(next)
@@ -168,65 +178,90 @@ export function FactoryLibrary({ workspaceId, onActive, onDirty, guard }: {
   }
 
   const reload = () => guard(() => load(item?.id))
-  return <section aria-label="Factory library" className="text-xs" onKeyDown={event => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+  return <dialog ref={dialogRef} aria-labelledby="factories-title"
+    className="m-auto max-h-[calc(100dvh-48px)] w-[min(1024px,calc(100vw-64px))] max-w-none overflow-hidden border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:max-h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return
       event.preventDefault()
-      save()
-    }
-  }}>
-    <div className="mb-3 flex flex-wrap items-center gap-2" inert={busy}>
-      <MenuSelect label="Factory" value={item?.id ?? ''} placeholder="Choose factory" className="w-44 justify-between"
-        options={library?.items.map(i => ({ value: i.id, label: i.name, icon: i.error ? 'triangle-alert' : 'layers',
-          description: i.id + '/' + (i.id === library.active ? ' · Active' : '') + (i.error ? ' · Invalid' : '') })) ?? []}
-        onChange={id => { if (id !== item?.id) guard(() => load(id)) }} />
-      {item && item.id === library?.active ? <span className={cn(action, 'text-ok-text')}><Icon icon="check" size={14} />Active</span> :
-        <button className={cn(btn.primary, action)} disabled={dirty || !item || !!item.errors.length} onClick={() => void run(async () => {
-          if (version) await api.select(workspaceId, version)
-          setLibrary(await api.list(workspaceId))
-        })}>Set active</button>}
-      <button className={cn(btn.ghost, action, 'ml-auto')} disabled={dirty || !item || !!item.errors.length} onClick={() => setOperation('Duplicate factory')}><Icon icon="copy" size={13} />Duplicate</button>
-      <button className={cn(btn.ghost, action)} disabled={dirty} onClick={() => setOperation('New factory')}><Icon icon="plus" size={14} />New factory</button>
-      <button title="Reload from disk" aria-label="Reload from disk" className={cn(btn.icon, 'grid place-items-center')} onClick={reload}><Icon icon="reload" size={15} /></button>
-    </div>
-    {library?.active && (!active || active.error) && <p className="mb-2 text-warn">Active factory {library.active} is {active ? 'invalid' : 'missing'}.</p>}
-    {error && <p role="alert" className="mb-2 whitespace-pre-wrap break-words bg-danger-tint p-3 text-danger-text">{error}</p>}
-    {item ? <div className="border border-line bg-raised" inert={busy}>
-      <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-3">
-        {['Workflow', 'Files'].map((label, index) => {
-          const current = Boolean(source) === Boolean(index)
-          return <button key={label} aria-pressed={current} className={cn(action, 'h-10 border-b-2 focus-visible:outline-accent',
-            current ? 'border-accent text-fg' : 'border-transparent text-dim hover:text-fg')}
-            onClick={() => { if (!current) setSource(index ? { path: Object.hasOwn(files, lastPath) ? lastPath : 'factory.yaml' } : undefined) }}>
-            <Icon icon={index ? 'folder' : 'waypoints'} size={14} />{label}
-          </button>
-        })}
-        <div className="ml-auto flex flex-wrap items-center gap-3 py-1">
-          <span role="status" className="flex items-center gap-1.5 text-[11px] text-dim">
-            {dirty && <span className="text-warn">Unsaved</span>}
-            {!result ? 'Validating…' : result.errors.length ? <span className="text-danger-text">Invalid</span> : <><Icon icon="check" size={13} className="text-ok" />OFS 0.2.0</>}
-          </span>
-          {(source || dirty) && <>
-            <button className="text-dim enabled:hover:text-fg disabled:text-faint" disabled={!dirty} onClick={() => guard(() => {
-              reset(item)
-              if (source && !Object.hasOwn(item.files, source.path)) edit('factory.yaml')
-            })}>Discard</button>
-            <button className={btn.primary} disabled={!dirty || !!result?.errors.length} onClick={save}>Save files</button>
-          </>}
-        </div>
+      close()
+    }}
+    onClick={event => {
+      if (event.target !== event.currentTarget) return
+      const bounds = event.currentTarget.getBoundingClientRect()
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) close()
+    }}>
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-raised px-4">
+      <Icon icon="layers" size={16} className="shrink-0 text-accent" />
+      <h1 id="factories-title" className="font-mono text-sm font-semibold">Factories</h1>
+      <span className="ml-auto truncate font-mono text-[11px] text-dim">{workspaceName} · {library?.active ? 'Active factory: ' + (active?.name ?? library.active) : 'No active factory'}</span>
+      <kbd aria-hidden="true" className="border border-line-strong px-1.5 font-mono text-[10px] text-dim max-[600px]:hidden">esc</kbd>
+      <button type="button" aria-label="Close factories" onClick={close}
+        className="grid size-7 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
+        <Icon icon="x" size={16} />
+      </button>
+    </header>
+    <section aria-label="Factory library" className="min-h-0 overflow-y-auto overscroll-contain p-5 text-xs max-[600px]:p-3" onKeyDown={event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        save()
+      }
+    }}>
+      <div className="mb-3 flex flex-wrap items-center gap-2" inert={busy}>
+        <MenuSelect label="Factory" value={item?.id ?? ''} placeholder="Choose factory" className="w-44 justify-between"
+          options={library?.items.map(i => ({ value: i.id, label: i.name, icon: i.error ? 'triangle-alert' : 'layers',
+            description: i.id + '/' + (i.id === library.active ? ' · Active' : '') + (i.error ? ' · Invalid' : '') })) ?? []}
+          onChange={id => { if (id !== item?.id) guard(() => load(id)) }} />
+        {item && item.id === library?.active ? <span className={cn(action, 'text-ok-text')}><Icon icon="check" size={14} />Active</span> :
+          <button title="Save this choice for the workspace. Crew execution stays unchanged." className={cn(btn.primary, action)} disabled={dirty || !item || !!item.errors.length} onClick={() => void run(async () => {
+            if (version) await api.select(workspaceId, version)
+            setLibrary(await api.list(workspaceId))
+          })}>Set active</button>}
+        <button className={cn(btn.ghost, action, 'ml-auto')} disabled={dirty || !item || !!item.errors.length} onClick={() => setOperation('Duplicate factory')}><Icon icon="copy" size={13} />Duplicate</button>
+        <button className={cn(btn.ghost, action)} disabled={dirty} onClick={() => setOperation('New factory')}><Icon icon="plus" size={14} />New factory</button>
+        <button title="Reload from disk" aria-label="Reload from disk" className={cn(btn.icon, 'grid place-items-center')} onClick={reload}><Icon icon="reload" size={15} /></button>
       </div>
-      {!!result?.errors.length && <div role="alert" className="max-h-32 overflow-auto whitespace-pre-wrap break-words bg-danger-tint px-3 py-2 leading-relaxed text-danger-text">
-        {result.errors.map((message, index) => <p key={index}>{message}</p>)}
-      </div>}
-      {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
-        <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
-      </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} />}
-    </div> : <p className="p-3 text-dim">{busy ? 'Loading factories…' : 'Create a factory or add an existing folder to the library.'}</p>}
-    {library && <details className="mt-3 text-xs text-dim">
-      <summary className="cursor-pointer hover:text-fg">Use an existing folder</summary>
-      <p className="mt-2">Copy a folder containing factory.yaml into the shared library, then choose Reload from disk.</p>
-      <code className="mt-1 block select-text break-all text-soft">{library.root}</code>
-    </details>}
+      {library?.active && (!active || active.error) && <p className="mb-2 text-warn">Active factory {library.active} is {active ? 'invalid' : 'missing'}.</p>}
+      {error && <p role="alert" className="mb-2 whitespace-pre-wrap break-words bg-danger-tint p-3 text-danger-text">{error}</p>}
+      {item ? <div className="border border-line bg-raised" inert={busy}>
+        <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-3">
+          {['Workflow', 'Files'].map((label, index) => {
+            const current = Boolean(source) === Boolean(index)
+            return <button key={label} aria-pressed={current} className={cn(action, 'h-10 border-b-2 focus-visible:outline-accent',
+              current ? 'border-accent text-fg' : 'border-transparent text-dim hover:text-fg')}
+              onClick={() => { if (!current) setSource(index ? { path: Object.hasOwn(files, lastPath) ? lastPath : 'factory.yaml' } : undefined) }}>
+              <Icon icon={index ? 'folder' : 'waypoints'} size={14} />{label}
+            </button>
+          })}
+          <div className="ml-auto flex flex-wrap items-center gap-3 py-1">
+            <span role="status" className="flex items-center gap-1.5 text-[11px] text-dim">
+              {dirty && <span className="text-warn">Unsaved</span>}
+              {!result ? 'Validating…' : result.errors.length ? <span className="text-danger-text">Invalid</span> : <><Icon icon="check" size={13} className="text-ok" />OFS 0.2.0</>}
+            </span>
+            {(source || dirty) && <>
+              <button className="text-dim enabled:hover:text-fg disabled:text-faint" disabled={!dirty} onClick={() => guard(() => {
+                reset(item)
+                if (source && !Object.hasOwn(item.files, source.path)) edit('factory.yaml')
+              })}>Discard</button>
+              <button className={btn.primary} disabled={!dirty || !!result?.errors.length} onClick={save}>Save files</button>
+            </>}
+          </div>
+        </div>
+        {!!result?.errors.length && <div role="alert" className="max-h-32 overflow-auto whitespace-pre-wrap break-words bg-danger-tint px-3 py-2 leading-relaxed text-danger-text">
+          {result.errors.map((message, index) => <p key={index}>{message}</p>)}
+        </div>}
+        {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
+          <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
+        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} />}
+      </div> : <p className="p-3 text-dim">{busy ? 'Loading factories…' : 'Create a factory or add an existing folder to the library.'}</p>}
+      {library && <details className="mt-3 text-xs text-dim">
+        <summary className="cursor-pointer hover:text-fg">Use an existing folder</summary>
+        <p className="mt-2">Copy a folder containing factory.yaml into the shared library, then choose Reload from disk.</p>
+        <code className="mt-1 block select-text break-all text-soft">{library.root}</code>
+      </details>}
+    </section>
     {operation && <NameDialog operation={operation} initial={operation === 'Duplicate factory' ? item?.name + ' copy' : ''}
       submit={create} close={() => setOperation(undefined)} />}
-  </section>
+    {discard && <DeleteConfirmationDialog title="Discard factory changes?" name="" description="Your unsaved edits and new files will be lost."
+      fileNotice="Saved files will stay on disk." confirmLabel="Discard changes" onConfirm={async () => discard()} onClose={() => setDiscard(null)} />}
+  </dialog>
 }

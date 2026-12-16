@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { factoryRoutes, type FactoryBlueprint, type FactoryFiles } from '@anvil/protocol/factories'
 import { Icon } from '../icons'
 import { btn, cn } from '../ui'
@@ -46,10 +46,20 @@ export function FactoryWorkflow({ blueprint, files, edit }: {
   edit: (path: string, stage?: string) => void
 }) {
   const [selected, setSelected] = useState(Array.isArray(blueprint.start.to) ? 'start' : blueprint.start.to)
-  const [zoom, setZoom] = useState(1)
+  const [manualZoom, setZoom] = useState<number>()
+  const [fit, setFit] = useState(1)
   const board = useRef<HTMLDivElement>(null)
   const { stages } = blueprint
   const { ids, last, width, height, mid, routes, x } = layout(blueprint)
+  useLayoutEffect(() => {
+    const element = board.current!
+    const resize = () => setFit(Math.min(1, Math.max(0.75, element.clientWidth / width)))
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [width])
+  const zoom = manualZoom ?? fit
   const current = ids.includes(selected) ? selected : ids[1]
   const stage = current === 'start' ? undefined : stages[current]
   const name = (id: string) => stages[id]?.displayName || title(id)
@@ -108,9 +118,9 @@ export function FactoryWorkflow({ blueprint, files, edit }: {
     <div className="flex items-center gap-2 border-b border-line bg-canvas px-3 pb-2 text-[11px] text-dim">
       {hasGates && <><Icon icon="user" className="text-warn" size={13} /> Human gate</>}
       <div className="ml-auto flex items-center gap-1 font-mono">
-        <button className={cn(btn.icon, 'grid place-items-center')} aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom(zoom - 0.125)}><Icon icon="minus" size={14} /></button>
-        <button title="Reset zoom" className="w-10 hover:text-fg" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
-        <button className={cn(btn.icon, 'grid place-items-center')} aria-label="Zoom in" disabled={zoom >= 2} onClick={() => setZoom(zoom + 0.125)}><Icon icon="plus" size={14} /></button>
+        <button className={cn(btn.icon, 'grid place-items-center')} aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom(Math.max(0.5, zoom - 0.125))}><Icon icon="minus" size={14} /></button>
+        <button title="Reset zoom" className="w-10 hover:text-fg" onClick={() => setZoom(undefined)}>{Math.round(zoom * 100)}%</button>
+        <button className={cn(btn.icon, 'grid place-items-center')} aria-label="Zoom in" disabled={zoom >= 2} onClick={() => setZoom(Math.min(2, zoom + 0.125))}><Icon icon="plus" size={14} /></button>
       </div>
     </div>
     <div className="grid grid-cols-2 divide-x divide-line text-[13px] leading-relaxed [overflow-wrap:anywhere] max-[900px]:grid-cols-1 max-[900px]:divide-x-0 max-[900px]:divide-y">

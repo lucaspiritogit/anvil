@@ -22,6 +22,8 @@ import { DEFAULT_KEYBINDINGS, SHORTCUTS } from '@anvil/protocol/keybindings'
 import type { ShortcutId } from '@anvil/protocol/keybindings'
 
 
+const FactoryLibrary = lazy(async () => ({ default: (await import('./components/FactoryLibrary')).FactoryLibrary }))
+
 const SettingsPage = lazy(async () => {
   const { SettingsPage } = await import('./components/SettingsPage')
   return { default: SettingsPage }
@@ -61,6 +63,7 @@ export function App(): JSX.Element {
   const applyTaskUpdate = useStore((s) => s.applyTaskUpdate)
   const applyTaskDeleted = useStore((s) => s.applyTaskDeleted)
   const applyTaskResultNoticeChange = useStore((s) => s.applyTaskResultNoticeChange)
+  const factoriesOpen = useStore((s) => s.factoriesOpen)
   const settingsOpen = useStore((s) => s.settingsOpen)
   const taskMenu = useStore((s) => s.taskMenu)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
@@ -69,8 +72,8 @@ export function App(): JSX.Element {
   const keybindings = useStore((s) => s.settings?.keybindings) ?? DEFAULT_KEYBINDINGS
 
   useEffect(() => {
-    if (settingsOpen || switching) setCommandPaletteOpen(false)
-  }, [settingsOpen, switching])
+    if (settingsOpen || factoriesOpen || switching) setCommandPaletteOpen(false)
+  }, [settingsOpen, factoriesOpen, switching])
 
   const closeMobileNavigation = useCallback((returnFocus: boolean): void => {
     setMobileNavigationOpen(false)
@@ -196,7 +199,7 @@ export function App(): JSX.Element {
       if (event.key !== 'F1') return
       event.preventDefault()
       const state = useStore.getState()
-      if (event.repeat || !state.ready || state.workspaceSwitching || state.settingsOpen) return
+      if (event.repeat || !state.ready || state.workspaceSwitching || state.settingsOpen || state.factoriesOpen) return
       const target = event.target as HTMLElement | null
       if (target?.closest('[data-terminal]') || document.querySelector('dialog:modal')) return
       setCommandPaletteOpen(true)
@@ -216,7 +219,7 @@ export function App(): JSX.Element {
       // Auto-repeat fires while a chord is held down; a shortcut is an action
       // per press, so only the first event of a hold counts.
       if (event.repeat || useStore.getState().workspaceSwitching) return
-      if (commandPaletteOpen) return
+      if (commandPaletteOpen || factoriesOpen) return
       if (isTerminalShortcut(event) || (event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Backquote')) {
         event.preventDefault()
         setSettingsOpen(false)
@@ -255,7 +258,7 @@ export function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [keybindings, toggleNavigation, focusTaskComposer, cycleThinking, settingsOpen, setSettingsOpen,
+  }, [keybindings, toggleNavigation, focusTaskComposer, cycleThinking, settingsOpen, factoriesOpen, setSettingsOpen,
     mobileNavigation, mobileNavigationOpen, closeMobileNavigation, commandPaletteOpen, terminalOpen, openTerminal])
 
   useEffect(() => {
@@ -318,7 +321,15 @@ export function App(): JSX.Element {
             terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
-        {settingsOpen && <div className="contents" inert={switching}><Suspense fallback={<p role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/60 text-sm text-fg">Loading settings…</p>}><SettingsPage key={workspaceId} /></Suspense></div>}
+        {(settingsOpen || factoriesOpen) && <div className="contents" inert={switching}>
+          <Suspense fallback={<p role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/60 text-sm text-fg">
+            {factoriesOpen ? 'Loading factories…' : 'Loading settings…'}
+          </p>}>
+            {factoriesOpen
+              ? workspaceId && <FactoryLibrary key={workspaceId} workspaceId={workspaceId} />
+              : <SettingsPage key={workspaceId} />}
+          </Suspense>
+        </div>}
       </div>
       {switching && <div role="status" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">Switching workspace…</div>}
       {workspaceError && <div role="alert" className="fixed bottom-4 right-4 z-50 border border-line-strong bg-canvas p-3 text-sm shadow-[0_0_0_1px_var(--color-void)]">

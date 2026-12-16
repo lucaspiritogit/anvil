@@ -104,7 +104,7 @@ export function useTaskBrowser(taskId: string): BrowserObservationState {
 
 export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserObservationState; visible: boolean; onClose: () => void; hint?: string }): JSX.Element {
   const { taskId, open, viewport } = state
-  const settingsOpen = useStore((s) => s.settingsOpen)
+  const dialogOpen = useStore((s) => s.settingsOpen || s.factoriesOpen)
   const navigateAvailable = Boolean(window.anvil.browser.navigate)
   const [address, setAddress] = useState(state.url ?? '')
   const [editing, setEditing] = useState(false)
@@ -122,7 +122,7 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
 
   const fitted = viewport === 'mobile' || fit
   const overlay = useOverlayCover(paneRef, frameRef, open && visible)
-  const covered = open && visible && (overlay || settingsOpen || dragging)
+  const covered = open && visible && (overlay || dialogOpen || dragging)
   const [frozen, setFrozen] = useState<{ src: string | null } | null>(null)
   const concealed = covered && frozen !== null
 
