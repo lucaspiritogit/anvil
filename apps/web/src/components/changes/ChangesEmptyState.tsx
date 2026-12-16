@@ -37,7 +37,7 @@ export function FailureNote({ task }: { task: Task }): JSX.Element {
   return (
     <div role="alert" className="border-b border-line px-4 py-3">
       <p className={cn('text-[13.5px] font-medium', task.status === 'cancelled' ? 'text-dim' : 'text-danger-text')}>
-        {task.status === 'cancelled' ? 'Cancelled' : 'Failed'}
+        {task.status === 'cancelled' ? 'Cancelled' : task.status === 'pending' ? 'Paused' : 'Failed'}
       </p>
       {error && <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px] text-danger-text [overflow-wrap:anywhere]">{error}</pre>}
     </div>

@@ -118,6 +118,10 @@ if (query.has('changesStates')) {
     ? { ...task, error: 'codex exited with code 1: provider token expired' }
     : task.id === 'output' ? { ...task, lastMessage: 'Checked the layout; nothing needed to change.' } : task)
   tasks.push({ ...base, id: 'queued', title: 'Queued follow-up', prompt: 'Queued follow-up', status: 'pending', deliveryStatus: 'preparing', endedAt: undefined, reviewedAt: undefined, filesChanged: 0, additions: 0 })
+  tasks.push(
+    { ...base, id: 'failed-partial', title: 'Migrate currency rounding', prompt: 'Migrate currency rounding', status: 'failed', deliveryStatus: 'agent_failed', reviewedAt: undefined, error: 'tests failed: rounding.spec.ts', baseCommit: 'base', headCommit: 'head', filesChanged: 2, additions: 3, deletions: 1 },
+    { ...base, id: 'paused', title: 'Resume search index', prompt: 'Resume search index', status: 'pending', deliveryStatus: 'agent_failed', reviewedAt: undefined, error: 'Interrupted by app restart', filesChanged: 0, additions: 0 }
+  )
 }
 if (query.has('multiArchived')) {
   tasks = [

@@ -11,7 +11,7 @@ export interface ViewedStorage {
   setItem(key: string, value: string): void
 }
 
-type ChangesTask = Pick<Task, 'id' | 'kind' | 'status' | 'deliveryStatus' | 'checkoutMode' | 'reviewPaths' | 'baseCommit' | 'headCommit' | 'filesChanged'>
+type ChangesTask = Pick<Task, 'id' | 'kind' | 'status' | 'deliveryStatus' | 'checkoutMode' | 'reviewPaths' | 'baseCommit' | 'headCommit' | 'filesChanged'> & Partial<Pick<Task, 'error'>>
 
 export function taskShowsDiff(task: ChangesTask): boolean {
   return task.deliveryStatus === 'reviewable' || task.deliveryStatus === 'approved' || hasRunningTaskDiff(task)
@@ -21,14 +21,14 @@ export function changesEmptyState(task: ChangesTask, children: readonly Pick<Tas
   if (taskShowsDiff(task)) return 'diff'
   if (task.kind === 'session' || children.some((child) => child.parentTaskId === task.id)) return 'session'
   if (task.status === 'running' || task.deliveryStatus === 'finalizing' || task.deliveryStatus === 'did_not_commit') return 'running'
-  if (task.status === 'pending') return 'idle'
-  if (task.status === 'failed' || task.status === 'cancelled' || task.deliveryStatus === 'agent_failed') return 'failed'
+  if (task.status === 'pending' && !task.error?.trim()) return 'idle'
+  if (task.status === 'failed' || task.status === 'cancelled' || task.status === 'pending' || task.deliveryStatus === 'agent_failed') return 'failed'
   if (task.status === 'succeeded' && (task.deliveryStatus === 'no_changes' || isLocalTask(task))) return 'no_changes'
   return 'unavailable'
 }
 
-export function childTasksWithChanges<T extends Pick<Task, 'id' | 'parentTaskId' | 'filesChanged'>>(task: Pick<Task, 'id'>, tasks: readonly T[]): T[] {
-  return tasks.filter((child) => child.parentTaskId === task.id && child.id !== task.id && child.filesChanged > 0)
+export function childTasksWithChanges<T extends Pick<Task, 'id' | 'parentTaskId' | 'filesChanged' | 'additions' | 'deletions'>>(task: Pick<Task, 'id'>, tasks: readonly T[]): T[] {
+  return tasks.filter((child) => child.parentTaskId === task.id && child.id !== task.id && (child.filesChanged > 0 || child.additions > 0 || child.deletions > 0))
 }
 
 export function latestStep(task: Pick<Task, 'lastMessage'>, event?: Pick<TaskEvent, 'category' | 'text'>): { label: string; detail?: string } {

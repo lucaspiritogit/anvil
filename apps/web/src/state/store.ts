@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { CrewStartInput } from '@anvil/protocol/crews'
-import { hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
+import { hasPartialTaskDiff, hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
 import { DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
 import { hydrateComposer } from './composer-preferences'
 import { carryTaskComposerPrompt } from './task-composer-drafts'
@@ -877,7 +877,7 @@ export const useStore = create<AnvilState>((set, get) => ({
   loadTaskDiff: async (taskId) => {
     if (get().diffsByTask[taskId]) return
     const task = get().tasks.find((task) => task.id === taskId)
-    if (!task || !['reviewable', 'approved'].includes(task.deliveryStatus) && !hasRunningTaskDiff(task)) return
+    if (!task || !['reviewable', 'approved'].includes(task.deliveryStatus) && !hasRunningTaskDiff(task) && !hasPartialTaskDiff(task)) return
     const revision = taskDiffRevision(task)
     const view = get().view
     const generation = workspaceGeneration

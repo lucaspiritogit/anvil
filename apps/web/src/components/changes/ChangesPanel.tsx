@@ -4,6 +4,7 @@ import type { DiffLineAnnotation } from '@pierre/diffs/react'
 import type { DiffThemes } from '@anvil/protocol/diff-themes'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import type { DeliveryStatus, Task, TaskComment, TaskDiff } from '@anvil/protocol/types'
+import { hasPartialTaskDiff } from '@anvil/protocol/task-checkout'
 import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
@@ -415,7 +416,8 @@ export function ChangesPanel({
   const state = changesEmptyState(task, hasChildren ? [{ parentTaskId: task.id }] : [])
   const approved = task.deliveryStatus === 'approved'
   const reviewable = task.deliveryStatus === 'reviewable' || approved
-  const partial = state === 'failed' && Boolean(diff)
+  const canLoadPartial = state === 'failed' && hasPartialTaskDiff(task)
+  const partial = state === 'failed' && (Boolean(diff) || canLoadPartial)
   const showsDiff = state === 'diff' || partial
   const previewing = !reviewable && showsDiff
   const readOnlyDiff = approved || previewing
@@ -430,6 +432,10 @@ export function ChangesPanel({
   const diffTrailing = useMemo(() => readOnlyDiff ? null : <span>{pendingCount
     ? `${pendingCount} note${pendingCount === 1 ? '' : 's'} waiting in the message box`
     : 'Select a line to leave a note for the agent'}</span>, [pendingCount, readOnlyDiff])
+
+  useEffect(() => {
+    if (canLoadPartial && !diff && !diffError) void loadTaskDiff(taskId)
+  }, [canLoadPartial, diff, diffError, loadTaskDiff, taskId])
 
   const lastMessage = task.lastMessage?.trim()
   const agentNote = useMemo(() => lastMessage

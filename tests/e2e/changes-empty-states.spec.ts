@@ -37,6 +37,23 @@ test('a failed task shows its error', async ({ page }) => {
   const panel = await openChanges(page, 'failed')
   await expect(panel.getByRole('alert')).toContainText('Failed')
   await expect(panel.getByRole('alert')).toContainText('provider token expired')
+  await expect(panel.getByText('No partial changes.')).toBeVisible()
+})
+
+test('a failed task shows its error above the partial diff', async ({ page }) => {
+  const panel = await openChanges(page, 'failed-partial')
+  await expect(panel.getByRole('alert')).toContainText('tests failed: rounding.spec.ts')
+  await expect(panel.getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
+  await expect(panel.getByText('No partial changes.')).toHaveCount(0)
+  const alertBox = await panel.getByRole('alert').boundingBox()
+  const fileBox = await panel.getByRole('region', { name: 'src/sidebar.ts' }).boundingBox()
+  expect(alertBox!.y).toBeLessThan(fileBox!.y)
+})
+
+test('a paused task with an error shows the failure', async ({ page }) => {
+  const panel = await openChanges(page, 'paused')
+  await expect(panel.getByRole('alert')).toContainText('Paused')
+  await expect(panel.getByRole('alert')).toContainText('Interrupted by app restart')
 })
 
 test('a pending task is queued', async ({ page }) => {

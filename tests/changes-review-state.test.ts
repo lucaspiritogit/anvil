@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { parsePatchFiles } from '@pierre/diffs'
 import type { Task } from '@anvil/protocol/types'
+import { hasPartialTaskDiff } from '@anvil/protocol/task-checkout'
 import {
   changesEmptyState,
   childTasksWithChanges,
@@ -117,6 +118,11 @@ describe('changesEmptyState', () => {
     expect(changesEmptyState(makeTask({ status: 'succeeded', deliveryStatus: 'agent_failed' }))).toBe('failed')
   })
 
+  test('reports paused tasks with an error as failed', () => {
+    expect(changesEmptyState(makeTask({ status: 'pending', deliveryStatus: 'agent_failed', error: 'Interrupted by app restart' }))).toBe('failed')
+    expect(changesEmptyState(makeTask({ status: 'pending', deliveryStatus: 'preparing', error: '  ' }))).toBe('idle')
+  })
+
   test('falls back to unavailable', () => {
     expect(changesEmptyState(makeTask({ deliveryStatus: 'unavailable' }))).toBe('unavailable')
     expect(changesEmptyState(makeTask({ deliveryStatus: 'failed' }))).toBe('unavailable')
@@ -132,10 +138,24 @@ describe('childTasksWithChanges', () => {
       makeTask({ id: 'b', parentTaskId: 'session-1', filesChanged: 0 }),
       makeTask({ id: 'c', parentTaskId: 'other', filesChanged: 2 }),
       makeTask({ id: 'd', filesChanged: 5 }),
-      makeTask({ id: 'e', parentTaskId: 'session-1', filesChanged: 1 })
+      makeTask({ id: 'e', parentTaskId: 'session-1', filesChanged: 1 }),
+      makeTask({ id: 'f', parentTaskId: 'session-1', filesChanged: 0, additions: 4 })
     ]
-    expect(childTasksWithChanges(session, tasks).map((task) => task.id)).toEqual(['a', 'e'])
+    expect(childTasksWithChanges(session, tasks).map((task) => task.id)).toEqual(['a', 'e', 'f'])
     expect(childTasksWithChanges(session, [session])).toEqual([])
+  })
+})
+
+describe('hasPartialTaskDiff', () => {
+  test('loads a partial diff only for stopped tasks with recorded changes', () => {
+    const commits = { baseCommit: 'a', headCommit: 'b', filesChanged: 2 }
+    expect(hasPartialTaskDiff(makeTask({ status: 'failed', deliveryStatus: 'agent_failed', ...commits }))).toBe(true)
+    expect(hasPartialTaskDiff(makeTask({ status: 'pending', deliveryStatus: 'agent_failed', error: 'boom', ...commits }))).toBe(true)
+    expect(hasPartialTaskDiff(makeTask({ status: 'failed', deliveryStatus: 'agent_failed', ...commits, filesChanged: 0 }))).toBe(false)
+    expect(hasPartialTaskDiff(makeTask({ status: 'failed', deliveryStatus: 'agent_failed' }))).toBe(false)
+    expect(hasPartialTaskDiff(makeTask({ status: 'succeeded', deliveryStatus: 'no_changes', ...commits }))).toBe(false)
+    expect(hasPartialTaskDiff(makeTask({ status: 'pending', deliveryStatus: 'preparing', ...commits }))).toBe(false)
+    expect(hasPartialTaskDiff(makeTask({ status: 'cancelled', deliveryStatus: 'agent_failed', checkoutMode: 'local', reviewPaths: ['a.ts'] }))).toBe(true)
   })
 })
 
