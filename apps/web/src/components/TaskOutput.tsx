@@ -752,7 +752,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               if (history?.followingLatest === true && atBottom(metrics)) anchor.current = null
               else captureAnchor()
             }}>
-            <div ref={headRef} className="-mx-5 flex flex-col gap-2 border-b border-line bg-canvas px-5 pt-3 pb-2">
+            <div ref={headRef} className={cn('-mx-5 flex flex-col gap-2 bg-canvas px-5 pt-3 pb-2', !conversation && 'border-b border-line')}>
               <PromptBlock text={task.prompt} ts={task.startedAt} conversation={conversation} />
               {!conversation && <TurnHead worker={turnWorker ?? { agentId: task.agentId, model: task.model }} label={turnWorker?.label ?? task.agentLabel}
                 steps={turn.steps} live={live && !!history?.followingLatest} partial={!!history?.hasOlder} files={turn.files}
@@ -891,16 +891,21 @@ function PromptBlock({ text, ts, conversation }: { text: string; ts: number; con
   }, [expanded, text, conversation])
 
   return (
-    <section role="region" aria-label={conversation ? 'Your message' : 'Task prompt'} tabIndex={0} className="rounded-ui-md bg-raised px-4 py-3 font-sans shadow-[inset_2px_0_0_0_var(--color-accent)] focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent">
-      <div className="mb-1 flex items-center gap-3 font-mono text-[11px] text-dim">
-        <span className="flex items-center gap-1.5"><Icon icon="p-user" size={14} aria-hidden="true" />You</span>
-        {(clamped || expanded) && <button className="text-ember-400 hover:text-ember-300 hover:underline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+    <section role="region" aria-label={conversation ? 'Your message' : 'Task prompt'} tabIndex={0}
+      className={cn(
+        'flex min-w-0 flex-wrap items-end gap-x-4 gap-y-1 rounded-ui-lg border border-line px-3.5 py-2.5 font-sans focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-accent',
+        conversation ? 'ml-auto w-fit max-w-[min(90%,72ch)] rounded-br-ui-xs bg-overlay' : 'bg-raised'
+      )}>
+      <div ref={ref} className={cn('min-w-0 max-w-full text-sm leading-[22px] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]',
+        !expanded && (conversation ? 'line-clamp-6' : 'line-clamp-1'))}>
+        {text}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 font-mono text-[11px] leading-5 text-dim">
+        {(clamped || expanded) && <button type="button" className="rounded-ui-xs text-ember-400 hover:text-ember-300 hover:underline focus-visible:outline focus-visible:outline-accent"
+          aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
           {expanded ? 'Show less' : 'Show more'}
         </button>}
-        <time className="ml-auto tabular-nums" dateTime={new Date(ts).toISOString()}>{promptTimeFormat.format(ts)}</time>
-      </div>
-      <div ref={ref} className={cn('text-sm leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && (conversation ? 'line-clamp-6' : 'line-clamp-1'))}>
-        {text}
+        <time className="tabular-nums" dateTime={new Date(ts).toISOString()}>{promptTimeFormat.format(ts)}</time>
       </div>
     </section>
   )
