@@ -56,6 +56,7 @@ export class ClaudeCodeOutput {
   private readonly compacted = new Set<string>()
   private streamMessageId?: string
   private baseline?: TaskUsage
+  private readonly liveUsage = new Map<string, { input: number; output: number; cached: number }>()
   private fallbackOutput = ''
 
   constructor(private readonly input: TaskInput, private readonly onEvent: (event: TaskEvent) => void) {
@@ -126,6 +127,29 @@ export class ClaudeCodeOutput {
     this.onEvent({ type: 'usage', taskId: this.input.taskId, usage })
   }
 
+  private recordLiveUsage(messageId: string, value: unknown): void {
+    if (this.usage || value === null || typeof value !== 'object' || Array.isArray(value)) return
+    const fields = claudeObject(value)
+    const previous = this.liveUsage.get(messageId) ?? { input: 0, output: 0, cached: 0 }
+    const cachedRead = tokenCount(fields.cache_read_input_tokens)
+    const cachedWrite = tokenCount(fields.cache_creation_input_tokens)
+    const next = {
+      input: Math.max(previous.input, tokenCount(fields.input_tokens) ?? 0),
+      output: Math.max(previous.output, tokenCount(fields.output_tokens) ?? 0),
+      cached: Math.max(previous.cached, cachedRead === undefined && cachedWrite === undefined ? 0 : (cachedRead ?? 0) + (cachedWrite ?? 0))
+    }
+    if (next.input === previous.input && next.output === previous.output && next.cached === previous.cached) return
+    this.liveUsage.set(messageId, next)
+    const usage: TaskUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null }
+    for (const entry of this.liveUsage.values()) {
+      usage.inputTokens += entry.input
+      usage.outputTokens += entry.output
+      usage.cachedTokens += entry.cached
+    }
+    usage.totalTokens = usage.inputTokens + usage.outputTokens + usage.cachedTokens
+    this.onEvent({ type: 'usage', taskId: this.input.taskId, usage })
+  }
+
   private append(key: string, text: string, category: 'message' | 'thinking'): void {
     if (this.completed.has(key)) return
     this.streamed.set(key, (this.streamed.get(key) ?? '') + text)
@@ -159,12 +183,17 @@ export class ClaudeCodeOutput {
   private streamEvent(message: ClaudeObject): void {
     const event = claudeObject(message.event)
     if (event.type === 'message_start') {
-      if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) return
       const started = claudeObject(event.message)
+      if (typeof started.id === 'string') this.recordLiveUsage(started.id, started.usage)
+      if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) return
       this.streamMessageId = typeof started.id === 'string' ? started.id : undefined
       return
     }
     const messageId = this.streamMessageId
+    if (event.type === 'message_delta' && messageId && (message.parent_tool_use_id === null || message.parent_tool_use_id === undefined)) {
+      this.recordLiveUsage(messageId, event.usage)
+      return
+    }
     if (!messageId || message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) return
     const index = typeof event.index === 'number' ? event.index : 0
     if (event.type === 'content_block_start') {
@@ -191,6 +220,7 @@ export class ClaudeCodeOutput {
     const assistant = claudeObject(message.message)
     const id = typeof assistant.id === 'string' ? assistant.id : typeof message.uuid === 'string' ? message.uuid : undefined
     if (!id || !Array.isArray(assistant.content)) return
+    if (typeof assistant.id === 'string') this.recordLiveUsage(assistant.id, assistant.usage)
     if (typeof message.uuid === 'string') {
       if (this.snapshots.has(message.uuid)) return
       this.snapshots.add(message.uuid)

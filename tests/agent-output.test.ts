@@ -256,3 +256,22 @@ test('stores tool result images as media across Claude, ACP, Codex and crew work
   expect(workerResult.media).toHaveLength(1)
   expect(storage.read('crew-media', workerResult.media![0].id), 'Worker media is stored under the owning task').toMatchObject({ mimeType: 'image/png' })
 })
+
+test('Claude streams live token usage per turn until the authoritative result replaces it', () => {
+  const input: TaskInput = { workspace: testWorkspace(), taskId: 'live-usage', issueId: 'issue', prompt: 'hello', cwd: '/tmp' }
+  const usages: Array<{ totalTokens: number; outputTokens: number; costUsd: number | null }> = []
+  const claude = new ClaudeCodeOutput(input, (event) => { if (event.type === 'usage') usages.push(event.usage) })
+  onTestCleanup(() => claude.flush())
+  claude.setUsageBaseline({ opus: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 } })
+  claude.message({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm1', usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 100 } } } })
+  claude.message({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_delta', usage: { output_tokens: 40 } } })
+  claude.message({ type: 'assistant', uuid: 'a1', message: { id: 'm1', content: [{ type: 'text', text: 'hi' }], usage: { input_tokens: 10, output_tokens: 40, cache_read_input_tokens: 100 } } })
+  claude.message({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm2', usage: { input_tokens: 5, output_tokens: 2 } } } })
+  expect(usages.map((usage) => usage.totalTokens)).toStrictEqual([111, 150, 157])
+  expect(usages.every((usage) => usage.costUsd === null)).toBe(true)
+  claude.message({ type: 'result', modelUsage: { opus: { inputTokens: 20, outputTokens: 50, cacheReadInputTokens: 100, cacheCreationInputTokens: 0, costUSD: 0.25 } } })
+  expect(usages.at(-1)).toMatchObject({ totalTokens: 170, costUsd: 0.25 })
+  const count = usages.length
+  claude.message({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm3', usage: { input_tokens: 99 } } } })
+  expect(usages.length).toBe(count)
+})

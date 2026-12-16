@@ -768,7 +768,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
           </div>
           {(!follow || history?.hasNewer || history?.followingLatest === false) && <button type="button"
             disabled={!!history?.loading} title={live ? 'Return to the live end of the output' : 'Return to the latest output'}
-            className="absolute bottom-3 left-1/2 z-10 flex h-7 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line-strong bg-overlay px-3 text-[12px] text-fg shadow-[0_0_0_1px_var(--color-void)] hover:bg-hover disabled:opacity-45 motion-safe:animate-row-in focus-visible:outline focus-visible:outline-accent"
+            className="absolute bottom-3 left-1/2 z-10 flex h-7 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-[10px] border border-line-strong bg-overlay px-3 text-[12px] text-fg shadow-[0_0_0_1px_var(--color-void)] hover:bg-hover disabled:opacity-45 motion-safe:animate-row-in focus-visible:outline focus-visible:outline-accent"
             onClick={() => {
               if (history?.hasNewer || history?.followingLatest === false) load('latest')
               else scrollToTail()

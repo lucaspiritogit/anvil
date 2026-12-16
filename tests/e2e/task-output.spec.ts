@@ -568,3 +568,18 @@ test('scrolling up pauses live follow and Jump to live counts new lines and retu
   })
   await expect(jump).toHaveCount(0)
 })
+
+test('running task header ticks tokens and cost up as usage updates arrive', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&steering=1&running=1')
+  const stats = page.getByRole('group', { name: 'Task statistics' })
+  const update = (patch: { inputTokens: number; outputTokens: number; cachedTokens: number; totalTokens: number; costUsd: number | null }) => page.evaluate(async (patch) => {
+    const task = (await window.anvil.tasks.list()).find((task) => task.id === 'output')!
+    window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...task, ...patch } }))
+  }, patch)
+  await update({ inputTokens: 1000, outputTokens: 200, cachedTokens: 0, totalTokens: 1200, costUsd: 0.05 })
+  await expect(stats).toContainText('1.2k')
+  await expect(stats).toContainText('$0.05')
+  await update({ inputTokens: 3000, outputTokens: 400, cachedTokens: 0, totalTokens: 3400, costUsd: 0.12 })
+  await expect(stats).toContainText('3.4k')
+  await expect(stats).toContainText('$0.12')
+})
