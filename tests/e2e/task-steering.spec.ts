@@ -132,6 +132,7 @@ test('pending task shows its queued indicator and accepts a recovery prompt', as
   await expect(queuedIndicator).toHaveClass(/text-idle/)
   await expect(queuedIndicator).toContainText('□')
   await boardTask.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Open output' }).click()
   const input = page.getByRole('textbox', { name: 'Message to agent' })
   await expect(input).toBeEnabled()
   await expect(input).toHaveAttribute('placeholder', 'Follow up…')
@@ -244,6 +245,7 @@ test('steer composer attaches files and keeps the draft across navigation', asyn
   await page.getByRole('button', { name: 'Board', exact: true }).click()
   await expect(composer).toHaveCount(0)
   await page.getByRole('main').getByRole('button', { name: 'Open task: Layout test task', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Open output' }).click()
   await expect(input).toHaveValue('Half typed instruction')
   await expect(files.getByText('notes.txt')).toBeVisible()
 

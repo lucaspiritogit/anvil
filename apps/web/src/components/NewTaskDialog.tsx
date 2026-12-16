@@ -196,7 +196,7 @@ function NewTaskDialogBody({ parentTaskId, onClose }: { parentTaskId?: string; o
         <button ref={sessionRef} type="button" aria-label="Session" aria-haspopup="dialog" aria-expanded={open === 'session'}
           title={session ? taskName(session) : 'Standalone'} className={cn(pill, 'shrink text-fg')} disabled={busy}
           onClick={() => setOpen('session')}>
-          <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-[2px]', session ? 'bg-ember-400' : 'border border-faint')} />
+          <Icon icon={session ? 'p-session' : 'p-task'} size={16} className={cn('shrink-0', session ? 'text-ember-400' : 'text-dim')} />
           <span className="truncate">{session ? taskName(session) : 'Standalone'}</span>
           <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" aria-hidden="true" />
         </button>

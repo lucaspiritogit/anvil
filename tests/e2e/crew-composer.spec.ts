@@ -1,32 +1,26 @@
 import { expect, test } from '@playwright/test'
 import { chooseProvider, chooseProject, restoreComposerSelection } from './composer-setup'
 
-test('composer starts a builder + verifier crew with the verifiers chosen for this task', async ({ page }, testInfo) => {
-  await restoreComposerSelection(page)
-  await page.addInitScript(() => localStorage.setItem('anvil.composerCheckoutMode', 'worktree'))
-  await page.goto('/tests/e2e/fixture/')
-  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
-  const composer = page.getByTestId('project-overview').getByRole('form', { name: 'Start a task' })
-  const pattern = composer.getByRole('button', { name: /^Workflow:/ })
-  await pattern.click()
-  await page.getByRole('button', { name: /Builder \+ verifier/ }).click()
-  const verifiers = composer.getByRole('button', { name: 'Customize workflow' })
-  await verifiers.click()
-  const dialog = page.getByRole('dialog', { name: 'Crew workflow' })
-  await dialog.getByRole('group', { name: 'Verifier', exact: true }).getByRole('button', { name: /^Model:/ }).click()
-  await page.getByRole('radio', { name: 'max' }).first().click()
-  await dialog.getByRole('button', { name: 'Add verifier' }).click()
-  await chooseProvider(dialog.getByRole('group', { name: 'Verifier 2' }).getByRole('button', { name: /^Model:/ }), 'claude')
-  await page.screenshot({ path: testInfo.outputPath('crew-workflow-dialog.png') })
-  await dialog.getByRole('button', { name: 'Close' }).click()
-  await expect(composer.getByRole('button', { name: 'Workflow: Builder + verifier' })).toBeVisible()
-  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Add a dark mode toggle')
-  await composer.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1)?.crew)).toMatchObject({
-    pattern: 'builder-verifier',
-    workflow: { roles: { builder: [{ agentId: 'codex', model: 'gpt-5' }], verifier: [{ agentId: 'codex', model: 'gpt-5', reasoningEffort: 'native-max' }, { agentId: 'claude' }] }, maxRounds: 1 }
+for (const checkoutMode of ['local', 'worktree']) {
+  test(`composer ignores old workflow selections in a ${checkoutMode} checkout`, async ({ page }) => {
+    await restoreComposerSelection(page)
+    await page.addInitScript((mode) => {
+      localStorage.setItem('anvil.composerCheckoutMode', mode)
+      localStorage.setItem('anvil.composerCrewChoice', JSON.stringify({ key: 'builder-verifier' }))
+    }, checkoutMode)
+    await page.goto('/tests/e2e/fixture/')
+    await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
+    const composer = page.getByTestId('project-overview').getByRole('form', { name: 'Start a task' })
+    await expect(composer.getByRole('button', { name: /^Model:/ })).toBeVisible()
+    await expect(composer.getByRole('button', { name: /^(Workflow:|Customize workflow)/ })).toHaveCount(0)
+    await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Add a dark mode toggle')
+    await composer.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1))).toMatchObject({
+      checkoutMode, agentId: 'codex', model: 'gpt-5'
+    })
+    expect(await page.evaluate(() => window.composerTest.starts.at(-1)?.crew)).toBeUndefined()
   })
-})
+}
 
 test('Settings → Crews saves default verifiers and limits', async ({ page }, testInfo) => {
   await restoreComposerSelection(page)
@@ -44,31 +38,6 @@ test('Settings → Crews saves default verifiers and limits', async ({ page }, t
   await expect(page.getByText('# Role: triage')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('settings-crews.png'), fullPage: true })
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
-})
-
-test('composer: Auto lets triage pick, with reviewers chosen up front', async ({ page }, testInfo) => {
-  await restoreComposerSelection(page)
-  await page.addInitScript(() => localStorage.setItem('anvil.composerCheckoutMode', 'worktree'))
-  await page.goto('/tests/e2e/fixture/')
-  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
-  const composer = page.getByTestId('project-overview').getByRole('form', { name: 'Start a task' })
-  await composer.getByRole('button', { name: /^Workflow:/ }).click()
-  await expect(page.getByRole('button', { name: /Council of models/ })).toBeVisible()
-  await page.getByRole('button', { name: /^Auto/ }).click()
-  await composer.getByRole('button', { name: 'Customize workflow' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Crew workflow' })
-  await dialog.getByRole('button', { name: 'Add reviewer' }).click()
-  await dialog.getByRole('button', { name: 'Add reviewer' }).click()
-  await dialog.getByRole('combobox', { name: 'Reviewer 2 lens', exact: true }).click()
-  await page.getByRole('option', { name: 'UX', exact: true }).click()
-  await page.screenshot({ path: testInfo.outputPath('crew-auto-dialog.png') })
-  await dialog.getByRole('button', { name: 'Close' }).click()
-  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Polish the settings page')
-  await composer.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1)?.crew)).toMatchObject({
-    pattern: 'auto',
-    workflow: { roles: { builder: [{ agentId: 'codex' }], reviewer: [{ lens: 'security' }, { lens: 'ux' }] } }
-  })
 })
 
 test('composer: a /council prefix picks the pattern for one task and is removed from the prompt', async ({ page }) => {
@@ -97,61 +66,6 @@ test('Source control settings save the dependency setup for new worktrees', asyn
   await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible()
   await page.getByText('Install dependencies in new worktrees', { exact: true }).click()
   await expect(setup).toBeDisabled()
-})
-
-test('composer starts a crew in the current checkout', async ({ page }) => {
-  await restoreComposerSelection(page)
-  await page.addInitScript(() => localStorage.setItem('anvil.composerCheckoutMode', 'local'))
-  await page.goto('/tests/e2e/fixture/')
-  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
-  const composer = page.getByTestId('project-overview').getByRole('form', { name: 'Start a task' })
-  const pattern = composer.getByRole('button', { name: /^Workflow:/ })
-  await expect(pattern).toBeEnabled()
-  await pattern.click()
-  await page.getByRole('button', { name: /Builder \+ verifier/ }).click()
-  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Add a dark mode toggle')
-  await composer.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1))).toMatchObject({
-    checkoutMode: 'local',
-    crew: { pattern: 'builder-verifier' }
-  })
-})
-
-test('a saved workflow restores the chosen builder and keeps edits local to one task', async ({ page }) => {
-  await restoreComposerSelection(page)
-  await page.goto('/tests/e2e/fixture/')
-  await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'work', 'Workbench')
-  const composer = page.getByTestId('project-overview').getByRole('form', { name: 'Start a task' })
-  const trigger = composer.getByRole('button', { name: /^Workflow:/ })
-  await trigger.click()
-  const dialog = page.getByRole('dialog', { name: 'Crew workflow' })
-  await dialog.getByRole('button', { name: /Builder \+ verifier/ }).click()
-  await composer.getByRole('button', { name: 'Customize workflow' }).click()
-  await chooseProvider(dialog.getByRole('group', { name: 'Builder', exact: true }).getByRole('button').first(), 'claude')
-  await dialog.getByRole('button', { name: 'Save as workflow' }).click()
-  await dialog.getByRole('textbox', { name: 'Workflow name' }).fill('Cross check')
-  await dialog.getByRole('button', { name: 'Save workflow' }).click()
-  await expect(trigger).toContainText('Cross check')
-  await trigger.click()
-  await dialog.getByRole('button', { name: /^Single/ }).click()
-  await trigger.click()
-  await dialog.getByRole('button', { name: /^Cross check/ }).click()
-  await composer.getByRole('button', { name: 'Customize workflow' }).click()
-  await dialog.getByRole('button', { name: 'Add verifier' }).click()
-  await dialog.getByRole('button', { name: 'Done' }).click()
-  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Check the build')
-  await composer.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => window.composerTest.starts.at(-1))).toMatchObject({
-    agentId: 'claude', model: 'provider/model', crew: { pattern: 'builder-verifier', workflow: {
-      roles: { builder: [{ agentId: 'claude' }], verifier: [{ agentId: 'codex' }, { agentId: 'codex' }] }
-    } }
-  })
-  await expect(trigger).toContainText('Cross check')
-  await composer.getByRole('button', { name: 'Customize workflow' }).click()
-  await expect(dialog.getByRole('group', { name: 'Verifier', exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Done' }).click()
-  await page.reload()
-  await expect(trigger).toContainText('Cross check')
 })
 
 test('Settings creates, duplicates and removes a default workflow', async ({ page }) => {

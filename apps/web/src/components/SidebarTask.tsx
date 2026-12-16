@@ -13,22 +13,12 @@ import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
-import { StatusGlyph } from './StatusGlyph'
 import { SidebarCardDither } from './SidebarCardDither'
 import { describeModel } from '../model-options'
 import { TASK_STATUS, type TaskStatusKind } from './task-status'
 import { taskRelativeTime, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
 
 const LANDING_MS = 2000
-
-const SQUARE_FILL: Record<TaskStatusKind, string> = {
-  running: '',
-  'needs-input': 'bg-warn-tint',
-  review: 'bg-review-tint',
-  done: 'bg-ok',
-  failed: 'bg-danger-tint',
-  idle: ''
-}
 
 interface TaskBadge { icon?: IconName; label: string; tone: string }
 
@@ -41,10 +31,9 @@ function taskBadge(task: Task, shipping: boolean, snapshot?: TaskIssueSnapshot |
   return undefined
 }
 
-export function StatusMarker({ status, shape, standalone = false, landing = false, label }: {
+export function StatusMarker({ status, kind, landing = false, label }: {
   status: TaskStatusKind
-  shape: 'dot' | 'square'
-  standalone?: boolean
+  kind: 'session' | 'task'
   landing?: boolean
   label?: string
 }): JSX.Element {
@@ -52,15 +41,8 @@ export function StatusMarker({ status, shape, standalone = false, landing = fals
   const name = label ?? style.label
   return (
     <span role="img" aria-label={name} title={name} className="flex size-[18px] shrink-0 items-center justify-center">
-      {landing ? <span aria-hidden="true" className="font-mono text-[13px] text-ember-400">◇</span>
-        : status === 'running' ? <StatusGlyph glyph="running" className="text-[13px] text-run" />
-        : shape === 'dot' ? <span aria-hidden="true" className={cn('size-2 rounded-full', style.bg)} />
-        : (
-          <span
-            aria-hidden="true"
-            className={cn('size-[9px] border-[1.5px]', style.border, SQUARE_FILL[status], standalone && status !== 'done' && 'border-dashed')}
-          />
-        )}
+      <Icon icon={kind === 'session' ? 'p-session' : 'p-task'} size={16}
+        className={cn(landing ? 'text-ember-400' : style.text, status === 'running' && 'motion-safe:animate-breathe')} />
     </span>
   )
 }
@@ -253,7 +235,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
       className={cn('gap-0.5 py-1.5 pr-3', standalone ? 'pl-7' : 'pl-2')}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
-        <StatusMarker status={marker} shape="square" standalone={standalone} landing={landing} label={`${standalone ? 'Standalone task' : 'Task'} · ${badge?.label ?? TASK_STATUS[marker].label}`} />
+        <StatusMarker status={marker} kind="task" landing={landing} label={`${standalone ? 'Standalone task' : 'Task'} · ${badge?.label ?? TASK_STATUS[marker].label}`} />
         <span className={cn('min-w-0 flex-1 truncate text-[13.5px] leading-5', active ? 'font-medium text-fg' : status === 'running' || standalone ? 'text-fg' : 'text-soft group-hover:text-fg')}>
           <SessionTitle task={task} />
         </span>
@@ -339,7 +321,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ group, machin
       )}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
-        <StatusMarker status={status} shape="dot" landing={landing} label={`Session · ${TASK_STATUS[status].label}`} />
+        <StatusMarker status={status} kind="session" landing={landing} label={`Session · ${TASK_STATUS[status].label}`} />
         <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', active ? 'font-semibold text-fg' : 'font-medium text-fg')}>
           <SessionTitle task={task} />
         </span>

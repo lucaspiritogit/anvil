@@ -538,3 +538,28 @@ test('keeps legacy designs on disk and falls back from a removed composer agent'
   expect(reopened.getWorkspacePreferences().composer.agentId).toBe('codex')
   expect(db.prepare("SELECT id FROM designs WHERE id = 'old'").get()).toMatchObject({ id: 'old' })
 })
+
+test('board card lane migration keeps existing cards and persists manual moves', () => {
+  const { open, directory, database } = fixture()
+  const index = readdirSync(migrationsFolder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort().indexOf('20261216192818_board_card_lanes')
+  expect(index).toBeGreaterThan(0)
+  const workspaceDirectory = join(directory, 'workspaces', 'Default')
+  mkdirSync(workspaceDirectory, { recursive: true })
+  const path = join(workspaceDirectory, 'anvil.db')
+  migrateBefore(path, index)
+  const before = rawDatabase(path)
+  before.prepare("INSERT OR IGNORE INTO workspaces(id, name, name_key, created_at) VALUES ('default', 'Default', 'default', 1)").run()
+  before.prepare("INSERT INTO board_cards(id, workspace_id, title, description, status, priority, created_at) VALUES ('card', 'default', 'Review', 'Details', 'todo', 'high', 1)").run()
+  before.close()
+  writeFileSync(database, JSON.stringify({
+    version: 1, workspaces: [{ id: 'default', name: 'Default', createdAt: 1 }], activeWorkspaceId: 'default'
+  }))
+  const store = open()
+  expect(store.getBoardCards('default')).toMatchObject([{ id: 'card', status: 'todo', priority: 'high', description: 'Details' }])
+  for (const status of ['in-review', 'done', 'backlog', 'todo', 'canceled'] as const) {
+    expect(store.updateBoardCard('default', 'card', { status }).status).toBe(status)
+  }
+  store.close()
+  expect(open().getBoardCards('default')).toMatchObject([{ id: 'card', status: 'canceled' }])
+})

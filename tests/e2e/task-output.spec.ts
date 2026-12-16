@@ -214,6 +214,7 @@ test('a long history opens at the tail without mounting its first rows', async (
   })
   await page.getByRole('button', { name: 'Board', exact: true }).click()
   await page.getByRole('main').getByRole('button', { name: 'Open task: Layout test task' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Open output' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Layout test task')
   await eventTotal(page, 500)
   await expect.poll(() => atBottom(page)).toBe(true)
@@ -260,6 +261,31 @@ async function emitShot(page: Page, id: string, ts: number, media: { id?: string
     } }))
   }, { id, ts, media })
 }
+
+test('the output browser stays above the composer as the available space changes', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1&electron&browser')
+  const browser = page.getByRole('region', { name: 'Browser' })
+  const composer = page.getByRole('form', { name: 'Steer task' })
+  const checkBounds = async (): Promise<void> => {
+    await expect(browser).toBeVisible()
+    await expect(composer).toBeVisible()
+    await expect.poll(async () => {
+      const pane = await browser.boundingBox()
+      const form = await composer.boundingBox()
+      if (!pane || !form) return false
+      return pane.y + pane.height <= form.y && pane.x >= form.x && pane.x + pane.width <= form.x + form.width
+    }).toBe(true)
+  }
+
+  await checkBounds()
+  await composer.getByRole('textbox', { name: 'Message to agent' }).fill('More context\n'.repeat(6))
+  await checkBounds()
+  await browser.getByRole('button', { name: 'Fit', exact: true }).click()
+  await page.setViewportSize({ width: 960, height: 640 })
+  await checkBounds()
+  await browser.getByRole('button', { name: 'Expand' }).click()
+  await checkBounds()
+})
 
 test('the screenshot lightbox opens above a frozen browser snapshot and restores the live browser', async ({ page }) => {
   await serveMedia(page)

@@ -16,9 +16,21 @@ import { StatusGlyph, type StatusGlyphName } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { readCheckoutMode } from './TaskComposer'
 import { useComposerMachine } from './ComposerMachinePicker'
-import { BOARD_COLUMNS, boardItems, taskFailed, type BoardColumnId, type BoardItem } from './board-items'
+import { BOARD_COLUMNS, boardItems, boardKey, placeBoardItems, taskFailed, type BoardPlacements, type WorkItem, type BoardColumnId, type BoardItem } from './board-items'
 
 const COLUMN_LIMIT = 40
+
+function columnLabel(column: BoardColumnId): string {
+  return BOARD_COLUMNS.find(({ id }) => id === column)!.label
+}
+
+function readPlacements(key: string): BoardPlacements {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch {}
+  return {}
+}
 
 const COLUMN_GLYPH: Record<BoardColumnId, { glyph: StatusGlyphName | 'backlog'; tone: string }> = {
   backlog: { glyph: 'backlog', tone: 'text-faint' },
@@ -102,11 +114,11 @@ function useBoardCards(workspaceId: string | null): { cards: BoardCard[]; error:
   return { cards, error }
 }
 
-function useStartCard(): { starting: ReadonlySet<string>; start: (card: BoardCard) => Promise<void> } {
+function useStartCard(): { starting: ReadonlySet<string>; start: (card: BoardCard, openOutput?: boolean) => Promise<void> } {
   const startTask = useStore((state) => state.startTask)
   const [machineId] = useComposerMachine()
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
-  const start = async (card: BoardCard): Promise<void> => {
+  const start = async (card: BoardCard, openOutput = false): Promise<void> => {
     const { agentId, modelsByAgent, reasoningByAgentModel } = useComposerPreferences.getState()
     const agent = useStore.getState().agents.find((entry) => entry.id === agentId)
     const model = modelsByAgent[agentId]?.trim()
@@ -117,7 +129,7 @@ function useStartCard(): { starting: ReadonlySet<string>; start: (card: BoardCar
     const reasoningEffort = reasoningByAgentModel[JSON.stringify([agentId, model])]
     setStarting((current) => new Set(current).add(card.id))
     try {
-      await startTask({
+      const task = await startTask({
         projectId: card.projectId ?? null,
         ...(machineId ? { machineId } : {}),
         agentId,
@@ -126,7 +138,9 @@ function useStartCard(): { starting: ReadonlySet<string>; start: (card: BoardCar
         checkoutMode: card.projectId ? readCheckoutMode() : 'local',
         prompt: [card.title, card.description.trim()].filter(Boolean).join('\n\n')
       })
+      if (!task) return
       await window.anvil.board.delete({ workspaceId: card.workspaceId, id: card.id })
+      if (openOutput) await useStore.getState().openTask(task.id, 'output')
     } catch (cause) {
       useToasts.getState().show({ id: `board-start-${card.id}`, title: `Could not start ${card.title}`, body: failure(cause) })
     } finally {
@@ -140,7 +154,8 @@ function useStartCard(): { starting: ReadonlySet<string>; start: (card: BoardCar
   return { starting, start }
 }
 
-function BoardCardView({ label, onOpen, onContextMenu, draggable, onDragStart, onDragEnd, top, avatar, glyph, title, chips, action }: {
+function BoardCardView({ itemKey, label, onOpen, onContextMenu, draggable, onDragStart, onDragEnd, top, avatar, glyph, title, chips, action }: {
+  itemKey: string
   label: string
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void
   onContextMenu?: (event: MouseEvent<HTMLElement>) => void
@@ -154,9 +169,10 @@ function BoardCardView({ label, onOpen, onContextMenu, draggable, onDragStart, o
   chips?: ReactNode
   action?: ReactNode
 }): JSX.Element {
-  return <li draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}
+  return <li data-board-item={itemKey} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}
     className="group relative border border-line bg-raised transition-colors duration-100 hover:border-line-strong hover:bg-overlay">
-    <button type="button" aria-label={label} className="absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+    <button type="button" aria-label={label} className={cn('absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+      draggable && 'cursor-grab active:cursor-grabbing')}
       onClick={onOpen} onContextMenu={onContextMenu} />
     <div className="pointer-events-none relative px-3 pt-2.5 pb-2">
       <div className="flex h-4 min-w-0 items-center gap-2 font-mono text-[11px] text-faint">
@@ -192,17 +208,47 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
   const { machineName } = useMachineNames()
   const [editing, setEditing] = useState<{ card?: BoardCard; status: BoardCardStatus } | null>(null)
   const [expanded, setExpanded] = useState<ReadonlySet<BoardColumnId>>(new Set())
-  const [dragging, setDragging] = useState<BoardCard | null>(null)
+  const placementKey = `anvil.board.placements.${workspaceId}`
+  const [placements, setPlacements] = useState(() => readPlacements(placementKey))
+  const [detailsKey, setDetailsKey] = useState<string | null>(null)
+  const [dragging, setDragging] = useState<{ key: string; kind: BoardItem['kind']; column: BoardColumnId } | null>(null)
+  const [movedKey, setMovedKey] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<BoardColumnId | null>(null)
   const session = sessionId ? tasks.find((task) => task.id === sessionId) : undefined
-  const columns = useMemo(() => boardItems({ workspaceId, tasks, cards, snapshots, sessionId: session?.id }),
+  const original = useMemo(() => boardItems({ workspaceId, tasks, cards, snapshots, sessionId: session?.id }),
     [workspaceId, tasks, cards, snapshots, session?.id])
+  const { columns, stale } = useMemo(() => placeBoardItems(original, placements), [original, placements])
+  const detailsColumn = detailsKey === null ? undefined : BOARD_COLUMNS.find(({ id }) => columns[id].some((item) => boardKey(item) === detailsKey))
+  const details = detailsColumn && columns[detailsColumn.id].find((item) => boardKey(item) === detailsKey)
+
+  useEffect(() => {
+    if (stale.length) {
+      const next = { ...placements }
+      for (const key of stale) delete next[key]
+      setPlacements(next)
+    }
+  }, [placements, stale])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(placementKey, JSON.stringify(placements))
+    } catch {
+      useToasts.getState().show({ id: 'board-storage', title: 'Could not save board positions', body: 'Changes will only last while this board is open.' })
+    }
+  }, [placementKey, placements])
+
+  useEffect(() => {
+    if (!movedKey) return
+    document.querySelector(`[data-board-item="${CSS.escape(movedKey)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    setMovedKey(null)
+  }, [movedKey])
+
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const total = Object.values(columns).reduce((sum, items) => sum + items.length, 0)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'c' || event.metaKey || event.ctrlKey || event.altKey || event.repeat || editing || !workspaceId) return
+      if (event.key !== 'c' || event.metaKey || event.ctrlKey || event.altKey || event.repeat || editing || detailsKey || !workspaceId) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable], [data-terminal]') || document.querySelector('dialog[open]') || useStore.getState().settingsOpen) return
       event.preventDefault()
@@ -210,34 +256,52 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [editing, workspaceId])
+  }, [editing, detailsKey, workspaceId])
 
-  const moveCard = async (card: BoardCard, column: BoardColumnId): Promise<void> => {
+  const moveItem = async (item: BoardItem, column: BoardColumnId): Promise<void> => {
+    setExpanded((current) => new Set(current).add(column))
+    if (item.kind !== 'card') {
+      const key = boardKey(item)
+      const source = BOARD_COLUMNS.find(({ id }) => original[id].includes(item))
+      if (!source) return
+      const next = { ...placements }
+      if (source.id === column) delete next[key]
+      else next[key] = { source: source.id, target: column }
+      setPlacements(next)
+      setMovedKey(key)
+      return
+    }
+    const { card } = item
     if (column === 'in-progress') return start(card)
-    if ((column !== 'backlog' && column !== 'todo') || column === card.status) return
+    if (column === card.status) return
     try {
       await window.anvil.board.update({ workspaceId: card.workspaceId, id: card.id, status: column })
+      setMovedKey(boardKey(item))
     } catch (cause) {
       useToasts.getState().show({ id: `board-move-${card.id}`, title: `Could not move ${card.title}`, body: failure(cause) })
     }
   }
 
-  const renderItem = (item: BoardItem): JSX.Element => {
+  const renderItem = (item: BoardItem, column: BoardColumnId): JSX.Element => {
+    const key = boardKey(item)
+    const dragProps = {
+      itemKey: key,
+      draggable: !starting.has(item.id),
+      onDragStart: (event: DragEvent<HTMLLIElement>) => {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('application/x-anvil-board-item', key)
+        setDragging({ key, kind: item.kind, column })
+      },
+      onDragEnd: () => { setDragging(null); setDropTarget(null) }
+    }
     if (item.kind === 'card') {
       const { card } = item
       const project = card.projectId ? projectById.get(card.projectId) : undefined
       const busy = starting.has(card.id)
-      return <BoardCardView key={item.id} label={`Edit card: ${card.title}`} title={card.title}
+      return <BoardCardView key={key} {...dragProps} label={`Edit card: ${card.title}`} title={card.title}
         onOpen={() => setEditing({ card, status: card.status })}
-        draggable={!busy}
-        onDragStart={(event) => {
-          event.dataTransfer.effectAllowed = 'move'
-          event.dataTransfer.setData('text/plain', card.id)
-          setDragging(card)
-        }}
-        onDragEnd={() => { setDragging(null); setDropTarget(null) }}
         top={project?.name ?? 'No project'}
-        glyph={<Glyph {...COLUMN_GLYPH[card.status]} label={card.status === 'backlog' ? 'Backlog' : 'Todo'} />}
+        glyph={<Glyph {...COLUMN_GLYPH[card.status]} label={columnLabel(card.status)} />}
         chips={<PriorityIcon priority={card.priority} />}
         action={<button type="button" disabled={busy} aria-label={`Start card: ${card.title}`} title="Start with the composer's agent"
           className={cn('inline-flex h-5 items-center gap-1 border border-line-strong px-1.5 text-dim transition-opacity hover:border-accent/60 hover:text-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-100',
@@ -253,7 +317,7 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
       const project = task.projectId ? projectById.get(task.projectId) : undefined
       const done = issues?.filter((issue) => issue.status === 'complete').length ?? 0
       const pullRequest = task.pullRequest
-      return <BoardCardView key={item.id} label={`Open task: ${taskName(task)}`} title={taskName(task)}
+      return <BoardCardView key={key} {...dragProps} label={`Open task: ${taskName(task)}`} title={taskName(task)}
         onOpen={(event) => {
           if (pullRequest && (IS_MAC ? event.metaKey : event.ctrlKey)) {
             void window.anvil.github.openUrl(pullRequest.url).catch((cause: unknown) => {
@@ -261,7 +325,7 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
             })
             return
           }
-          void openTask(task.id)
+          setDetailsKey(key)
         }}
         onContextMenu={(event) => openTaskContextMenu(event, task.id)}
         top={`${project?.name ?? 'No project'} · ${machineName(task.machineId)}`}
@@ -275,8 +339,8 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
       />
     }
     const { issue, task, step } = item
-    return <BoardCardView key={item.id} label={`Open sub-issue: ${issue.title}`} title={issue.title}
-      onOpen={() => void openTask(task.id, 'issues')}
+    return <BoardCardView key={key} {...dragProps} label={`Open sub-issue: ${issue.title}`} title={issue.title}
+      onOpen={() => setDetailsKey(key)}
       onContextMenu={(event) => openTaskContextMenu(event, task.id)}
       top={<><span aria-hidden="true">↳ </span>{taskName(task)}</>}
       avatar={<AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />}
@@ -314,7 +378,7 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
         const items = columns[column.id]
         const shown = expanded.has(column.id) ? items : items.slice(0, COLUMN_LIMIT)
         const creatable = column.id === 'backlog' || column.id === 'todo'
-        const accepts = dragging !== null && (creatable || column.id === 'in-progress') && column.id !== dragging.status
+        const accepts = dragging !== null && column.id !== dragging.column
         return <section key={column.id} aria-label={column.label}
           className={cn('flex w-[296px] shrink-0 flex-col border transition-colors duration-100',
             accepts && dropTarget === column.id ? 'border-accent/70 bg-ember-950/60' : cn('bg-canvas/70', accepts ? 'border-dashed border-line-strong' : 'border-transparent'))}
@@ -327,10 +391,10 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
           onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null) }}
           onDrop={(event) => {
             event.preventDefault()
-            const card = dragging
+            const item = dragging && columns[dragging.column].find((entry) => boardKey(entry) === dragging.key)
             setDragging(null)
             setDropTarget(null)
-            if (card && accepts) void moveCard(card, column.id)
+            if (item && accepts) void moveItem(item, column.id)
           }}>
           <header className="flex h-9 shrink-0 items-center gap-2 pr-1 pl-2.5">
             <Glyph {...COLUMN_GLYPH[column.id]} label={column.label} />
@@ -343,7 +407,8 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
             </button>}
           </header>
           <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
-            {shown.map(renderItem)}
+            {accepts && column.id === 'in-progress' && dragging.kind === 'card' && <li className="border border-dashed border-accent/60 p-2 text-center text-xs text-accent">Drop to start agent</li>}
+            {shown.map((item) => renderItem(item, column.id))}
             {shown.length < items.length && <li>
               <button type="button" className="h-8 w-full font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
                 onClick={() => setExpanded((current) => new Set(current).add(column.id))}>
@@ -354,6 +419,10 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
         </section>
       })}
     </div>
+    {details && details.kind !== 'card' && detailsColumn && <BoardWorkDialog item={details} column={detailsColumn.id}
+      project={details.task.projectId ? projectById.get(details.task.projectId) : undefined}
+      onMove={(column) => void moveItem(details, column)} onClose={() => setDetailsKey(null)}
+      onOutput={() => void openTask(details.task.id, 'output')} />}
     {editing && workspaceId && <BoardCardDialog key={editing.card?.id ?? 'new'} workspaceId={workspaceId} card={editing.card} status={editing.status}
       projectId={activeProjectId} projects={projects} starting={editing.card ? starting.has(editing.card.id) : false}
       onStart={start} onClose={() => setEditing(null)} />}
@@ -377,7 +446,7 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
   projectId: string | null
   projects: Project[]
   starting: boolean
-  onStart: (card: BoardCard) => Promise<void>
+  onStart: (card: BoardCard, openOutput?: boolean) => Promise<void>
   onClose: () => void
 }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -407,7 +476,7 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
         ? await window.anvil.board.update({ workspaceId, id: card.id, ...fields, projectId: project || null })
         : await window.anvil.board.create({ workspaceId, ...fields, ...(project ? { projectId: project } : {}) })
       onClose()
-      if (andStart) await onStart(saved)
+      if (andStart) await onStart(saved, Boolean(card))
     } catch (cause) {
       setError(failure(cause))
       setBusy(false)
@@ -427,31 +496,31 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
   }
 
   return <dialog ref={dialog} aria-labelledby="board-card-dialog-title"
-    className={cn(modal.panel, modal.width.normal, 'no-drag m-auto p-0 text-fg backdrop:bg-black/55')}
+    className={cn(modal.panel, modal.width.wide, 'no-drag m-auto p-0 text-fg backdrop:bg-black/55')}
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}>
     <form onSubmit={(event) => { event.preventDefault(); void save(false) }}
       onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(false) } }}>
       <div className="flex h-11 items-center gap-2 border-b border-line px-4 font-mono text-[11px] text-dim">
-        <span className="truncate border border-line-strong px-1.5 py-0.5 text-soft">{projectName}</span>
+        <Icon icon="p-task" size={16} className="shrink-0 text-accent" />
+        <span className="truncate text-soft">{projectName}</span>
         <span aria-hidden="true">›</span>
         <h2 id="board-card-dialog-title" className="truncate">{card ? 'Edit task' : 'New task'}</h2>
         <button type="button" aria-label="Close" className={cn(btn.icon, 'ml-auto grid place-items-center')} onClick={onClose}>
           <Icon icon="x" size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className="px-4 pt-4">
+      <div className="px-6 pt-5">
         <input ref={titleRef} aria-label="Task title" placeholder="Task title" value={title} maxLength={500}
           onChange={(event) => setTitle(event.target.value)}
-          className="w-full bg-transparent text-lg font-semibold tracking-[-0.01em] text-fg outline-none placeholder:text-faint" />
+          className="w-full bg-transparent text-xl font-semibold tracking-[-0.01em] text-fg outline-none placeholder:text-faint" />
         <textarea aria-label="Description" placeholder="Add description…" rows={6} value={description} maxLength={20_000}
           onChange={(event) => setDescription(event.target.value)}
           className="mt-2 w-full resize-none bg-transparent text-sm leading-relaxed text-soft outline-none placeholder:text-faint" />
         <div className="mt-2 mb-4 flex flex-wrap gap-2">
           <Pill label="Status">
-            <Glyph {...COLUMN_GLYPH[status]} label={status === 'backlog' ? 'Backlog' : 'Todo'} />
+            <Glyph {...COLUMN_GLYPH[status]} label={columnLabel(status)} />
             <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value as BoardCardStatus)} className={PILL_SELECT}>
-              <option value="backlog">Backlog</option>
-              <option value="todo">Todo</option>
+              {BOARD_COLUMNS.filter(({ id }) => id !== 'in-progress').map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </Pill>
           <Pill label="Priority">
@@ -470,16 +539,101 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
         </div>
         {error && <p role="alert" className="mb-3 text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
       </div>
-      <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
         {card && <button type="button" className={btn.danger} disabled={busy || starting} onClick={() => void remove()}>Delete</button>}
         <kbd aria-hidden="true" className="ml-auto font-mono text-[11px] text-faint">{IS_MAC ? '⌘↵' : 'Ctrl+↵'}</kbd>
         <button type="button" className={cn(btn.ghost, 'inline-flex items-center gap-1.5')} disabled={!title.trim() || busy || starting}
           onClick={() => void save(true)}>
           <Icon icon="play" size={11} aria-hidden="true" />
-          {card ? 'Save & start' : 'Create & start'}
+          {card ? 'Start & open output' : 'Create & start'}
         </button>
         <button type="submit" className={btn.primary} disabled={!title.trim() || busy || starting}>{card ? 'Save' : 'Create task'}</button>
       </div>
     </form>
+  </dialog>
+}
+
+function BoardWorkDialog({ item, column, project, onMove, onClose, onOutput }: {
+  item: WorkItem
+  column: BoardColumnId
+  project?: Project
+  onMove: (column: BoardColumnId) => void
+  onClose: () => void
+  onOutput: () => void
+}): JSX.Element {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const { task } = item
+  const issue = item.kind === 'issue' ? item.issue : undefined
+  const title = issue?.title ?? taskName(task)
+  const issues = item.kind === 'task' ? item.issues : undefined
+  const status = item.kind === 'task' ? taskGlyph(task, item.column) : {
+    glyph: ISSUE_GLYPH[item.issue.status],
+    tone: ISSUE_STATUS[item.issue.status].tone,
+    label: ISSUE_STATUS[item.issue.status].label
+  }
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
+  return <dialog ref={dialog} aria-labelledby="board-detail-title"
+    className={cn(modal.panel, modal.width.wide, 'no-drag m-auto overflow-hidden p-0 text-fg shadow-2xl backdrop:bg-black/55')}
+    onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="flex max-h-[86vh] flex-col">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4 text-xs text-dim">
+        <Icon icon="p-task" size={16} className="shrink-0 text-accent" />
+        <span className="truncate">{project?.name ?? 'No project'}</span>
+        <span aria-hidden="true">/</span>
+        <span className="truncate">{issue ? taskName(task) : 'Task'}</span>
+        {item.kind === 'issue' && <span className="shrink-0 font-mono">/ #{item.step + 1}</span>}
+        <button type="button" aria-label="Close" className={cn(btn.icon, 'ml-auto shrink-0')} onClick={onClose}>
+          <Icon icon="x" size={14} />
+        </button>
+      </header>
+      <div className="min-h-0 overflow-y-auto px-6 py-5 [overflow-wrap:anywhere]">
+        <h2 id="board-detail-title" className="text-xl font-semibold leading-snug tracking-tight">{title}</h2>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-soft">
+          <Pill label="Board lane">
+            <Glyph {...COLUMN_GLYPH[column]} label={columnLabel(column)} />
+            <select aria-label="Board lane" value={column} className={PILL_SELECT}
+              onChange={(event) => onMove(event.target.value as BoardColumnId)}>
+              {BOARD_COLUMNS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </Pill>
+          <span className="inline-flex h-7 items-center gap-1.5 border border-line px-2">
+            <AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />{task.agentLabel}
+          </span>
+          {issue && <span className="inline-flex items-center gap-1.5 capitalize"><PriorityIcon priority={issue.priority} />{issue.priority}</span>}
+          {issue?.labels.map((label) => <Chip key={label}>{label}</Chip>)}
+        </div>
+        <p className="mt-5 whitespace-pre-wrap text-sm leading-relaxed text-soft">{(issue?.description ?? task.prompt).trim() || 'No description'}</p>
+        {issues && issues.length > 0 && <section className="mt-6 border-t border-line pt-4">
+          <h3 className="mb-2 text-xs font-medium text-dim">Sub-issues · {issues.filter((entry) => entry.status === 'complete').length}/{issues.length}</h3>
+          <ul className="space-y-2">{issues.map((entry) => <li key={entry.id} className="flex items-center gap-2 text-[13px]">
+            <Glyph glyph={ISSUE_GLYPH[entry.status]} tone={ISSUE_STATUS[entry.status].tone} label={ISSUE_STATUS[entry.status].label} />
+            {entry.title}
+          </li>)}</ul>
+        </section>}
+        {issue && issue.checklist.length > 0 && <section className="mt-5">
+          <h3 className="text-xs font-medium text-dim">Checklist</h3>
+          <ul className="mt-2 list-disc space-y-1 pl-4 text-sm">{issue.checklist.map((entry, index) => <li key={index}>{entry}</li>)}</ul>
+        </section>}
+        {issue?.validation && <p className="mt-4 whitespace-pre-wrap text-sm text-soft">{issue.validation}</p>}
+        <dl className="mt-6 grid grid-cols-[auto_1fr] items-center gap-x-5 gap-y-2 border-t border-line pt-4 text-xs text-soft">
+          <dt className="text-dim">{issue ? 'Issue status' : 'Task status'}</dt>
+          <dd className="flex items-center gap-2"><Glyph {...status} />{status.label}</dd>
+          {task.model && <><dt className="text-dim">Model</dt><dd className="font-mono">{task.model}</dd></>}
+          {task.branchName && <><dt className="text-dim">Branch</dt><dd className="font-mono">{task.branchName}</dd></>}
+          <dt className="text-dim">Task started</dt><dd>{new Date(task.startedAt).toLocaleString()}</dd>
+        </dl>
+      </div>
+      <footer className="flex shrink-0 justify-end border-t border-line px-4 py-3">
+        <button type="button" className={cn(btn.primary, 'inline-flex items-center gap-2')} onClick={onOutput}>
+          <Icon icon="terminal" size={14} />Open output
+        </button>
+      </footer>
+    </div>
   </dialog>
 }

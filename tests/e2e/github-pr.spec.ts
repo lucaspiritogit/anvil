@@ -78,6 +78,7 @@ for (const [platform, modifier] of [['darwin', 'Meta'], ['linux', 'Control']] as
     await expect.poll(() => page.evaluate(() => (window as unknown as { openedPullRequestUrls: string[] }).openedPullRequestUrls))
       .toEqual(['https://github.com/developer/anvil/pull/42'])
     await reviewTask.click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Open output' }).click()
     await expect(page.getByRole('heading', { name: 'Review sidebar changes', exact: true })).toBeVisible()
     await board.click()
     await reviewTask.click({ button: 'right' })

@@ -63,3 +63,32 @@ export function boardItems({ workspaceId, tasks, cards, snapshots, sessionId }: 
   for (const items of Object.values(columns)) items.sort((first, second) => second.at - first.at)
   return columns
 }
+
+export type WorkItem = Exclude<BoardItem, { kind: 'card' }>
+export type BoardPlacements = Record<string, { source: BoardColumnId; target: BoardColumnId }>
+
+export function boardKey(item: BoardItem): string {
+  if (item.kind === 'issue') return `issue:${item.task.id}:${item.id}`
+  return `${item.kind}:${item.id}`
+}
+
+export function placeBoardItems(original: Record<BoardColumnId, BoardItem[]>, placements: BoardPlacements) {
+  const stale: string[] = []
+  if (!Object.keys(placements).length) return { columns: original, stale }
+  const columns = { ...original }
+  for (const { id } of BOARD_COLUMNS) columns[id] = []
+  for (const { id } of BOARD_COLUMNS) {
+    for (const item of original[id]) {
+      const key = boardKey(item)
+      const placement = placements[key]
+      if (placement && item.kind !== 'card' && placement.source === id && BOARD_COLUMNS.some(({ id }) => id === placement.target)) {
+        columns[placement.target].push(item)
+      } else {
+        if (placement) stale.push(key)
+        columns[id].push(item)
+      }
+    }
+  }
+  for (const items of Object.values(columns)) items.sort((first, second) => second.at - first.at)
+  return { columns, stale }
+}

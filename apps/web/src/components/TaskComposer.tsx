@@ -17,8 +17,7 @@ import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import { ComposerMachinePicker, useComposerMachine } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
-import { CREW_PATTERN_LABEL, CREW_PROMPT_PREFIXES, DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, normalizeCrewWorkflow, parseCrewPrefix, type CrewSeat, type CrewWorkflow } from '@anvil/protocol/crews'
-import { ComposerCrewPicker } from './ComposerCrewPicker'
+import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewSeat } from '@anvil/protocol/crews'
 
 const successDuration = 1800
 const stampDuration = 6000
@@ -29,24 +28,6 @@ const CHECKOUT_MODE_KEY = 'anvil.composerCheckoutMode'
 
 export function readCheckoutMode(): TaskCheckoutMode {
   try { return window.localStorage.getItem(CHECKOUT_MODE_KEY) === 'local' ? 'local' : 'worktree' } catch { return 'worktree' }
-}
-
-const CREW_CHOICE_KEY = 'anvil.composerCrewChoice'
-
-interface CrewChoice { key: string; workflow?: CrewWorkflow }
-
-function readCrewChoice(): CrewChoice | null {
-  try {
-    const raw = window.localStorage.getItem(CREW_CHOICE_KEY)
-    if (!raw) return null
-    const value = JSON.parse(raw) as { key?: unknown; workflow?: unknown }
-    if (typeof value.key !== 'string') return null
-    return { key: value.key, ...(value.workflow ? { workflow: normalizeCrewWorkflow(value.workflow) } : {}) }
-  } catch { return null }
-}
-
-function writeCrewChoice(choice: CrewChoice): void {
-  try { window.localStorage.setItem(CREW_CHOICE_KEY, JSON.stringify(choice)) } catch {}
 }
 
 const CODE_FILE_EXTENSION = /\.(ts|tsx|js|jsx|mjs|cjs|json|html|css|scss|xml|yml|yaml|toml|sh|py|rs|go|sql|rb|java|c|cpp|h|hpp)$/i
@@ -102,19 +83,10 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const [switchingBranch, setSwitchingBranch] = useState(false)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
   const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
-  const [savedChoice, setSavedChoice] = useState<CrewChoice | null>(readCrewChoice)
-  const choice = savedChoice && (isCrewPatternChoice(savedChoice.key) || crewDefaults.presets.some((entry) => crewPresetKey(entry) === savedChoice.key)) ? savedChoice : null
-  const crewOverride = choice?.workflow ?? null
-  const selection = choice?.key ?? crewDefaults.defaultWorkflow ?? 'single'
+  const selection = crewDefaults.defaultWorkflow ?? 'single'
   const preset = crewDefaults.presets.find((entry) => crewPresetKey(entry) === selection)
   const crewPattern = preset?.pattern ?? (isCrewPatternChoice(selection) ? selection : 'single')
-  const crewWorkflow = crewOverride ?? preset?.workflow ?? crewDefaults.workflow
-  const updateChoice = (next: CrewChoice): void => {
-    setSavedChoice(next)
-    writeCrewChoice(next)
-  }
-  const selectWorkflow = (key: string): void => updateChoice({ key })
-  const setCrewOverride = (workflow: CrewWorkflow | null): void => updateChoice(workflow ? { key: selection, workflow } : { key: selection })
+  const crewWorkflow = preset?.workflow ?? crewDefaults.workflow
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
     setCheckoutModeState(mode)
     try { window.localStorage.setItem(CHECKOUT_MODE_KEY, mode) } catch {}
@@ -174,14 +146,9 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
   const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
   const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
-  const modelPickerShown = Boolean(crewUnavailable) || (crewPattern === 'single' && !preset && !crewWorkflow.roles.builder?.length)
+  const modelPickerShown = primary === builderSeat
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
-    ...(crewUnavailable ? [] : Object.entries(CREW_PROMPT_PREFIXES).map(([name, crewChoice]): SlashSetting => ({
-      id: `crew:${crewChoice}`, name, keywords: 'workflow crew',
-      description: `Workflow: ${CREW_PATTERN_LABEL[crewChoice]}${selection === crewChoice ? ' · current' : ''}`,
-      apply: () => selectWorkflow(crewChoice)
-    }))),
     ...(projectId && !session ? [
       { id: 'checkout:worktree', name: '/worktree', keywords: 'isolated branch checkout', description: `Run in an isolated worktree${checkoutMode === 'worktree' ? ' · current' : ''}`, apply: () => setCheckoutMode('worktree') },
       { id: 'checkout:local', name: '/local', keywords: 'current checkout', description: `Run in the current checkout${checkoutMode === 'local' ? ' · current' : ''}`, apply: () => setCheckoutMode('local') }
@@ -241,7 +208,6 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         void openTask(task.id)
       } else if (mounted.current) {
         attachments.reset()
-        if (crewOverride) updateChoice({ key: selection })
         const project = useStore.getState().projects.find((entry) => entry.id === task?.projectId)?.name ?? 'no project'
         const stamp = task ? { id: task.id, title: taskName(task), project } : null
         setCreated(stamp)
@@ -325,7 +291,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         <fieldset disabled={busy} className="min-w-0">
           {session && (
             <p className="flex items-center gap-2 px-5 pt-3 font-mono text-[11px] text-dim max-[700px]:px-4">
-              <Icon icon="waypoints" size={13} className="shrink-0 text-ember-400" aria-hidden="true" />
+              <Icon icon="p-session" size={16} className="shrink-0 text-ember-400" aria-hidden="true" />
               <span className="min-w-0 truncate"><span className="text-ember-400">Session</span> · stays open, never archives on its own, starts tasks for you</span>
               <button
                 type="button"
@@ -410,11 +376,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
             >
               <Icon icon="plus" size={17} aria-hidden="true" />
             </button>
-            {crewUnavailable ? modelPicker : <ComposerCrewPicker pattern={crewPattern} selection={selection} defaults={crewDefaults}
-              onSelect={selectWorkflow} workflow={crewWorkflow} onWorkflowChange={setCrewOverride}
-              modified={!!crewOverride} agents={agents} builder={builderSeat}>
-              {modelPicker}
-            </ComposerCrewPicker>}
+            {modelPickerShown && modelPicker}
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
               <button
                 type="submit"

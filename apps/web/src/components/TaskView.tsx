@@ -297,12 +297,13 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       comments={comments} draft={draft} onDraftChange={setDraft} deliveryLabels={DELIVERY_LABEL} />
   )
 
-  const floating = !isTaskSettled(task)
+  const showComposer = !isTaskSettled(task)
+  const floating = showComposer && !browser.shown
   const composerRef = useRef<HTMLDivElement>(null)
   const [composerHeight, setComposerHeight] = useState(0)
   useLayoutEffect(() => {
     const element = composerRef.current
-    if (!element) return
+    if (!floating || !element) return
     const measure = (): void => setComposerHeight(element.offsetHeight)
     measure()
     const observer = new ResizeObserver(measure)
@@ -419,7 +420,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           hint="The agent shares this browser through anvil_browser." />}
       </div>
 
-      {floating ? <div ref={composerRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-20"><TaskSteeringComposer
+      {showComposer ? <div ref={composerRef} className={cn('pointer-events-none z-20',
+        floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}><TaskSteeringComposer
         key={`composer-${task.id}`}
         task={task}
         workers={crewTask ? crew.snapshot?.workers : undefined}

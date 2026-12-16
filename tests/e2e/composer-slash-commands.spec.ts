@@ -22,7 +22,9 @@ async function openComposer(page: Page) {
 test('slash picker lists settings and agent skills, filters and inserts a skill', async ({ page }, testInfo) => {
   const { composer, prompt, list } = await openComposer(page)
   await prompt.pressSequentially('/')
-  await expect(list.getByRole('group', { name: 'Settings' }).getByRole('option', { name: '/verify', exact: true })).toBeVisible()
+  const settings = list.getByRole('group', { name: 'Settings' })
+  await expect(settings.getByRole('option', { name: '/model', exact: true })).toBeVisible()
+  await expect(settings.getByRole('option', { name: '/verify', exact: true })).toHaveCount(0)
   await expect(list.getByRole('group', { name: 'Skills & commands' }).getByRole('option', { name: '$review', exact: true })).toBeVisible()
   await expect(prompt).toHaveAttribute('aria-expanded', 'true')
   await page.screenshot({ path: testInfo.outputPath('slash-picker.png') })
@@ -51,22 +53,14 @@ test('slash picker lists settings and agent skills, filters and inserts a skill'
 })
 
 test('slash picker settings change composer state and remove the typed token', async ({ page }) => {
-  const { composer, prompt, list } = await openComposer(page)
+  const { prompt } = await openComposer(page)
   await prompt.fill('Fix the login form ')
-  await prompt.pressSequentially('/veri')
-  await list.getByRole('option', { name: '/verify', exact: true }).click()
-  await expect(prompt).toHaveValue('Fix the login form ')
-  await expect(composer.getByRole('button', { name: 'Workflow: Builder + verifier' })).toBeVisible()
-
   await prompt.pressSequentially('/local')
   await prompt.press('Enter')
   await expect(prompt).toHaveValue('Fix the login form ')
   await expect(page.getByRole('button', { name: 'Execution location' })).toContainText('Local checkout')
   await expect.poll(() => page.evaluate(() => window.composerTest.starts.length)).toBe(0)
 
-  await prompt.pressSequentially('/sing')
-  await prompt.press('Enter')
-  await expect(composer.getByRole('button', { name: 'Workflow: Single' })).toBeVisible()
   await prompt.pressSequentially('/model')
   await prompt.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Choose model', exact: true })).toBeVisible()

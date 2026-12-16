@@ -423,7 +423,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             disabled={sending || unavailable || !message.trim() || attachments.pending}
             onClick={() => void startChild()}
           >
-            <Icon icon="p-branch" size={14} aria-hidden="true" className="shrink-0" />
+            <Icon icon="p-task" size={16} aria-hidden="true" className="shrink-0" />
             <span className="truncate">As new task</span>
           </button>}
           <span className="ml-auto flex shrink-0 items-center gap-1">

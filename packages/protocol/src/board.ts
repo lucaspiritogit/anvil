@@ -1,4 +1,4 @@
-export const BOARD_CARD_STATUSES = ['backlog', 'todo'] as const
+export const BOARD_CARD_STATUSES = ['backlog', 'todo', 'in-review', 'done', 'canceled'] as const
 export const BOARD_CARD_PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
 
 export type BoardCardStatus = typeof BOARD_CARD_STATUSES[number]

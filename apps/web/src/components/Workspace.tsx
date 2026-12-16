@@ -17,6 +17,7 @@ export function Workspace({ mobileNavigation, mobileNavigationOpen, navigationBu
   onToggleNavigation: () => void
 }): JSX.Element {
   const projects = useStore((s) => s.projects)
+  const workspaceId = useStore((s) => s.activeWorkspaceId)
   const activeProjectId = useStore((s) => s.activeProjectId)
   const view = useStore((s) => s.view)
   const tasks = useStore((s) => s.tasks)
@@ -43,7 +44,7 @@ export function Workspace({ mobileNavigation, mobileNavigationOpen, navigationBu
           <ProjectOverview project={project} />
         )}
         {view.kind === 'analytics' && <Suspense fallback={null}><AnalyticsPage /></Suspense>}
-        {view.kind === 'board' && <BoardPage sessionId={view.sessionId} />}
+        {view.kind === 'board' && <BoardPage key={workspaceId} sessionId={view.sessionId} />}
         {view.kind === 'ship-queue' && <ShipQueue />}
         {activeTask && <TaskView key={`${activeTask.id}:${view.kind === 'task' ? view.panel ?? 'default' : 'default'}`} task={activeTask}
           initialPanel={view.kind === 'task' ? view.panel : undefined} />}

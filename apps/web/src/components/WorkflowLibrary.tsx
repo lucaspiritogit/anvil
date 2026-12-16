@@ -5,14 +5,13 @@ import {
 } from '@anvil/protocol/crews'
 import type { AgentDefinition } from '@anvil/protocol/types'
 import { Icon, type IconName } from '../icons'
-import { ComposerOptionTooltip } from './ComposerOptionTooltip'
 import { btn, cn, field } from '../ui'
 import { CrewLimits, CrewWorkflowEditor } from './CrewWorkflowEditor'
 import { CrewSkills } from './CrewSkills'
 import { MenuSelect } from './MenuSelect'
 
-export const choices: CrewPatternChoice[] = ['auto', ...AVAILABLE_CREW_PATTERNS]
-export const workflowLabel = (pattern: CrewPatternChoice): string => pattern === 'auto' ? 'Auto' : CREW_PATTERN_LABEL[pattern]
+const choices: CrewPatternChoice[] = ['auto', ...AVAILABLE_CREW_PATTERNS]
+const workflowLabel = (pattern: CrewPatternChoice): string => pattern === 'auto' ? 'Auto' : CREW_PATTERN_LABEL[pattern]
 const descriptions: Record<CrewPatternChoice, string> = {
   auto: 'Let Anvil choose', single: 'One builder', 'builder-verifier': 'Build, then check',
   lanes: 'Split work in parallel', 'best-of-n': 'Compare attempts', council: 'Vote on a plan', 'super-team': 'Plan, build, verify and review'
@@ -21,22 +20,11 @@ const icons: Record<CrewPatternChoice, IconName> = {
   auto: 'sparkles', single: 'bot', 'builder-verifier': 'shield-check', lanes: 'git-branch',
   'best-of-n': 'layers', council: 'users', 'super-team': 'waypoints'
 }
-const details: Record<CrewPatternChoice, string> = {
-  auto: 'Anvil assesses the task and chooses a workflow before work begins.',
-  single: 'One agent handles the task from start to finish.',
-  'builder-verifier': 'One agent builds the solution. A second agent checks it against your request.',
-  lanes: 'Agents work on separate parts of the task in parallel, then combine their changes.',
-  'best-of-n': 'Several agents tackle the same task independently. Checks help pick the strongest result.',
-  council: 'Models propose different plans and vote on which one to build.',
-  'super-team': 'A team plans the work, builds the solution, verifies it and reviews the changes.'
+function WorkflowMark({ pattern }: { pattern: CrewPatternChoice }): JSX.Element {
+  return <Icon icon={icons[pattern]} size={16} className="shrink-0 text-accent" />
 }
 
-export function WorkflowMark({ pattern, size = 16 }: { pattern: CrewPatternChoice; size?: number }): JSX.Element {
-  return <Icon icon={icons[pattern]} size={size} className="shrink-0 text-accent" />
-}
-
-export function WorkflowList({ defaults, selected, onPick, compact = false }: {
-  compact?: boolean
+function WorkflowList({ defaults, selected, onPick }: {
   defaults: CrewDefaults
   selected?: string
   onPick: (key: string, pattern: CrewPatternChoice, preset?: CrewPreset) => void
@@ -45,26 +33,21 @@ export function WorkflowList({ defaults, selected, onPick, compact = false }: {
     const key = preset ? crewPresetKey(preset) : pattern
     const label = preset?.name ?? workflowLabel(pattern)
     const active = selected === key
-    const button = (tooltipId?: string): JSX.Element => <button key={key} type="button" aria-pressed={active}
-      aria-describedby={tooltipId} onClick={() => onPick(key, pattern, preset)}
-      className={cn('flex w-full items-center border-l-2 px-3 text-left hover:bg-hover focus-visible:outline-accent',
-        compact ? 'h-9 gap-2.5 text-[13px]' : 'min-h-10 gap-3 text-sm',
+    return <button key={key} type="button" aria-pressed={active}
+      onClick={() => onPick(key, pattern, preset)}
+      className={cn('flex min-h-10 w-full items-center gap-3 border-l-2 px-3 text-left text-sm hover:bg-hover focus-visible:outline-accent',
         active ? 'border-accent bg-ember-950' : 'border-transparent')}>
       <WorkflowMark pattern={pattern} />
       <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
-      {compact ? active && <Icon icon="check" size={14} className="text-accent" />
-        : <span className="max-w-[44%] truncate text-xs text-dim">{preset ? workflowLabel(pattern) : descriptions[pattern]}</span>}
+      <span className="max-w-[44%] truncate text-xs text-dim">{preset ? workflowLabel(pattern) : descriptions[pattern]}</span>
     </button>
-    if (!compact) return button()
-    return <ComposerOptionTooltip key={key} side title={preset ? `${label} · ${workflowLabel(pattern)}` : label}
-      description={details[pattern]}>{button}</ComposerOptionTooltip>
   }
   return <div>
     {defaults.presets.length > 0 && <>
       <h4 className={caption}>Saved workflows</h4>
       {defaults.presets.map((preset) => row(preset.pattern, preset))}
     </>}
-    {(!compact || defaults.presets.length > 0) && <h4 className={caption}>Built-in workflows</h4>}
+    <h4 className={caption}>Built-in workflows</h4>
     {choices.map((pattern) => row(pattern))}
   </div>
 }

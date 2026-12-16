@@ -108,6 +108,12 @@ function body(svg: string): string {
 }
 
 const prototypeArtwork = {
+  'p-grid': '<path fill="currentColor" shape-rendering="crispEdges" d="M1 1h6v6H1zm8 0h6v6H9zM1 9h6v6H1zm8 0h2v2H9zm4 0h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2H9zm4 0h2v2h-2z"/>',
+  'p-pulse': '<path fill="currentColor" shape-rendering="crispEdges" d="M0 7h3V5h1V2h2v3h1v3h1v3h1V8h1V5h2v2h4v2h-5v2h-1v3H7v-2H6V9H5V7H4v2H0z"/>',
+  'p-alert': '<path fill="currentColor" fill-rule="evenodd" shape-rendering="crispEdges" d="M6 1h4v2h2v2h2v2h2v2h-2v2h-2v2h-2v2H6v-2H4v-2H2V9H0V7h2V5h2V3h2zm1 3v5h2V4zm0 6v2h2v-2z"/>',
+  'p-complete': '<path fill="currentColor" shape-rendering="crispEdges" d="M13 2h2v3h-2v2h-2v2H9v2H7v2H5v-2H3V9H1V6h2v1h2v2h2V8h2V6h2V4h2z"/>',
+  'p-session': '<g fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M3 1h10v1h2v2h1v6h-1v2h-2v1H7v1H5v1H2v-3H1v-2H0V4h1V2h2zM3 3v1H2v6h2v3h1v-1h1v-1h7v-1h1V4h-1V3z"/><path d="M4 6h2v2H4zm3 0h2v2H7zm3 0h2v2h-2z"/><path opacity=".55" d="M3 9h1v1H3zm2 0h1v1H5zm2 0h1v1H7zm2 0h1v1H9zm2 0h1v1h-1z"/></g>',
+  'p-task': '<g fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M5 0h6v2h3v1h1v12h-1v1H2v-1H1V3h1V2h3zM3 4v10h10V4h-2v1H5V4zm4-2v1h2V2z"/><path d="M10 6h2v2h-1v1h-1v1H9v1H8v1H6v-1H5v-1H4V8h2v1h1v1h1V9h1V8h1z"/><path opacity=".55" d="M3 12h1v1H3zm1 1h1v1H4zm6 0h1v1h-1zm1-1h1v1h-1zm1 1h1v1h-1z"/></g>',
   'p-chev': body(pChev),
   'p-shell': body(pShell),
   'p-thought': body(pThought),

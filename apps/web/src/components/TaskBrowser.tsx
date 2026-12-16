@@ -220,18 +220,15 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
     const measure = (): Promise<void> => {
       animationFrame = 0
       const bounds = frame.getBoundingClientRect()
-      const width = Math.max(0, Math.round(Math.min(bounds.width, window.innerWidth - bounds.x)))
-      const height = Math.max(0, Math.round(Math.min(bounds.height, window.innerHeight - bounds.y)))
+      const x = Math.max(0, Math.ceil(bounds.left))
+      const y = Math.max(0, Math.ceil(bounds.top))
+      const width = Math.max(0, Math.floor(Math.min(bounds.right, window.innerWidth)) - x)
+      const height = Math.max(0, Math.floor(Math.min(bounds.bottom, window.innerHeight)) - y)
       setFrameSize((current) => current?.width === width && current.height === height ? current : { width, height })
       return place({
         taskId,
         visible: width >= 1 && height >= 1,
-        bounds: {
-          x: Math.max(0, Math.round(bounds.x)),
-          y: Math.max(0, Math.round(bounds.y)),
-          width,
-          height
-        },
+        bounds: { x, y, width, height },
         zoom,
         fit: fitted
       })
@@ -337,13 +334,13 @@ export function BrowserPane({ state, visible, onClose, hint }: { state: BrowserO
 
   return (
     <section ref={paneRef} aria-label="Browser"
-      style={expanded ? undefined : fitted
-        ? paneSize ? { width: paneSize.width + BROWSER_HANDLE_WIDTH, height: paneSize.height + BROWSER_HEADER_HEIGHT } : undefined
-        : { width: `${ratio * 100}%` }}
-      className={cn('@container flex min-h-0 shrink-0 flex-col overflow-hidden border-line bg-canvas',
-        expanded ? 'absolute inset-0 z-20 h-full w-full' : 'relative self-start pl-2',
-        !expanded && !fitted && 'h-full self-stretch',
-        !expanded && fitted && !paneSize && 'h-full w-[48%]')}>
+      style={expanded ? undefined : {
+        maxWidth: `max(${BROWSER_MIN_WIDTH_RATIO * 100}%, 100% - ${BROWSER_MIN_SIBLING_WIDTH}px)`,
+        width: fitted && paneSize ? paneSize.width + BROWSER_HANDLE_WIDTH : `${ratio * 100}%`,
+        height: fitted && paneSize ? paneSize.height + BROWSER_HEADER_HEIGHT : '100%'
+      }}
+      className={cn('@container flex max-h-full min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-line bg-canvas',
+        expanded ? 'absolute inset-0 z-20 h-full w-full' : 'relative self-start pl-2')}>
       {!expanded && <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize browser pane"
         aria-valuemin={Math.round(BROWSER_MIN_WIDTH_RATIO * 100)} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)}
         title="Drag to resize · double-click to reset"

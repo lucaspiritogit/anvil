@@ -35,6 +35,7 @@ test('switching to another task resets the active tab to Output', async ({ page 
   await page.getByRole('tab', { name: /^Changes/ }).click()
   await page.getByRole('button', { name: 'Board', exact: true }).click()
   await page.getByRole('main').getByRole('button', { name: 'Open task: Build streaming support', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Open output' }).click()
   await expect(page.getByRole('tab', { name: 'Output', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
   await expect(page.getByRole('tab', { name: /^Changes/ })).toBeEnabled()

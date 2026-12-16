@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { BoardCard } from '@anvil/protocol/board'
 import type { Issue, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
-import { boardItems, taskColumn } from '../apps/web/src/components/board-items'
+import { boardItems, placeBoardItems, taskColumn } from '../apps/web/src/components/board-items'
 
 const makeTask = (id: string, patch: Partial<Task> = {}): Task => ({
   workspaceId: 'ws-1',
@@ -100,4 +100,29 @@ test('unfinished sub-issues of a cancelled task are canceled too', () => {
   })
   expect(columns.canceled.map((item) => item.id)).toEqual(['cancelled', 'left'])
   expect(columns.done.map((item) => item.id)).toEqual(['finished'])
+})
+
+test('board moves keep execution state intact and expire on workflow transitions', () => {
+  const task = makeTask('build', { status: 'running', deliveryStatus: 'working' })
+  const issue = makeIssue('check', 'queued')
+  const snapshot: TaskIssueSnapshot = {
+    parent: { id: 'parent', anvilTaskId: task.id, title: 'Parent', description: '' },
+    children: [issue]
+  }
+  const input = { workspaceId: task.workspaceId, tasks: [task], cards: [], snapshots: new Map([[task.id, snapshot]]) }
+  const placements = {
+    'task:build': { source: 'in-progress', target: 'backlog' },
+    'issue:build:check': { source: 'todo', target: 'in-review' }
+  } as const
+  const result = placeBoardItems(boardItems(input), placements)
+  expect(ids(result.columns)).toMatchObject({ backlog: ['build'], 'in-review': ['check'], todo: [], 'in-progress': [] })
+  expect(result.stale).toEqual([])
+  expect(task.status).toBe('running')
+  expect(issue.status).toBe('queued')
+  task.status = 'succeeded'
+  task.deliveryStatus = 'reviewable'
+  issue.status = 'complete'
+  const updated = placeBoardItems(boardItems(input), placements)
+  expect(ids(updated.columns)).toMatchObject({ backlog: [], 'in-review': ['build'], done: ['check'] })
+  expect(updated.stale.sort()).toEqual(Object.keys(placements).sort())
 })

@@ -24,71 +24,91 @@ function readCollapsed(): Set<string> {
 
 function QuietSearch({ value, onChange }: { value: string; onChange: (value: string) => void }): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
-  const [focused, setFocused] = useState(false)
-  const engaged = focused || value !== ''
+  const [expanded, setExpanded] = useState(false)
+  const engaged = expanded || value !== ''
+  const close = (): void => {
+    onChange('')
+    setExpanded(false)
+    inputRef.current?.blur()
+  }
   return (
-    <div className="flex h-8 min-w-0 flex-1 items-center">
-      <button
+    <>
+      {engaged && <button
         type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        title="Search sessions and tasks (/)"
-        className={cn('grid size-8 shrink-0 place-items-center hover:text-fg', engaged ? 'text-soft' : 'text-faint')}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => inputRef.current?.focus()}
+        title="Close search (Esc)"
+        aria-label="Close search"
+        className={cn(ICON_BUTTON, 'rounded-ui-sm bg-ember-950 text-accent')}
+        onClick={close}
       >
-        <Icon icon="search" size={14} aria-hidden="true" />
-      </button>
-      <input
-        ref={inputRef}
-        type="search"
-        aria-label="Search tasks"
-        title={engaged ? undefined : 'Search sessions and tasks (/)'}
-        autoComplete="off"
-        spellCheck={false}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape') return
-          event.preventDefault()
-          onChange('')
-          event.currentTarget.blur()
-        }}
-        className={cn(
-          'h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-fg caret-accent outline-none [&::-webkit-search-cancel-button]:appearance-none',
-          !engaged && 'cursor-pointer'
+        <Icon icon="search" size={15} />
+      </button>}
+      <div className={cn('relative flex h-8 items-center', engaged
+        ? 'order-last mt-1.5 w-full gap-2 rounded-ui-sm border border-line-strong bg-raised pl-2 focus-within:border-accent'
+        : 'w-8 shrink-0 justify-center text-dim hover:bg-hover hover:text-fg')}>
+        {!engaged && <Icon icon="search" size={15} className="pointer-events-none absolute" />}
+        <input
+          ref={inputRef}
+          type="search"
+          aria-label="Search tasks"
+          title={engaged ? undefined : 'Search sessions and tasks (/)'}
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onFocus={() => setExpanded(true)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            close()
+          }}
+          className={cn(
+            'h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-fg caret-accent outline-none [&::-webkit-search-cancel-button]:appearance-none',
+            !engaged && 'w-full cursor-pointer'
+          )}
+        />
+        {engaged && !value && <kbd aria-hidden="true" className="mr-2 font-mono text-[10px] text-faint">Esc</kbd>}
+        {value && (
+          <button type="button" className="grid size-7 shrink-0 place-items-center text-faint hover:text-fg" aria-label="Clear search" title="Clear search" onClick={() => { onChange(''); inputRef.current?.focus() }}>
+            <Icon icon="x" size={13} aria-hidden="true" />
+          </button>
         )}
-      />
-      {value && (
-        <button type="button" className="grid size-7 shrink-0 place-items-center text-faint hover:text-fg" aria-label="Clear search" title="Clear search" onClick={() => { onChange(''); inputRef.current?.focus() }}>
-          <Icon icon="x" size={13} aria-hidden="true" />
-        </button>
-      )}
-    </div>
+      </div>
+    </>
   )
+}
+
+const FILTER_ICONS: Record<SidebarFilter, IconName> = {
+  all: 'p-grid',
+  active: 'p-pulse',
+  'needs-you': 'p-alert',
+  done: 'p-complete'
 }
 
 function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; counts: Record<SidebarFilter, number>; onChange: (filter: SidebarFilter) => void }): JSX.Element {
   return (
-    <div role="tablist" aria-label="Filter sessions and tasks" className="flex shrink-0 gap-0.5 px-2 pb-1.5">
+    <div role="tablist" aria-label="Filter sessions and tasks" className="mr-1 grid min-w-0 flex-1 grid-cols-4 gap-0.5 border-r border-line pr-1">
       {SIDEBAR_FILTERS.map((option) => {
         const selected = option.id === filter
+        const count = counts[option.id]
         return (
           <button
             key={option.id}
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-label={`${option.label} ${count}`}
             className={cn(
-              'flex h-7 items-center gap-1.5 px-2 text-[12.5px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent',
-              selected ? 'row-selected text-fg' : 'text-dim hover:bg-hover hover:text-soft'
+              'group relative flex h-8 min-w-0 items-center justify-center gap-1 rounded-ui-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+              selected ? 'bg-ember-950 text-accent' : 'text-dim hover:bg-hover hover:text-fg'
             )}
             onClick={() => onChange(option.id)}
           >
-            {option.label}
-            <span className={cn('font-mono text-[11px] tabular-nums', selected ? 'text-soft' : 'text-faint')}>{counts[option.id]}</span>
+            <Icon icon={FILTER_ICONS[option.id]} size={16}
+              className={cn('shrink-0', option.id === 'needs-you' && count > 0 && !selected && 'text-warn')} />
+            <span className="truncate font-mono text-[11px] tabular-nums">{count}</span>
+            <span aria-hidden="true" className="pointer-events-none absolute bottom-full z-10 mb-1 hidden whitespace-nowrap rounded-ui-sm border border-line-strong bg-overlay px-2 py-1 text-xs text-fg shadow-md group-hover:block group-focus-visible:block">
+              {option.label}
+            </span>
           </button>
         )
       })}
@@ -208,8 +228,9 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         <Icon icon="layers" size={16} aria-hidden="true" />
         Factories
       </button>
-      <div className="flex shrink-0 items-center gap-1 pl-1.5 pr-2">
-        <QuietSearch value={search} onChange={setSearch} />
+      <div className="relative flex shrink-0 flex-wrap items-center px-2 py-1.5">
+        <FilterTabs filter={filter} counts={tree.counts} onChange={setFilter} />
+        <QuietSearch key={workspaceId} value={search} onChange={setSearch} />
         <button
           type="button"
           className={cn(ICON_BUTTON, 'disabled:text-faint disabled:hover:bg-transparent')}
@@ -221,7 +242,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           <Icon icon="plus" size={16} aria-hidden="true" />
         </button>
       </div>
-      <FilterTabs filter={filter} counts={tree.counts} onChange={setFilter} />
 
       <nav aria-label="Sessions and tasks" className="flex min-h-0 flex-1 flex-col border-t border-line">
         <SidebarTreeList
