@@ -3,6 +3,8 @@ import { Icon } from '../icons'
 import { cn } from '../ui'
 import { useStore } from '../state/store'
 
+export const statusIconButton = 'relative grid size-7 shrink-0 place-items-center rounded-[10px] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent'
+
 export function CaffeineToggle(): JSX.Element {
   const settings = useStore((state) => state.settings)
   const caffeineSave = useStore((state) => state.caffeineSave)
@@ -13,14 +15,12 @@ export function CaffeineToggle(): JSX.Element {
     <div className="relative shrink-0">
       <label
         title={caffeineMode ? 'Caffeine mode is on: the computer and display stay awake while tasks are running' : 'Caffeine mode: keep the computer and display awake while tasks are running'}
-        className={cn('relative flex h-5 cursor-pointer items-center gap-1.5 px-2 hover:bg-hover hover:text-fg',
-          'has-[:focus-visible]:outline has-[:focus-visible]:-outline-offset-1 has-[:focus-visible]:outline-accent has-[:disabled]:cursor-not-allowed')}
+        className={cn('relative grid size-7 cursor-pointer place-items-center rounded-[10px] hover:bg-hover hover:text-fg',
+          'has-[:focus-visible]:outline has-[:focus-visible]:outline-accent has-[:disabled]:cursor-not-allowed', caffeineMode && 'text-accent')}
       >
         <input type="checkbox" aria-label="Caffeine mode" className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
           checked={caffeineMode} disabled={!settings} onChange={(event) => void setCaffeineMode(event.target.checked)} />
-        <Icon icon="coffee" size={12} aria-hidden="true" />
-        <span>awake</span>
-        <span className={caffeineMode ? 'text-accent' : 'text-faint'}>{caffeineMode ? 'on' : 'off'}</span>
+        <Icon icon="coffee" size={14} aria-hidden="true" />
       </label>
       {failed && (
         <p role="alert" className="absolute right-0 bottom-full z-20 mb-2 w-56 font-sans border border-danger/40 bg-danger-tint px-3 py-2 text-[11px] text-danger-text shadow-[0_0_0_1px_var(--color-void)]">
