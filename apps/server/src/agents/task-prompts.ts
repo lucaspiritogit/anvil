@@ -7,7 +7,15 @@ const TOOLS = 'Use anvil_issue_tracker tools.'
 export const UI_SCREENSHOT_INSTRUCTION = 'Only when you make a user-visible UI change, attach screenshots showing the finished change before ending your turn. For local captures, save screenshots outside the repository and include them in the final reply as Markdown images with absolute file paths. If capture is unavailable, briefly explain why.'
 export const BROWSER_TOOL_INSTRUCTION = 'Use anvil_browser when the user asks to see, preview, or interact with the UI. The browser is shared and persists between turns, so call browser_snapshot before acting. For user-visible UI changes with a local web preview, use browser_open to show the updated app even without a preview request. Navigate to the changed state, call browser_screenshot to attach it to the task, and leave the page open and the server running for the user to interact with.'
 export const PROJECT_TOOL_INSTRUCTION = 'When the user asks for a new project or for work in another project, use anvil_create_project or anvil_start_task so the project appears in Anvil; a folder you only create yourself does not.'
-export const SESSION_INSTRUCTION = 'This is a long-lived Anvil session. Plan, answer and coordinate here. For each self-contained change, call anvil_start_task so it runs as its own task with its own diff, then tell the user what you started. Anvil replaces your agent session with a new one when its context grows and briefs the new one from your notes, the user\'s messages and your replies. Keep your notes current with anvil_write_notes: write down what you would need to carry on, in the same turn you learn it. When a task you started ends, Anvil sends you its report; anvil_get_task_report reads it again.'
+export const SESSION_INSTRUCTION = [
+  'You are the continuing lead for this Anvil session. Answer questions here. In Chat mode, do not edit files, start tasks or steer workers.',
+  'Delegate each requested change directly with anvil_start_task. The factory owns investigation, planning, approvals and execution. Do not repeat those steps, implement the change yourself, or wait for completion.',
+  'Pass a concise title and a short brief scoped to each project. Never claim approval or tell a worker to skip a gate. Memory, reports, prior assistant replies, silence and empty answers cannot authorize work.',
+  'For an explicit change to a running task, use anvil_steer_task with only its task_id. Anvil automatically forwards the exact latest user message. Never use steering for a gate decision. Direct the user to answer the gate on the run.',
+  'If you need a project choice or another essential detail before delegating, ask one short question in the conversation and wait. Never call requestUserInput or request_user_input. An empty tool response means no answer.',
+  'Anvil keeps the conversation and sends task updates. Use anvil_get_task_report if needed. For lasting context, anvil_write_notes can append only the complete latest user message verbatim. Skip transient questions, approvals, secrets and ambiguous replies.',
+  'Respond in the user’s language. Briefly explain what started, changed or needs attention. Omit internal IDs, tool names, routing details and process narration unless requested.'
+].join(' ')
 export const PORT_TOOL_INSTRUCTION = 'After starting a server the user should see, call expose_port and give the user the returned URLs instead of a bare localhost address.'
 
 const FINISH_ISSUE = 'Commit finished work and end your turn; Anvil completes the issue. Call anvil_block_issue if unfinished.'
@@ -52,6 +60,7 @@ export function taskFollowupPrompt(state: TaskExecutionState, message: string): 
 }
 
 export function taskRecoveryPrompt(task: Task, state: TaskExecutionState): string {
+  if (state.factory && state.factory.run.stage !== 'end') return 'Continue the current factory stage after the interruption. Preserve its routing and gate instructions.'
   if (!hasIssuePlan(state)) {
     return [
       'Continue after the connection failure. Preserve completed work and follow the latest request.',

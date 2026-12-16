@@ -103,9 +103,12 @@ function finish() {
   item({ id: 'message', type: 'agentMessage', text: resultText, phase: 'final_answer' })
   item({ id: 'message', type: 'agentMessage', text: resultText, phase: 'final_answer' })
   delta('late duplicate delta')
-  usage(resumed ? 1020 : 20)
-  usage(resumed ? 1040 : 40)
-  usage(resumed ? 1040 : 40)
+  const baseline = !resumed ? 0 : scenario === 'cached-baseline' ? 40 : 1000
+  notify('thread/tokenUsage/updated', { turnId: 'old-turn', tokenUsage: {} })
+  usage(baseline + 20)
+  usage(baseline + 40)
+  usage(baseline + 40)
+  usage(baseline + 20)
   notify('thread/tokenUsage/updated', { threadId: 'other-thread', tokenUsage: {} })
   process.stderr.write('diagnostic\ntrailing diagnostic')
   notify('turn/completed', { turn: turn('completed') })
@@ -210,7 +213,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (resumed) {
       if (message.params.threadId !== threadId) process.exit(26)
       item({ id: 'old', type: 'agentMessage', text: 'old issue evidence' })
-      if (scenario !== 'no-baseline') usage(1000)
+      if (scenario !== 'no-baseline' && scenario !== 'cached-baseline') usage(1000)
     }
     // A shared session-tree ID must not replace the thread resume handle.
     return respond(message.id, { thread: { id: threadId, sessionId: 'session-tree', turns: [{ id: 'old-turn', items: [{ type: 'agentMessage', id: 'old', text: 'old history' }] }] } })

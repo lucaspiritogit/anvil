@@ -5,6 +5,8 @@ import { Icon } from '../icons'
 import { useStore, type TaskPanel } from '../state/store'
 import { btn, cn, toolbar, deliveryTone, ISSUE_STATUS } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
+import { ActiveSessionRuns } from './SessionRunCard'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskHeader } from './TaskHeader'
 import { TaskDetails } from './TaskDetails'
@@ -170,7 +172,8 @@ function ArchivedSession({ taskId }: { taskId: string }): JSX.Element {
 
 export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }: Props): JSX.Element {
   const worktree = !isLocalTask(task)
-  const { snapshot } = useTaskIssues(task.id, worktree)
+  const hasIssues = worktree && !task.factoryRun
+  const { snapshot } = useTaskIssues(task.id, hasIssues)
   const workspaceName = useStore((s) => s.workspaces.find((workspace) => workspace.id === task.workspaceId)?.name ?? task.workspaceId)
   const project = useStore((s) => s.projects.find((item) => item.id === task.projectId))
   const diff = useStore((s) => s.diffsByTask[task.id])
@@ -206,7 +209,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const previewing = !reviewable && hasRunningTaskDiff(task)
   const showsDiff = reviewable || previewing
   const crewTask = Boolean(task.crewPattern)
-  const [activePanel, setActivePanel] = useState<TaskPanel>(crewTask && initialPanel === 'issues' ? 'crew' : initialPanel)
+  const [activePanel, setActivePanel] = useState<TaskPanel>(initialPanel === 'issues' && task.factoryRun ? 'output' : crewTask && initialPanel === 'issues' ? 'crew' : initialPanel)
   const crew = useCrew(task.id, crewTask)
   const crewNeeds = crew.snapshot
     ? crew.snapshot.items.filter((item) => item.kind === 'question').length +
@@ -263,7 +266,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const [paneHidden, setPaneHidden] = useState(() => readPreference(CHANGES_PANE_KEY) !== 'shown')
   const [paneWidth, setPaneWidth] = useState(() => Number(readPreference(CHANGES_WIDTH_KEY)) || 0)
   const split = wide && showsDiff && !paneHidden
-  const sidePanel: TaskPanel | null = crewTask ? 'crew' : worktree ? 'issues' : null
+  const sidePanel: TaskPanel | null = crewTask ? 'crew' : hasIssues ? 'issues' : null
   const panels: readonly TaskPanel[] = split
     ? sidePanel ? ['output', sidePanel] : ['output']
     : sidePanel ? ['output', 'changes', sidePanel] : ['output', 'changes']
@@ -326,6 +329,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           <span className={ISSUE_STATUS[presentation.status].tone}>{presentation.label}: {presentation.issue.title}</span>
         ) : task.deliveryStatus === 'merge_conflict' ? (
           <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>
+        ) : task.factoryRun && (task.factoryRun.waitingFor || task.status === 'running') ? (
+          <span className={cn('truncate font-medium', task.factoryRun.waitingFor ? 'text-warn-text' : 'text-run')}>
+            {task.factoryRun.name} · {task.factoryRun.waitingFor ? 'Needs input' : task.factoryRun.stage}
+          </span>
         ) : worktree && !done ? (
           <span className={cn('flex items-center gap-1.5', openPullRequest ? 'text-ok' : deliveryTone(task.deliveryStatus))}>
             {openPullRequest && <Icon icon="p-pr" size={14} aria-hidden="true" />}
@@ -405,7 +412,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       <div className="relative flex flex-1 min-h-0 min-w-0 flex-col">
       <div className="relative flex flex-1 min-h-0 min-w-0" style={floating && visiblePanel !== 'output' ? { paddingBottom: composerHeight } : undefined}>
-        {worktree && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
+        {hasIssues && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
         {crewTask && <CrewPanel task={task} presentation={presentation} snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
           onOpenChanges={showsDiff && !split ? openChanges : undefined} />}
 
@@ -421,25 +428,28 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       </div>
 
       {showComposer ? <div ref={composerRef} className={cn('pointer-events-none z-20',
-        floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}><TaskSteeringComposer
-        key={`composer-${task.id}`}
-        task={task}
-        workers={crewTask ? crew.snapshot?.workers : undefined}
-        notes={pending}
-        onRemoveNote={(id) => void removeComment(task.id, id)}
-        onSent={() => void loadComments(task.id)}
-        contextControl={{
-          compactVisible: Boolean(supportsCompaction && task.sessionId),
-          busy: compactBusy,
-          disabled: task.status === 'running' || compactBusy || task.deliveryStatus === 'finalizing',
-          error: compactError,
-          contextUsed: task.contextUsed,
-          contextSize: task.contextSize,
-          warningThreshold: settings?.contextCompactionThreshold,
-          danger: Boolean(task.contextCompactionError || /context[._ ]window|context window|context length/i.test(task.error ?? '')),
-          onCompact: () => void compact()
-        }}
-      /></div> : <ArchivedSession key={task.id} taskId={task.id} />}
+        floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}>
+        {isSessionTask(task) && <ActiveSessionRuns key={task.id} sessionId={task.id} />}
+        <TaskSteeringComposer
+          key={`composer-${task.id}`}
+          task={task}
+          workers={crewTask ? crew.snapshot?.workers : undefined}
+          notes={pending}
+          onRemoveNote={(id) => void removeComment(task.id, id)}
+          onSent={() => void loadComments(task.id)}
+          contextControl={{
+            compactVisible: Boolean(supportsCompaction && task.sessionId),
+            busy: compactBusy,
+            disabled: task.status === 'running' || compactBusy || task.deliveryStatus === 'finalizing',
+            error: compactError,
+            contextUsed: task.contextUsed,
+            contextSize: task.contextSize,
+            warningThreshold: settings?.contextCompactionThreshold,
+            danger: Boolean(task.contextCompactionError || /context[._ ]window|context window|context length/i.test(task.error ?? '')),
+            onCompact: () => void compact()
+          }}
+        />
+      </div> : <ArchivedSession key={task.id} taskId={task.id} />}
       </div>
       </div>
       {split && <>

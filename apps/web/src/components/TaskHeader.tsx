@@ -10,6 +10,7 @@ import { cn, toolbar } from '../ui'
 import { taskName } from '../task-name'
 import { AgentIcon } from './AgentIcon'
 import { CopyableText } from './CopyableText'
+import { SessionMemory } from './SessionMemory'
 import { SessionTitle } from './SessionTitle'
 import { StatusGlyph } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -176,13 +177,14 @@ export function TaskHeader({ task, projectName, workspaceName, status, actions, 
         </div>
         <span className="flex shrink-0 items-center gap-2 text-xs @max-[480px]:gap-1.5 @max-[480px]:[&_[data-ship-label]]:hidden">
           {actions}
+          {task.kind === 'session' && <SessionMemory key={task.id} task={task} />}
           {details && <DetailsButton details={details} />}
           <HeaderActions task={task} />
         </span>
       </div>
-      <div className="mt-2">
+      {(task.kind !== 'session' || details?.open) && <div className="mt-2">
         <TaskMeta task={task} />
-      </div>
+      </div>}
     </header>
   )
 }

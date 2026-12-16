@@ -12,6 +12,10 @@ import { btn, cn } from '../ui'
 import { Icon, type IconName } from '../icons'
 import { StreamCursor, TaskActivity } from './TaskActivity'
 import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFollow, jumpLabel, pauseFollow, resumeFollow } from './output-follow'
+import { factoryMessage } from '@anvil/protocol/factories'
+import { SessionRunCard } from './SessionRunCard'
+import { sessionConversation } from './session-conversation'
+import { sessionRunPositions } from './session-runs'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -164,7 +168,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     })
   }, [])
 
-  const rows = useMemo(() => buildRows(events), [events])
+  const [mode, setMode] = useState<OutputMode>('focus')
+  const conversation = task.kind === 'session' && mode === 'focus'
+  const tasks = useStore(state => task.kind === 'session' && visible && mode !== 'raw' ? state.tasks : null)
+  const rows = useMemo(() => {
+    if (conversation) return buildRows(sessionConversation(events ?? [], task.id, tasks ?? []))
+    if (!task.factoryRun) return buildRows(events)
+    return buildRows(events?.map(event => {
+      if (event.category !== 'message') return event
+      const text = factoryMessage(event.text)
+      return text === event.text ? event : { ...event, text }
+    }))
+  }, [events, task.factoryRun, task.id, conversation, tasks])
   const detailIds = useMemo(() => {
     const edits = new Set<string>()
     const results = new Set<string>()
@@ -192,14 +207,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<StepType>>(new Set())
   const normalizedQuery = query.trim().toLowerCase()
   const workerFilter = crew?.workerId ?? null
-  const filtering = silentCategories.size > 0 || hiddenTypes.size > 0 || normalizedQuery.length > 0 || workerFilter !== null
+  const filtering = !conversation && (silentCategories.size > 0 || hiddenTypes.size > 0 || normalizedQuery.length > 0 || workerFilter !== null)
   const eventHidden = useCallback((event: TaskEvent): boolean => {
     if (workerFilter !== null && event.workerId !== workerFilter) return true
     if (silentCategories.has(outputFilterCategory(event))) return true
     return normalizedQuery.length > 0 && !event.text.toLowerCase().includes(normalizedQuery)
   }, [silentCategories, normalizedQuery, workerFilter])
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [mode, setMode] = useState<OutputMode>('focus')
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set())
   const running = task.status === 'running'
   const workerRows = useMemo(() => workerFilter === null ? rows : rows.filter((row) => rowHead(row).workerId === workerFilter), [rows, workerFilter])
@@ -211,11 +225,14 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     }
     return counts
   }, [workerRows])
-  const matchedRows = useMemo(() => rows.filter((row) => !eventHidden(rowHead(row)) && !hiddenTypes.has(rowStepType(row))), [rows, eventHidden, hiddenTypes])
+  const matchedRows = useMemo(() => conversation ? rows : rows.filter((row) => !eventHidden(rowHead(row)) && !hiddenTypes.has(rowStepType(row))), [rows, eventHidden, hiddenTypes, conversation])
   const items = useMemo<StreamItem[]>(() => {
     if (mode === 'raw') return []
     return foldStream(matchedRows, { mode: normalizedQuery ? 'all' : mode, open: openFolds, live: running })
   }, [matchedRows, mode, normalizedQuery, openFolds, running])
+  const showRuns = !embedded && !filtering && history?.loaded
+  const runs = useMemo(() => showRuns && tasks && history ? sessionRunPositions(task.id, tasks, items, history, events) : null,
+    [showRuns, task.id, tasks, items, history, events])
   const displayedRows = useMemo(() => items.flatMap((item) => item.type === 'row' ? [item.row] : []), [items])
   const resultId = useMemo(() => finalResultId(matchedRows, running), [matchedRows, running])
   const raw = useMemo(() => mode === 'raw' ? rawLines(matchedRows.flatMap((row) => row.kind === 'tool' ? [row.use, row.result] : [row.event])) : [], [mode, matchedRows])
@@ -509,7 +526,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       jumpTimer.current = window.setTimeout(() => setJumpNotice(null), 4200)
     }
     if (history.error) return fail()
-    if (mode === 'raw') {
+    if (mode === 'raw' || conversation) {
       setMode('all')
       return
     }
@@ -605,7 +622,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     <MediaActionsProvider value={mediaActions}>
     <section id={embedded ? undefined : 'task-panel-output'} aria-label="Output" className={cn('relative flex flex-1 min-h-0 min-w-0', !visible && 'hidden')}
       onKeyDown={(event) => {
-        if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
+        if (conversation || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
         const target = event.target as HTMLElement
         if (target.closest('input, textarea, select, [contenteditable="true"]')) return
         if (event.key !== 'e' && event.key !== 'r') return
@@ -624,6 +641,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                 </button>
               ))}
             </div>
+            {!conversation && <>
             <div role="group" aria-label="Step types" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {STEP_TYPES.filter((type) => typeCounts.get(type)).map((type) => {
                 const hidden = hiddenTypes.has(type)
@@ -662,12 +680,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               <Icon icon={filtersOpen ? 'p-collapse' : 'p-expand'} size={14} aria-hidden="true" />
               {silentCategories.size > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-accent" />}
             </button>
+            </>}
           </div>
           <nav aria-label="Output history" className={cn('flex flex-wrap items-center gap-2 px-5 pb-1.5 font-mono text-[11px]', !history?.loading && !jumpNotice && 'sr-only')}>
             <span role="status" className="text-dim">{history?.loading ? 'Loading output…' : history?.loaded ? `${filtering ? `${visibleCount} of ` : ''}${events?.length ?? 0} events · ${history.followingLatest ? 'Latest' : 'History'}` : ''}</span>
             {jumpNotice && <span role="status" className="text-warn">{jumpNotice}</span>}
           </nav>
-          {filtersOpen && <div className="max-h-[30vh] overflow-y-auto bg-raised">
+          {!conversation && filtersOpen && <div className="max-h-[30vh] overflow-y-auto bg-raised">
             <div className="flex flex-wrap items-center gap-1.5 px-5 py-2">
               {OUTPUT_FILTER_CATEGORIES.map((category) => {
                 const silent = silentCategories.has(category)
@@ -734,10 +753,10 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               else captureAnchor()
             }}>
             <div ref={headRef} className="-mx-5 flex flex-col gap-2 border-b border-line bg-canvas px-5 pt-3 pb-2">
-              <PromptBlock text={task.prompt} ts={task.startedAt} />
-              <TurnHead worker={turnWorker ?? { agentId: task.agentId, model: task.model }} label={turnWorker?.label ?? task.agentLabel}
+              <PromptBlock text={task.prompt} ts={task.startedAt} conversation={conversation} />
+              {!conversation && <TurnHead worker={turnWorker ?? { agentId: task.agentId, model: task.model }} label={turnWorker?.label ?? task.agentLabel}
                 steps={turn.steps} live={live && !!history?.followingLatest} partial={!!history?.hasOlder} files={turn.files}
-                duration={Math.max(0, (task.endedAt ?? turn.last) - task.startedAt)} />
+                duration={Math.max(0, (task.endedAt ?? turn.last) - task.startedAt)} />}
             </div>
             <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
@@ -756,7 +775,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                         <div key={width} className="h-3 rounded-ui-xs bg-line/60 motion-safe:animate-breathe" style={{ width: `${width}%` }} />
                       ))}
                     </div>}
-                    {history?.loaded && events?.length === 0 && task.status !== 'running' && <p className={PLACEHOLDER}>No output recorded.</p>}
+                    {history?.loaded && !runs?.size && events?.length === 0 && task.status !== 'running' && <p className={PLACEHOLDER}>No output recorded.</p>}
                     {history?.loaded && history.hasOlder && <div className="flex justify-center pt-3">
                       <button className={cn(btn.ghost, 'rounded-ui-md py-1 text-xs')} disabled={!!history.loading} onClick={() => load('older')}>
                         {history.loading === 'older' ? 'Loading earlier…' : 'Load earlier events'}
@@ -765,9 +784,18 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                     {mode === 'raw' && history?.loaded && <RawLog lines={raw} copied={copiedId === RAW_COPY_ID} onCopy={() => copyEvent(RAW_COPY_ID, rawText(raw))} />}
                   </> : item.index === items.length + 1 ? <>
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
-                    {history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
+                    {conversation && history?.followingLatest !== false && running && <div role="status" className="flex items-center gap-2 py-2 text-xs text-dim"><StreamCursor className="text-run" />Working…</div>}
+                    {!conversation && history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
                       steps={turn.steps.length} partial={!!history?.hasOlder} plan={plan} className="mb-2" />}
-                  </> : entry?.type === 'fold' ? <FoldRow fold={entry} railStart={railStart} railEnd={railEnd} onToggle={toggleFold} />
+                  </> : conversation && row?.kind === 'event' ? <div data-event-id={row.event.id} className="group relative my-2">
+                    {row.event.kind === 'delivery'
+                      ? <PromptBlock text={row.event.text} ts={row.event.ts} conversation />
+                      : <div className="py-2 pr-8 font-sans text-[14.5px] leading-[23px] text-fg [overflow-wrap:anywhere]">
+                        <MessageMarkdown text={row.event.text} cwd={task.cwd} />
+                        <CopyButton copied={copiedId === row.event.id} onCopy={() => copyEvent(row.event.id, row.event.text)} />
+                      </div>}
+                    {mediaGroup && <MediaGroupView group={mediaGroup} animate={mediaFresh(mediaGroup)} onOpen={openMedia} className="mt-2" />}
+                  </div> : entry?.type === 'fold' ? <FoldRow fold={entry} railStart={railStart} railEnd={railEnd} onToggle={toggleFold} />
                   : row && (use
                     ? <ToolRow use={use} result={result} permission={row.permission} railStart={railStart} railEnd={railEnd} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
                       open={result && !use.edits?.length ? isExpanded(result) : isExpanded(use)} resultOpen={!!result && isExpanded(result)}
@@ -782,6 +810,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                       animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
                       highlight={highlightId === row.event.id}
                       media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />)}
+                  {runs?.get(item.index)?.map(run => <SessionRunCard key={run.id} task={run} />)}
                 </div>
               })}
             </div>
@@ -795,7 +824,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               else scrollToTail()
             }}>
             {live ? <StreamCursor className="text-run" /> : <Icon icon="p-expand" size={14} aria-hidden="true" className="text-dim" />}
-            <span className="tabular-nums">{jumpLabel(history?.followingLatest ? newCount : 0, live)}</span>
+            <span className="tabular-nums">{jumpLabel(!conversation && history?.followingLatest ? newCount : 0, live)}</span>
           </button>}
         </div>
         {lightboxKey !== null && <MediaLightbox items={media.items} currentKey={lightboxKey} onChange={openMedia} onClose={closeMedia} />}
@@ -844,7 +873,7 @@ function TurnHead({ worker, label, steps, live, partial, files, duration }: {
 
 const promptTimeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 
-function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
+function PromptBlock({ text, ts, conversation }: { text: string; ts: number; conversation: boolean }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [clamped, setClamped] = useState(false)
@@ -859,10 +888,10 @@ function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [expanded, text])
+  }, [expanded, text, conversation])
 
   return (
-    <section role="region" aria-label="Task prompt" tabIndex={0} className="rounded-ui-md bg-raised px-4 py-3 font-sans shadow-[inset_2px_0_0_0_var(--color-accent)] focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent">
+    <section role="region" aria-label={conversation ? 'Your message' : 'Task prompt'} tabIndex={0} className="rounded-ui-md bg-raised px-4 py-3 font-sans shadow-[inset_2px_0_0_0_var(--color-accent)] focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent">
       <div className="mb-1 flex items-center gap-3 font-mono text-[11px] text-dim">
         <span className="flex items-center gap-1.5"><Icon icon="p-user" size={14} aria-hidden="true" />You</span>
         {(clamped || expanded) && <button className="text-ember-400 hover:text-ember-300 hover:underline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
@@ -870,7 +899,7 @@ function PromptBlock({ text, ts }: { text: string; ts: number }): JSX.Element {
         </button>}
         <time className="ml-auto tabular-nums" dateTime={new Date(ts).toISOString()}>{promptTimeFormat.format(ts)}</time>
       </div>
-      <div ref={ref} className={cn('text-sm leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && 'line-clamp-1')}>
+      <div ref={ref} className={cn('text-sm leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere]', !expanded && (conversation ? 'line-clamp-6' : 'line-clamp-1'))}>
         {text}
       </div>
     </section>

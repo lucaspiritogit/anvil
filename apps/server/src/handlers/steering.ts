@@ -1,3 +1,6 @@
+import type { GateDecision } from '@anvil/protocol/factories'
+import { sessionRequest, validateRouting } from '../tasks/factory-run'
+import { resolveTaskFactory } from '../factories'
 import { randomUUID } from 'node:crypto'
 import type { HandlerRegistry } from '../handler-registry'
 import { taskOperationActive, taskOperationKind, withTaskOperation } from '../tasks/operations'
@@ -27,7 +30,7 @@ interface SteeringHandlerDependencies extends TaskContext {
 
 export const STEER_FALLBACK_NOTICE = "Couldn't add your message to the current turn, so it's queued for after it."
 
-type TurnSettings = Pick<TaskQueuedPrompt, 'model' | 'reasoningEffort' | 'media' | 'files' | 'fromAnvil'>
+type TurnSettings = Pick<TaskQueuedPrompt, 'sessionMode' | 'factoryId' | 'model' | 'reasoningEffort' | 'media' | 'files' | 'fromAnvil'> & { gateDecision?: GateDecision }
 
 const STOPPING_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
 
@@ -40,7 +43,7 @@ const STOPPING_DELIVERY = ['preparing', 'finalizing', 'did_not_commit']
 export function registerSteeringHandlers(ipc: HandlerRegistry, {
   store, agentProcesses, gitDelivery, send, recordSystemEvent, resumeTask, acceptTaskResume, rollbackTaskResume,
   turnStopped, onTurnSettled, crews
-}: SteeringHandlerDependencies): void {
+}: SteeringHandlerDependencies) {
   const requireStoppedTask = (task: Task): void => {
     if (task.status === 'running' || agentProcesses.isRunning(task.id) || STOPPING_DELIVERY.includes(task.deliveryStatus)) {
       throw new Error('This task has not finished stopping. Wait and try again.')
@@ -69,9 +72,10 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     attachments?.length
       ? store.taskAttachments.saveFollowup(taskId, attachments).map(({ filename, mimeType, size, path }) => ({ filename, mimeType, size, path }))
       : undefined
-  const enqueue = (taskId: string, message: string, { model, reasoningEffort, media, files }: TurnSettings, notice?: string): void => {
+  const enqueue = (taskId: string, message: string, { model, reasoningEffort, media, files, sessionMode, factoryId }: TurnSettings, notice?: string): void => {
     saveQueue(taskId, [...queueOf(taskId), {
       id: randomUUID(), message, queuedAt: Date.now(),
+      ...(sessionMode ? { sessionMode } : {}), ...(factoryId ? { factoryId } : {}),
       ...(model !== undefined ? { model } : {}), ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       ...(media?.length ? { media: [...media] } : {}),
       ...(files?.length ? { files: [...files] } : {})
@@ -88,19 +92,25 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     }
   }
 
-  const steerLive = async (task: Task, typed: string, media?: readonly string[], files?: readonly TaskSteerFile[]): Promise<void> => {
+  const steerLive = async (task: Task, { message, markNotesSent }: { message: string; markNotesSent?: () => void }): Promise<void> => {
     if (!getAgent(task.agentId)?.supportsSteering) throw new Error('This agent cannot accept input while running.')
     if (!task.sessionId) throw new Error('This task does not have an agent session yet')
     if (!agentProcesses.isRunning(task.id)) throw new Error('The agent is between turns.')
-    const { message, markNotesSent } = withNotes(task.id, typed, media, files)
     // Never redirect a racing send into a different issue's session.
     await agentProcesses.steer({ taskId: task.id, sessionId: task.sessionId, message })
-    markNotesSent()
+    const state = store.getTaskExecution(task.id)
+    if (state?.factory && state.factory.run.stage !== 'end') {
+      const factory = state.factory
+      store.saveTaskExecution({ ...state, factory: { ...factory, history: [...factory.history, 'User correction during ' + task.factoryRun?.stage + ': ' + message] } })
+    }
+    markNotesSent?.()
     recordSystemEvent(task.id, `You (steered):\n${message}`)
   }
 
-  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort, media, files, fromAnvil }: TurnSettings, label = 'You'): Promise<void> => {
+  const resume = async (taskId: string, typed: string, check: (expected?: Task) => Task, { model, reasoningEffort, media, files, fromAnvil, sessionMode, factoryId, gateDecision }: TurnSettings, label = 'You'): Promise<void> => {
     const { message, markNotesSent } = fromAnvil ? { message: typed, markNotesSent: () => {} } : withNotes(taskId, typed, media, files)
+    const task = check()
+    const routing = isSessionTask(task) ? { sessionMode: sessionMode ?? 'auto', factoryId } : undefined
     await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
       recordSystemEvent,
       check,
@@ -112,16 +122,20 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
       acceptExecution: acceptTaskResume,
       rollbackExecution: rollbackTaskResume,
       gitInstructions: false,
-      settings: { model, reasoningEffort },
-      prompt: (_current, state) => fromAnvil ? `${TASK_UPDATE_INSTRUCTION}\n\n${message}` : taskFollowupPrompt(state!, message),
+      settings: { model, reasoningEffort, routing, gateDecision, factoryReply: task.factoryRun ? message : undefined },
+      prompt: (_current, state) => fromAnvil ? `${TASK_UPDATE_INSTRUCTION}\n\n${message}`
+        : routing ? sessionRequest(message, routing, store.getProjects(task.workspaceId)) : taskFollowupPrompt(state!, message),
       session: (current, prompt) => isSessionTask(current) && !startsWithAgentInvocation(message) ? sessionTurn(store, current, prompt) : undefined
     })
     markNotesSent()
+    if (gateDecision) recordSystemEvent(taskId, 'Factory decision: ' + gateDecision)
+    const stage = store.getTask(task.id)?.factoryRun
+    if (gateDecision && stage) recordSystemEvent(taskId, stage.name + ' · ' + stage.stage)
     recordSystemEvent(taskId, `${fromAnvil ? TASK_UPDATE_LABEL : label}:\n${message}`)
   }
 
   const canDrain = (task: Task): boolean =>
-    !isTaskSettled(task) && task.status !== 'running' && task.status !== 'cancelled' &&
+    !task.factoryRun?.waitingFor && !isTaskSettled(task) && task.status !== 'running' && task.status !== 'cancelled' &&
     !STOPPING_DELIVERY.includes(task.deliveryStatus) && turnStopped(task.id) && !taskOperationActive(store, task.id)
 
   const drain = async (taskId: string): Promise<void> => {
@@ -146,6 +160,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const session = task?.parentTaskId ? store.getTask(task.parentTaskId) : undefined
     if (!task || !session || !isSessionTask(session) || isTaskSettled(session) || task.status === 'running' ||
       task.endedAt === undefined || notified.get(task.id) === task.endedAt) return
+    if (task.factoryRun?.waitingFor) return
     const report = store.getTaskReport(task.id)
     if (!report) return
     notified.set(task.id, task.endedAt)
@@ -164,24 +179,72 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
 
   ipc.handle('tasks:steer', async (input): Promise<void> => {
     const { taskId, mode = 'steer' } = input
+    const task = requireOpenTask(taskId)
+    validateRouting(isSessionTask(task), input)
+    if (input.runTarget) {
+      if (mode !== 'steer' || input.gateOpenedAt !== undefined || input.gateDecision || input.factoryId || input.media ||
+        input.attachments || input.targets || input.model || input.reasoningEffort) {
+        throw Error('Send only a live correction to the selected worker')
+      }
+      const { parentTaskId, stage, sessionId } = input.runTarget
+      const parent = requireOpenTask(parentTaskId)
+      if (!isSessionTask(parent) || parent.workspaceId !== task.workspaceId || task.parentTaskId !== parentTaskId ||
+          task.sessionId !== sessionId || task.factoryRun?.stage !== stage || stage === 'end') {
+        throw Error('This worker has changed. Review the current run before steering.')
+      }
+      return steerWorker(parentTaskId, taskId, input.message.trim())
+    }
+    if (input.gateOpenedAt !== undefined && (!task.factoryRun?.waitingFor || task.endedAt !== input.gateOpenedAt || taskOperationActive(store, taskId))) {
+      throw Error('This factory question has changed. Review the latest run before responding.')
+    }
+    if (task.factoryRun?.waitingFor) {
+      if (input.gateOpenedAt === undefined || task.status !== 'pending' || mode === 'queue') {
+        throw Error('Answer the current factory question on its run card')
+      }
+      const approval = task.factoryRun.gateKind !== 'question'
+      if (approval && !input.gateDecision) throw Error('Use Approve, Request changes or Stop on the run card')
+      if (input.gateDecision === 'stop') {
+        requireStoppedTask(task)
+        const state = store.getTaskExecution(task.id)
+        if (!state?.factory) throw Error('Missing factory state')
+        const factory = state.factory
+        const stopped = store.transaction(() => {
+          store.saveTaskExecution({
+            ...state, phase: 'blocked', error: 'Stopped by user',
+            factory: { ...factory, gate: undefined, run: { ...factory.run, waitingFor: undefined, gateKind: undefined, planRevision: undefined },
+              history: [...factory.history, 'Stopped by user before continuing.'] }
+          })
+          return store.updateTask(task.id, { status: 'cancelled', endedAt: Date.now(), promptQueue: [] })!
+        }, task.workspaceId)
+        recordSystemEvent(task.id, 'Factory decision: stop')
+        send('task:updated', stopped)
+        notifySession(task.id)
+        return
+      }
+      if (!approval && input.gateDecision) throw Error('This question requires a written answer')
+    } else if (input.gateDecision) {
+      throw Error('There is no pending factory decision')
+    }
+    if (input.factoryId !== undefined) {
+      if (!isSessionTask(task)) throw Error('Only sessions can select a factory on follow-up')
+      resolveTaskFactory(store, task.workspaceId, input.factoryId)
+    }
     if (crews?.isCrewTask(taskId)) {
-      requireOpenTask(taskId)
       const { message, markNotesSent } = withNotes(taskId, input.message, input.media, saveFiles(taskId, input.attachments))
       await crews.message({ taskId, text: message, ...(input.targets?.length ? { targets: input.targets } : {}) })
       markNotesSent()
       return
     }
-    const typed = input.message.trim()
-    const task = requireOpenTask(taskId)
+    const typed = input.gateDecision === 'approve' ? 'Approved' : input.message.trim()
     screenshots(taskId, input.media)
-    const settings: TurnSettings = { model: input.model, reasoningEffort: input.reasoningEffort, media: input.media, files: saveFiles(taskId, input.attachments) }
+    const settings: TurnSettings = { gateDecision: input.gateDecision, sessionMode: input.sessionMode, factoryId: input.factoryId, model: input.model, reasoningEffort: input.reasoningEffort, media: input.media, files: saveFiles(taskId, input.attachments) }
     if (task.status === 'running' || taskOperationKind(store, taskId) === 'steer') {
-      if (mode === 'queue') {
+      if (mode === 'queue' || isSessionTask(task)) {
         enqueue(taskId, typed, settings, `Queued for after this turn:\n${typed}`)
         return
       }
       try {
-        await withTaskOperation(store, taskId, 'steer', async (check) => steerLive(check(), typed, settings.media, settings.files))
+        await withTaskOperation(store, taskId, 'steer', async (check) => steerLive(check(), withNotes(taskId, typed, settings.media, settings.files)))
       } catch {
         if (!store.getTask(taskId)) throw new Error('Task was deleted')
         enqueue(taskId, typed, settings, STEER_FALLBACK_NOTICE)
@@ -214,11 +277,13 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const index = queue.findIndex((item) => item.id === id)
     if (index < 0) throw new Error('This queued message was already sent or removed')
     const item = queue[index]
+    if (task.factoryRun?.waitingFor) throw Error('Reply directly to the factory question before sending queued messages')
     if (item.fromAnvil && task.status === 'running') throw new Error('Task updates from Anvil are sent once the current turn ends')
+    if (isSessionTask(task) && task.status === 'running') throw Error('Each session request needs its own turn. To correct a worker now, steer its run card.')
     saveQueue(taskId, queue.filter((entry) => entry.id !== id))
     try {
       await withTaskOperation(store, taskId, 'steer', (check) => task.status === 'running'
-        ? steerLive(check(), item.message, item.media, item.files)
+        ? steerLive(check(), withNotes(taskId, item.message, item.media, item.files))
         : resume(taskId, item.message, check, item, 'You (from queue)'))
     } catch (error) {
       if (store.getTask(taskId)) {
@@ -228,4 +293,16 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
       throw error
     }
   })
+
+  return steerWorker
+
+  async function steerWorker(sessionId: string, childId: string, message: string): Promise<void> {
+    await withTaskOperation(store, childId, 'steer', async check => {
+      const child = check()
+      if (child.parentTaskId !== sessionId || child.status !== 'running' || child.factoryRun?.waitingFor || isTaskSettled(child)) {
+        throw Error('Only a running task from this session can receive a correction')
+      }
+      await steerLive(child, { message })
+    })
+  }
 }

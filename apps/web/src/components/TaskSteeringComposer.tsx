@@ -3,6 +3,9 @@ import type { CrewWorker } from '@anvil/protocol/crews'
 import type { Task, TaskComment, TaskQueuedPrompt, TaskSteerMode } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
 import { useAgentModels, useModelLabel } from '../state/agent-models'
+import { FactoryGate } from './FactoryGate'
+import { sessionRunState } from './session-runs'
+import { useComposerMode } from './ComposerMode'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
@@ -113,6 +116,9 @@ function QueuedPrompts({ task, running, onError }: {
           <button type="button" aria-label={`Open queued message: ${item.message}`} aria-expanded={item.id === openId}
             title="Read, edit, or steer this message" className="min-w-0 max-w-64 truncate text-left text-soft hover:text-fg"
             onClick={() => { setOpenId(item.id === openId ? null : item.id); setDraft(null) }}>
+            {item.sessionMode === 'auto' && <span className="mr-1.5 text-dim">Auto</span>}
+            {item.sessionMode === 'chat' && <span className="mr-1.5 text-ember-400">Chat · </span>}
+            {item.factoryId && <span className="mr-1.5 text-ember-400">Factory · {item.factoryId}</span>}
             {item.message}
           </button>
           {item.files?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={item.files.map((file) => file.filename).join('\n')}>+{item.files.length} file{item.files.length === 1 ? '' : 's'}</span> : null}
@@ -219,8 +225,10 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     return () => window.clearTimeout(timer)
   }, [focusRequest])
   const running = task.status === 'running'
-  const canSteer = running && Boolean(supported)
+  const canSteer = running && !isSessionTask(task) && Boolean(supported)
   const unavailable = !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
+  const session = isSessionTask(task)
+  const composer = useComposerMode({ session, enabled: session && !task.machineId, disabled: sending || unavailable })
   const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length || attachments.ready.length)
   const send = async (queue = false): Promise<void> => {
     if (pending.current || unavailable || !hasContent || attachments.pending) return
@@ -232,12 +240,14 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       const changed = chosenModel !== undefined || chosenEffort !== undefined
       const fallback = notes.length ? NOTES_ONLY_MESSAGE : screenshots.items.length ? SCREENSHOTS_ONLY_MESSAGE : attachments.ready.length ? FILES_ONLY_MESSAGE : NOTES_ONLY_MESSAGE
       await steerTask(task.id, decorate ? decorate(message.trim()) || fallback : message.trim() || fallback, mode, {
+        ...(session ? composer.input : {}),
         ...(changed && model && model !== task.model ? { model } : {}),
         ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {}),
         ...(screenshots.items.length ? { media: screenshots.items.map((item) => item.media.id) } : {}),
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
         ...(target ? { targets: [target.id] } : {})
       })
+      composer.reset()
       draft.clearSubmitted()
       attachments.reset()
       clearComposerScreenshots(task.id)
@@ -261,14 +271,16 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       setStopping(false)
     }
   }
-  const session = isSessionTask(task)
   const placeholder = notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
     : running ? `Message this ${session ? 'session' : 'task'} while it runs…` : 'Follow up…'
-  const primaryTitle = running
+  const primaryTitle = running && session
+    ? 'Queue for the next session turn (↵). To correct a worker immediately, use Steer on its card.'
+    : running
     ? canSteer ? 'Steer: add to the current turn (↵ · ⌥↵ queues)' : 'Queue: send after the current turn (↵)'
     : 'Send message (↵)'
   const startTask = useStore((state) => state.startTask)
+  const directUnavailable = Boolean(notes.length || screenshots.items.length || hasExtraContent)
   const startChild = async (): Promise<void> => {
     if (pending.current || unavailable || !message.trim() || attachments.pending) return
     pending.current = true
@@ -278,12 +290,14 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       await startTask({
         projectId: task.projectId ?? null,
         parentTaskId: task.id,
+        ...composer.direct,
         agentId: task.agentId,
         prompt: message.trim(),
         ...(model ? { model } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(attachments.ready.length ? { attachments: attachments.ready } : {})
       })
+      composer.reset()
       draft.clearSubmitted()
       attachments.reset()
     } catch (failure) {
@@ -305,6 +319,17 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const iconButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
+  if (task.factoryRun?.waitingFor && sessionRunState(task).question) {
+    return <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
+      <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-lg border border-warn bg-raised">
+        <p className="px-3 py-2 text-xs font-medium text-warn-text">
+          {task.factoryRun.gateKind === 'approval' ? 'Approval required' : 'Waiting for you'} · {task.factoryRun.name} · {task.factoryRun.stage}
+        </p>
+        <FactoryGate key={task.endedAt} task={task} />
+      </div>
+    </div>
+  }
+
   return (
     <form
       aria-label="Steer task"
@@ -324,7 +349,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
       <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border bg-raised/95 shadow-[0_12px_32px_rgb(0_0_0/0.55)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
-        <QueuedPrompts task={task} running={running} onError={setError} />
+        <QueuedPrompts task={task} running={running && !session} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
             <span className="shrink-0 font-mono text-[11px] text-ember-400">{noteLocation(note)}</span>
@@ -416,11 +441,12 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
               effort={{ value: reasoningEffort, options: reasoningOptions, onChange: (_, __, effort) => setChosenEffort(effort) }}
             />
           </span> : <span className="min-w-0 truncate px-2">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
-          {session && <button
+          {session && composer.picker}
+          {session && composer.input.sessionMode !== 'chat' && <button
             type="button"
-            title="Start the message as a new task in this session"
+            title={directUnavailable ? 'Send through the session to include notes and screenshots' : 'Start a task directly with this message and attached files'}
             className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-ui-md px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"
-            disabled={sending || unavailable || !message.trim() || attachments.pending}
+            disabled={sending || unavailable || directUnavailable || !message.trim() || attachments.pending}
             onClick={() => void startChild()}
           >
             <Icon icon="p-task" size={16} aria-hidden="true" className="shrink-0" />

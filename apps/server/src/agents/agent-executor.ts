@@ -28,6 +28,7 @@ export interface TaskInput {
   resumeFallbackPrompt?: string
   /** Metadata drafting must not change project files or run privileged tools. */
   readOnly?: boolean
+  factoryStage?: boolean
   /** Revalidate a resumed task immediately before dispatching its prompt. */
   beforeDispatch?: () => void
   /** The transport accepted this turn, not merely its session. */

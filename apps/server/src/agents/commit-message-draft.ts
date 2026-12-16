@@ -51,7 +51,7 @@ export async function draftCommitMessage(
   const prompt = commitMessagePrompt(task, diff, message)
   const directory = await mkdtemp(join(tmpdir(), 'anvil-commit-draft-'))
   try {
-    const draft = await agentProcesses.generateText({ workspace, agent, prompt, cwd: directory, model: task.model, reasoningEffort })
+    const draft = await agentProcesses.generateText({ usageTaskId: task.id, workspace, agent, prompt, cwd: directory, model: task.model, reasoningEffort })
     return validCommitMessageDraft(draft)
   } finally {
     await rm(directory, { recursive: true, force: true })

@@ -13,6 +13,7 @@ import { taskName } from '../task-name'
 import { cn } from '../ui'
 import { ChoicePickerDialog } from './ChoicePickerDialog'
 import { ComposerMachinePicker, useComposerMachine } from './ComposerMachinePicker'
+import { useComposerMode } from './ComposerMode'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { checkoutChoices, type NewTaskCheckout } from './new-task-checkout'
@@ -87,6 +88,7 @@ function NewTaskDialogBody({ parentTaskId, onClose }: { parentTaskId?: string; o
   const project = projects.find((entry) => entry.id === projectId)
   const sessions = tasks.filter((task) => isSessionTask(task) && !task.settledAt && (task.projectId ?? null) === projectId)
   const session = sessions.find((task) => task.id === sessionId)
+  const mode = useComposerMode({ session: false, child: Boolean(session), enabled: !machineId, disabled: busy })
   const choices = checkoutChoices(branches, isRepository !== false, Boolean(project))
   const selectedCheckout = choices.find((choice) => choice.id === checkout) ?? choices[0]
 
@@ -130,6 +132,7 @@ function NewTaskDialogBody({ parentTaskId, onClose }: { parentTaskId?: string; o
         ...(machineId ? { machineId } : {}),
         ...(session ? { parentTaskId: session.id } : {}),
         agentId,
+        ...mode.input,
         checkoutMode: project ? selectedCheckout.mode : 'local',
         ...(worktree && selectedCheckout.startBase ? { startBase: selectedCheckout.startBase } : {}),
         prompt: prompt.trim(),
@@ -259,6 +262,7 @@ function NewTaskDialogBody({ parentTaskId, onClose }: { parentTaskId?: string; o
             }}
           />
         </div>
+        {mode.picker}
         <button ref={checkoutRef} type="button" aria-label="Branch and worktree" aria-haspopup="dialog" aria-expanded={open === 'checkout'}
           title={selectedCheckout.label} className={cn(pill, 'shrink font-mono text-[12.5px]')} disabled={busy || choices.length < 2}
           onClick={() => setOpen('checkout')}>

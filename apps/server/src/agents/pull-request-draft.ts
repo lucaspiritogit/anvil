@@ -29,7 +29,7 @@ export async function draftPullRequestField(
   ].join('\n\n')
   const directory = await mkdtemp(join(tmpdir(), 'anvil-pr-draft-'))
   try {
-    const draft = await agentProcesses.generateText({ workspace, agent, prompt, cwd: directory, model: task.model, reasoningEffort })
+    const draft = await agentProcesses.generateText({ usageTaskId: task.id, workspace, agent, prompt, cwd: directory, model: task.model, reasoningEffort })
     if (!draft.trim() || (field === 'title' && (draft.length > 256 || /[\r\n]/.test(draft))) || draft.length > 65_536) {
       throw new Error('The agent returned an invalid PR draft. Try again or enter the text yourself.')
     }

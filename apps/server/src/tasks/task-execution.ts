@@ -1,3 +1,4 @@
+import { advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -23,7 +24,7 @@ interface TaskRetry {
 }
 
 export interface TaskExecution {
-  initializeTask(taskId: string, projectPath: string, settings?: Pick<TaskExecutionState, 'reasoningEffort' | 'hasImages' | 'hasAttachments'>): TaskExecutionState
+  initializeTask(taskId: string, projectPath: string, settings?: Pick<TaskExecutionState, 'reasoningEffort' | 'hasImages' | 'hasAttachments' | 'factory' | 'routing'>): TaskExecutionState
   resumeTask(taskId: string): TaskExecutionState
   acceptTaskResume(taskId: string): void
   rollbackTaskResume(taskId: string, previousState: TaskExecutionState): void
@@ -88,7 +89,7 @@ export function registerTaskExecution(
     const saved = store.transaction(() => {
       const task = store.getTask(taskId)
       if (!task) throw new Error('Task not found')
-      if (isLocalTask(task)) {
+      if (isLocalTask(task) || settings.factory) {
         return store.saveTaskExecution({
           taskId,
           projectPath,
@@ -236,6 +237,7 @@ export function registerTaskExecution(
             taskId: task.id, issueId: state.currentIssueId ?? undefined,
             workspace: resolveTaskWorkspace(store, task.id), agent, cwd: task.cwd,
             ...(project ? { projectPath: project.path } : {}), model: task.model, reasoningEffort: state.reasoningEffort,
+            readOnly: factoryReadOnly(state.factory) || task.kind === 'session' && agent.executionProtocol === 'codex-app-server',
             issueTracker: !local,
             resumeSessionId: sessionId,
             autoCompact: shouldCompactContext(store.getTask(task.id) ?? task, store.getSettings(task.workspaceId)),
@@ -271,7 +273,7 @@ export function registerTaskExecution(
       return
     }
     if (agentProcesses.isRunning(info.taskId)) return
-    if (!local && state.phase === 'working' && !state.currentIssueId && !info.cancelled) {
+    if (!local && !state.factory && state.phase === 'working' && !state.currentIssueId && !info.cancelled) {
       if (info.result?.issueId) {
         clearRetry(info.taskId)
         setImmediate(() => { void startNextTurn(info.taskId) })
@@ -309,7 +311,39 @@ export function registerTaskExecution(
         throw new Error(info.error ?? 'Agent failed.')
       }
       clearRetry(info.taskId)
-      if (local) {
+      if (state.factory && state.factory.run.stage !== 'end') {
+        const factory = advanceFactory(state.factory, info.result?.output ?? '')
+        const phase = factory.run.waitingFor ? 'blocked' : factory.run.stage === 'end' ? 'complete' : 'working'
+        store.saveTaskExecution({ ...state, factory, phase })
+        if (factory.run.waitingFor) {
+          recordSystemEvent(info.taskId, 'Waiting for your reply: ' + factory.run.waitingFor)
+          store.updateTask(info.taskId, { status: 'pending', endedAt: Date.now(), deliveryStatus: 'unavailable' })
+          return
+        }
+        if (factory.run.stage !== 'end') {
+          const task = store.updateTask(info.taskId, { sessionId: undefined, contextUsed: null, contextSize: null })!
+          const agent = getAgent(task.agentId)
+          if (!agent) throw Error('Factory agent is unavailable')
+          const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
+          recordSystemEvent(task.id, factory.run.name + ' · ' + factory.run.stage)
+          agentProcesses.start({
+            taskId: task.id, agent, workspace: resolveTaskWorkspace(store, task.id),
+            cwd: task.cwd, projectPath: task.projectId ? state.projectPath : undefined,
+            model: task.model, reasoningEffort: state.reasoningEffort, issueTracker: false,
+            readOnly: factoryReadOnly(factory),
+            images: state.hasImages ? store.taskImages.read(task.id) : undefined,
+            prompt: stagePrompt(task, factory, promptWithAttachments(task.prompt, attachments)),
+            beforeDispatch: () => {
+              if (closing || store.getTask(task.id)?.status !== 'running') throw Error('Factory stopped before dispatch')
+              requireProjectCheckoutAvailable(store, task)
+            }
+          })
+          return
+        }
+        await finishTask(info)
+        return
+      }
+      if (local || state.factory) {
         store.saveTaskExecution({ ...state, phase: 'complete', error: null })
         await finishTask(info)
         return

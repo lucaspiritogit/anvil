@@ -89,3 +89,21 @@ test('replays cumulative usage without double counting and preserves totals on r
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('a metadata turn completing between worker snapshots survives the next cumulative update', () => {
+  const agentProcesses = new EventEmitter() as TaskContext['agentProcesses']
+  let task = { agentId: 'codex', inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null }
+  const saveTurnUsage = vi.fn()
+  const store = {
+    getTask: () => task, saveTurnUsage,
+    updateTask: (_id: string, change: Partial<typeof task>) => task = { ...task, ...change }
+  } as unknown as Store
+  registerTaskEvents({ store, agentProcesses, send: () => {} })
+  const start = { taskId: 'a', inputTokens: 9, outputTokens: 1, cachedTokens: 4, totalTokens: 10, costUsd: null }
+  agentProcesses.emit('usage', start)
+  agentProcesses.emit('metadata-usage', { ...start, id: 'metadata', model: 'luna', costUsd: 0.1 })
+  agentProcesses.emit('usage', { ...start, outputTokens: 3, totalTokens: 12 })
+  expect(task).toMatchObject({ inputTokens: 18, outputTokens: 4, cachedTokens: 8, totalTokens: 22, costUsd: 0.1 })
+  expect(saveTurnUsage.mock.calls[0][0].id).toBe(saveTurnUsage.mock.calls[2][0].id)
+  expect(saveTurnUsage.mock.calls[1][0].id).toBe('metadata')
+})

@@ -1,0 +1,115 @@
+import { expect, test } from 'vitest'
+import type { Task, TaskEvent } from '@anvil/protocol/types'
+import { buildRows, foldStream } from '../apps/web/src/components/output-steps'
+import { activeSessionRuns, factoryGateReply, liveRunTarget, sameRunTarget, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
+
+const run = (startedAt: number, patch: Partial<Task> = {}): Task => ({
+  id: String(startedAt), parentTaskId: 'session', workspaceId: 'ws', title: 'Build', prompt: 'Do work',
+  agentId: 'codex', agentLabel: 'Codex', cwd: '/tmp', status: 'running', deliveryStatus: 'working',
+  startedAt, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null,
+  filesChanged: 0, additions: 0, deletions: 0, ...patch
+})
+
+const message = (ts: number, category: TaskEvent['category'] = 'message'): TaskEvent => ({
+  id: String(ts), taskId: 'session', ts, stream: 'stdout', kind: 'output', category, text: 'Planning'
+})
+
+const history = { hasOlder: false, hasNewer: false }
+const items = foldStream(buildRows([message(10), message(20)]), { mode: 'all', open: new Set() })
+
+test('places direct children chronologically after their preceding message or initial prompt', () => {
+  const tasks = [run(21), run(16), run(11, { parentTaskId: 'other' }), run(15), run(5)]
+  const positions = sessionRunPositions('session', tasks, items, history)
+  expect([...positions]).toEqual([[0, [run(5)]], [1, [run(15), run(16)]], [2, [run(21)]]])
+  expect([...sessionRunPositions('session', [run(1)], [], history)]).toEqual([[0, [run(1)]]])
+})
+
+test('hides runs outside partial history and preserves runs inside closed folds', () => {
+  const folded = foldStream(buildRows([message(10, 'thinking'), message(20, 'thinking')]), { mode: 'focus', open: new Set() })
+  expect(folded[0].type).toBe('fold')
+  const positions = sessionRunPositions('session', [run(5), run(15), run(21)], folded, { hasOlder: true, hasNewer: true })
+  expect([...positions]).toEqual([[1, [run(15)]]])
+})
+
+test('surfaces gate questions and only offers changes when a diff is available', () => {
+  const factoryRun = { id: 'factory', revision: 'v1', name: 'Factory', stage: 'plan', waitingFor: 'Approve?' }
+  expect(sessionRunState(run(1, { factoryRun, status: 'pending' }))).toMatchObject({ label: 'Needs input', question: 'Approve?', hasDiff: false })
+  expect(sessionRunState(run(1, { factoryRun, status: 'cancelled' }))).toMatchObject({ label: 'Cancelled', question: undefined })
+  expect(sessionRunState(run(1, { baseCommit: 'base', headCommit: 'head', filesChanged: 1 })).hasDiff).toBe(true)
+  expect(sessionRunState(run(1, { status: 'succeeded', deliveryStatus: 'reviewable' }))).toMatchObject({ label: 'Ready for review', hasDiff: true })
+  expect(sessionRunState(run(1, { status: 'succeeded', deliveryStatus: 'approved' }))).toMatchObject({ label: 'Shipped', hasDiff: true })
+})
+
+const gate = run(1, {
+  endedAt: 10, status: 'pending',
+  factoryRun: { id: 'sample', revision: 'v1', name: 'Sample', stage: 'plan', waitingFor: 'Approve?', gateKind: 'approval' }
+})
+
+test('pins direct runs that need attention before other work, regardless of the visible history', () => {
+  const review = run(2, { status: 'succeeded', deliveryStatus: 'reviewable' })
+  const tasks = [run(5), run(6, { status: 'pending' }), gate, review, run(7, { parentTaskId: 'other' }),
+    run(8, { status: 'cancelled' }), run(9, { status: 'succeeded', deliveryStatus: 'approved' }), { ...gate, settledAt: 12 }]
+  expect(activeSessionRuns('session', tasks)).toEqual([gate, review, tasks[1], tasks[0]])
+})
+
+test('requires explicit decisions and binds each answer to the current gate', () => {
+  expect(sessionRunState(gate).label).toBe('Approval required')
+  expect(factoryGateReply(gate, 'Approve')).toBeUndefined()
+  expect(factoryGateReply(gate, '', 'approve')).toEqual({ message: 'Approve', settings: { gateOpenedAt: 10, gateDecision: 'approve' } })
+  expect(factoryGateReply(gate, '  ', 'revise')).toBeUndefined()
+  expect(factoryGateReply(gate, ' Trim scope ', 'revise')).toEqual({ message: 'Trim scope', settings: { gateOpenedAt: 10, gateDecision: 'revise' } })
+  expect(factoryGateReply(gate, '', 'stop')).toEqual({ message: 'Stop', settings: { gateOpenedAt: 10, gateDecision: 'stop' } })
+  expect(factoryGateReply({ ...gate, status: 'cancelled' }, '', 'approve')).toBeUndefined()
+  expect(factoryGateReply({ ...gate, endedAt: undefined }, '', 'approve')).toBeUndefined()
+  const question = { ...gate, factoryRun: { ...gate.factoryRun!, gateKind: 'question' as const } }
+  expect(factoryGateReply(question, 'Sure', 'approve')).toBeUndefined()
+  expect(factoryGateReply(question, '  ')).toBeUndefined()
+  expect(factoryGateReply(question, ' First option ')).toEqual({ message: 'First option', settings: { gateOpenedAt: 10 } })
+})
+
+test('steering targets only the current live factory worker', () => {
+  const factoryRun = { id: 'factory', revision: 'v1', name: 'Factory', stage: 'implement' }
+  const worker = run(1, { sessionId: 'worker', factoryRun })
+  expect(liveRunTarget(worker)).toEqual({ parentTaskId: 'session', stage: 'implement', sessionId: 'worker' })
+  expect(liveRunTarget({ ...worker, sessionId: undefined })).toBeUndefined()
+  expect(liveRunTarget({ ...worker, factoryRun: undefined })).toBeUndefined()
+  expect(liveRunTarget({ ...worker, parentTaskId: undefined })).toBeUndefined()
+  expect(liveRunTarget({ ...worker, status: 'succeeded' })).toBeUndefined()
+  expect(liveRunTarget({ ...worker, factoryRun: { ...factoryRun, stage: 'end' } })).toBeUndefined()
+  expect(liveRunTarget({ ...worker, factoryRun: { ...factoryRun, waitingFor: 'Confirm?' } })).toBeUndefined()
+})
+
+test('a steering draft cannot follow a replacement worker even if the stage name is unchanged', () => {
+  const target = { parentTaskId: 'session', stage: 'implement', sessionId: 'current' }
+  expect(sameRunTarget(target, { ...target })).toBe(true)
+  expect(sameRunTarget(target, undefined)).toBe(false)
+  expect(sameRunTarget(target, { ...target, stage: 'verify' })).toBe(false)
+  expect(sameRunTarget(target, { ...target, sessionId: 'replacement' })).toBe(false)
+  expect(sameRunTarget(target, { ...target, parentTaskId: 'other' })).toBe(false)
+})
+
+test('worker status measures silence from observed activity and ignores noise', () => {
+  const task = run(0, { sessionId: 'active' })
+  const initial = { observedAt: 60_000 }
+  expect(workerProgress(run(0), initial, 60_000).progress).toBe('Starting worker')
+  expect(workerProgress(task, initial, 60_000).progress).toBe('Waiting for output')
+  const thinking = workerActivity(initial, message(60_100, 'thinking'), 60_100)
+  expect(workerProgress(task, thinking, 60_200).progress).toBe('Thinking')
+  expect(workerActivity(thinking, message(90_100, 'system'), 90_100)).toBe(thinking)
+  expect(workerProgress(task, thinking, 90_100).progress).toBe('No new output for 30s')
+  const tool = workerActivity(thinking, message(100_000, 'tool_use'), 100_000)
+  expect(workerProgress(task, tool, 100_000).progress).toBe('Using a tool')
+  expect(workerProgress({ ...task, deliveryStatus: 'finalizing' }, tool, 200_000).progress).toBe('Finishing up')
+})
+
+test('a delivered correction is distinct from worker activity and subsequent text never proves acceptance', () => {
+  const task = run(0, { sessionId: 'active' })
+  const previous = workerActivity({ observedAt: 0 }, message(10), 10)
+  const sent = workerActivity(previous, { ...message(20), kind: 'delivery', text: 'You (steered):\nCheck this.' }, 20)
+  const tool = workerActivity(sent, message(30, 'tool_result'), 30)
+  expect(workerProgress(task, tool, 40).receipt).toBe('Correction sent · awaiting worker response')
+  const reply = workerActivity(tool, message(50), 50)
+  expect(workerProgress(task, reply, 60).receipt).toBe('Correction sent · new worker output available')
+  const failed = workerActivity(sent, { ...message(70, 'error'), stream: 'system', text: 'Steering message failed: connection closed' }, 70)
+  expect(workerProgress(task, failed, 80).receipt).toContain('Correction failed')
+})

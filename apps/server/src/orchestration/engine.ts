@@ -893,7 +893,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
       totalTokens: baseline.totalTokens + usage.totalTokens,
       costUsd: usage.costUsd === null ? baseline.costUsd : (baseline.costUsd ?? 0) + usage.costUsd
     })
-    store.updateTask(taskId, crewTotals(crews.workers(taskId)))
+    const metadata = store.getTurnUsage(taskId).filter(turn => turn.workerId === null)
+    store.updateTask(taskId, crewTotals([...crews.workers(taskId), ...metadata]))
     publishTask(taskId)
     broadcast(taskId)
     enforceBudget(taskId)

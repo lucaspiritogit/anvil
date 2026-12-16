@@ -758,3 +758,13 @@ test('a fresh orchestrator session sees the reply it gave the first request once
   expect(count(second.prompt, 'The icon is in src/Icon.tsx.')).toBe(1)
   expect(second.prompt.indexOf('It is in src/Button.tsx.')).toBeLessThan(second.prompt.indexOf('The icon is in src/Icon.tsx.'))
 })
+
+test('crew usage preserves the concurrent naming turn separately from worker counters', async () => {
+  const f = fixture()
+  const task = await f.start('Add a toggle')
+  const [worker] = (await f.team(task.id)).workers
+  const usage = { taskId: task.id, inputTokens: 4, outputTokens: 2, cachedTokens: 1, totalTokens: 6, costUsd: null }
+  f.agentProcesses.emit('metadata-usage', { ...usage, id: 'title', startedAt: 1, updatedAt: 2, model: null, agentId: 'codex', workerId: null })
+  f.agentProcesses.emit('worker-usage', { ...usage, workerId: worker.id })
+  expect(f.store.getTask(task.id)).toMatchObject({ totalTokens: 12, cachedTokens: 2 })
+})

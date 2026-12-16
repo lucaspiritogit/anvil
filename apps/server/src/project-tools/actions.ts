@@ -2,15 +2,18 @@ import { mkdir, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { Project, Task } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { appendSessionQuote, delegationPrompt, latestUserMessage } from '../tasks/session-context'
 import type { Store } from '../store'
 import type { ProjectSource, ProjectToolHandler } from './server'
 
 export const TASKS_PER_TASK = 10
 
 export interface ProjectToolDependencies {
-  store: Pick<Store, 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace' | 'updateTask' | 'getTaskReport'>
+  store: Pick<Store, 'readConversation' | 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace' | 'updateTask' | 'getTaskReport' | 'getTaskExecution'>
   invoke(channel: string, input: unknown): unknown
   initRepository(path: string): Promise<unknown>
+  steerWorker(sessionId: string, childId: string, message: string): Promise<void>
+  onNotesChanged?(task: Task): void
   recordSystemEvent(taskId: string, text: string): void
 }
 
@@ -49,7 +52,8 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
     return await deps.invoke('projects:add', { path: source.path, workspaceId }) as Project
   }
 
-  const startTask = async (task: Task, project: Project, prompt: string): Promise<Task> => {
+  const startTask = async (task: Task, project: Project, prompt: string, title?: string): Promise<Task> => {
+    const routing = deps.store.getTaskExecution(task.id)?.routing
     const count = started.get(task.id) ?? 0
     if (isSessionTask(task)) {
       const inFlight = deps.store.getTasks(task.workspaceId).filter((candidate) => candidate.parentTaskId === task.id &&
@@ -64,7 +68,10 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
     started.set(task.id, count + 1)
     try {
       const created = await deps.invoke('tasks:start', {
-        workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, prompt, parentTaskId: task.id,
+        workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, parentTaskId: task.id,
+        prompt: isSessionTask(task) ? delegationPrompt(latestUserMessage(deps.store, task), prompt) : prompt,
+        ...(isSessionTask(task) && title ? { runTitle: title } : {}),
+        ...(routing?.factoryId ? { factoryId: routing.factoryId } : {}),
         ...(task.model ? { model: task.model } : {}),
         ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {})
       }) as Task
@@ -82,18 +89,36 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
     if (call.name === 'anvil_list_projects') return { projects: deps.store.getProjects(task.workspaceId).map(summary) }
     if (call.name === 'anvil_write_notes') {
       if (!isSessionTask(task)) throw new Error('Only sessions keep notes')
-      deps.store.updateTask(task.id, { sessionNotes: call.notes || undefined })
-      return { ok: true, characters: call.notes.length }
+      const sessionNotes = appendSessionQuote(task, call.notes, latestUserMessage(deps.store, task))
+      const updated = deps.store.updateTask(task.id, { sessionNotes })
+      if (updated) deps.onNotesChanged?.(updated)
+      return { ok: true, characters: sessionNotes.length }
     }
     if (call.name === 'anvil_get_task_report') {
       const child = deps.store.getTask(call.taskId)
       if (!isSessionTask(task) || child?.parentTaskId !== task.id) throw new Error('Task not found among the tasks this session started')
       return { report: deps.store.getTaskReport(child.id) ?? `Task ${child.id} is still running.` }
     }
+    if (task.factoryRun) throw Error('Factory workers cannot create projects or delegate tasks')
+    if (isSessionTask(task) && deps.store.getTaskExecution(task.id)?.routing?.sessionMode === 'chat') {
+      throw Error('Chat mode cannot create projects or start tasks')
+    }
+    if (call.name === 'anvil_steer_task') {
+      const child = deps.store.getTask(call.taskId)
+      if (!isSessionTask(task) || child?.parentTaskId !== task.id || child.workspaceId !== task.workspaceId) {
+        throw Error('Task not found among the tasks this session started')
+      }
+      if (child.factoryRun?.waitingFor) throw Error('Only the user can answer this gate on the run card')
+      if (child.status !== 'running' || child.settledAt !== undefined) throw Error('Task is no longer running')
+      const correction = latestUserMessage(deps.store, task)
+      if (!correction?.trim()) throw Error('A user message is required to steer a task')
+      await deps.steerWorker(task.id, child.id, correction)
+      return { delivered: true, title: child.title, stage: child.factoryRun?.stage }
+    }
     if (call.name === 'anvil_start_task') {
       const project = deps.store.getProjects(task.workspaceId).find((entry) => entry.id === call.projectId)
       if (!project) throw new Error('Project not found; call anvil_list_projects for the ids')
-      const created = await startTask(task, project, call.prompt)
+      const created = await startTask(task, project, call.prompt, call.title)
       return { task: { id: created.id, title: created.title, project: project.name } }
     }
     const project = await addProject(task, call.source)

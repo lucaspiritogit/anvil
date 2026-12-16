@@ -6,7 +6,7 @@ export type FactoryStage = {
   prompt: string | { file: string }
   inputs?: string
   outputs?: string
-  gates?: Record<string, { when?: string; prompt: string; outputs: string }>
+  gates?: Record<string, { when?: string; prompt: string; outputs: string; 'x-anvil-kind'?: 'approval' | 'question' }>
   to: FactoryRoutes
 }
 export type FactoryBlueprint = {
@@ -32,4 +32,33 @@ export type FactoryCreation = { name: string; source?: FactoryVersion }
 
 export function factoryRoutes(to: FactoryRoutes) {
   return typeof to === 'string' ? [{ stage: to, when: '' }] : to
+}
+
+export interface SessionRouting {
+  sessionMode?: 'auto' | 'chat' | 'factory'
+  factoryId?: string
+}
+
+export type GateDecision = 'approve' | 'revise' | 'stop'
+
+export interface FactoryRun extends FactoryVersion {
+  name: string
+  stage: string
+  waitingFor?: string
+  gateKind?: 'approval' | 'question'
+  planRevision?: { gate: string; original: string; previous?: string }
+}
+
+export interface FactoryExecution {
+  run: FactoryRun
+  blueprint: FactoryBlueprint
+  workers: Record<string, string>
+  history: string[]
+  gate?: string
+  answered: string[]
+  steps: number
+}
+
+export function factoryMessage(text: string): string {
+  return text.replace(/(?:^|\n)ANVIL_(GATE|ROUTE|REASK) \d+\s*$/, '')
 }

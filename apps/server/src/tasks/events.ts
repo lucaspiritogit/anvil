@@ -1,7 +1,7 @@
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import { randomUUID } from 'node:crypto'
 import type { ExitInfo, SessionInfo, UsageInfo } from '../agents/process-manager'
-import type { Task, TaskEvent } from '@anvil/protocol/types'
+import type { TaskEvent, TaskUsage, TaskTurnUsage } from '@anvil/protocol/types'
 import type { RecordSystemEvent, TaskContext } from './context'
 
 export interface TaskEvents {
@@ -53,7 +53,23 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
     if (task) send('task:updated', { ...task, contextCompacting: info.running })
   })
 
-  const usageBaselines = new Map<string, Pick<Task, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'totalTokens' | 'costUsd'>>()
+  const usageBaselines = new Map<string, TaskUsage>()
+  const addUsage = (base: TaskUsage, usage: TaskUsage): TaskUsage => ({
+    inputTokens: base.inputTokens + usage.inputTokens,
+    outputTokens: base.outputTokens + usage.outputTokens,
+    cachedTokens: base.cachedTokens + usage.cachedTokens,
+    totalTokens: base.totalTokens + usage.totalTokens,
+    costUsd: usage.costUsd === null ? base.costUsd : (base.costUsd ?? 0) + usage.costUsd
+  })
+  agentProcesses.on('metadata-usage', (turn: TaskTurnUsage) => {
+    const current = store.getTask(turn.taskId)
+    if (!current) return
+    store.saveTurnUsage(turn)
+    const baseline = usageBaselines.get(turn.taskId)
+    if (baseline) usageBaselines.set(turn.taskId, addUsage(baseline, turn))
+    const task = store.updateTask(turn.taskId, addUsage(current, turn))
+    if (task) send('task:updated', { ...task, contextCompacting: compacting.has(turn.taskId) })
+  })
   const turns = new Map<string, { id: string; startedAt: number }>()
   const forgetUsage = (taskId: string): void => {
     usageBaselines.delete(taskId)
@@ -73,13 +89,7 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
       ...turn, taskId, workerId: null, agentId: current.agentId, model: current.model ?? null, updatedAt: Date.now(),
       inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens, totalTokens: usage.totalTokens, costUsd: usage.costUsd
     })
-    const task = store.updateTask(taskId, {
-      inputTokens: baseline.inputTokens + usage.inputTokens,
-      outputTokens: baseline.outputTokens + usage.outputTokens,
-      cachedTokens: baseline.cachedTokens + usage.cachedTokens,
-      totalTokens: baseline.totalTokens + usage.totalTokens,
-      costUsd: usage.costUsd === null ? baseline.costUsd : (baseline.costUsd ?? 0) + usage.costUsd
-    })
+    const task = store.updateTask(taskId, addUsage(baseline, usage))
     if (task) send('task:updated', { ...task, contextCompacting: compacting.has(taskId) })
   })
 

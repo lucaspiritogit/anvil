@@ -1,3 +1,4 @@
+import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
 import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMENT_LIMITS, TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
 import { MIN_FONT_SIZE, MAX_FONT_SIZE, OVERVIEW_COLOR_PATTERN, WALLPAPER_ID_PATTERN } from '@anvil/protocol/appearance'
 import { parseTaskAttachments } from '@anvil/protocol/task-attachments'
@@ -164,6 +165,7 @@ const composer = object({
 })
 
 const factoryVersion = { id: text(255), revision: text(64, true, /^[a-f0-9]{64}$/) }
+const sessionRouting = { sessionMode: optional(oneOf('auto', 'chat', 'factory')), factoryId: optional(factoryVersion.id) }
 const factoryEdits: Check<Record<string, string>> = (value, field) => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 2000) invalid(field, 'must be a file map')
   return Object.fromEntries(Object.entries(value).map(([path, contents]) =>
@@ -305,7 +307,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:usage-turns': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), runTitle: optional(text(60, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
@@ -338,7 +340,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'factories:preview': object({ ...factoryVersion, edits: factoryEdits }),
   'factories:save': object({ ...factoryVersion, edits: factoryEdits }),
   'crews:skills': none,
-  'tasks:steer': object({ taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
+  'tasks:steer': object({ ...sessionRouting, runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),
@@ -346,6 +348,11 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:cancel': id,
   'tasks:delete': id,
   'tasks:settle': id,
+  'tasks:updateSessionNotes': object({
+    taskId: id,
+    previousNotes: text(MAX_SESSION_NOTES_LENGTH, false),
+    notes: text(MAX_SESSION_NOTES_LENGTH, false)
+  }),
   'tasks:unarchive': id,
   'tasks:merge-preview': id,
   'tasks:approve': object({ taskId: id, preview: object(mergePreview) }),

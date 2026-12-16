@@ -1,3 +1,6 @@
+import { prepareFactory, validateRouting } from '../tasks/factory-run'
+import { resolveTaskFactory } from '../factories'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
 import { promptWithFileReferences, validateTaskFileReferences } from '../task-file-references'
 import { validateTaskImages } from '../task-images'
@@ -111,7 +114,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       taskId, agent, workspace: resolveWorkspaceExecution(store, task.workspaceId),
       cwd: task.cwd, model: task.model, reasoningEffort: state?.reasoningEffort,
       issueId: state?.currentIssueId ?? undefined, resumeSessionId: task.sessionId, prompt: '',
-      issueTracker: usesManagedWorktree(task),
+      issueTracker: usesManagedWorktree(task) && !task.factoryRun,
       beforeDispatch: () => { check() }
     })
   }))
@@ -131,6 +134,16 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     dropCrewSnapshots(task, project)
     send('task:updated', task)
     return task
+  })
+  ipc.handle('tasks:updateSessionNotes', ({ taskId, previousNotes, notes }): Task => {
+    const task = store.getTask(taskId)
+    if (!task || task.workspaceId !== store.getActiveWorkspace().id || task.kind !== 'session') throw new Error('Session not found')
+    if (task.settledAt !== undefined) throw new Error('Unarchive this session to edit memory')
+    if (task.status === 'running' || taskOperationKind(store, taskId)) throw new Error('Wait for the session to finish its turn')
+    if ((task.sessionNotes ?? '') !== previousNotes) throw new Error('Session memory changed. Review the latest version before saving.')
+    const updated = store.updateTask(taskId, { sessionNotes: notes.trim() })!
+    send('task:updated', updated)
+    return updated
   })
   ipc.handle('tasks:unarchive', (taskId: string): Task => {
     const task = store.unarchiveTask(taskId)
@@ -220,6 +233,13 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       if (session && input.checkoutMode === 'worktree') throw new Error('Sessions run in the current checkout')
       if (session && input.crew) throw new Error('Sessions cannot run a crew')
       if (input.parentTaskId !== undefined && store.getTask(input.parentTaskId)?.workspaceId !== workspaceId) throw new Error('Parent task not found')
+      validateRouting(session, input)
+      if (input.factoryId && input.crew) throw Error('Choose either a crew or a factory')
+      const parent = input.parentTaskId ? store.getTask(input.parentTaskId) : undefined
+      const delegated = !session && !input.crew && parent && isSessionTask(parent)
+      const runTitle = delegated ? input.runTitle?.trim().replace(/\s+/g, ' ') : undefined
+      const document = input.factoryId !== undefined || delegated ? resolveTaskFactory(store, workspaceId, input.factoryId) : undefined
+      const factory = !session && document ? prepareFactory(document) : undefined
       if (!project) {
         if (input.checkoutMode === 'worktree') throw new Error('Worktree tasks require a project')
         if (input.startBase !== undefined) throw new Error('Task start bases require a project')
@@ -254,6 +274,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const task: Task = {
         id: taskId,
         checkoutMode,
+        ...(factory ? { factoryRun: factory.run } : {}),
         ...(session ? { kind: 'session' as const } : {}),
         ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
         ...(input.startBase === undefined ? {} : { startBase: input.startBase }),
@@ -265,8 +286,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         model,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         prompt: taskPrompt,
-        title: titleFor(input.prompt),
-        titlePending: true,
+        title: runTitle || titleFor(input.prompt),
+        ...(!runTitle ? { titlePending: true } : {}),
         cwd,
         status: 'running',
         startedAt: Date.now(),
@@ -292,6 +313,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
           return task
         }
         initializeTask(task.id, cwd, {
+          ...(factory ? { factory } : {}),
+          ...(session ? { routing: { sessionMode: input.sessionMode ?? 'auto', factoryId: input.factoryId } } : {}),
           reasoningEffort: input.reasoningEffort,
           ...(images.length ? { hasImages: true } : {}),
           ...(attachments?.length ? { hasAttachments: true } : {})

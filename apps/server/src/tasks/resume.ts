@@ -1,3 +1,5 @@
+import type { GateDecision, SessionRouting } from '@anvil/protocol/factories'
+import { factoryReadOnly, replyToFactory, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -16,7 +18,7 @@ interface ResumeOptions {
   prompt: (task: Task, state: TaskExecutionState | undefined) => string
   session?: (task: Task, prompt: string) => SessionTurn | undefined
   gitInstructions?: boolean
-  settings?: { model?: string; reasoningEffort?: string }
+  settings?: { model?: string; reasoningEffort?: string; routing?: SessionRouting; factoryReply?: string; gateDecision?: GateDecision }
   resumeExecution?: (taskId: string) => TaskExecutionState
   acceptExecution?: (taskId: string) => void
   rollbackExecution?: (taskId: string, previousState: TaskExecutionState) => void
@@ -87,16 +89,26 @@ export async function resumeTaskTurn(
     const current = guard()
     const previousState = store.getTaskExecution(task.id)
     let running: Task | undefined
+    const newWorker = settings?.gateDecision !== undefined
     let turn: SessionTurn | undefined
     try {
       const resumed = resumeExecution ? resumeExecution(task.id) : previousState
-      const state = resumed && settings?.reasoningEffort !== undefined
-        ? store.saveTaskExecution({ ...resumed, reasoningEffort: settings.reasoningEffort })
-        : resumed
-      const request = prompt(current, state)
+      let state = resumed
+      if (state && settings) {
+        const factory = state.factory
+        if (settings.reasoningEffort !== undefined) state = { ...state, reasoningEffort: settings.reasoningEffort }
+        if (settings.routing) state = { ...state, routing: settings.routing }
+        if (settings.factoryReply && factory && factory.run.stage !== 'end') {
+          state = { ...state, factory: replyToFactory(factory, settings.factoryReply, settings.gateDecision) }
+        }
+        if (state !== resumed) store.saveTaskExecution(state)
+      }
+      const request = state?.factory && state.factory.run.stage !== 'end' && settings?.factoryReply
+        ? stagePrompt(current, state.factory, current.prompt)
+        : prompt(current, state)
       turn = session?.(current, request)
       const message = turn?.prompt ?? request
-      const resumeSessionId = turn?.fresh ? undefined : current.sessionId
+      const resumeSessionId = turn?.fresh || newWorker ? undefined : current.sessionId
       const managed = usesManagedWorktree(current) && Boolean(location.branchName ?? current.branchName)
       const guidance = managed ? GIT_SYSTEM_PROMPT : ''
       const basePrompt = guidance && gitInstructions ? `${guidance}\n\n${message}` : message
@@ -104,6 +116,7 @@ export async function resumeTaskTurn(
       const fallbackPrompt = promptWithAttachments(turn?.briefing ?? basePrompt, attachments)
       guard()
       running = store.updateTask(task.id, {
+        ...(newWorker ? { sessionId: undefined, contextUsed: null, contextSize: null } : {}),
         ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), status: 'running', endedAt: undefined, exitCode: null, error: undefined,
         deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined,
         ...(turn ? { sessionTurns: (current.sessionTurns ?? 0) + 1 } : {})
@@ -117,7 +130,8 @@ export async function resumeTaskTurn(
         },
         taskId: task.id, issueId: state?.currentIssueId ?? undefined, agent, cwd: running.cwd,
         ...(project ? { projectPath: project.path } : {}), model: running.model, reasoningEffort: state?.reasoningEffort,
-        issueTracker: planned,
+        readOnly: factoryReadOnly(state?.factory) || current.kind === 'session' && agent.executionProtocol === 'codex-app-server',
+        issueTracker: planned && !state?.factory,
         resumeSessionId,
         autoCompact: shouldCompactContext(current, store.getSettings(current.workspaceId)),
         prompt: executionPrompt,
@@ -139,7 +153,7 @@ export async function resumeTaskTurn(
             if (rollbackExecution) rollbackExecution(task.id, previousState)
             else store.saveTaskExecution(previousState)
           }
-          const saved = turn?.fresh ? current : latest
+          const saved = turn?.fresh || newWorker ? current : latest
           return store.updateTask(task.id, {
             ...current, ...location, model: current.model, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: saved.sessionId,
             contextUsed: saved.contextUsed, contextSize: saved.contextSize, contextCompactionError: latest.contextCompactionError, sessionTurns: current.sessionTurns,

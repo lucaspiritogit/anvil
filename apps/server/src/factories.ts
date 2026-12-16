@@ -218,3 +218,14 @@ export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: str
   ipc.handle('factories:preview', input => edit(root(), input, false))
   ipc.handle('factories:save', input => edit(root(), input, true))
 }
+
+export function resolveTaskFactory(store: Pick<import('./store').Store, 'dataDirectory' | 'getWorkspaceDirectory'>, workspaceId: string, id?: string): FactoryDocument | undefined {
+  if (id === undefined) {
+    const selection = join(store.getWorkspaceDirectory(workspaceId), '.active-factory')
+    if (!stat(selection)) return undefined
+    id = readText(selection, 1024)
+  }
+  const document = get(library(store.dataDirectory), id)
+  if (document.errors.length) throw Error(document.errors[0])
+  return document
+}

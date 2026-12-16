@@ -154,6 +154,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     store,
     invoke: (channel, input) => ipc.invoke(channel, input),
     initRepository: (path) => gitDelivery.init(path),
+    steerWorker: (sessionId, childId, message) => steerWorker(sessionId, childId, message),
+    onNotesChanged: (task) => broadcast('task:updated', task),
     recordSystemEvent: (taskId, text) => taskEvents.recordSystemEvent(taskId, text)
   }), (taskId) => {
     const task = store.getTask(taskId)
@@ -199,9 +201,10 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       }
     }
     const portConnection = await openPortTools(taskId)
-    const projectConnection = await openProjectTools(taskId)
     const owner = store.getTask(taskId)
+    const projectConnection = owner?.factoryRun ? undefined : await openProjectTools(taskId)
     return {
+      ...(owner?.factoryRun && owner.factoryRun.stage !== 'end' ? { factoryStage: true } : {}),
       ...(owner && isSessionTask(owner) ? { session: true } : {}),
       mcpServers: [
         ...(issueConnection ? [{ name: 'anvil_issue_tracker', url: issueConnection.url, headers: issueConnection.headers, required: true }] : []),
@@ -387,7 +390,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     recordSystemEvent: taskEvents.recordSystemEvent,
     requireFinishedTask: execution.requireFinishedTask
   }
-  registerSteeringHandlers(ipc, { ...context, ...taskEvents, ...execution, crews })
+  const steerWorker = registerSteeringHandlers(ipc, { ...context, ...taskEvents, ...execution, crews })
   const review = registerReviewHandlers(ipc, reviewContext)
   autoShip = (task) => {
     const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)

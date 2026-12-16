@@ -482,6 +482,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       cancel: (taskId: string): Promise<boolean> => invoke('tasks:cancel', taskId),
       delete: (taskId: string): Promise<void> => invoke('tasks:delete', taskId),
       settle: (taskId: string): Promise<Task> => invoke('tasks:settle', taskId),
+      updateSessionNotes: (input: IpcRequests['tasks:updateSessionNotes']): Promise<Task> => invoke('tasks:updateSessionNotes', input),
       unarchive: (taskId: string): Promise<Task> => invoke('tasks:unarchive', taskId),
       mergePreview: (taskId: string): Promise<TaskMergePreview> => invoke('tasks:merge-preview', taskId),
       approve: (input: IpcRequests['tasks:approve']): Promise<Task> => invoke('tasks:approve', input),

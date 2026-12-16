@@ -1,6 +1,7 @@
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { taskActivityAt } from '@anvil/protocol/task-review'
+import { sessionRunAttention } from './session-notifications'
 import { needsAttention, taskStatusKind, type TaskStatusKind } from './task-status'
 
 export type SidebarFilter = 'all' | 'active' | 'needs-you' | 'done'
@@ -115,7 +116,8 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
     }
     parent.totalChildren += 1
     if (status === 'running') parent.runningChildren += 1
-    if (needsAttention(status)) parent.attention.push(item)
+    const attention = sessionRunAttention(task)
+    if (attention) parent.attention.push({ ...item, status: attention })
     parent.children.push(item)
   }
 

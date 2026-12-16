@@ -9,6 +9,7 @@ import { Workspace } from './components/Workspace'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
 import { TaskContextMenu } from './components/TaskContextMenu'
 import { CommandPalette } from './components/CommandPalette'
+import { notifySessionRuns } from './components/session-notifications'
 import { Toaster } from './components/Toaster'
 import { NewTaskDialog } from './components/NewTaskDialog'
 import { UpdateNotifier } from './components/UpdateNotifier'
@@ -264,6 +265,7 @@ export function App(): JSX.Element {
   useEffect(() => {
     const events = frameBatched(applyEvents)
     const offEvent = window.anvil.tasks.onEvent(events.push)
+    const offSessionNotifications = useStore.subscribe(notifySessionRuns)
     const offUpdate = window.anvil.tasks.onUpdated(applyTaskUpdate)
     const offDelete = window.anvil.tasks.onDeleted(applyTaskDeleted)
     const offResultNotice = window.anvil.taskResultNotices.onChanged(applyTaskResultNoticeChange)
@@ -271,6 +273,7 @@ export function App(): JSX.Element {
       offEvent()
       events.dispose()
       offUpdate()
+      offSessionNotifications()
       offDelete()
       offResultNotice()
     }

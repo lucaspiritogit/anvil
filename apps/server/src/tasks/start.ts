@@ -1,3 +1,4 @@
+import { factoryReadOnly, sessionRequest, stagePrompt } from './factory-run'
 import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
@@ -45,6 +46,11 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
         if (state.hasAttachments && !attachments) throw new Error('The original task attachments were cleared')
         const workspace = resolveWorkspaceExecution(store, task.workspaceId)
+        const request = promptWithAttachments(task.prompt, attachments)
+        const readOnly = factoryReadOnly(state.factory) || task.kind === 'session' && agent.executionProtocol === 'codex-app-server'
+        const customPrompt = state.factory ? stagePrompt(task, state.factory, request)
+          : state.routing ? sessionRequest(request, state.routing, store.getProjects(task.workspaceId)) : undefined
+        if (state.factory) recordSystemEvent(task.id, state.factory.run.name + ' · ' + state.factory.run.stage)
         if (!project) {
           if (!isLocalTask(task)) throw new Error('Tasks without a project run in a local directory')
           const cwd = resolveProjectlessTaskDirectory(store, task)
@@ -52,16 +58,16 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           requireRunningTask()
           const preparedTask = store.updateTask(task.id, { cwd, deliveryStatus: 'unavailable' })!
           send('task:updated', preparedTask)
-          const taskPrompt = promptWithAttachments(task.prompt, attachments)
           agentProcesses.start({
             workspace,
             taskId: task.id,
             agent,
-            prompt: localTaskPrompt(taskPrompt),
+            prompt: customPrompt ?? localTaskPrompt(request),
             images,
             model: task.model,
             reasoningEffort: state.reasoningEffort,
             cwd,
+            readOnly,
             issueTracker: false,
             beforeDispatch: requireRunningTask
           })
@@ -76,7 +82,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           })!
           send('task:updated', localTask)
           recordSystemEvent(task.id, `Using local checkout: ${project.path}`)
-          const prompt = localTaskPrompt(promptWithAttachments(task.prompt, attachments))
+          const prompt = customPrompt ?? localTaskPrompt(request)
           if (git.isRepository) await gitDelivery.captureWorkingTree(task.id, project.path)
           requireRunningTask()
           agentProcesses.start({
@@ -89,6 +95,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
             reasoningEffort: state.reasoningEffort,
             cwd: project.path,
             projectPath: project.path,
+            readOnly,
             issueTracker: false,
             beforeDispatch: requireRunningTask
           })
@@ -115,7 +122,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         }
         await installDependencies(project, prepared.cwd, (text, failed) => recordSystemEvent(task.id, text, undefined, failed ? 'error' : undefined))
         requireRunningTask()
-        const prompt = planningPrompt(promptWithAttachments(task.prompt, attachments), state)
+        const prompt = customPrompt ?? planningPrompt(request, state)
         requireRunningTask()
         agentProcesses.start({
           workspace,
@@ -127,7 +134,8 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           reasoningEffort: state.reasoningEffort,
           cwd: prepared.cwd,
           projectPath: project.path,
-          issueTracker: true,
+          readOnly,
+          issueTracker: !state.factory,
           beforeDispatch: requireRunningTask
         })
         return preparedTask

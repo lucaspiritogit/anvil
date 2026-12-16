@@ -88,7 +88,7 @@ export interface IpcRequests {
   'tasks:diff': string
   'tasks:usage-turns': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': { kind?: TaskKind; parentTaskId?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
+  'tasks:start': import('./factories').SessionRouting & { kind?: TaskKind; parentTaskId?: string; runTitle?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
   'crews:get': string
   'crews:message': import('./crews').CrewMessageInput
   'crews:answer': import('./crews').CrewAnswerInput
@@ -103,7 +103,7 @@ export interface IpcRequests {
   'factories:preview': import('./factories').FactoryDraft
   'factories:save': import('./factories').FactoryDraft
   'crews:skills': undefined
-  'tasks:steer': { taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
+  'tasks:steer': import('./factories').SessionRouting & { runTarget?: { parentTaskId: string; stage: string; sessionId: string }; gateOpenedAt?: number; gateDecision?: import('./factories').GateDecision; taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }
   'tasks:queue:steer': { taskId: string; id: string }
@@ -111,6 +111,7 @@ export interface IpcRequests {
   'tasks:cancel': string
   'tasks:delete': string
   'tasks:settle': string
+  'tasks:updateSessionNotes': { taskId: string; previousNotes: string; notes: string }
   'tasks:unarchive': string
   'tasks:merge-preview': string
   'tasks:approve': { taskId: string; preview: TaskMergePreview }

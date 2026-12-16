@@ -274,7 +274,8 @@ function withLastMessage(task: Task, summary: string | null | undefined): Task {
   return lastMessage === undefined ? task : { ...task, lastMessage }
 }
 
-function withReasoningEffort(task: Task, state: TaskExecutionState | undefined): Task {
+function withExecutionSettings(task: Task, state: TaskExecutionState | undefined): Task {
+  if (state?.factory) task = { ...task, factoryRun: state.factory.run }
   return state?.reasoningEffort === undefined ? task : { ...task, reasoningEffort: state.reasoningEffort }
 }
 
@@ -362,7 +363,7 @@ export interface StoreOptions {
 export const CREW_WORKER_RESTART_ERROR = 'Interrupted by app restart. Send a follow-up to continue.'
 
 export class Store {
-  private readonly dataDirectory: string
+  readonly dataDirectory: string
   private readonly temporaryDirectory: boolean
   private readonly configFile: string
   private config: RootConfig
@@ -945,7 +946,7 @@ export class Store {
         .where(inArray(taskReports.taskId, sessionIds)).all().map((report) => [report.taskId, report.summary])
       : [])
     return rows.map((row) => withLastMessage(
-      withCurrentPullRequest(withReasoningEffort(toTask(row), executions.get(row.id)), pullRequests.get(row.id)),
+      withCurrentPullRequest(withExecutionSettings(toTask(row), executions.get(row.id)), pullRequests.get(row.id)),
       summaries.get(row.id)
     ))
   }
@@ -1127,7 +1128,7 @@ export class Store {
     for (const change of noticeChanges) this.taskResultNoticeChanged(change)
     if (current.status !== next.status || current.deliveryStatus !== next.deliveryStatus) this.activityChanged()
     const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
-    return this.withSessionMessage(db, withCurrentPullRequest(withReasoningEffort(next, execution), link))
+    return this.withSessionMessage(db, withCurrentPullRequest(withExecutionSettings(next, execution), link))
   }
 
   settleTask(id: string, now = Date.now()): Task {
@@ -1160,7 +1161,7 @@ export class Store {
       if (row) {
         const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
         const execution = db.select().from(schema.taskExecutions).where(eq(schema.taskExecutions.taskId, id)).get()?.state
-        return this.withSessionMessage(db, withCurrentPullRequest(withReasoningEffort(toTask(row), execution), link))
+        return this.withSessionMessage(db, withCurrentPullRequest(withExecutionSettings(toTask(row), execution), link))
       }
     }
     return undefined

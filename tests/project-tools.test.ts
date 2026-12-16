@@ -23,7 +23,8 @@ function fixture(owner: Task = caller, existing: Task[] = []) {
   })
   const initRepository = vi.fn(async () => {})
   const handle = createProjectToolHandler({
-    store: { getTask: (id) => id === owner.id ? owner : undefined, getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never, updateTask: () => undefined, getTaskReport: () => undefined },
+    store: { readConversation: () => [], getTaskExecution: () => undefined, getTask: (id) => id === owner.id ? owner : undefined, getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never, updateTask: () => undefined, getTaskReport: () => undefined },
+    steerWorker: vi.fn(),
     invoke: invoke as never,
     initRepository,
     recordSystemEvent: (taskId, text) => { events.push([taskId, text]) }
@@ -78,7 +79,7 @@ test('starts tasks in existing projects up to a limit per task', async () => {
 })
 
 test('caps a session by its tasks in flight instead of its lifetime total', async () => {
-  const session = { ...caller, id: 'session', kind: 'session' } as Task
+  const session = { ...caller, id: 'session', kind: 'session', prompt: 'Fix it' } as Task
   const children: Task[] = []
   const f = fixture(session, children)
   const start = () => f.handle('session', { name: 'anvil_start_task', projectId: 'p-1', prompt: 'Fix it' })
@@ -114,4 +115,12 @@ test('serves the project tools over MCP to the agent turn that owns them', async
   expect(handle).toHaveBeenCalledWith('caller', { name: 'anvil_list_projects' })
   connection.close()
   await expect(client.callTool({ name: 'anvil_list_projects', arguments: {} })).rejects.toThrow()
+})
+
+test('forwards the lead’s title only as a run label, keeping the request intact', async () => {
+  const f = fixture({ ...caller, kind: 'session', prompt: 'Fix the parser' })
+  await f.handle('caller', { name: 'anvil_create_project', source: { kind: 'new', name: 'api' } })
+  const call = projectToolCall('anvil_start_task', { project_id: 'p-1', prompt: 'Fix the parser', title: 'Parser fix' })
+  await f.handle('caller', call)
+  expect(f.invoke).toHaveBeenLastCalledWith('tasks:start', expect.objectContaining({ runTitle: 'Parser fix', prompt: 'Fix the parser' }))
 })

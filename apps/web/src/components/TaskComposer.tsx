@@ -13,6 +13,7 @@ import { useComposerFileMentions } from '../state/composer-file-mentions'
 import { useTaskComposerDraft } from '../state/task-composer-drafts'
 import { useComposerAttachments } from '../state/composer-attachments'
 import { cn } from '../ui'
+import { useComposerMode } from './ComposerMode'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import { ComposerMachinePicker, useComposerMachine } from './ComposerMachinePicker'
@@ -146,6 +147,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
   const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
   const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
+  const mode = useComposerMode({ session, enabled: !machineId && !crew, disabled: busy })
   const modelPickerShown = primary === builderSeat
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
@@ -200,8 +202,10 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         model: primary.model,
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
         ...(primary.reasoningEffort !== undefined ? { reasoningEffort: primary.reasoningEffort } : {}),
+        ...mode.input,
         ...(crew ? { crew } : {})
       })
+      mode.reset()
       draft.clearSubmitted()
       if (session && task) {
         setTaskComposerKind('task')
@@ -377,6 +381,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
               <Icon icon="plus" size={17} aria-hidden="true" />
             </button>
             {modelPickerShown && modelPicker}
+            {mode.picker}
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
               <button
                 type="submit"

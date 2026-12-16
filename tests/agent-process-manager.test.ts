@@ -273,15 +273,18 @@ test('adds the session guidance only to session turns that have the project tool
     close: () => {}
   }))
   onTestCleanup(() => manager.close())
-  for (const taskId of ['session', 'task', 'session-without-projects']) {
+  for (const taskId of ['session', 'task', 'session-without-projects', 'session-resumed']) {
     const exited = once(manager, 'exit')
     manager.start({
-      workspace: testWorkspace(), taskId, prompt: 'Plan the release', resumeFallbackPrompt: 'Recover the plan', cwd: process.cwd(),
+      workspace: testWorkspace(), taskId, ...(taskId === 'session-resumed' ? { resumeSessionId: 'lead' } : {}), prompt: 'Plan the release', resumeFallbackPrompt: 'Recover the plan', cwd: process.cwd(),
       agent: { id: 'test', label: 'Test', description: '', command: 'unused', args: [], executionProtocol: 'codex-app-server' }
     })
     await exited
   }
-  const [session, task, withoutProjects] = received
+  const [session, task, withoutProjects, resumed] = received
+  expect(resumed.prompt).not.toContain(SESSION_INSTRUCTION)
+  expect(resumed.prompt).toContain('Only the user can approve')
+  expect(resumed.resumeFallbackPrompt).toContain(SESSION_INSTRUCTION)
   for (const message of [session?.prompt, session?.resumeFallbackPrompt]) {
     expect(message).toContain(PROJECT_TOOL_INSTRUCTION)
     expect(message).toContain(SESSION_INSTRUCTION)
@@ -393,4 +396,22 @@ test('reports a turn whose startup throws synchronously as a failed start', () =
     ['turn-start', { taskId: 'sync-throw', agentId: 'custom' }],
     ['turn-start-failed', { taskId: 'sync-throw', error: 'no executor' }]
   ])
+})
+
+test('accounts once for metadata even when the executor reports both streaming and final usage', async () => {
+  const usage = { inputTokens: 50, cachedTokens: 25, outputTokens: 5, totalTokens: 55, costUsd: null }
+  const manager = new AgentProcessManager({
+    async execute(input, emit) {
+      emit({ type: 'usage', taskId: input.taskId, usage })
+      return { taskId: input.taskId, status: 'succeeded', output: 'Receipt update', changedFiles: [], usage }
+    }
+  })
+  onTestCleanup(() => manager.close())
+  const recorded = vi.fn()
+  manager.on('metadata-usage', recorded)
+  await manager.generateText({
+    usageTaskId: 'owner', workspace: testWorkspace(), prompt: 'Name this', cwd: process.cwd(), model: 'test-model',
+    agent: { id: 'test', label: 'Test', description: '', command: 'unused', args: [], executionProtocol: 'codex-app-server' }
+  })
+  expect(recorded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: 'owner', model: 'test-model', ...usage }))
 })

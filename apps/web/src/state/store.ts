@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { CrewStartInput } from '@anvil/protocol/crews'
+import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import { hasPartialTaskDiff, hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
 import { DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
 import { hydrateComposer } from './composer-preferences'
@@ -14,8 +14,6 @@ import type {
   ProjectGitStatus,
   Task,
   TaskComment,
-  TaskFileAttachment,
-  TaskImageAttachment,
   TaskDiff,
   TaskEvent,
   TaskEventCursor,
@@ -23,7 +21,7 @@ import type {
   TaskMergeAndPushPreview,
   TaskMergePreview,
   TaskPushPreview,
-  Settings, Workspace, WorkspaceSnapshot, WorkspaceSettingsChange, TaskCheckoutMode, TaskKind,
+  Settings, Workspace, WorkspaceSnapshot, WorkspaceSettingsChange, TaskKind,
   TaskResultNotice, TaskResultNoticeChange, TaskSteerMode
 } from '@anvil/protocol/types'
 
@@ -228,8 +226,8 @@ interface AnvilState {
   sendComments: (taskId: string) => Promise<void>
 
   loadAgentModels: (agentId: string) => Promise<void>
-  startTask: (input: { machineId?: string; projectId?: string | null; kind?: TaskKind; parentTaskId?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: CrewStartInput }) => Promise<Task | undefined>
-  steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: { model?: string; reasoningEffort?: string; media?: string[]; targets?: string[] }) => Promise<void>
+  startTask: (input: Omit<IpcRequests['tasks:start'], 'workspaceId' | 'projectId'> & { machineId?: string; projectId?: string | null }) => Promise<Task | undefined>
+  steerTask: (taskId: string, message: string, mode?: TaskSteerMode, settings?: Omit<IpcRequests['tasks:steer'], 'taskId' | 'message' | 'mode'>) => Promise<void>
   removeQueuedPrompt: (taskId: string, id: string) => Promise<void>
   editQueuedPrompt: (taskId: string, id: string, message: string) => Promise<void>
   steerQueuedPrompt: (taskId: string, id: string) => Promise<void>
@@ -680,7 +678,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ machineId, projectId: requestedProjectId, kind, parentTaskId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
+  startTask: async ({ machineId, projectId: requestedProjectId, kind, sessionMode, factoryId, parentTaskId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
@@ -689,7 +687,8 @@ export const useStore = create<AnvilState>((set, get) => ({
     const input = {
       workspaceId,
       ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
-      ...(kind === 'session' ? { kind } : {}),
+      ...(kind === 'session' ? { kind, sessionMode } : {}),
+      ...(factoryId ? { factoryId } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(startBase ? { startBase } : {}),
       ...(images?.length ? { images } : {}),

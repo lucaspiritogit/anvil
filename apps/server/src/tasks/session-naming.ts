@@ -73,6 +73,7 @@ export function createSessionNaming(
     if (!agent) throw new Error('The session agent is no longer available.')
     const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
     return parseSessionName(await agentProcesses.generateText({
+      usageTaskId: task.id,
       workspace: resolveWorkspaceExecution(store, task.workspaceId),
       agent,
       prompt: namingPrompt(task, project?.name, messages, final),

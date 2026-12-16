@@ -6,6 +6,7 @@ import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
+import { CodexAppServerOutput } from '../apps/server/src/agents/codex-app-server-output'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
 import { getAgent } from '../apps/server/src/agents/registry'
@@ -425,8 +426,14 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     expect(resumeRequest.params.sandbox).toBe('danger-full-access')
     expect(resumeRequest.params.approvalPolicy).toBe('never')
     expect(resumeRequest.params.config).toStrictEqual(initial[4].params.config)
-    const unknownUsage = await client('no-baseline').execute({ ...input, resumeSessionId: 'thread-test' }, () => {})
-    expect(unknownUsage.usage, 'Never charge resumed history when Codex supplies no baseline').toBe(undefined)
+    const uncached = await client('no-baseline').execute({ ...input, resumeSessionId: 'thread-test' }, () => {})
+    expect(uncached.usage).toStrictEqual({ inputTokens: 22, cachedTokens: 11, outputTokens: 11, totalTokens: 33, costUsd: null })
+    const continuing = client('cached-baseline')
+    const first = await continuing.execute(input, () => {})
+    const next = await continuing.execute({ ...input, resumeSessionId: first.sessionId }, () => {})
+    expect(next.usage).toStrictEqual(result.usage)
+    const freshStage = await continuing.execute({ ...input, factoryStage: true }, () => {})
+    expect(freshStage.usage).toStrictEqual(result.usage)
 
     for (const scenario of ['snapshot-only', 'early-events', 'revision']) {
       const final = await client(scenario).execute(input, () => {})
@@ -472,10 +479,18 @@ test('handles Codex threads, turns, permissions, steering and recovery', async (
     expect(permissionResponses.find((response) => response.id === 'unknown').error.code).toBe(-32601)
 
     const beforeReadOnly = (await requests()).length
-    const readOnly = await client('read-only').execute({ ...input, readOnly: true }, () => {})
+    const readOnly = await client('read-only').execute({ ...input, factoryStage: true, readOnly: true, mcpServers: [
+      { name: 'anvil_projects', url: 'http://127.0.0.1:1234/mcp', headers: {}, required: true },
+      { name: 'anvil_browser', url: 'http://127.0.0.1:2345/mcp', headers: {}, required: false }
+    ] }, () => {})
     expect(readOnly.status, readOnly.error).toBe('succeeded')
     const readOnlyRequests = (await requests()).slice(beforeReadOnly)
-    expect(readOnlyRequests.find((request) => request.method === 'thread/start').params.sandbox).toBe('read-only')
+    const thread = readOnlyRequests.find((request) => request.method === 'thread/start').params
+    expect(thread.sandbox).toBe('read-only')
+    expect(thread.config['features.multi_agent']).toBe(false)
+    expect(thread.config.tool_output_token_limit).toBe(1500)
+    expect(thread.config['mcp_servers.anvil_projects'].default_tools_approval_mode).toBe('approve')
+    expect(thread.config['mcp_servers.anvil_browser'].default_tools_approval_mode).toBeUndefined()
     expect(readOnlyRequests.find((request) => request.method === 'turn/start').params.sandboxPolicy).toStrictEqual({ type: 'readOnly' })
     expect(readOnlyRequests.find((request) => request.id === 'file').result.decision).toBe('cancel')
     expect(readOnlyRequests.find((request) => request.id === 'permissions').result.permissions).toStrictEqual({})
@@ -663,4 +678,23 @@ test('native account RPC stores only in the selected profile and supports subscr
   expect((await workConnection.request('account/read', { refreshToken: false })).account).toBeNull()
   expect(await readFile(join(global.codexHome, 'auth.json'), 'utf8')).toBe('global sentinel')
   expect(JSON.stringify(notification.mock.calls)).not.toContain('synthetic-work-key')
+})
+
+test('a resumed turn with incomplete request counts records only subsequent increases', () => {
+  const events: TaskEvent[] = []
+  const output = new CodexAppServerOutput({
+    workspace: testWorkspace(), taskId: 'usage', cwd: process.cwd(), prompt: 'Continue', resumeSessionId: 'saved'
+  }, event => events.push(event))
+  const update = (inputTokens: number) => output.updateUsage({
+    total: { inputTokens, cachedInputTokens: 400, outputTokens: 200, totalTokens: inputTokens + 200 },
+    last: { totalTokens: 25 }
+  }, true)
+  update(1000)
+  expect(output.usage).toBeUndefined()
+  update(1020)
+  update(1020)
+  update(1010)
+  update(1030)
+  expect(events.filter(event => event.type === 'usage').map(event => event.usage.totalTokens)).toEqual([20, 30])
+  expect(output.threadUsage?.totalTokens).toBe(1230)
 })

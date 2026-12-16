@@ -1325,6 +1325,12 @@ window.anvil = {
       update({ ...tasks.find((task) => task.id === taskId)!, status: 'cancelled' })
       return true
     },
+    updateSessionNotes: async ({ taskId, previousNotes, notes }) => {
+      const task = tasks.find((entry) => entry.id === taskId)
+      if (task?.kind !== 'session') throw new Error('Session not found')
+      if ((task.sessionNotes ?? '') !== previousNotes) throw new Error('Session memory changed')
+      return update({ ...task, sessionNotes: notes.trim() })
+    },
     unarchive: async (taskId: string) => {
       const task = tasks.find((item) => item.id === taskId)!
       return update({ ...task, settledAt: undefined, unarchivedAt: Date.now() })

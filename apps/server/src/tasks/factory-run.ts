@@ -1,0 +1,207 @@
+import { parse } from 'yaml'
+import { factoryRoutes, type FactoryDocument, type FactoryExecution, type FactoryStage, type GateDecision, type SessionRouting } from '@anvil/protocol/factories'
+import type { Project, Task } from '@anvil/protocol/types'
+import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
+import { isLocalTask } from '@anvil/protocol/task-checkout'
+import { GIT_SYSTEM_PROMPT } from '../agents/registry'
+import { clipMiddle } from './task-report'
+
+export function validateRouting(session: boolean, input: SessionRouting): void {
+  if (!session && input.sessionMode) throw Error('Only sessions have conversation modes')
+  if (session && (input.sessionMode === 'factory') !== (input.factoryId !== undefined)) {
+    throw Error('Select a factory for Factory mode only')
+  }
+}
+
+export function sessionRequest(message: string, routing?: SessionRouting, projects: Pick<Project, 'name' | 'id'>[] = []): string {
+  if ((!routing?.sessionMode || routing.sessionMode === 'auto') && startsWithAgentInvocation(message)) return message
+  const lower = message.toLowerCase()
+  const matches = routing?.sessionMode === 'chat' ? [] : projects
+    .filter(project => project.name.length >= 3 && lower.includes(project.name.toLowerCase()))
+    .map(({ id, name }) => ({ id, name }))
+  const instruction = routing?.sessionMode === 'chat'
+    ? 'Chat only. Discuss or investigate without making changes, creating projects or starting tasks.'
+    : routing?.sessionMode === 'factory'
+      ? 'Delegate directly through anvil_start_task. The selected factory handles planning and collects any approvals on its own card. Do not ask for duplicate confirmation or claim approval.'
+      : 'Answer questions here. For corrections to running work use anvil_steer_task with only the matching task_id. Anvil automatically forwards this message. Do not start a duplicate. Delegate new changes through anvil_start_task. Anvil applies the workspace factory when one is active.'
+  return [
+    'Anvil session mode for this message: ' + instruction,
+    'Keep this checkout unchanged. Anvil includes the current user message automatically. Pass only relevant scope, decisions and constraints.',
+    ...(matches.length && matches.length <= 5 ? [
+      'Matching project data: ' + JSON.stringify(matches),
+      'Use a clear match directly as project_id with a short title. If ambiguous, check anvil_list_projects.'
+    ] : []),
+    '', message
+  ].join('\n')
+}
+
+export function prepareFactory(document: FactoryDocument): FactoryExecution {
+  const { id, name, revision, files } = document
+  if (!document.blueprint) throw Error('Factory has no executable blueprint')
+  const blueprint = structuredClone(document.blueprint)
+  const workers: Record<string, string> = Object.create(null)
+  for (const stage of Object.values(blueprint.stages)) {
+    if (typeof stage.prompt !== 'string') stage.prompt = files[stage.prompt.file]
+    workers[stage.worker] = files['workers/' + stage.worker + '/worker.md']
+  }
+  workers[blueprint.worker] = files['workers/' + blueprint.worker + '/worker.md']
+  const stage = typeof blueprint.start.to === 'string' ? blueprint.start.to : 'start'
+  return { run: { id, name: name ?? id, revision, stage }, blueprint, workers, history: [], answered: [], steps: 0 }
+}
+
+function stageDetails(factory: FactoryExecution) {
+  const { blueprint, run } = factory
+  const stage = run.stage === 'start' ? undefined : blueprint.stages[run.stage]
+  const routes = factoryRoutes(stage?.to ?? blueprint.start.to)
+  const gates = Object.entries(stage?.gates ?? {}).filter(([key]) => !factory.answered.includes(key))
+  return { stage, routes, gates }
+}
+
+export function factoryReadOnly(factory?: FactoryExecution): boolean {
+  if (!factory || factory.run.stage === 'end') return false
+  const { stage, gates } = stageDetails(factory)
+  return !stage || gates.length > 0 || stage.worker === factory.blueprint.worker && Object.keys(factory.blueprint.stages).length > 1
+}
+
+const revisionRequest = 'Revision requested. Present a new plan for approval: '
+
+export function factoryHandoffs(factory: FactoryExecution): string {
+  const summaries = factory.history.map((entry, index) => {
+    if (factory.history[index + 1]?.startsWith('Approved by user on the run card: ')) return entry
+    const separator = entry.indexOf(': ')
+    if (separator < 0 || index >= factory.history.length - 2) return entry
+    const stage = entry.slice(0, separator)
+    if (!Object.hasOwn(factory.blueprint.stages, stage) && stage !== 'start') return entry
+    if (factory.history[index + 1]?.startsWith(revisionRequest) && factory.history[index + 2]?.startsWith(stage + ': ')) {
+      return stage + ': Superseded draft omitted.'
+    }
+    return clipMiddle(entry, 1200)
+  })
+  return clipMiddle(summaries.join('\n\n'), 32000)
+}
+
+type StageGate = NonNullable<FactoryStage['gates']>[string]
+
+function gateType([name, gate]: readonly [string, StageGate]) {
+  return gate['x-anvil-kind'] ?? (gate.when && !/signoff|approv/i.test(name) ? 'question' : 'approval')
+}
+
+function workerRole(instructions: string | undefined): string | undefined {
+  const header = instructions?.replaceAll('\r\n', '\n').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)
+  if (!header) return undefined
+  return parse(header[1], { maxAliasCount: 0 })?.workerRole
+}
+
+function verificationInstructions(task: Task): string {
+  const base = !isLocalTask(task) && task.baseCommit
+  const inspection = base && /^[a-f0-9]{7,64}$/i.test(base)
+    ? 'Inspect the complete task diff with git diff ' + base + ' and check git status --short for untracked files.'
+    : 'Inspect the actual changes at the reported paths, including untracked files. Exclude unrelated local edits.'
+  return [
+    'Do not edit source, stage, commit or push.',
+    inspection,
+    'Independently rerun the relevant permitted focused check. Report evidence, commands, results and any concrete blocker.'
+  ].join('\n')
+}
+
+export function stagePrompt(task: Task, factory: FactoryExecution, request: string): string {
+  const { stage, routes, gates } = stageDetails(factory)
+  const worker = stage?.worker ?? factory.blueprint.worker
+  const role = workerRole(factory.workers[worker])
+  const readOnly = factoryReadOnly(factory)
+  const required = gates.find(([, gate]) => !gate.when)
+  const lastAnswer = factory.answered.at(-1)
+  const decision = lastAnswer && stage?.gates?.[lastAnswer]
+  const handoffs = factoryHandoffs(factory)
+  const approval = required && gateType(required) === 'approval'
+  return [
+    'Execute only the current factory stage. Do not create tasks, run later stages or use request_user_input. Anvil collects human decisions.',
+    readOnly ? 'Read only. Shell reads are allowed. Do not edit or commit.'
+      : role === 'verify' ? verificationInstructions(task)
+      : isLocalTask(task) ? 'Do not commit or push unless explicitly requested.' : GIT_SYSTEM_PROMPT,
+    'Factory: ' + factory.run.name + ' / stage: ' + factory.run.stage + ' / worker: ' + worker,
+    factory.workers[worker],
+    'Original request:', request,
+    handoffs && 'Earlier handoffs and human replies:', handoffs,
+    'Current assignment:', stage?.prompt ?? 'Choose the initial route without making changes.',
+    stage?.inputs && 'Inputs: ' + stage.inputs,
+    stage?.outputs && 'Outputs: ' + stage.outputs,
+    'Run commands from the supplied working directory using relative paths. Do not reconstruct the checkout path. Batch related reads in one tool call. Keep the handoff concise.',
+    task.agentId === 'codex' && readOnly && 'For missing evidence use exec_command now. In code mode call functions.exec with text(await tools.exec_command({cmd:"git ls-files | head -80"})), then read the relevant files. A read-only checkout permits inspection.',
+    readOnly && 'Use verified file evidence from earlier handoffs. Investigate missing facts with targeted shell searches and reads before asking the user. Cite paths and observed behavior for the next worker.',
+    !readOnly && role === 'implement' && 'Start from the identified files. Check current contents before editing. Report changed paths, exact check commands, results and remaining risks for verification.',
+    decision && 'Use the human reply already provided to resolve this decision: ' + decision.outputs,
+    decision && 'Only if the reply leaves a blocking ambiguity, ask one specific question and end with exactly ANVIL_REASK 1. Never infer approval.',
+    ...gates.map(([, gate], i) => 'Gate ' + (i + 1) + ': ' + (gate.when || 'Required') + '. ' + gate.prompt + ' Expected reply: ' + gate.outputs),
+    approval && 'Present a concise plan of up to four bullets, including the validation command. Anvil supplies the decision buttons. Omit confirmation requests and gate labels. Never assume approval.',
+    approval && factory.run.planRevision && 'Return the complete revised plan. Apply the feedback and preserve unchanged wording so the user can compare revisions.',
+    required && !approval && 'Ask the required question directly in your final response and wait for the answer.',
+    !required && gates.some(entry => gateType(entry) === 'question') && 'For scope questions, clarify only choices that remain unresolved after inspection and materially affect the work. Do not reconfirm explicit instructions. Respect every gate condition.',
+    !required && gates.length && 'If a gate applies, present the requested question or proposal and end with exactly ANVIL_GATE N where N is the gate number.',
+    !required && (routes.some(route => route.when) || gates.length > 0) && [
+      'If no gate applies, select the first matching route. Put exactly ANVIL_ROUTE N on the final line, replacing N with the route number.',
+      ...routes.map((route, i) => (i + 1) + '. ' + (route.when || 'Continue') + ' → ' + route.stage)
+    ].join('\n')
+  ].filter(Boolean).join('\n')
+}
+
+export function advanceFactory(factory: FactoryExecution, output: string): FactoryExecution {
+  const { gates, routes } = stageDetails(factory)
+  const directive = /(?:^|\n)ANVIL_(GATE|ROUTE|REASK) (\d+)$/.exec(output.trim())
+  const index = Number(directive?.[2]) - 1
+  const required = gates.find(([, gate]) => !gate.when)
+  const reask = directive?.[1] === 'REASK'
+  const previous = factory.answered.at(-1)
+  if (reask && !previous) throw Error('There is no earlier factory question to repeat')
+  const gate = reask && previous
+    ? [previous, factory.blueprint.stages[factory.run.stage].gates![previous]] as const
+    : required ?? (directive?.[1] === 'GATE' ? gates[index] : undefined)
+  if (directive?.[1] === 'GATE' && !gate) throw Error('The worker selected an unknown factory gate')
+  const summary = output.trim().slice(0, directive?.index).trim()
+  const history = [...factory.history, factory.run.stage + ': ' + clipMiddle(summary, 8000)]
+  if (gate) {
+    const waitingFor = summary || gate[1].prompt
+    const gateKind = gateType(gate)
+    const answered = reask ? factory.answered.slice(0, -1) : factory.answered
+    const planRevision = gateKind === 'approval' && factory.run.planRevision?.gate === gate[0] ? factory.run.planRevision : undefined
+    return { ...factory, history, answered, gate: gate[0], run: { ...factory.run, waitingFor, gateKind, planRevision } }
+  }
+  let route = routes[0]
+  if (routes[0].when || gates.length) {
+    if (directive?.[1] !== 'ROUTE') throw Error('The worker did not choose a factory route. Send a follow-up to retry this stage.')
+    route = routes[index]
+  }
+  if (!route) throw Error('The worker did not select a valid factory route. Send a follow-up to retry this stage.')
+  if (factory.steps >= 63 && route.stage !== 'end') throw Error('Factory stopped after 64 stages. Check the blueprint for a loop.')
+  return { ...factory, history, steps: factory.steps + 1, answered: [], run: { ...factory.run, stage: route.stage, planRevision: undefined } }
+}
+
+export function replyToFactory(factory: FactoryExecution, message: string, decision?: GateDecision): FactoryExecution {
+  const { gate, run, answered, history } = factory
+  const cleared = { ...run, waitingFor: undefined, gateKind: undefined, planRevision: undefined }
+  if (!gate) return { ...factory, history: [...history, 'User follow-up: ' + message] }
+  const updated = { ...factory, gate: undefined, run: cleared }
+  if (run.gateKind === 'question') {
+    return { ...updated, answered: [...answered, gate], history: [...history, 'Human reply to ' + gate + ': ' + message] }
+  }
+  if (decision === 'revise') {
+    if (!run.waitingFor) throw Error('There is no plan to revise')
+    const original = run.planRevision?.original ?? run.waitingFor
+    const previous = run.waitingFor !== original ? run.waitingFor : undefined
+    return {
+      ...updated,
+      run: { ...cleared, planRevision: { gate, original, previous } },
+      history: [...history, revisionRequest + message]
+    }
+  }
+  if (decision !== 'approve') throw Error('An explicit approval decision is required')
+  const approved = {
+    ...updated, answered: [...answered, gate],
+    history: [...history, 'Approved by user on the run card: ' + gate]
+  }
+  const { routes, gates } = stageDetails(approved)
+  const destination = routes.find(route => route['x-anvil-label'] === 'Approved')
+  if (gates.length || !destination || destination.stage === 'end') return approved
+  if (factory.steps >= 63) throw Error('Factory stopped after 64 stages. Check the blueprint for a loop.')
+  return { ...approved, run: { ...cleared, stage: destination.stage }, answered: [], steps: factory.steps + 1 }
+}

@@ -10,6 +10,15 @@ import { StreamingTextOutput } from './streaming-text-output'
 const ANSI = /\u001b\[[0-9;?]*[ -\/]*[@-~]/g
 const ZERO_USAGE: TaskUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: null }
 
+function difference(total: TaskUsage, before: TaskUsage): TaskUsage | undefined {
+  const usage = { ...ZERO_USAGE }
+  for (const key of ['inputTokens', 'outputTokens', 'cachedTokens', 'totalTokens'] as const) {
+    if (total[key] < before[key]) return undefined
+    usage[key] = total[key] - before[key]
+  }
+  return usage
+}
+
 function tokenUsage(value: unknown): TaskUsage {
   const usage = codexObject(value)
   const count = (key: string): number => {
@@ -23,10 +32,19 @@ function tokenUsage(value: unknown): TaskUsage {
   }
 }
 
+function inferredBaseline(total: TaskUsage, last: CodexObject): TaskUsage {
+  const counts = [last.inputTokens, last.outputTokens, last.cachedInputTokens, last.totalTokens]
+  if (!counts.every(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) return total
+  const request = tokenUsage(last)
+  if (request.cachedTokens > request.inputTokens || request.totalTokens !== request.inputTokens + request.outputTokens) return total
+  return difference(total, request) ?? total
+}
+
 /** Item IDs reconcile streamed deltas with authoritative item/completed snapshots. */
 export class CodexAppServerOutput {
   readonly changedFiles = new Set<string>()
   usage: TaskUsage | undefined
+  threadUsage: TaskUsage | undefined
   private baseline: TaskUsage | undefined
   private messages = new Map<string, string>()
   private completed = new Set<string>()
@@ -36,9 +54,9 @@ export class CodexAppServerOutput {
 
   private readonly issueId: string | undefined
 
-  constructor(private readonly input: TaskInput, private readonly onEvent: (event: TaskEvent) => void) {
+  constructor(private readonly input: TaskInput, private readonly onEvent: (event: TaskEvent) => void, previousUsage?: TaskUsage) {
     this.issueId = input.issueId
-    this.baseline = input.resumeSessionId ? undefined : ZERO_USAGE
+    this.baseline = input.resumeSessionId ? previousUsage : ZERO_USAGE
     this.tools = new ToolOutput(input, onEvent)
     this.textOutput = new StreamingTextOutput(input, onEvent)
   }
@@ -83,14 +101,13 @@ export class CodexAppServerOutput {
       this.baseline = total
       return
     }
-    // `last` is one model request, not an entire turn. A resumed thread needs a
-    // pre-turn total; without it, leave usage unknown instead of billing history.
-    if (!this.baseline) return
-    const usage = { ...ZERO_USAGE }
-    for (const key of ['inputTokens', 'outputTokens', 'cachedTokens', 'totalTokens'] as const) {
-      if (total[key] < this.baseline[key]) return
-      usage[key] = total[key] - this.baseline[key]
-    }
+    if (this.threadUsage && total.totalTokens <= this.threadUsage.totalTokens) return
+    if (this.threadUsage && !difference(total, this.threadUsage)) return
+    this.baseline ??= inferredBaseline(total, last)
+    const usage = difference(total, this.baseline)
+    if (!usage) return
+    this.threadUsage = total
+    if (!usage.totalTokens) return
     this.usage = usage
     this.onEvent({ type: 'usage', taskId: this.input.taskId, usage })
   }

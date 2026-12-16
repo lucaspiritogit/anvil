@@ -1,3 +1,4 @@
+import { factoryMessage } from '@anvil/protocol/factories'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
 import type { Task } from '@anvil/protocol/types'
 
@@ -42,6 +43,7 @@ export function formatTaskReport(task: Task, summary: string | null, issues: Iss
     ...issueLines(issues),
     'Last agent message:'
   ].join('\n')
-  const message = summary?.trim() || 'None in this run.'
+  const answer = task.factoryRun && summary ? factoryMessage(summary) : summary
+  const message = answer?.trim() || 'None in this run.'
   return `${facts}\n${clipMiddle(message, MAX_TASK_REPORT_CHARACTERS - facts.length - 1)}`
 }

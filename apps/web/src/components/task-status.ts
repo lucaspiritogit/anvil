@@ -29,6 +29,7 @@ export const TASK_STATUS: Record<TaskStatusKind, TaskStatusStyle> = {
 export const ATTENTION_STATUSES: ReadonlySet<TaskStatusKind> = new Set(['needs-input', 'review', 'failed'])
 
 export function taskStatusKind(task: Task, seenAt?: number): TaskStatusKind {
+  if (task.settledAt === undefined && task.factoryRun?.waitingFor && (task.status === 'running' || task.status === 'pending')) return 'needs-input'
   if (isTaskWorking(task)) return 'running'
   if (task.settledAt !== undefined) return task.status === 'failed' ? 'failed' : task.status === 'succeeded' ? 'done' : 'idle'
   if (task.status === 'pending' || task.status === 'cancelled') return 'idle'

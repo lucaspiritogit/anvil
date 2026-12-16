@@ -6,7 +6,7 @@ import { CodexAppServerOutput } from './codex-app-server-output'
 import { codexTurn, type CodexAppServerRequests, type CodexObject, type CodexThreadOptions, type CodexTurn } from './codex-app-server-protocol'
 import { LazyAgentServer } from './lazy-agent-server'
 import { codexSandboxPolicy } from './codex-sandbox'
-import type { ProviderModelList, ModelReasoningCapabilities } from '@anvil/protocol/types'
+import type { ProviderModelList, ModelReasoningCapabilities, TaskUsage } from '@anvil/protocol/types'
 import { expandCodexPrompt, type CodexSkill } from './agent-commands'
 
 interface CodexExecution extends ConnectionHandlers {
@@ -20,6 +20,7 @@ interface CodexExecution extends ConnectionHandlers {
 export class CodexAppServerClient implements AgentExecutor {
   private readonly server = new LazyAgentServer<CodexAppServerConnection>()
   private readonly executions = new Set<CodexExecution>()
+  private readonly threadUsage = new Map<string, TaskUsage>()
 
   constructor(
     private readonly options: CodexAppServerOptions,
@@ -149,7 +150,8 @@ export class CodexAppServerClient implements AgentExecutor {
   }
 
   async execute(input: TaskInput, onEvent: (event: TaskEvent) => void): Promise<TaskResult> {
-    let output = new CodexAppServerOutput(input, onEvent)
+    const previousUsage = input.resumeSessionId ? this.threadUsage.get(input.resumeSessionId) : undefined
+    let output = new CodexAppServerOutput(input, onEvent, previousUsage)
     let connection: CodexAppServerConnection | undefined
     let threadId = input.resumeSessionId
     let turnId: string | undefined
@@ -206,6 +208,7 @@ export class CodexAppServerClient implements AgentExecutor {
         if (input.signal?.aborted) interrupt()
       }
       if (method === 'thread/tokenUsage/updated' && turnId) {
+        if (params.turnId != null && params.turnId !== turnId) return
         output.updateUsage(params.tokenUsage, true)
         return
       }
@@ -313,9 +316,11 @@ export class CodexAppServerClient implements AgentExecutor {
           'memories.use_memories': false,
           'memories.generate_memories': false,
           'features.recommended_plugins': false,
-          tool_output_token_limit: 3000,
+          ...(input.factoryStage ? { 'features.multi_agent': false, 'features.multi_agent_v2': false } : {}),
+          tool_output_token_limit: input.factoryStage ? 1500 : 3000,
           ...Object.fromEntries((input.mcpServers ?? []).map((server) => [`mcp_servers.${server.name}`, {
-            url: server.url, http_headers: server.headers, required: server.required
+            url: server.url, http_headers: server.headers, required: server.required,
+            ...(input.readOnly && server.name === 'anvil_projects' ? { default_tools_approval_mode: 'approve' } : {})
           }]))
         }
       }
@@ -325,7 +330,7 @@ export class CodexAppServerClient implements AgentExecutor {
         : connection.request('thread/start', threadOptions)).catch(async (failure: unknown) => {
         // Authentication, invalid options, and transport failures must not
         // silently discard conversation history or trigger another execution.
-        if (!input.resumeSessionId || !input.resumeFallbackPrompt || input.readOnly ||
+        if (!input.resumeSessionId || !input.resumeFallbackPrompt || (input.readOnly && !input.mcpServers?.length) ||
           !(failure instanceof CodexRpcError) ||
           failure.message !== `no rollout found for thread id ${input.resumeSessionId}`) throw failure
         input.signal?.throwIfAborted()
@@ -342,6 +347,7 @@ export class CodexAppServerClient implements AgentExecutor {
       if (!input.compactOnly) prompt = await expandCodexPrompt(prompt, this.options.workspace.codexHome)
       input.signal?.throwIfAborted()
       input.beforeDispatch?.()
+      this.threadUsage.delete(threadId)
       startingTurn = true
       if (input.compactOnly) {
         await request(connection.request('thread/compact/start', { threadId }))
@@ -390,6 +396,13 @@ export class CodexAppServerClient implements AgentExecutor {
       clearTimeout(cancelTimer)
       connection?.flushDiagnostic()
       await connection?.drainDiagnostic()
+      if (threadId && output.threadUsage) {
+        this.threadUsage.set(threadId, output.threadUsage)
+        if (this.threadUsage.size > 512) {
+          const oldest = this.threadUsage.keys().next().value
+          if (oldest) this.threadUsage.delete(oldest)
+        }
+      }
       this.executions.delete(execution)
       output.flush()
     }

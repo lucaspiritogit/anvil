@@ -13,6 +13,8 @@ export interface TaskIssueSnapshot {
 
 /** Anvil execution metadata only. Issue records belong to the Anvil issue tracker. */
 export interface TaskExecutionState {
+  factory?: import('./factories').FactoryExecution
+  routing?: import('./factories').SessionRouting
   taskId: string
   projectPath: string
   parentIssueId: string
@@ -514,6 +516,7 @@ export interface Task {
   checkoutMode?: TaskCheckoutMode
   kind?: TaskKind
   parentTaskId?: string
+  factoryRun?: import('./factories').FactoryRun
   lastMessage?: string
   startBase?: string
   expectedFiles?: string[]
@@ -583,6 +586,8 @@ export type TaskChecksStatus = 'running' | 'passed' | 'failed'
 export type TaskSteerMode = 'steer' | 'queue'
 
 export interface TaskQueuedPrompt {
+  sessionMode?: 'auto' | 'chat' | 'factory'
+  factoryId?: string
   id: string
   message: string
   queuedAt: number

@@ -15,8 +15,9 @@ export type ProjectSource = { kind: 'new'; name: string } | { kind: 'clone'; url
 export type ProjectToolCall =
   | { name: 'anvil_list_projects' }
   | { name: 'anvil_create_project'; source: ProjectSource; prompt?: string }
-  | { name: 'anvil_start_task'; projectId: string; prompt: string }
+  | { name: 'anvil_start_task'; projectId: string; prompt: string; title?: string }
   | { name: 'anvil_write_notes'; notes: string }
+  | { name: 'anvil_steer_task'; taskId: string }
   | { name: 'anvil_get_task_report'; taskId: string }
 
 export type ProjectToolHandler = (taskId: string, call: ProjectToolCall) => Promise<unknown>
@@ -52,6 +53,7 @@ export const PROJECT_TOOLS: Tool[] = [{
   inputSchema: {
     type: 'object',
     properties: {
+      title: { type: 'string', minLength: 1, maxLength: 60, description: 'Short task title for the run card, e.g. Add currency to receipts.' },
       project_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Project id from anvil_list_projects or anvil_create_project.' },
       prompt: { ...promptProperty, description: 'Instructions for the task.' }
     },
@@ -62,11 +64,11 @@ export const PROJECT_TOOLS: Tool[] = [{
 
 export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS, {
   name: 'anvil_write_notes',
-  description: `Replace your whole notes document with \`notes\`. Anvil keeps it for you and briefs any new agent session of yours from it, so it is your memory of earlier turns. Each call overwrites the previous notes; nothing is appended. At most ${MAX_SESSION_NOTES_LENGTH} characters.`,
+  description: `Append the latest complete user message verbatim to shared memory if it is worth retaining. Never paraphrase, infer decisions, or save tool results. Skip sensitive content. Total limit ${MAX_SESSION_NOTES_LENGTH} characters.`,
   inputSchema: {
     type: 'object',
     properties: {
-      notes: { type: 'string', description: 'The complete notes, in your own words: decisions the user made, standing preferences, what is open, what the user is waiting on and what each task you started is for.' }
+      notes: { type: 'string', description: 'The entire latest user message exactly as written.' }
     },
     required: ['notes'],
     additionalProperties: false
@@ -77,6 +79,15 @@ export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS, {
   inputSchema: {
     type: 'object',
     properties: { task_id: { type: 'string', description: 'The task id that anvil_start_task returned.' } },
+    required: ['task_id'],
+    additionalProperties: false
+  }
+}, {
+  name: 'anvil_steer_task',
+  description: 'Send a correction to a running child task in this session. Select the task_id from the current task list. Anvil sends the latest user message automatically. If the target is ambiguous, ask which task. Never start a replacement or answer a gate.',
+  inputSchema: {
+    type: 'object',
+    properties: { task_id: { type: 'string' } },
     required: ['task_id'],
     additionalProperties: false
   }
@@ -100,8 +111,15 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
     return { name }
   }
   if (name === 'anvil_start_task') {
-    const args = record(input, ['project_id', 'prompt'])
-    return { name, projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000) }
+    const args = record(input, ['project_id', 'prompt', 'title'])
+    return {
+      name, projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000),
+      ...(args.title === undefined ? {} : { title: text(args.title, 'title', 60) })
+    }
+  }
+  if (name === 'anvil_steer_task') {
+    const args = record(input, ['task_id'])
+    return { name, taskId: text(args.task_id, 'task_id', 200) }
   }
   if (name === 'anvil_get_task_report') {
     const args = record(input, ['task_id'])
@@ -111,7 +129,7 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
     const args = record(input, ['notes'])
     if (typeof args.notes !== 'string') throw new Error('notes must be a string')
     const notes = args.notes.trim()
-    if (notes.length > MAX_SESSION_NOTES_LENGTH) throw new Error(`Your notes are ${notes.length} characters; the limit is ${MAX_SESSION_NOTES_LENGTH}. Shorten them and call anvil_write_notes again with the whole document.`)
+    if (notes.length > MAX_SESSION_NOTES_LENGTH) throw new Error(`Your notes are ${notes.length} characters; the limit is ${MAX_SESSION_NOTES_LENGTH}. Skip this message.`)
     return { name, notes }
   }
   if (name === 'anvil_create_project') {
