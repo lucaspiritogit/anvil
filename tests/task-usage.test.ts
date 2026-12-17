@@ -84,6 +84,9 @@ test('replays cumulative usage without double counting and preserves totals on r
     expect(store.getTask('task')?.contextSize).toBeUndefined()
     expect(store.getTask('task')?.contextCompactionError).toBeUndefined()
     expect(store.getTask('task')?.totalTokens).toBe(692448)
+    resumedProcesses.emit('usage', { taskId: 'task', inputTokens: 20, cachedTokens: 0, outputTokens: 2, totalTokens: 22, costUsd: 0.02 })
+    expect(store.getTask('task')).toMatchObject({ totalTokens: 692470, costUsd: 0.02, unpricedTokens: 692448 })
+    expect(store.getTasks()[0]?.unpricedTokens).toBe(692448)
   } finally {
     store.close()
     rmSync(directory, { recursive: true, force: true })

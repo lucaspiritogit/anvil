@@ -62,8 +62,26 @@ export function matchesSidebarSearch(task: Task, project: Project | undefined, q
   return fields.some((text) => text?.toLowerCase().includes(search))
 }
 
-function byActivity(first: { task: Task }, second: { task: Task }): number {
-  return taskActivityAt(second.task) - taskActivityAt(first.task)
+export function reviewTime(item: SidebarTreeTask): number | undefined {
+  return item.status === 'review' ? taskActivityAt(item.task) : undefined
+}
+
+export function sessionReviewTime(group: SidebarTreeSession): number | undefined {
+  const own = group.status === 'review' ? taskActivityAt(group.session) : undefined
+  const child = group.children.length ? reviewTime(group.children[0]) : undefined
+  if (own === undefined) return child
+  return child === undefined ? own : Math.max(own, child)
+}
+
+function compareReviews(first?: number, second?: number): number {
+  if (first === undefined) return second === undefined ? 0 : 1
+  if (second === undefined) return -1
+  return second - first
+}
+
+function byActivity(first: SidebarTreeTask, second: SidebarTreeTask): number {
+  return compareReviews(reviewTime(first), reviewTime(second)) ||
+    taskActivityAt(second.task) - taskActivityAt(first.task)
 }
 
 export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {}, snapshots }: {
@@ -115,7 +133,7 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
       continue
     }
     parent.totalChildren += 1
-    if (status === 'running') parent.runningChildren += 1
+    if (status === 'running' && !(task.deliveryStatus === 'preparing' && task.deliveryError)) parent.runningChildren += 1
     const attention = sessionRunAttention(task)
     if (attention) parent.attention.push({ ...item, status: attention })
     parent.children.push(item)
@@ -128,7 +146,8 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
     result.push({ ...group, children: [...visible].sort(byActivity), attention: [...group.attention].sort(byActivity) })
   }
 
-  result.sort((first, second) => taskActivityAt(second.session) - taskActivityAt(first.session))
+  result.sort((first, second) => compareReviews(sessionReviewTime(first), sessionReviewTime(second)) ||
+    taskActivityAt(second.session) - taskActivityAt(first.session))
   standalone.sort(byActivity)
   return { sessions: result, standalone, counts }
 }

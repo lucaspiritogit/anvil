@@ -1,6 +1,10 @@
 import type { JSX, ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import type { Issue, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
+import { CopyableText } from './CopyableText'
+import { FactoryTimeline } from './FactoryTimeline'
+import { RunSummary } from './RunSummary'
+import { TaskDependencies } from './TaskDependencies'
 import { Icon } from '../icons'
 import { formatCost, formatDuration, formatTokensCompact } from '../format'
 import { useStore } from '../state/store'
@@ -88,6 +92,8 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
   onOpenChanges?: () => void
 }): JSX.Element {
   const tasks = useStore((state) => state.tasks)
+  const events = useStore(state => state.eventsByTask[task.id])
+  const following = useStore(state => state.taskEventHistory?.followingLatest)
   const diff = useStore((state) => state.diffsByTask[task.id])
   const modelLabel = useModelLabel(task.agentId, task.model)
   const { machineName } = useMachineNames()
@@ -110,6 +116,9 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {(task.factoryRun || task.parentTaskId) && <RunSummary task={task} event={following ? events?.at(-1) : undefined} />}
+        {task.factoryRun && <FactoryTimeline task={task} events={events} />}
+        {task.factoryRun && <TaskDependencies task={task} />}
         {plan && (
           <Section title="Plan" aside={`${plan.done}/${plan.total}`}>
             <ul>{issues.map((issue) => <PlanItem key={issue.id} issue={issue} current={snapshot?.execution?.currentIssueId === issue.id} />)}</ul>
@@ -145,7 +154,8 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
             )}
           </Section>
         )}
-        <Section title="Usage" aside={formatCost(task.costUsd)}>
+        <Section title={task.kind === 'session' ? 'Lead usage' : 'Usage'} aside={task.costUsd === null ? undefined : formatCost(task.costUsd)}>
+          <p className="text-xs tabular-nums text-soft">{task.totalTokens.toLocaleString()} tokens</p>
           {shareTotal > 0 && (
             <div aria-hidden="true" className="mb-2.5 mt-1 flex h-1.5 overflow-hidden rounded-ui-xs bg-raised">
               {shares.map((share) => share.tokens > 0 && <i key={share.key} className={cn('block h-full', SHARE_COLOR[share.key])} style={{ width: `${(share.tokens / shareTotal) * 100}%` }} />)}
@@ -172,7 +182,8 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">
             <Row label="Model" title={task.model ? `${task.agentLabel} · ${task.model}` : task.agentLabel}>{modelLabel || task.agentLabel}</Row>
             <Row label="Checkout" title={checkoutLabel(task)}>{checkoutLabel(task)}</Row>
-            {task.branchName && <Row label="Branch" title={task.branchName}>{task.branchName}</Row>}
+            {task.branchName && <Row label="Branch"><CopyableText label="branch name" value={task.branchName} /></Row>}
+            <Row label="ID"><CopyableText label="task ID" value={task.id} /></Row>
             <Row label="Machine">{machineName(task.machineId)}</Row>
             <Row label="Started" title={new Date(task.startedAt).toLocaleString()}>{formatClock(task.startedAt)}</Row>
             {task.endedAt !== undefined && task.workingStartedAt === undefined && <Row label="Ended" title={new Date(task.endedAt).toLocaleString()}>{formatClock(task.endedAt)}</Row>}

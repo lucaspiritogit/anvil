@@ -40,3 +40,17 @@ export function setWorkerModel(source: string, selection?: FactoryModel) {
   const newline = source.startsWith('---\r\n') ? '\r\n' : '\n'
   return '---' + newline + render(source, document) + '---' + newline + source.slice(header[0].length)
 }
+
+export function setModelStrategy(source: string, strategy: import('@anvil/protocol/factories').ModelStrategy) {
+  const document = parseDocument(source)
+  document.setIn(['blueprint', 'x-anvil-strategy'], strategy)
+  return render(source, document)
+}
+
+export function setStageTier(source: string, stage: string, tier: string) {
+  const document = parseDocument(source)
+  const path = ['blueprint', 'stages', stage, 'x-anvil-tier']
+  if (tier) document.setIn(path, tier)
+  else document.deleteIn(path)
+  return render(source, document)
+}

@@ -53,6 +53,36 @@ describe('task status vocabulary', () => {
 })
 
 describe('sidebar tree', () => {
+  test('raises an unread session marked ready for review until it is seen', () => {
+    const tasks = [session('recent', { endedAt: 900 }), session('unread')]
+    const result = sidebarTree({ workspaceId: 'ws-1', projects: [project], tasks, taskSeenAt: { recent: 1000, unread: 0 } })
+    expect(result.sessions.map(group => group.session.id)).toEqual(['unread', 'recent'])
+    expect(tree(tasks).sessions.map(group => group.session.id)).toEqual(['recent', 'unread'])
+  })
+
+  test('promotes reviews within each list and restores activity order after shipping', () => {
+    const tasks = [
+      session('busy', { endedAt: 800 }),
+      session('older'),
+      makeTask('new', { endedAt: 600, parentTaskId: 'older' }),
+      makeTask('ready', { deliveryStatus: 'reviewable', parentTaskId: 'older' }),
+      makeTask('active', { status: 'running', startedAt: 900, endedAt: undefined }),
+      makeTask('first', { deliveryStatus: 'reviewable' }),
+      makeTask('second', { deliveryStatus: 'reviewable', endedAt: 300 })
+    ]
+    expect(shape(tree(tasks))).toEqual({
+      sessions: [['older', ['ready', 'new']], ['busy', []]],
+      standalone: ['second', 'first', 'active']
+    })
+    for (const task of tasks) {
+      if (task.deliveryStatus === 'reviewable') task.deliveryStatus = 'approved'
+    }
+    expect(shape(tree(tasks))).toEqual({
+      sessions: [['busy', []], ['older', ['new', 'ready']]],
+      standalone: ['active', 'second', 'first']
+    })
+  })
+
   test('nests child tasks under their session and keeps standalone tasks apart', () => {
     const tasks = [
       session('s1', { startedAt: 500, endedAt: undefined, status: 'running' }),

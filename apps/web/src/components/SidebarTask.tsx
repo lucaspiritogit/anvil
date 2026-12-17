@@ -1,6 +1,6 @@
 import type { JSX, MouseEvent, ReactNode } from 'react'
 import { memo, useEffect, useState } from 'react'
-import { Icon, type IconName } from '../icons'
+import { SidebarGlyph } from './SidebarGlyph'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { canSettleTask, isTaskSettled, settlementDeadline } from '@anvil/protocol/task-settlement'
@@ -9,6 +9,7 @@ import { sessionAsksQuestion } from '@anvil/protocol/task-sessions'
 import { useStore } from '../state/store'
 import { cancelTaskIntent, intendToOpenTask } from '../state/task-prefetch'
 import { taskName } from '../task-name'
+import { useSessionPins } from '../state/session-pins'
 import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
@@ -20,13 +21,13 @@ import { taskRelativeTime, taskRowMeta, type SidebarTreeSession, type SidebarTre
 
 const LANDING_MS = 2000
 
-interface TaskBadge { icon?: IconName; label: string; tone: string }
+interface TaskBadge { label: string; tone: string }
 
 function taskBadge(task: Task, shipping: boolean, snapshot?: TaskIssueSnapshot | null): TaskBadge | undefined {
-  if (shipping) return { icon: 'arrow-big-up', label: 'Shipping', tone: 'text-run-text animate-breathe' }
+  if (shipping) return { label: 'Shipping', tone: 'text-run-text animate-breathe' }
   if (task.deliveryStatus === 'merge_conflict') return { label: 'Resolving conflicts', tone: 'text-run-text' }
-  if (task.deliveryStatus === 'reviewable' && task.pullRequest) return { icon: 'git-branch', label: 'Open PR', tone: 'text-ok-text' }
-  if (task.deliveryStatus === 'approved') return { icon: 'merge', label: 'Shipped', tone: 'text-ok-text' }
+  if (task.deliveryStatus === 'reviewable' && task.pullRequest) return { label: 'Open PR', tone: 'text-ok-text' }
+  if (task.deliveryStatus === 'approved') return { label: 'Shipped', tone: 'text-ok-text' }
   if (taskIssuePresentation(task, snapshot)?.status === 'blocked') return { label: 'Blocked', tone: 'text-danger-text' }
   return undefined
 }
@@ -41,7 +42,7 @@ export function StatusMarker({ status, kind, landing = false, label }: {
   const name = label ?? style.label
   return (
     <span role="img" aria-label={name} title={name} className="flex size-[18px] shrink-0 items-center justify-center">
-      <Icon icon={kind === 'session' ? 'p-session' : 'p-task'} size={16}
+      <SidebarGlyph icon={kind === 'session' && status === 'idle' ? 'session' : status} size={16}
         className={cn(landing ? 'text-ember-400' : style.text, status === 'running' && 'motion-safe:animate-breathe')} />
     </span>
   )
@@ -163,7 +164,7 @@ function RowShell({ task, noun, active, machineName, project, landing, className
               disabled={updating}
               onClick={() => void changeArchiveStatus()}
             >
-              {archived ? 'Unarchive' : <Icon icon="archive" size={14} aria-hidden="true" />}
+              {archived ? 'Unarchive' : <SidebarGlyph icon="archive" size={14} />}
             </button>
           )}
         </span>
@@ -218,7 +219,6 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
     meta?.kind === 'steps' && <span key="meta" className="shrink-0 font-mono tabular-nums">{meta.label}</span>,
     badge && (
       <span key="badge" className={cn('flex shrink-0 items-center gap-1 lowercase', badge.tone)}>
-        {badge.icon && <Icon icon={badge.icon} size={12} aria-hidden="true" />}
         {badge.label}
       </span>
     )
@@ -250,7 +250,9 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
   )
 })
 
-export const SidebarSessionRow = memo(function SidebarSessionRow({ group, machineName, now, active, expanded, onToggle, scoped, onToggleScope, onNavigate }: {
+export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, group, machineName, now, active, expanded, onToggle, scoped, onToggleScope, onNavigate }: {
+  pin: number
+  full: boolean
   group: SidebarTreeSession
   machineName: string
   now: number
@@ -301,26 +303,36 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ group, machin
           className="absolute left-1.5 top-2 z-20 grid size-5 place-items-center text-faint hover:bg-overlay hover:text-fg focus-visible:outline focus-visible:outline-accent"
           onClick={() => onToggle(task.id)}
         >
-          <Icon icon="chevron-right" size={13} aria-hidden="true" className={cn('transition-transform duration-[120ms] motion-reduce:transition-none', expanded && 'rotate-90')} />
+          <SidebarGlyph icon="expand" size={13} className={cn('transition-transform duration-[120ms] motion-reduce:transition-none', expanded && 'rotate-90')} />
         </button>
       )}
-      actions={totalChildren > 0 && (
-        <button
-          type="button"
-          aria-pressed={scoped}
-          aria-label={scoped ? 'Show all tasks on the board' : `Show tasks started by ${name} on the board`}
-          title={scoped ? 'Show all tasks on the board' : 'Show this session\'s tasks on the board'}
-          className={cn(
-            'grid size-6 place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent',
-            scoped && 'border-accent/60 text-fg'
-          )}
-          onClick={() => onToggleScope(task.id)}
-        >
-          <Icon icon="square-kanban" size={14} aria-hidden="true" />
-        </button>
-      )}
+      actions={<>
+        {task.settledAt === undefined && <button type="button" disabled={!pin && full}
+          aria-label={(pin ? 'Unpin ' : 'Pin ') + name}
+          title={pin ? 'Unpin session' : full ? 'Unpin a session first' : 'Pin session for keyboard access'}
+          onClick={() => useSessionPins.getState().toggle(task, useStore.getState().tasks)}
+          className="h-6 border border-line-strong bg-overlay px-1.5 text-xs text-dim hover:text-fg disabled:text-faint">
+          {pin ? 'Unpin' : 'Pin'}
+        </button>}
+        {totalChildren > 0 && (
+          <button
+            type="button"
+            aria-pressed={scoped}
+            aria-label={scoped ? 'Show all tasks on the board' : `Show tasks started by ${name} on the board`}
+            title={scoped ? 'Show all tasks on the board' : 'Show this session\'s tasks on the board'}
+            className={cn(
+              'grid size-6 place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent',
+              scoped && 'border-accent/60 text-fg'
+            )}
+            onClick={() => onToggleScope(task.id)}
+          >
+            <SidebarGlyph icon="board" size={14} />
+          </button>
+        )}
+      </>}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
+        {pin > 0 && <span className="font-mono text-xs text-accent">#{pin}</span>}
         <StatusMarker status={status} kind="session" landing={landing} label={`Session · ${TASK_STATUS[status].label}`} />
         <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', active ? 'font-semibold text-fg' : 'font-medium text-fg')}>
           <SessionTitle task={task} />

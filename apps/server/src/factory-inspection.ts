@@ -133,8 +133,22 @@ export function inspectFactory(files: FactoryFiles): FactoryInspection {
     return { name, description, errors }
   }
   if (foremen[0] !== blueprint.worker) errors.push('The blueprint worker must be the foreman')
+  const strategy = blueprint['x-anvil-strategy']
+  if (strategy !== undefined) {
+    if (!strategy || !['custom', 'economy', 'balanced', 'quality'].includes(strategy.profile) ||
+      (strategy.escalate !== undefined && typeof strategy.escalate !== 'boolean') ||
+      (strategy.escalate && !strategy.strong)) {
+      errors.push('Invalid factory model strategy')
+    } else {
+      for (const tier of ['economy', 'standard', 'strong'] as const) {
+        if (strategy[tier] !== undefined) validateModel(strategy[tier], tier, errors)
+      }
+    }
+  }
   const graph = new Map(Object.entries(blueprint.stages))
   for (const [id, stage] of graph) {
+    const tier = stage['x-anvil-tier']
+    if (tier !== undefined && !['economy', 'standard', 'strong'].includes(tier)) errors.push(id + ' · Invalid model tier')
     if (stage['x-anvil-model'] !== undefined) validateModel(stage['x-anvil-model'], id, errors)
     if (!stage.prompt) errors.push(id + ' · Nested or imported stages are unsupported')
     else if (typeof stage.prompt !== 'string' && !Object.hasOwn(files, stage.prompt.file)) {

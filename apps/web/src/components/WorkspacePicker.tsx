@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { flushSync } from 'react-dom'
-import { Icon } from '../icons'
+import { SidebarGlyph } from './SidebarGlyph'
 import { MAX_WORKSPACE_NAME_LENGTH, type Workspace } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
 import { btn, cn, field, modal } from '../ui'
@@ -171,7 +171,7 @@ export function WorkspacePicker(): JSX.Element {
         <span className="block text-[11px] leading-4 text-dim">Workspace</span>
         <span className="block truncate text-[13px] font-semibold">{selected?.name}</span>
       </span>
-      <Icon icon={open ? 'chevron-down' : 'chevron-up'} size={16} className="shrink-0 text-dim" aria-hidden="true" />
+      <SidebarGlyph icon={open ? 'down' : 'up'} size={16} className="shrink-0 text-dim" />
     </button>
     {open && selected && <div ref={menuRef} id={`${id}-menu`} role="dialog" aria-label="Workspaces"
       className="absolute inset-x-2 bottom-full z-30 flex max-h-[calc(100dvh-76px)] flex-col rounded-lg border border-line-strong bg-overlay p-1.5 text-fg shadow-xl"
@@ -208,7 +208,7 @@ export function WorkspacePicker(): JSX.Element {
                 onClick={() => { if (current) { setOpen(false); restoreFocus() } else void choose(workspace.id) }}>
                 <WorkspaceAvatar workspace={workspace} />
                 <span className="flex-1 truncate">{workspace.name}</span>
-                {current && <Icon icon="check" size={15} className="shrink-0 text-accent" aria-hidden="true" />}
+                {current && <SidebarGlyph icon="done" size={15} className="shrink-0 text-accent" />}
               </button>
               <button type="button" className={cn(item, 'mr-1 size-7 justify-center text-dim hover:text-fg')}
                 aria-label={`Actions for ${workspace.name}`} aria-expanded={expanded}
@@ -228,7 +228,7 @@ export function WorkspacePicker(): JSX.Element {
       </div>
       <div className="mt-1.5 border-t border-line pt-1.5">
         <button type="button" className={cn(item, 'w-full gap-2.5 font-medium')} onClick={() => { setOpen(false); setEditing('create') }}>
-          <Icon icon="plus" size={16} className="mx-1 text-dim" aria-hidden="true" />
+          <SidebarGlyph icon="plus" size={16} className="mx-1 text-dim" />
           Create workspace
         </button>
       </div>

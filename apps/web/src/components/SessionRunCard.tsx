@@ -11,6 +11,7 @@ import {
   activeSessionRuns, factorySelectionLabel, isActiveRun, liveRunTarget, sameRunTarget, sessionRunState,
   workerActivity, workerProgress, type WorkerActivity
 } from './session-runs'
+import { TaskDependencies } from './TaskDependencies'
 import { FactoryGate } from './FactoryGate'
 import { StatusGlyph } from './StatusGlyph'
 
@@ -101,7 +102,7 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
         </span>
         {(pinned || factory) && <span className="mt-0.5 block truncate text-dim">{[factory && factorySelectionLabel(factory), factory?.stage === 'end' ? undefined : factory?.stage, project, task.status === 'running' && (task.model ? describeModel(task.model, task.agentId).name : task.agentLabel)].filter(Boolean).join(' · ')}</span>}
         {factory?.routingSource === 'auto' && factory.routingReason && <span className="mt-0.5 block break-words text-soft">{factory.routingReason}</span>}
-        {pinned && task.status === 'running' && <RunProgress key={JSON.stringify([task.id, factory?.stage, task.sessionId])} task={task} />}
+        {pinned && task.status === 'running' && task.deliveryStatus !== 'preparing' && <RunProgress key={JSON.stringify([task.id, factory?.stage, task.sessionId])} task={task} />}
       </button>
       {current && !target && <button type="button" className={cn(btn.ghost, 'text-xs')} aria-label={'Steer ' + title}
         onClick={() => { setError(''); setTarget(current) }}>Steer</button>}
@@ -114,6 +115,7 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
         </>}
       </button>}
     </div>
+    <TaskDependencies task={task} />
     {target && <form className="px-3 pb-2" onSubmit={event => { event.preventDefault(); void send() }}>
       <label className="block text-soft">
         <span className="mb-1 block truncate">Steer {title} · {target.stage}</span>

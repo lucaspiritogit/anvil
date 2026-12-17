@@ -1,3 +1,6 @@
+import { requireBudget } from '../tasks/budget'
+import { taskDependencies } from '@anvil/protocol/task-dependencies'
+import { checkShipDependencies, dependencyBase, previewSquashGroup, rebaseWorktree, sharedContext, shipOrder } from '../tasks/dependencies'
 import type { HandlerRegistry } from '../handler-registry'
 import { randomUUID } from 'node:crypto'
 import { getAgent } from '../agents/registry'
@@ -75,10 +78,72 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     if (!task) throw new Error('Task not found')
     if (task.deliveryStatus !== 'reviewable') throw new Error('This task is not awaiting review')
     if (!task.branchName || !task.headCommit) throw new Error('This task has no finalized branch to merge')
+    checkShipDependencies(task, id => store.getTask(id))
     const project = store.getProjects(task?.workspaceId).find((item) => item.id === task.projectId)
     if (!project) throw new Error('Project not found')
     return { task, project, branchName: task.branchName, headCommit: task.headCommit }
   }
+
+  ipc.handle('tasks:check-integration', async ids => {
+    const tasks = ids.map(id => {
+      const task = store.getTask(id)
+      if (!task || task.status !== 'succeeded' || task.deliveryStatus !== 'reviewable' || task.settledAt ||
+          task.checks?.status !== 'passed' || (task.checks.headCommit && task.checks.headCommit !== task.headCommit)) {
+        throw Error('Refresh the ship queue and run checks on the latest changes')
+      }
+      return task
+    })
+    const order = shipOrder(tasks, id => store.getTask(id))
+    const groups = new Map<string, { path: string; commits: string[] }>()
+    for (const task of order) {
+      const project = store.getProjects(task.workspaceId).find(item => item.id === task.projectId)
+      if (!project) throw Error('Project not found')
+      if (isLocalTask(task)) {
+        if (tasks.some(item => item.id !== task.id && item.projectId === task.projectId)) {
+          throw Error('Ship local changes separately before combining branches in ' + project.name)
+        }
+        continue
+      }
+      if (!task.headCommit || !task.branchName) throw Error('Missing finalized branch for ' + task.title)
+      const target = await shipTargetBranch(gitDelivery, project)
+      const preview = await gitDelivery.getMergePreview(project.path, task.branchName, target)
+      if (preview.sourceCommit !== task.headCommit) throw Error(task.title + ' changed after checks')
+      const group = groups.get(project.id) ?? { path: project.path, commits: [preview.targetCommit] }
+      if (group.commits[0] !== preview.targetCommit) throw Error('Ship target changed during integration check')
+      group.commits.push(task.headCommit)
+      groups.set(project.id, group)
+    }
+    for (const group of groups.values()) await previewSquashGroup(group.path, group.commits)
+    return order.map(task => task.id)
+  })
+
+  ipc.handle('tasks:rebase-dependencies', taskId => withTaskOperation(store, taskId, 'branch', async check => {
+    const task = check()
+    const dependencies = taskDependencies(task, id => store.getTask(id))
+    if (dependencies.reason) throw Error(dependencies.reason)
+    if (task.status !== 'succeeded' || task.deliveryStatus !== 'reviewable' || task.settledAt || task.checks?.status === 'running' ||
+        !task.branchName || !dependencies.stale.length || isLocalTask(task)) throw Error('Choose a finished task with changed prerequisites')
+    const project = store.getProjects(task.workspaceId).find(item => item.id === task.projectId)
+    if (!project) throw Error('Project not found')
+    const base = await dependencyBase(project.path, dependencies.local)
+    if (!base) throw Error('No prerequisite commits found')
+    const checkout = await gitDelivery.checkoutBranch(project.path, task.id, task.branchName, task.baseBranch, check)
+    const result = await rebaseWorktree(checkout.cwd, task, base.commit, check)
+    const updated = store.transaction(() => {
+      const state = store.getTaskExecution(task.id)
+      if (!state?.factory) throw Error('Task no longer available')
+      state.factory.run.dependencyHeads = dependencies.heads
+      state.factory.sharedContext = sharedContext(store, task, dependencies.upstream)
+      store.saveTaskExecution(state)
+      return store.updateTask(task.id, {
+        ...result, baseBranch: base.branch, checks: undefined, reviewedAt: undefined, deliveryError: undefined,
+        deliveryStatus: result.filesChanged ? 'reviewable' : 'no_changes'
+      })!
+    }, task.workspaceId)
+    recordSystemEvent(taskId, 'Rebased on ' + base.commit.slice(0, 8) + '. Review the updated diff and rerun checks.')
+    send('task:updated', updated)
+    return updated
+  }))
 
   const requireApprovedTask = (taskId: string) => {
     requireFinishedTask(taskId)
@@ -526,6 +591,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     return withTaskOperation(store, taskId, 'draft', async (check) => {
       const current = store.getTask(taskId)
       if (!current) throw new Error('Task not found')
+      requireBudget(store, current)
       let diff: TaskDiff
       let task: Task
       if (isLocalTask(current)) {
@@ -729,10 +795,12 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
     const inSession = shipsInSession(task) || Boolean(pull && agentCanShip(task))
     if (message && !(pull && inSession)) return message
     const workspace = resolveTaskWorkspace(store, task.id)
-    const draft = await draftCommitMessageOrTitle(async () => inSession
-      ? draftCommitMessageInSession(task, project, await diff(), check, pull)
-      : draftCommitMessage(agentProcesses, workspace, task, await diff(), '', store.getTaskExecution(task.id)?.reasoningEffort),
-    task, inSession ? shipTimeout(pull) + 30_000 : undefined)
+    const draft = await draftCommitMessageOrTitle(async () => {
+      requireBudget(store, task)
+      return inSession
+        ? draftCommitMessageInSession(task, project, await diff(), check, pull)
+        : draftCommitMessage(agentProcesses, workspace, task, await diff(), '', store.getTaskExecution(task.id)?.reasoningEffort)
+    }, task, inSession ? shipTimeout(pull) + 30_000 : undefined)
     if (message) return message
     if (!draft.generated) recordSystemEvent(task.id, `${task.agentLabel} could not write a commit message, so the task title was used.`)
     return draft.message

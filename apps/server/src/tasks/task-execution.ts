@@ -1,3 +1,4 @@
+import { budgetBlock, requireBudget } from './budget'
 import { activeAssignment, advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
@@ -155,6 +156,7 @@ export function registerTaskExecution(
       if (state.hasImages && !images) throw new Error('The original task images were cleared. Start a new task and attach the images again.')
       const attachments = state.hasAttachments ? store.taskAttachments.read(taskId) : undefined
       if (state.hasAttachments && !attachments) throw new Error('The original task attachments were cleared. Start a new task and attach the original files again.')
+      requireBudget(store, store.getTask(taskId)!)
       const issue = issues.claim(taskId, baseCommit)
       if (!issue) throw new Error('No task issue is ready in the Anvil issue tracker. Inspect dependencies and work claimed by other clients.')
       const running = store.updateTask(taskId, {
@@ -225,6 +227,7 @@ export function registerTaskExecution(
           const issue = !local && state.currentIssueId ? issues.list(task.id).find((item) => item.id === state.currentIssueId) : undefined
           if (issue && issue.status !== 'working') throw new Error(`Issue ${issue.id} is ${issue.status}; recovery stopped.`)
           const project = store.getProjects(task.workspaceId).find((item) => item.id === task.projectId)
+          requireBudget(store, store.getTask(task.id)!)
           const agent = getAgent(task.agentId)
           if ((task.projectId !== undefined && !project) || !agent) throw new Error('Task project or agent is unavailable')
           const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, task)
@@ -312,6 +315,14 @@ export function registerTaskExecution(
       }
       clearRetry(info.taskId)
       if (state.factory && state.factory.run.stage !== 'end') {
+        const attempt = state.factory.attempts?.at(-1)
+        if (initialTask.parentTaskId && initialTask.agentId === 'codex' && initialTask.expectedFiles?.length &&
+          attempt?.stage === state.factory.run.stage && !factoryReadOnly(state.factory) && !info.result?.changedFiles?.length &&
+          !store.readEvents(info.taskId, 100).some(event => event.ts >= attempt.startedAt && event.category === 'tool_use')) {
+          attempt.failed = true
+          store.saveTaskExecution(state)
+          throw Error('The worker reported no tool calls or file changes for an edit assignment. Inspect the output and retry the stage.')
+        }
         const factory = advanceFactory(state.factory, info.result?.output ?? '')
         const phase = factory.run.waitingFor ? 'blocked' : factory.run.stage === 'end' ? 'complete' : 'working'
         const assignment = activeAssignment(factory)
@@ -326,6 +337,14 @@ export function registerTaskExecution(
           const task = store.updateTask(info.taskId, {
             ...assignment, sessionId: undefined, contextUsed: null, contextSize: null, contextCompactionError: null
           })!
+          const reason = budgetBlock(store, task)
+          if (reason) {
+            const error = 'Budget paused · ' + reason
+            stopTask(task.id, error)
+            store.updateTask(task.id, { status: 'pending', endedAt: Date.now(), deliveryStatus: 'unavailable', error })
+            recordSystemEvent(task.id, error)
+            return
+          }
           const agent = getAgent(task.agentId)
           if (!agent) throw Error('Factory agent is unavailable')
           const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
@@ -413,6 +432,7 @@ export function registerTaskExecution(
     if (task.status === 'running' || agentProcesses.isRunning(taskId) || sessionTurns.has(taskId)) {
       throw new Error('This task already has an active agent turn')
     }
+    requireBudget(store, task)
     const agent = getAgent(task.agentId)
     if (!agent) throw new Error(`Unknown agent: ${task.agentId}`)
     const resumeSessionId = task.sessionId && (agent.executionProtocol || agent.resumeArgs) ? task.sessionId : undefined

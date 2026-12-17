@@ -13,6 +13,8 @@ export interface ProjectToolConnection {
 export type ProjectSource = { kind: 'new'; name: string } | { kind: 'clone'; url: string } | { kind: 'folder'; path: string }
 
 export interface FactoryChoice {
+  dependsOn?: string[]
+  expectedFiles?: string[]
   factoryId?: string
   routingReason?: string
 }
@@ -75,6 +77,10 @@ function withFactoryChoice(tool: Tool): Tool {
       ...tool.inputSchema,
       properties: {
         ...tool.inputSchema.properties,
+        ...(tool.name === 'anvil_start_task' ? {
+          depends_on: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10, description: 'Earlier task IDs from this session to wait for. Same-project changes are included in the new worktree.' },
+          expected_files: { type: 'array', items: { type: 'string' }, maxItems: 64, description: 'Known repository-relative paths this worker will edit. Used for early overlap warnings.' }
+        } : {}),
         factory_id: { type: 'string', minLength: 1, maxLength: 255, description: 'In Auto, select the best factory id from this turn’s available factories when starting work.' },
         routing_reason: { type: 'string', minLength: 1, maxLength: 240, description: 'One brief sentence for the user explaining why this factory fits the request.' }
       }
@@ -139,9 +145,19 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
     return { name }
   }
   if (name === 'anvil_start_task') {
-    const args = record(input, ['project_id', 'prompt', 'title', 'factory_id', 'routing_reason'])
+    const args = record(input, ['project_id', 'prompt', 'title', 'factory_id', 'routing_reason', 'depends_on', 'expected_files'])
+    if (Array.isArray(args.depends_on) && !args.depends_on.length) {
+      throw Error('Supply prerequisite task IDs returned by anvil_start_task in depends_on. Omit depends_on only for independent work.')
+    }
+    const strings = (field: string, limit: number, length: number) => {
+      const values = args[field]
+      if (!Array.isArray(values) || values.length > limit) throw Error('Invalid ' + field)
+      return [...new Set(values.map(value => text(value, field, length)))]
+    }
     return {
       name, ...factoryChoice(args), projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000),
+      ...(args.depends_on === undefined ? {} : { dependsOn: strings('depends_on', 10, 200) }),
+      ...(args.expected_files === undefined ? {} : { expectedFiles: strings('expected_files', 64, 1024) }),
       ...(args.title === undefined ? {} : { title: text(args.title, 'title', 60) })
     }
   }

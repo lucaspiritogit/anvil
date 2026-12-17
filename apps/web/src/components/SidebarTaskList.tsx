@@ -1,8 +1,11 @@
+import { activePins, useSessionPins } from '../state/session-pins'
+import { useStore } from '../state/store'
 import type { JSX, ReactNode } from 'react'
 import type { TaskIssueSnapshot } from '@anvil/protocol/types'
 import type { CenterView } from '../state/store'
-import type { SidebarTree } from './sidebar-grouping'
-import { Icon } from '../icons'
+import { useLayoutEffect, useRef } from 'react'
+import { reviewTime, sessionReviewTime, type SidebarTree } from './sidebar-grouping'
+import { SidebarGlyph } from './SidebarGlyph'
 import { useMachineNames } from '../hooks/use-machine-names'
 import { SidebarSessionRow, SidebarTaskRow } from './SidebarTask'
 
@@ -22,12 +25,34 @@ function AddButton({ label, onClick }: { label: string; onClick?: () => void }) 
   return <button type="button" aria-label={label} title={label} disabled={!onClick}
     className="ml-auto grid size-6 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg disabled:text-faint focus-visible:outline focus-visible:outline-accent"
     onClick={onClick}>
-    <Icon icon="plus" size={15} aria-hidden="true" />
+    <SidebarGlyph icon="plus" size={15} />
   </button>
 }
 
 function Empty({ children }: { children: string }): JSX.Element {
   return <p className="px-3.5 pb-2 text-[12px] text-faint">{children}</p>
+}
+
+function SidebarItem({ id, index, reviewedAt, children }: {
+  id: string
+  index: number
+  reviewedAt?: number
+  children: ReactNode
+}) {
+  const row = useRef<HTMLLIElement>(null)
+  const previous = useRef({ index, reviewedAt })
+  useLayoutEffect(() => {
+    const before = previous.current
+    previous.current = { index, reviewedAt }
+    if (reviewedAt === undefined || reviewedAt === before.reviewedAt || index >= before.index) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const motion = row.current?.animate([
+      { opacity: 0.72, transform: 'translateY(14px)' },
+      { opacity: 1, transform: 'translateY(0)' }
+    ], { duration: 190, easing: 'ease-out' })
+    return () => motion?.cancel()
+  }, [index, reviewedAt])
+  return <li ref={row} data-task-id={id}>{children}</li>
 }
 
 export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, collapsed, onToggleSession, scope, onToggleScope, snapshots, now, view, onNavigate }: {
@@ -45,6 +70,12 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, coll
   onNavigate?: () => void
 }): JSX.Element {
   const { machineName } = useMachineNames()
+  const tasks = useStore(state => state.tasks)
+  const workspace = useStore(state => state.activeWorkspaceId)
+  const pins = useSessionPins(state => state.byWorkspace[workspace ?? ''])
+  const ids = activePins(pins ?? [], tasks)
+  const position = (id: string) => ids.includes(id) ? ids.indexOf(id) : 9
+  const sessions = [...tree.sessions].sort((a, b) => position(a.session.id) - position(b.session.id))
   const activeId = view.kind === 'task' ? view.taskId : null
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
@@ -56,12 +87,14 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, coll
         />
         {tree.sessions.length === 0 && <Empty>{narrowing ? 'No sessions match.' : 'Long-lived chats that start tasks for you.'}</Empty>}
         <ul>
-          {tree.sessions.map((group) => {
+          {sessions.map((group, index) => {
             const expanded = narrowing || !collapsed.has(group.session.id)
             return (
-              <li key={group.session.id} data-task-id={group.session.id}>
+              <SidebarItem key={group.session.id} id={group.session.id} index={index} reviewedAt={sessionReviewTime(group)}>
                 <SidebarSessionRow
                   group={group}
+                  pin={ids.indexOf(group.session.id) + 1}
+                  full={ids.length === 9}
                   machineName={machineName(group.session.machineId)}
                   now={now}
                   active={activeId === group.session.id}
@@ -73,8 +106,8 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, coll
                 />
                 {expanded && group.children.length > 0 && (
                   <ul aria-label={`Tasks in ${group.session.title}`} className="mb-1 ml-[23px] border-l border-line-strong">
-                    {group.children.map((item) => (
-                      <li key={item.task.id} data-task-id={item.task.id}>
+                    {group.children.map((item, index) => (
+                      <SidebarItem key={item.task.id} id={item.task.id} index={index} reviewedAt={reviewTime(item)}>
                         <SidebarTaskRow
                           item={item}
                           machineName={machineName(item.task.machineId)}
@@ -83,11 +116,11 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, coll
                           active={activeId === item.task.id}
                           onNavigate={onNavigate}
                         />
-                      </li>
+                      </SidebarItem>
                     ))}
                   </ul>
                 )}
-              </li>
+              </SidebarItem>
             )
           })}
         </ul>
@@ -96,8 +129,8 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, coll
         <SectionLabel label="Tasks" count={tree.standalone.length} action={<AddButton label="New task" onClick={onNewTask} />} />
         {tree.standalone.length === 0 && <Empty>{narrowing ? 'No tasks match.' : 'Start a task without a session.'}</Empty>}
         <ul>
-          {tree.standalone.map((item) => (
-            <li key={item.task.id} data-task-id={item.task.id}>
+          {tree.standalone.map((item, index) => (
+            <SidebarItem key={item.task.id} id={item.task.id} index={index} reviewedAt={reviewTime(item)}>
               <SidebarTaskRow
                 item={item}
                 machineName={machineName(item.task.machineId)}
@@ -107,7 +140,7 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, coll
                 standalone
                 onNavigate={onNavigate}
               />
-            </li>
+            </SidebarItem>
           ))}
         </ul>
       </section>

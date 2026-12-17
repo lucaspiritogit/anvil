@@ -1,6 +1,6 @@
 import type { JSX, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Icon, type IconName } from '../icons'
+import { SidebarGlyph, type SidebarGlyphName } from './SidebarGlyph'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
@@ -40,12 +40,12 @@ function QuietSearch({ value, onChange }: { value: string; onChange: (value: str
         className={cn(ICON_BUTTON, 'rounded-ui-sm bg-ember-950 text-accent')}
         onClick={close}
       >
-        <Icon icon="search" size={15} />
+        <SidebarGlyph icon="search" size={15} />
       </button>}
       <div className={cn('relative flex h-8 items-center', engaged
         ? 'order-last mt-1.5 w-full gap-2 rounded-ui-sm border border-line-strong bg-raised pl-2 focus-within:border-accent'
         : 'w-8 shrink-0 justify-center text-dim hover:bg-hover hover:text-fg')}>
-        {!engaged && <Icon icon="search" size={15} className="pointer-events-none absolute" />}
+        {!engaged && <SidebarGlyph icon="search" size={15} className="pointer-events-none absolute" />}
         <input
           ref={inputRef}
           type="search"
@@ -69,7 +69,7 @@ function QuietSearch({ value, onChange }: { value: string; onChange: (value: str
         {engaged && !value && <kbd aria-hidden="true" className="mr-2 font-mono text-[10px] text-faint">Esc</kbd>}
         {value && (
           <button type="button" className="grid size-7 shrink-0 place-items-center text-faint hover:text-fg" aria-label="Clear search" title="Clear search" onClick={() => { onChange(''); inputRef.current?.focus() }}>
-            <Icon icon="x" size={13} aria-hidden="true" />
+            <SidebarGlyph icon="close" size={13} />
           </button>
         )}
       </div>
@@ -77,11 +77,11 @@ function QuietSearch({ value, onChange }: { value: string; onChange: (value: str
   )
 }
 
-const FILTER_ICONS: Record<SidebarFilter, IconName> = {
-  all: 'p-grid',
-  active: 'p-pulse',
-  'needs-you': 'p-alert',
-  done: 'p-complete'
+const FILTER_ICONS: Record<SidebarFilter, SidebarGlyphName> = {
+  all: 'all',
+  active: 'running',
+  'needs-you': 'needs-input',
+  done: 'done'
 }
 
 function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; counts: Record<SidebarFilter, number>; onChange: (filter: SidebarFilter) => void }): JSX.Element {
@@ -103,7 +103,7 @@ function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; count
             )}
             onClick={() => onChange(option.id)}
           >
-            <Icon icon={FILTER_ICONS[option.id]} size={16}
+            <SidebarGlyph icon={FILTER_ICONS[option.id]} size={16}
               className={cn('shrink-0', option.id === 'needs-you' && count > 0 && !selected && 'text-warn')} />
             <span className="truncate font-mono text-[11px] tabular-nums">{count}</span>
             <span aria-hidden="true" className="pointer-events-none absolute bottom-full z-10 mb-1 hidden whitespace-nowrap rounded-ui-sm border border-line-strong bg-overlay px-2 py-1 text-xs text-fg shadow-md group-hover:block group-focus-visible:block">
@@ -172,9 +172,9 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   }
   const toggleScope = (taskId: string): void => navigate(() => showBoard(scope === taskId ? undefined : taskId))
   const sidebarHidden = mobileNavigation ? !mobileNavigationOpen : sidebarCollapsed
-  const pages: { label: string; icon: IconName; current: boolean; open: () => void }[] = [
-    { label: 'Board', icon: 'square-kanban', current: view.kind === 'board', open: () => navigate(() => showBoard()) },
-    { label: 'Analytics', icon: 'chart-no-axes-combined', current: view.kind === 'analytics', open: () => navigate(showAnalytics) },
+  const pages: { label: string; icon: SidebarGlyphName; current: boolean; open: () => void }[] = [
+    { label: 'Board', icon: 'board', current: view.kind === 'board', open: () => navigate(() => showBoard()) },
+    { label: 'Analytics', icon: 'analytics', current: view.kind === 'analytics', open: () => navigate(showAnalytics) },
     { label: 'Settings', icon: 'settings', current: false, open: () => navigate(() => setSettingsOpen(true)) }
   ]
 
@@ -201,7 +201,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
             className="no-drag ml-auto inline-flex h-[18px] shrink-0 items-center gap-1 bg-review px-1.5 font-mono text-[11px] font-semibold text-canvas hover:brightness-110 focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => { showShipQueue(); if (mobileNavigation) onNavigate() }}
           >
-            <span aria-hidden="true">◆</span>
+            <SidebarGlyph icon="review" />
             {reviewCount}
           </button>
         )}
@@ -214,7 +214,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           aria-expanded={true}
           onClick={mobileNavigation ? onCloseMobileNavigation : toggleSidebar}
         >
-          <Icon icon={mobileNavigation ? 'x' : 'arrow-left-to-line'} size={18} aria-hidden="true" />
+          <SidebarGlyph icon={mobileNavigation ? 'close' : 'collapse'} size={18} />
         </button>
       </WindowTitlebar>
 
@@ -225,7 +225,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
         disabled={!workspaceId}
         onClick={() => navigate(() => setFactoriesOpen(true))}
       >
-        <Icon icon="layers" size={16} aria-hidden="true" />
+        <SidebarGlyph icon="factories" size={16} />
         Factories
       </button>
       <div className="relative flex shrink-0 flex-wrap items-center px-2 py-1.5">
@@ -262,7 +262,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
               page.current ? 'row-selected text-fg' : 'text-dim hover:text-fg', page.label === 'Settings' && 'ml-auto')}
             onClick={page.open}
           >
-            <Icon icon={page.icon} size={16} aria-hidden="true" />
+            <SidebarGlyph icon={page.icon} size={16} />
           </button>
         ))}
       </div>

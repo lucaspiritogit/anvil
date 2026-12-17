@@ -70,9 +70,17 @@ export function ShipQueue(): JSX.Element {
   }, [diffs, loadTaskDiff, queue])
 
   const shipAll = async (): Promise<void> => {
-    const targets = [...batch]
+    let targets = [...batch]
     setShipping({ done: 0, total: targets.length })
     setError('')
+    try {
+      const order = await window.anvil.tasks.checkIntegration(targets.map(task => task.id))
+      targets = order.map(id => targets.find(task => task.id === id)!)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+      setShipping(null)
+      return
+    }
     for (const [index, task] of targets.entries()) {
       try {
         const shipped = await shipTask(task.id)
@@ -95,12 +103,12 @@ export function ShipQueue(): JSX.Element {
         <h1 className="font-mono text-[15px] font-semibold tracking-[-0.01em]">Ready to ship</h1>
         <p className="mt-1 text-xs text-dim">
           {queue.length
-            ? `${queue.length} task${queue.length === 1 ? '' : 's'} finished with changes. ${batch.length} passed checks with nothing risky.`
+            ? `${queue.length} task${queue.length === 1 ? '' : 's'} finished with changes. ${batch.length} eligible for a dependency-ordered push.`
             : 'Tasks that finish with changes show up here.'}
         </p>
       </div>
       {queue.length > 0 && <button className={cn(btn.primary, 'bg-ok')} disabled={!batch.length || shipping !== null}
-        title="Ships every task whose checks passed and that touches no secrets, migrations or CI config, one at a time"
+        title="Checks integration first, then pushes passing tasks in dependency order. Excludes secrets, migrations and CI changes."
         onClick={() => void shipAll()}>
         {shipping ? `Shipping ${shipping.done + 1} of ${shipping.total}…` : `Ship ${batch.length} passing`}
       </button>}

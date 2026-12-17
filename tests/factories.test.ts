@@ -175,3 +175,26 @@ test('only shares valid routing metadata with Auto and refreshes descriptions af
   expect(sessionRequest('Discuss it', { sessionMode: 'chat' }, [], library)).not.toContain('Available factories')
   expect(sessionRequest('Fix it', { sessionMode: 'factory', factoryId: 'builder' }, [], library)).not.toContain('Available factories')
 })
+
+test('balanced model tiers snapshot the workflow and allow one independent verification retry', async () => {
+  const { get, invoke } = setup()
+  const { setModelStrategy, setStageTier } = await import('../apps/web/src/components/factory-models')
+  const { prepareFactory, advanceFactory, factoryReadOnly } = await import('../apps/server/src/tasks/factory-run')
+  const document = get('factory')
+  const cheap = { agentId: 'codex', model: 'cheap' }
+  const strong = { agentId: 'claude', model: 'strong' }
+  const source = setModelStrategy(document.files['factory.yaml'], {
+    profile: 'balanced', economy: cheap, strong, standard: { ...cheap, model: 'standard' }, escalate: true
+  })
+  const edits = { 'factory.yaml': setStageTier(source, 'verify', 'economy') }
+  const saved = invoke('factories:save', { id: document.id, revision: document.revision, edits }) as FactoryDocument
+  const run = prepareFactory(saved, { agentId: 'codex', agentLabel: 'Codex' })
+  expect(run.assignments).toMatchObject({ triage: cheap, plan: strong, implement: { model: 'standard' }, verify: cheap })
+  expect(() => advanceFactory(run, 'ANVIL_ESCALATE 1')).toThrow()
+  run.run.stage = 'verify'
+  const retry = advanceFactory(run, 'Test failed\nANVIL_ESCALATE 1')
+  expect(retry.history).toEqual(['verify: Test failed'])
+  expect(retry.assignments?.verify).toMatchObject(strong)
+  expect(factoryReadOnly(retry)).toBe(true)
+  expect(() => advanceFactory(retry, 'ANVIL_ESCALATE 1')).toThrow()
+})

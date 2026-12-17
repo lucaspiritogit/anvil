@@ -686,6 +686,17 @@ test('pauses invalid stage routing and rejects missing explicit selections befor
   const task = await f.start({ factoryId: 'factory', prompt: 'Review the API' })
   await f.finish(task.id, 'ANVIL_ROUTE 99')
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'pending', error: expect.stringContaining('valid factory route') })
+  const endedAt = f.store.getTask(task.id)!.endedAt!
+  const retry = (stamp: number) => f.registry.invoke('tasks:steer', {
+    taskId: task.id, message: 'Retry this stage', retryStage: { stage: 'triage', endedAt: stamp }
+  })
+  await expect(retry(endedAt - 1)).rejects.toThrow('stage has changed')
+  await retry(endedAt)
+  await f.finish(task.id, 'Review needed.\nANVIL_ROUTE 1')
+  expect(f.store.getTask(task.id)?.factoryRun?.stage).toBe('plan')
+  expect(f.registry.invoke('tasks:pipeline', task.id)).toMatchObject({
+    history: ['User follow-up: Retry this stage', 'triage: Review needed.']
+  })
 })
 
 test('retains conditional questions across restarts and allows a worker to ask again', async () => {
@@ -919,4 +930,55 @@ test('named sessions open idle and keep their name across messages and restarts'
   await f.finish(session.id, 'Billing')
   expect(f.store.getTask(session.id)?.title).toBe('Billing work')
   expect(f.store.getTask(session.id)?.titlePending).toBeUndefined()
+})
+
+test('factory budget holds a fresh stage and resumes its own assignment after limits change', async () => {
+  const f = fixture()
+  const task = await f.start({ factoryId: 'factory', prompt: 'Change the shared API' })
+  const update = (maxIterations: number) => f.registry.invoke('tasks:updateBudget', { taskId: task.id, budget: { maxIterations } })
+  update(1)
+  await f.finish(task.id, 'Shared change\nANVIL_ROUTE 1')
+  expect(f.store.getTask(task.id)).toMatchObject({
+    status: 'pending', factoryRun: { stage: 'plan', iterations: 1 }, error: expect.stringContaining('iteration limit')
+  })
+  await expect(f.steer(task.id, 'Continue')).rejects.toThrow('Budget paused')
+  update(3)
+  await f.steer(task.id, 'Continue')
+  expect(f.agents.isRunning(task.id)).toBe(true)
+  await f.finish(task.id, 'Review this.')
+  expect(f.store.getTask(task.id)?.factoryRun?.waitingFor).toBe('Review this.')
+})
+
+test('worker limits queue sibling factories and wake them when limits increase', async () => {
+  const f = fixture()
+  const session = await f.session('Hello', 'Hi')
+  const update = (maxWorkers: number) => f.registry.invoke('tasks:updateBudget', { taskId: session.id, budget: { maxWorkers } })
+  update(1)
+  await f.start({ parentTaskId: session.id, factoryId: 'factory', prompt: 'First' })
+  const task = await f.registry.invoke('tasks:start', { projectId: 'project', agentId: 'codex', parentTaskId: session.id, factoryId: 'factory', prompt: 'Second' }) as Task
+  await f.tick()
+  expect(f.agents.isRunning(task.id)).toBe(false)
+  expect(f.store.getTaskExecution(task.id)?.budgetQueued).toBe(true)
+  update(2)
+  await vi.waitFor(() => expect(f.agents.isRunning(task.id)).toBe(true))
+})
+
+test('session budget holds and coalesces automatic reports until a limit change releases the queue', async () => {
+  const f = fixture()
+  const session = await f.session('Manage releases', 'Ready.')
+  const first = await f.start({ parentTaskId: session.id, prompt: 'Fix parser' })
+  const second = await f.start({ parentTaskId: session.id, prompt: 'Fix renderer' })
+  const limit = (maxTokens: number) => f.registry.invoke('tasks:updateBudget', { taskId: session.id, budget: { maxTokens } })
+  limit(100)
+  f.store.updateTask(first.id, { totalTokens: 100 })
+  await f.finish(first.id, 'Parser done.')
+  await f.finish(second.id, 'Renderer done.')
+  expect(f.agents.isRunning(session.id)).toBe(false)
+  expect(f.store.getTask(session.id)?.promptQueue).toMatchObject([{ fromAnvil: true }])
+  limit(200)
+  await vi.waitFor(() => expect(f.agents.isRunning(session.id)).toBe(true))
+  const turn = f.agents.starts.at(-1)
+  expect(turn.prompt).toContain('Parser done.')
+  expect(turn.prompt).toContain('Renderer done.')
+  expect(f.store.getTask(session.id)?.promptQueue ?? []).toHaveLength(0)
 })

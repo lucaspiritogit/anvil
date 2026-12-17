@@ -1,3 +1,6 @@
+import type { Task } from '@anvil/protocol/types'
+import { integrateCommits, previewSquashGroup, rebaseWorktree, shipOrder } from '../apps/server/src/tasks/dependencies'
+import { overlappingFiles } from '@anvil/protocol/task-dependencies'
 import { expect, test, vi } from 'vitest'
 import { onTestCleanup } from './test-cleanup'
 import { execFileSync } from 'node:child_process'
@@ -534,4 +537,55 @@ test('commits only the paths attributed to a Quick task', async () => {
   expect(git(repo, 'show', '-s', '--format=%s', commit)).toBe('Agent generated title')
   expect(git(repo, 'show', '--format=', '--name-only', commit)).toBe('app/source.ts')
   expect(git(repo, 'diff', '--cached', '--name-only')).toBe('unrelated.ts')
+})
+
+test('combines prerequisite tips without moving the target and detects conflicting groups', async () => {
+  const { manager, repo, finish } = await fixture()
+  const initial = git(repo, 'rev-parse', 'HEAD')
+  const edit = async (name: string, file: string) => {
+    const prepared = await manager.prepareBranch(repo, name)
+    await writeFile(join(prepared.cwd, file), name + '\n')
+    return (await finish(name, prepared)).headCommit
+  }
+  const first = await edit('first', 'app/source.ts')
+  const second = await edit('second', 'app/other.ts')
+  const merged = await integrateCommits(repo, [initial, first, second])
+  expect(git(repo, 'show', merged + ':app/source.ts')).toBe('first')
+  expect(git(repo, 'show', merged + ':app/other.ts')).toBe('second')
+  const preview = await previewSquashGroup(repo, [initial, first, second])
+  expect(git(repo, 'rev-parse', preview + '^{tree}')).toBe(git(repo, 'rev-parse', merged + '^{tree}'))
+  const conflict = await edit('third', 'app/source.ts')
+  await expect(integrateCommits(repo, [first, second, conflict])).rejects.toThrow('Integration conflict in app/source.ts')
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(initial)
+  expect(git(repo, 'status', '--porcelain')).toBe('')
+})
+
+test('rebases the dependent checkout without replaying prerequisite commits', async () => {
+  const { manager, repo, finish } = await fixture()
+  const base = await manager.prepareBranch(repo, 'first')
+  await writeFile(join(base.cwd, 'contract.txt'), 'old')
+  const original = (await finish('first', base)).headCommit
+  const worker = await manager.prepareBranch(repo, 'second', () => {}, { branch: base.branchName, commit: original })
+  await writeFile(join(worker.cwd, 'view.txt'), 'view')
+  const task = { ...worker, headCommit: (await finish('second', worker)).headCommit }
+  await writeFile(join(base.cwd, 'contract.txt'), 'new')
+  const next = (await finish('first', base)).headCommit
+  const result = await rebaseWorktree(worker.cwd, task, next, () => {})
+  expect(result.filesChanged).toBe(1)
+  expect(git(worker.cwd, 'rev-parse', 'HEAD^')).toBe(next)
+  expect(await readFile(join(worker.cwd, 'contract.txt'), 'utf8')).toBe('new')
+  expect(await readFile(join(worker.cwd, 'view.txt'), 'utf8')).toBe('view')
+})
+
+test('orders the ship queue by prerequisite, rejects stale heads and warns on independent file overlaps', () => {
+  const one = { id: 'one', parentTaskId: 'session', projectId: 'project', title: 'One', status: 'succeeded', deliveryStatus: 'reviewable',
+    headCommit: 'v1', expectedFiles: ['contract.ts'] } as Task
+  const two = { ...one, id: 'two', title: 'Two', factoryRun: { id: 'builder', name: 'Builder', stage: 'end', revision: '1', dependsOn: ['one'], dependencyHeads: { one: 'v1' } } }
+  const three = { ...one, id: 'three' }
+  const find = (id: string) => [one, two, three].find(task => task.id === id)
+  expect(overlappingFiles(one, [one, two, three])).toEqual([{ task: three, files: ['contract.ts'] }])
+  expect(shipOrder([two, one], find)).toEqual([one, two])
+  expect(() => shipOrder([two], find)).toThrow('Ship One before Two')
+  one.headCommit = 'v2'
+  expect(() => shipOrder([two, one], find)).toThrow('Rebase Two')
 })

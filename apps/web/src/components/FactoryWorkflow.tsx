@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection } from '@anvil/protocol/factories'
+import { strategyModel, factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection } from '@anvil/protocol/factories'
 import { FactoryModelPicker } from './FactoryModelPicker'
-import { setStageModel, setWorkerModel } from './factory-models'
+import { setStageTier, setStageModel, setWorkerModel } from './factory-models'
 import { describeModel } from '../model-options'
 import { Icon } from '../icons'
 import { btn, cn } from '../ui'
@@ -106,7 +106,7 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
         </svg>
         {ids.map((id, i) => {
           const node = stages[id]
-          const choice = node && (node['x-anvil-model'] ?? workerModels?.[node.worker] ?? defaultModel)
+          const choice = node && (node['x-anvil-model'] ?? strategyModel(blueprint, id) ?? workerModels?.[node.worker] ?? defaultModel)
           const modelName = choice && describeModel(choice.model, choice.agentId).name
           const gated = Object.keys(node?.gates ?? {}).length > 0
           return <button type="button" key={id} disabled={i === last} aria-pressed={current === id} title={node ? [name(id), node.worker, modelName].filter(Boolean).join(' · ') : name(id)}
@@ -144,11 +144,16 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
           <Icon icon="bot" size={14} />{title(stage.worker)}<Icon icon="file-text" size={12} />
         </button>}
         <div className="space-y-2 rounded-ui-md border border-line bg-canvas p-2.5">
-          {stage && <FactoryModelPicker label="This step" value={stage['x-anvil-model']} inherited={workerModel ?? defaultModel}
+          {stage && blueprint['x-anvil-strategy']?.profile === 'balanced' && <label className="flex justify-between text-xs">Balanced tier
+            <select className="bg-canvas" value={stage['x-anvil-tier'] ?? ''} onChange={event => change('factory.yaml', setStageTier(files['factory.yaml'], current, event.target.value))}>
+              <option value="">Automatic</option><option value="economy">Economy</option><option value="standard">Standard</option><option value="strong">Strong</option>
+            </select>
+          </label>}
+          {stage && <FactoryModelPicker label="This step" value={stage['x-anvil-model']} inherited={strategyModel(blueprint, current) ?? workerModel ?? defaultModel}
             onChange={selection => change('factory.yaml', setStageModel(files['factory.yaml'], current, selection))} />}
           <FactoryModelPicker label={title(worker) + ' default'} value={workerModel} inherited={defaultModel}
             onChange={selection => change(workerPath, setWorkerModel(files[workerPath], selection))} />
-          <p className="text-xs text-dim">{shared > 1 ? title(worker) + ' runs ' + shared + ' steps. ' : ''}A step selection overrides the worker default.</p>
+          <p className="text-xs text-dim">{shared > 1 ? title(worker) + ' runs ' + shared + ' steps. ' : ''}Step selections override profiles. Profiles override worker defaults.</p>
         </div>
         <p className="whitespace-pre-wrap text-soft">{typeof prompt === 'object' ? files[prompt.file].trim() : prompt ?? 'Entry routes are checked in order.'}</p>
         {Object.entries(stage?.gates ?? {}).map(([key, gate]) => <details key={current + key} className="text-xs">

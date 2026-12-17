@@ -15,7 +15,6 @@ import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFoll
 import { factoryMessage } from '@anvil/protocol/factories'
 import { SessionRunCard } from './SessionRunCard'
 import { sessionConversation } from './session-conversation'
-import { RunSummary } from './RunSummary'
 import { sessionRunPositions } from './session-runs'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
@@ -736,7 +735,6 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             </div>}
           </div>}
         </div>
-        {(task.parentTaskId || task.factoryRun) && !embedded && mode !== 'raw' && <RunSummary task={task} event={history?.followingLatest ? events?.at(-1) : undefined} />}
         {history?.error && <div role="alert" className="shrink-0 px-5 py-2 text-xs text-danger">
           {history.error}
           <button className={cn(btn.ghost, 'ml-3 inline-flex items-center gap-1.5 rounded-ui-md')} onClick={() => load(attempt.current)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry output</button>

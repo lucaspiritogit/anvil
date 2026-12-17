@@ -262,6 +262,8 @@ function withCurrentPullRequest(task: Task, link: TaskPullRequestRow | undefined
 
 function withoutDerived(task: Task): Task {
   const persistedTask = { ...task }
+  delete persistedTask.unpricedTokens
+  delete persistedTask.budget
   delete persistedTask.pullRequest
   delete persistedTask.reasoningEffort
   delete persistedTask.lastMessage
@@ -274,13 +276,22 @@ function withLastMessage(task: Task, summary: string | null | undefined): Task {
   return lastMessage === undefined ? task : { ...task, lastMessage }
 }
 
+function unpricedUsage(db: AnvilDatabase, id?: string) {
+  return db.select({
+    taskId: taskTurnUsage.taskId,
+    tokens: sql<number>`sum(${taskTurnUsage.totalTokens})`
+  }).from(taskTurnUsage).where(and(isNull(taskTurnUsage.costUsd), id ? eq(taskTurnUsage.taskId, id) : undefined))
+    .groupBy(taskTurnUsage.taskId).all()
+}
+
 function withExecutionSettings(task: Task, state: TaskExecutionState | undefined): Task {
+  if (state?.budget) task = { ...task, budget: state.budget }
   if (state?.factory) {
     const { run, blueprint } = state.factory
     const stage = blueprint.stages[run.stage]
     const worker = run.stage === 'end' ? undefined : stage?.worker ?? blueprint.worker
     const assignment = typeof stage?.prompt === 'string' ? stage.prompt : undefined
-    task = { ...task, factoryRun: { ...run, worker, assignment } }
+    task = { ...task, factoryRun: { ...run, worker, assignment, attemptCount: state.factory.attempts?.length } }
   }
   return state?.reasoningEffort === undefined ? task : { ...task, reasoningEffort: state.reasoningEffort }
 }
@@ -614,6 +625,8 @@ export class Store {
   /** A task cannot outlive the app, so anything still 'running' died with it. */
   private recoverInterruptedTasks(workspaceId: string): void {
     for (const task of this.getTasks(workspaceId)) {
+      if (task.status === 'running' && task.deliveryStatus === 'preparing' && task.factoryRun?.dependsOn?.length && !task.branchName) continue
+      if (task.status === 'running' && task.deliveryStatus === 'preparing' && this.getTaskExecution(task.id)?.budgetQueued) continue
       const unfinishedDelivery = ['preparing', 'working', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
       if (task.status !== 'running' && !unfinishedDelivery) continue
       // Old versions used cancellation for shutdown too. An unfinished delivery
@@ -958,6 +971,16 @@ export class Store {
     }
   }
 
+  preparingTaskIds(): string[] {
+    return this.getOpenedWorkspaces().flatMap(workspace => {
+      const db = this.storage.open(workspace.id).db
+      return db.select({ id: tasks.id }).from(tasks).where(and(
+        isNull(tasks.designId), eq(tasks.status, 'running'), eq(tasks.deliveryStatus, 'preparing'),
+        isNull(tasks.branchName), isNull(tasks.sessionId)
+      )).orderBy(asc(tasks.startedAt)).all().map(row => row.id)
+    })
+  }
+
   getTasks(workspaceId?: string): Task[] {
     if (workspaceId === undefined) {
       return this.getOpenedWorkspaces().flatMap((workspace) => this.getTasks(workspace.id)).sort((a, b) => b.startedAt - a.startedAt)
@@ -971,13 +994,23 @@ export class Store {
       ? db.select({ taskId: taskReports.taskId, summary: taskReports.summary }).from(taskReports)
         .where(inArray(taskReports.taskId, sessionIds)).all().map((report) => [report.taskId, report.summary])
       : [])
-    return rows.map((row) => withLastMessage(
-      withCurrentPullRequest(withExecutionSettings(toTask(row), executions.get(row.id)), pullRequests.get(row.id)),
-      summaries.get(row.id)
-    ))
+    const unpriced = new Map(rows.some(row => row.costUsd !== null)
+      ? unpricedUsage(db).map(item => [item.taskId, item.tokens])
+      : [])
+    return rows.map((row) => {
+      const task = toTask(row)
+      const unpricedTokens = unpriced.get(row.id)
+      if (task.costUsd !== null && unpricedTokens) task.unpricedTokens = unpricedTokens
+      const execution = withExecutionSettings(task, executions.get(row.id))
+      return withLastMessage(withCurrentPullRequest(execution, pullRequests.get(row.id)), summaries.get(row.id))
+    })
   }
 
   private withSessionMessage(db: AnvilDatabase, task: Task): Task {
+    if (task.costUsd !== null && task.totalTokens) {
+      const unpricedTokens = unpricedUsage(db, task.id)[0]?.tokens
+      if (unpricedTokens) task = { ...task, unpricedTokens }
+    }
     if (!isSessionTask(task)) return task
     const report = db.select({ summary: taskReports.summary }).from(taskReports).where(eq(taskReports.taskId, task.id)).get()
     return withLastMessage(task, report?.summary)
@@ -1152,7 +1185,7 @@ export class Store {
       return changes
     }, 'immediate')
     for (const change of noticeChanges) this.taskResultNoticeChanged(change)
-    if (current.status !== next.status || current.deliveryStatus !== next.deliveryStatus) this.activityChanged()
+    if (current.status !== next.status || current.deliveryStatus !== next.deliveryStatus || current.checks?.status !== next.checks?.status || current.checks?.headCommit !== next.checks?.headCommit) this.activityChanged()
     const link = db.select().from(schema.taskPullRequests).where(eq(schema.taskPullRequests.taskId, id)).get()
     return this.withSessionMessage(db, withCurrentPullRequest(withExecutionSettings(next, execution), link))
   }
@@ -1487,6 +1520,7 @@ export class Store {
         .where(inArray(schema.crews.status, ['running', 'waiting'])).run()
       // Restart stops Anvil execution, not other clients sharing the Anvil issue tracker storage.
       for (const row of connection.db.select().from(schema.taskExecutions).all()) {
+        if (row.state.budgetQueued) continue
         if (row.state.phase === 'planning' || row.state.phase === 'working' || row.state.phase === 'recovering') {
           this.saveTaskExecution({
             ...row.state,

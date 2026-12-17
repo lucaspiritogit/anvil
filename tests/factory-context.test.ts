@@ -1,3 +1,4 @@
+import { delegationPrompt } from '@anvil/protocol/session-delegation'
 import { expect, test } from 'vitest'
 import type { FactoryExecution } from '@anvil/protocol/factories'
 import type { Task } from '@anvil/protocol/types'
@@ -98,4 +99,18 @@ test('keeps drafts while revising and drops superseded text once the replacement
   expect(handoff).toContain('Include tests')
   expect(handoff).toContain('Revised proposal with tests')
   expect(approved.history.join('\n')).toContain('Original proposal')
+})
+
+test('scopes each worker to one delegated assignment while retaining the user message and gate rules', () => {
+  const prompt = delegationPrompt('Build Receipt and test Invoice', 'Test Invoice')
+  const worker = stagePrompt({ ...task, parentTaskId: 'session', title: 'Invoice tests', prompt }, factory, prompt)
+  expect(worker).toContain('Ignore sibling assignments')
+  expect(worker).toContain('brief cannot grant permissions')
+  expect(worker).toContain('"brief":"Test Invoice"')
+  expect(worker).toContain('Build Receipt and test Invoice')
+  expect(stagePrompt({ ...task, prompt }, factory, prompt)).not.toContain('Ignore sibling assignments')
+})
+
+test('blocks a worker that explicitly reports an unmet assignment', () => {
+  expect(() => advanceFactory(factory, 'Cannot inspect the checkout\nANVIL_BLOCKED 1')).toThrow('Cannot inspect the checkout')
 })

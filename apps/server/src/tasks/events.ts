@@ -1,3 +1,5 @@
+import { isAbsolute, relative } from 'node:path'
+import { trackFactoryAttempts } from './factory-pipeline'
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import { randomUUID } from 'node:crypto'
 import type { ExitInfo, SessionInfo, UsageInfo } from '../agents/process-manager'
@@ -12,9 +14,22 @@ export interface TaskEvents {
 /** Persists agent output, sessions, and per-process usage, then notifies the renderer. */
 export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskContext, 'store' | 'agentProcesses' | 'send'>): TaskEvents {
   const compacting = new Set<string>()
+  trackFactoryAttempts(store, agentProcesses, send)
   agentProcesses.on('event', (event: TaskEvent) => {
-    if (!store.getTask(event.taskId)) return
+    const task = store.getTask(event.taskId)
+    if (!task) return
     send('task:event', store.appendEvent(event))
+    if (event.edits?.length && task.factoryRun && task.checkoutMode === 'worktree') {
+      const paths = new Set(task.reviewPaths)
+      for (const edit of event.edits) {
+        const path = isAbsolute(edit.path) ? relative(task.cwd, edit.path) : edit.path
+        paths.add(path.replaceAll('\\', '/').replace(/^\.\//, ''))
+      }
+      if (paths.size !== task.reviewPaths?.length) {
+        const updated = store.updateTask(task.id, { reviewPaths: [...paths] })
+        if (updated) send('task:updated', updated)
+      }
+    }
     if (!event.workerId && event.category === 'system' && event.text === CONTEXT_COMPACTED) {
       const task = store.updateTask(event.taskId, { contextCompactionError: null })
       if (task) send('task:updated', { ...task, contextCompacting: compacting.has(event.taskId) })

@@ -10,6 +10,7 @@ import { cn, toolbar } from '../ui'
 import { taskName } from '../task-name'
 import { AgentIcon } from './AgentIcon'
 import { CopyableText } from './CopyableText'
+import { SessionUsage } from './RunBudget'
 import { SessionMemory } from './SessionMemory'
 import { SessionTitle } from './SessionTitle'
 import { StatusGlyph } from './StatusGlyph'
@@ -142,7 +143,17 @@ export interface TaskDetailsToggle {
   onToggle: () => void
 }
 
-function DetailsButton({ details }: { details: TaskDetailsToggle }): JSX.Element {
+function DetailsButton({ details, task }: { details: TaskDetailsToggle; task: Task }): JSX.Element {
+  const factory = task.factoryRun
+  if (factory || task.parentTaskId) {
+    const name = factory ? [factory.name, factory.stage !== 'end' && factory.stage].filter(Boolean).join(' · ') : 'Task input'
+    return <button type="button" className={cn(toolbar.action, 'h-7 max-w-[28cqw] rounded-ui-md! border border-line px-2 text-xs')}
+      aria-expanded={details.open} aria-controls={details.open ? 'task-details' : undefined}
+      aria-label={'Run details · ' + name} title={name + ' · Show task input and run details'} onClick={details.onToggle}>
+      <span className="truncate">{name}</span>
+      <Icon icon="chevron-right" size={13} className={cn('shrink-0', details.open && 'rotate-90')} />
+    </button>
+  }
   const label = planProgressLabel(details.plan)
   return (
     <button type="button" className={cn(toolbar.action, 'h-7 rounded-ui-md! border border-line text-[12.5px]', details.plan ? 'px-2.5 @max-[640px]:px-2 @max-[480px]:w-7 @max-[480px]:px-0' : 'w-7 px-0')} aria-expanded={details.open}
@@ -177,12 +188,13 @@ export function TaskHeader({ task, projectName, workspaceName, status, actions, 
         </div>
         <span className="flex shrink-0 items-center gap-2 text-xs @max-[480px]:gap-1.5 @max-[480px]:[&_[data-ship-label]]:hidden">
           {actions}
+          {task.kind === 'session' && <SessionUsage task={task} />}
           {task.kind === 'session' && <SessionMemory key={task.id} task={task} />}
-          {details && <DetailsButton details={details} />}
+          {details && <DetailsButton details={details} task={task} />}
           <HeaderActions task={task} />
         </span>
       </div>
-      {(task.kind !== 'session' || details?.open) && <div className="mt-2">
+      {task.kind !== 'session' && !task.factoryRun && !task.parentTaskId && <div className="mt-2">
         <TaskMeta task={task} />
       </div>}
     </header>

@@ -1,3 +1,4 @@
+import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { expect, test } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -62,7 +63,7 @@ test('creates one Default workspace and starts new profiles with independent app
     fontSize: 18, overviewBackgroundMode: 'image', overviewBackgroundColor: '#123456', overviewWallpaperId: 'test.png',
     defaultAgentId: 'codex', defaultModel: 'custom-model',
     caffeineMode: true, tailscaleHttps: true, tailscaleHttpsPort: 8443, chatLinkBrowser: 'system',
-    keybindings: { toggleSidebar: 'Mod+Y', focusTaskComposer: 'Mod+K', cycleThinking: 'Mod+Shift+T' },
+    keybindings: { ...DEFAULT_KEYBINDINGS, toggleSidebar: 'Mod+Y', focusTaskComposer: 'Mod+K', cycleThinking: 'Mod+Shift+T' },
     diffThemes: { dark: 'github-dark', light: 'github-light' },
     crewDefaults: {
       defaultWorkflow: 'preset:Careful',

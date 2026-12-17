@@ -13,6 +13,8 @@ export interface TaskIssueSnapshot {
 
 /** Anvil execution metadata only. Issue records belong to the Anvil issue tracker. */
 export interface TaskExecutionState {
+  budget?: import('./budget').RunBudgetSettings
+  budgetQueued?: boolean
   factory?: import('./factories').FactoryExecution
   routing?: import('./factories').SessionRouting
   taskId: string
@@ -513,6 +515,8 @@ export interface WorkspacePreferences {
 }
 
 export interface Task {
+  unpricedTokens?: number
+  budget?: import('./budget').RunBudgetSettings
   machineId?: string
   checkoutMode?: TaskCheckoutMode
   kind?: TaskKind

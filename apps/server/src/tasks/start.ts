@@ -1,3 +1,6 @@
+import { taskDependencies } from '@anvil/protocol/task-dependencies'
+import { dependencyBase, sharedContext } from './dependencies'
+import { budgetBlock } from './budget'
 import { sessionFactories } from '../factories'
 import { factoryReadOnly, sessionRequest, stagePrompt } from './factory-run'
 import type { Task } from '@anvil/protocol/types'
@@ -27,6 +30,28 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
     const task = store.getTask(taskId)
     if (!task) throw new Error('Task was deleted')
     if (closing || starting.has(taskId) || task.status !== 'running' || task.deliveryStatus !== 'preparing') return task
+    const dependencies = taskDependencies(task, id => store.getTask(id))
+    for (const source of dependencies.upstream) {
+      if (source.deliveryStatus !== 'reviewable' || dependencies.reason) continue
+      if (source.checks && source.checks.headCommit === source.headCommit) continue
+      if (store.getProjects(source.workspaceId).find(item => item.id === source.projectId)?.checkCommand?.trim()) {
+        dependencies.reason = 'Waiting for checks on ' + source.title
+      }
+    }
+    if (!dependencies.reason) {
+      const hold = budgetBlock(store, task, starting)
+      if (hold) dependencies.reason = hold.startsWith('Waiting') ? hold : 'Budget paused · ' + hold
+    }
+    if (dependencies.reason) {
+      if (task.deliveryError === dependencies.reason) return task
+      const queued = store.updateTask(task.id, { deliveryError: dependencies.reason })!
+      send('task:updated', queued)
+      recordSystemEvent(task.id, dependencies.reason)
+      return queued
+    }
+    if (task.deliveryError) {
+      send('task:updated', store.updateTask(task.id, { deliveryError: undefined })!)
+    }
     starting.add(taskId)
     try {
       const requireRunningTask = (): void => {
@@ -42,6 +67,11 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         if (!agent) throw new Error(`Unknown agent: ${task.agentId}`)
         const state = store.getTaskExecution(task.id)
         if (!state) throw new Error('Task execution not found')
+        if (state.factory && task.parentTaskId) {
+          state.factory.sharedContext = sharedContext(store, task, dependencies.upstream)
+          if (dependencies.upstream.length) state.factory.run.dependencyHeads = dependencies.heads
+          if (state.factory.sharedContext || dependencies.upstream.length) store.saveTaskExecution(state)
+        }
         const images = state.hasImages ? store.taskImages.read(task.id) : undefined
         if (state.hasImages && !images) throw new Error('The original task images were cleared')
         const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
@@ -104,11 +134,17 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           return localTask
         }
 
-        const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
+        const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase)
+          : dependencies.local.length ? await dependencyBase(project.path, dependencies.local) : undefined
         const prepared = await gitDelivery.prepareBranch(project.path, task.id, requireRunningTask, base)
+        if (store.getTask(task.id)?.status !== 'running') {
+          await gitDelivery.releaseWorktree(project.path, task.id, prepared.branchName)
+          throw Error('Task stopped during preparation')
+        }
         const preparedTask = store.updateTask(task.id, {
           cwd: prepared.cwd,
-          ...(store.getTask(task.id)?.status === 'running' ? { deliveryStatus: 'working' as const } : {}),
+          deliveryError: undefined,
+          deliveryStatus: 'working',
           baseBranch: prepared.baseBranch,
           branchName: prepared.branchName,
           baseCommit: prepared.baseCommit
@@ -172,10 +208,11 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
     setImmediate(() => {
       scheduled = false
       if (closing) return
-      for (const task of store.getTasks()) {
-        if (task.status !== 'running' || task.deliveryStatus !== 'preparing' || task.branchName ||
-          task.sessionId || store.getTaskExecution(task.id)?.phase !== 'planning') continue
-        void startTask(task.id).catch((error) => console.warn('Could not start queued task:', error))
+      for (const taskId of store.preparingTaskIds()) {
+        if (starting.has(taskId)) continue
+        const state = store.getTaskExecution(taskId)
+        if (!state?.factory && state?.phase !== 'planning' && !state?.budgetQueued) continue
+        void startTask(taskId).catch((error) => console.warn('Could not start queued task:', error))
       }
     })
   }

@@ -37,5 +37,7 @@ export function sessionPreview(message: string | null | undefined): string | und
 }
 
 export function sessionAsksQuestion(task: Pick<Task, 'lastMessage'>): boolean {
-  return Boolean(task.lastMessage?.endsWith('?'))
+  const message = task.lastMessage?.trim()
+  if (!message?.endsWith('?')) return false
+  return !/^(?:(?:hello|hi|hey)[!,. ]+)?(?:how can i help(?: you)?(?: today)?|what can i help you with|what would you like to work on(?: today)?)\?$/i.test(message)
 }

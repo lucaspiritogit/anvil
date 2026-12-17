@@ -1,3 +1,4 @@
+import { requireBudget } from './budget'
 import type { GateDecision, SessionRouting } from '@anvil/protocol/factories'
 import { activeAssignment, factoryReadOnly, replyToFactory, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
@@ -34,6 +35,7 @@ export async function resumeTaskTurn(
   const task = check()
   const planned = !isLocalTask(task)
   validate(task)
+  requireBudget(store, task)
   const workspace = resolveTaskWorkspace(store, task.id)
   if (task.settledAt !== undefined) throw new Error('This task is archived and cannot be resumed')
   let agent = getAgent(task.agentId)
@@ -91,6 +93,7 @@ export async function resumeTaskTurn(
       await gitDelivery.captureWorkingTree(task.id, project.path)
     }
     const current = guard()
+    requireBudget(store, current)
     const previousState = store.getTaskExecution(task.id)
     let running: Task | undefined
     const newWorker = settings?.gateDecision !== undefined

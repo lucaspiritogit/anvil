@@ -1195,6 +1195,7 @@ window.anvil = {
       return pageTaskEvents(taskHistory(input.taskId), input)
     },
     usageTurns: async () => [],
+    pipeline: async () => null,
     diff: async () => {
       diffRequests += 1
       if (query.has('diffFailure') && diffRequests === 1) throw new Error('Could not load the task diff')
@@ -1205,6 +1206,8 @@ window.anvil = {
       if (query.has('issueDiffFailure')) throw new Error('Could not load the subtask diff')
       return reviewDiff
     },
+    checkIntegration: async ids => ids,
+    rebaseDependencies: async id => tasks.find(task => task.id === id)!,
     mergePreview: async (taskId: string): Promise<TaskMergePreview> => {
       await new Promise((resolve) => setTimeout(resolve, 100))
       if (query.has('mergePreviewFailure')) throw new Error('Check out a branch before merging')
@@ -1325,6 +1328,10 @@ window.anvil = {
     cancel: async (taskId) => {
       update({ ...tasks.find((task) => task.id === taskId)!, status: 'cancelled' })
       return true
+    },
+    updateBudget: async ({ taskId, budget }) => {
+      const task = tasks.find(item => item.id === taskId)!
+      return update({ ...task, budget })
     },
     updateSessionNotes: async ({ taskId, previousNotes, notes }) => {
       const task = tasks.find((entry) => entry.id === taskId)

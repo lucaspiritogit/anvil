@@ -36,14 +36,29 @@ export function factorySelectionLabel(factory: NonNullable<Task['factoryRun']>) 
   return factory.name
 }
 
+function runningPhase(task: Task) {
+  if (task.deliveryStatus === 'preparing') return 'Starting'
+  if (task.deliveryStatus === 'finalizing' || task.factoryRun?.stage === 'end') return 'Finalizing'
+  const stage = task.factoryRun?.stage ?? ''
+  if (/triage|investigat|explore|research|discover/i.test(stage)) return 'Investigating'
+  if (/plan|design/i.test(stage)) return 'Planning'
+  if (/implement|build|code|fix/i.test(stage)) return 'Implementing'
+  if (/verify|test|review|check/i.test(stage)) return 'Verifying'
+  return task.sessionId ? 'Running' : 'Starting'
+}
+
 export function sessionRunState(task: Task) {
   const kind = taskStatusKind(task, task.endedAt ?? task.startedAt)
   const question = kind === 'needs-input' ? task.factoryRun?.waitingFor : undefined
   const hasDiff = task.deliveryStatus === 'reviewable' || task.deliveryStatus === 'approved' || hasRunningTaskDiff(task)
   const style = TASK_STATUS[kind]
   let label = style.label
+  if (!question && task.status === 'running') label = runningPhase(task)
   if (question && task.factoryRun?.gateKind === 'approval') label = 'Approval required'
   if (!question && task.status === 'pending') label = task.error ? 'Paused' : 'Queued'
+  if (task.deliveryStatus === 'preparing' && task.factoryRun?.dependsOn?.length) label = task.deliveryError?.startsWith('Blocked') ? 'Blocked' : 'Queued'
+  if (task.deliveryStatus === 'preparing' && task.deliveryError?.startsWith('Waiting')) label = 'Queued'
+  if ((task.error || task.deliveryError)?.startsWith('Budget paused')) label = 'Budget paused'
   if (task.status === 'cancelled') label = 'Cancelled'
   if (task.status === 'succeeded' && task.deliveryStatus === 'unavailable') label = 'Done'
   if (task.deliveryStatus === 'approved') label = 'Shipped'

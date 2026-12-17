@@ -5,6 +5,8 @@ import { btn, cn, field, modal } from '../ui'
 import { useStore } from '../state/store'
 import { DeleteConfirmationDialog } from './DeleteConfirmationDialog'
 import { setFactoryDescription } from './factory-models'
+import { FactoryStrategy } from './FactoryStrategy'
+import { setModelStrategy } from './factory-models'
 import { FactoryWorkflow } from './FactoryWorkflow'
 import { MenuSelect } from './MenuSelect'
 
@@ -258,6 +260,11 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
             className="max-h-24 min-w-0 flex-1 basis-72 resize-none rounded-ui-sm bg-canvas px-2 py-1.5 text-xs text-fg field-sizing-content focus-visible:outline-accent"
             onChange={event => change('factory.yaml', setFactoryDescription(files['factory.yaml'], event.currentTarget.value))} />
         </label>}
+        {!source && result?.blueprint && <FactoryStrategy key={'strategy-' + item.id} value={result.blueprint['x-anvil-strategy']} library={library}
+          onChange={strategy => {
+            change('factory.yaml', setModelStrategy(files['factory.yaml'], strategy))
+            if (result.blueprint) setPreview({ ...result, blueprint: { ...result.blueprint, 'x-anvil-strategy': strategy } })
+          }} />}
         {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
           <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
         </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} change={change} defaultModel={result.defaultModel} workerModels={result.workerModels} />}

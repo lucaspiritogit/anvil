@@ -20,6 +20,9 @@ import { useStore } from './state/store'
 import { frameBatched } from './state/frame-batch'
 import { useComposerPreferences } from './state/composer-preferences'
 import { DEFAULT_KEYBINDINGS, SHORTCUTS } from '@anvil/protocol/keybindings'
+import { activePins, useSessionPins } from './state/session-pins'
+import { canRetryStage, retryStage } from './components/retry-stage'
+import { showToast } from './state/toasts'
 import type { ShortcutId } from '@anvil/protocol/keybindings'
 
 
@@ -211,7 +214,24 @@ export function App(): JSX.Element {
 
   // Capture fields stop propagation so recording a shortcut never invokes it.
   useEffect(() => {
-    const actions: Record<ShortcutId, () => void> = {
+    const currentTask = () => {
+      const { tasks, view } = useStore.getState()
+      return view.kind === 'task' ? tasks.find(task => task.id === view.taskId) : undefined
+    }
+    const actions: Record<Exclude<ShortcutId, `pin${number}`>, () => void> = {
+      newSession: () => useStore.getState().openNewSession(),
+      palette: () => setCommandPaletteOpen(true),
+      changes: () => document.getElementById('task-tab-changes')?.click(),
+      parent: () => {
+        const parent = currentTask()?.parentTaskId
+        if (parent) void useStore.getState().openTask(parent)
+      },
+      retry: () => {
+        const task = currentTask()
+        if (task && canRetryStage(task)) {
+          void retryStage(task).catch(error => showToast({ id: 'retry', title: 'Retry failed', body: String(error) }))
+        }
+      },
       toggleSidebar: toggleNavigation,
       focusTaskComposer,
       cycleThinking
@@ -240,7 +260,7 @@ export function App(): JSX.Element {
         if (!settingsOpen) setSettingsOpen(true)
         return
       }
-      if (settingsOpen) return
+      if (settingsOpen || event.defaultPrevented || event.isComposing || document.querySelector('dialog:modal')) return
       if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey
         && !(event.target as HTMLElement)?.closest('input, textarea, [contenteditable]')) {
         const search = document.querySelector<HTMLInputElement>('input[aria-label="Search tasks"]')
@@ -253,7 +273,14 @@ export function App(): JSX.Element {
       for (const shortcut of SHORTCUTS) {
         if (!matchesAccelerator(event, keybindings[shortcut.id])) continue
         event.preventDefault()
-        actions[shortcut.id]()
+        if (shortcut.id in actions) {
+          actions[shortcut.id as keyof typeof actions]()
+        } else {
+          const { tasks, activeWorkspaceId, openTask } = useStore.getState()
+          const ids = useSessionPins.getState().byWorkspace[activeWorkspaceId ?? ''] ?? []
+          const id = activePins(ids, tasks)[Number(shortcut.id.slice(3)) - 1]
+          if (id) void openTask(id)
+        }
         return
       }
     }

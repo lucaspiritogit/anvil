@@ -140,3 +140,14 @@ test('offers factory choice only to session agents and validates the reason befo
     factoryId: 'builder', routingReason: 'A focused change.'
   }))
 })
+
+test('forwards session prerequisite ids and planned paths to managed checkouts', async () => {
+  const f = fixture({ ...caller, kind: 'session', prompt: 'Implement both' })
+  await f.handle(caller.id, { name: 'anvil_create_project', source: { kind: 'new', name: 'UI' } })
+  const args = { project_id: 'p-1', prompt: 'Build views', depends_on: ['first', 'first'], expected_files: ['view.ts'] }
+  const call = projectToolCall('anvil_start_task', args)
+  await f.handle(caller.id, call)
+  expect(f.invoke).toHaveBeenCalledWith('tasks:start', expect.objectContaining({ dependsOn: ['first'], expectedFiles: ['view.ts'] }))
+  expect(() => projectToolCall('anvil_start_task', { ...args, depends_on: [] })).toThrow('prerequisite')
+  expect(() => projectToolCall('anvil_start_task', { ...args, depends_on: 'first' })).toThrow('depends_on')
+})

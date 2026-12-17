@@ -1,4 +1,8 @@
 export type ShortcutId = 'toggleSidebar' | 'focusTaskComposer' | 'cycleThinking'
+  | 'newSession' | 'palette' | 'changes' | 'parent' | 'retry' | `pin${PinNumber}`
+
+export const PIN_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+type PinNumber = typeof PIN_NUMBERS[number]
 
 export interface ShortcutDefinition {
   id: ShortcutId
@@ -25,7 +29,18 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: 'Cycle thinking',
     hint: 'Advances the composer thinking level, wrapping back to the first at the maximum.',
     defaultAccelerator: 'Mod+Shift+T'
-  }
+  },
+  { id: 'newSession', label: 'New session', hint: 'Choose a name, project, machine and model.', defaultAccelerator: 'Mod+Shift+N' },
+  { id: 'palette', label: 'Command palette', hint: 'Search commands. F1 also opens the palette.', defaultAccelerator: 'Mod+K' },
+  { id: 'changes', label: 'Task changes', hint: 'Open the changes tab.', defaultAccelerator: 'Mod+D' },
+  { id: 'parent', label: 'Parent session', hint: 'Return from a child task to its session.', defaultAccelerator: 'Mod+ArrowUp' },
+  { id: 'retry', label: 'Retry stage', hint: 'Retry the failed factory stage.', defaultAccelerator: 'Mod+Shift+R' },
+  ...PIN_NUMBERS.map((number): ShortcutDefinition => ({
+    id: `pin${number}`,
+    label: `Pinned session ${number}`,
+    hint: 'Pin sessions from the sidebar.',
+    defaultAccelerator: `Mod+${number}`
+  }))
 ]
 
 export type Keybindings = Record<ShortcutId, string>

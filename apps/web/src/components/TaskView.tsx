@@ -1,3 +1,4 @@
+import { BudgetPause } from './RunBudget'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -329,11 +330,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           <span className={ISSUE_STATUS[presentation.status].tone}>{presentation.label}: {presentation.issue.title}</span>
         ) : task.deliveryStatus === 'merge_conflict' ? (
           <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>
-        ) : task.factoryRun && (task.factoryRun.waitingFor || task.status === 'running') ? (
-          <span className={cn('truncate font-medium', task.factoryRun.waitingFor ? 'text-warn-text' : 'text-run')}>
-            {task.factoryRun.name} · {task.factoryRun.waitingFor ? 'Needs input' : task.factoryRun.stage}
-          </span>
-        ) : worktree && !done ? (
+        ) : worktree && !done && (!task.factoryRun || openPullRequest) ? (
           <span className={cn('flex items-center gap-1.5', openPullRequest ? 'text-ok' : deliveryTone(task.deliveryStatus))}>
             {openPullRequest && <Icon icon="p-pr" size={14} aria-hidden="true" />}
             {openPullRequest ? 'Open PR' : DELIVERY_LABEL[task.deliveryStatus]}
@@ -350,7 +347,9 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         details={{ open: detailsOpen, plan, onToggle: toggleDetails }}
       />
 
-      {(task.error || task.deliveryError) && <Notice>{task.error || task.deliveryError}</Notice>}
+      {(task.error || task.deliveryError) && !(task.error || task.deliveryError)?.startsWith('Budget paused') &&
+        <Notice tone={task.deliveryError?.startsWith('Waiting') ? 'warn' : 'danger'}>{task.error || task.deliveryError}</Notice>}
+      {(task.budget || (task.error || task.deliveryError)?.startsWith('Budget paused')) && <BudgetPause task={task} />}
       {task.contextCompactionError && <Notice>{task.contextCompactionError}</Notice>}
       {reviewable && commentError && <Notice>{commentError}</Notice>}
 

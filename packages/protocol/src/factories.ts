@@ -5,7 +5,16 @@ export type FactoryModel = {
   model: string
   reasoningEffort?: string
 }
+export type ModelTier = 'economy' | 'standard' | 'strong'
+export interface ModelStrategy {
+  profile: 'custom' | 'economy' | 'balanced' | 'quality'
+  economy?: FactoryModel
+  standard?: FactoryModel
+  strong?: FactoryModel
+  escalate?: boolean
+}
 export type FactoryStage = {
+  'x-anvil-tier'?: ModelTier
   'x-anvil-model'?: FactoryModel
   worker: string
   displayName?: string
@@ -16,6 +25,7 @@ export type FactoryStage = {
   to: FactoryRoutes
 }
 export type FactoryBlueprint = {
+  'x-anvil-strategy'?: ModelStrategy
   worker: string
   start: { to: FactoryRoutes }
   stages: Record<string, FactoryStage>
@@ -50,8 +60,14 @@ export interface SessionRouting {
 export type GateDecision = 'approve' | 'revise' | 'stop'
 
 export interface FactoryRun extends FactoryVersion {
+  projectName?: string
+  dependsOn?: string[]
+  dependencyHeads?: Record<string, string>
   name: string
   stage: string
+  attemptCount?: number
+  iterations?: number
+  escalatedStage?: string
   worker?: string
   assignment?: string
   routingReason?: string
@@ -62,6 +78,8 @@ export interface FactoryRun extends FactoryVersion {
 }
 
 export interface FactoryExecution {
+  attempts?: FactoryAttempt[]
+  sharedContext?: string
   run: FactoryRun
   blueprint: FactoryBlueprint
   workers: Record<string, string>
@@ -73,5 +91,42 @@ export interface FactoryExecution {
 }
 
 export function factoryMessage(text: string): string {
-  return text.replace(/(?:^|\n)ANVIL_(GATE|ROUTE|REASK) \d+\s*$/, '')
+  return text.replace(/(?:^|\n)ANVIL_(GATE|ROUTE|REASK|ESCALATE|BLOCKED) \d+\s*$/, '')
+}
+
+export interface FactoryAttempt {
+  stage: string
+  startedAt: number
+  endedAt?: number
+  failed?: boolean
+  historyIndex: number
+  agent: string
+  model?: string
+  initialTokens: number
+  tokens?: number
+}
+
+export interface FactoryPipeline {
+  workers: Record<string, string>
+  sharedContext?: string
+  stages: { id: string; label: string; worker: string; prompt: string; agent?: string; model?: string; inputs?: string; outputs?: string }[]
+  attempts: FactoryAttempt[]
+  history: string[]
+}
+
+export function strategyModel(blueprint: FactoryBlueprint, key: string) {
+  const strategy = blueprint['x-anvil-strategy']
+  if (!strategy || strategy.profile === 'custom') return
+  if (strategy.profile === 'economy') return strategy.economy
+  if (strategy.profile === 'quality') return strategy.strong
+  const tier = blueprint.stages[key]?.['x-anvil-tier'] ??
+    (/^(start|triage|research)$/i.test(key) ? 'economy' : /^(plan|verify|review)$/i.test(key) ? 'strong' : 'standard')
+  return strategy[tier]
+}
+
+export function canRetryStage(task: import('./types').Task): boolean {
+  if (task.settledAt !== undefined || !task.factoryRun || task.factoryRun.stage === 'end' || task.factoryRun.waitingFor) return false
+  if (task.status === 'failed') return true
+  if (task.status !== 'pending' || task.error?.startsWith('Budget paused')) return false
+  return Boolean(task.error || task.exitCode || task.deliveryStatus === 'agent_failed')
 }

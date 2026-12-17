@@ -12,22 +12,22 @@ export function RunSummary({ task, event }: { task: Task; event?: TaskEvent }) {
   const input = useMemo(() => task.parentTaskId ? parseDelegationPrompt(task.prompt) : undefined, [task.parentTaskId, task.prompt])
   const state = sessionRunState(task)
   const model = task.model ? describeModel(task.model, task.agentId).name : task.agentLabel
-  const status = task.status === 'running' ? activityLabel(task, event) : state.label
+  const status = task.status === 'running' && !task.deliveryError ? state.label + ' · ' + activityLabel(task, event) : state.label
   return <section aria-label="Run details" className="shrink-0 border-b border-line bg-raised px-5 py-2 text-xs">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-dim">
       <span className="truncate font-medium text-fg">{factory ? factorySelectionLabel(factory) : 'Single agent'}</span>
       {factory && factory.stage !== 'end' && <span className="truncate">Stage <span className="text-soft">{factory.stage}</span></span>}
       {factory?.worker && <span className="truncate">Worker <span className="text-soft">{factory.worker}</span></span>}
       <span className="truncate" title={[task.agentLabel, task.model].filter(Boolean).join(' · ')}>{model}</span>
-      <span className={cn('ml-auto max-w-full truncate', state.style.text)} title={status}>{status}</span>
+      <span className={cn('max-w-full truncate', state.style.text)} title={status}>{status}</span>
     </div>
     {input && <details className="group mt-1">
       <summary className="flex cursor-pointer items-center gap-2 text-dim hover:text-fg">
         <Icon icon="chevron-right" size={13} className="shrink-0 group-open:rotate-90" aria-hidden="true" />
         <span className="shrink-0 font-medium text-soft">Task input</span>
-        <span className="truncate group-open:hidden">{input.message}</span>
+        <span className="truncate group-open:hidden">{input.brief ?? input.message}</span>
       </summary>
-      <div className="mt-2 max-h-[30vh] select-text space-y-2 overflow-y-auto overscroll-contain pb-1 pl-5 [overflow-wrap:anywhere]">
+      <div className="mt-2 select-text space-y-2 pb-1 pl-5 [overflow-wrap:anywhere]">
         {factory?.assignment && <div>
           <h4 className="font-medium text-dim">Current assignment</h4>
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-fg">{factory.assignment}</p>

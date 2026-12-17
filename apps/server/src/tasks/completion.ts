@@ -72,7 +72,11 @@ export function createTaskCompletion(
           }
           : (command: string) => recordSystemEvent(info.taskId, command, 'delivery')
       })
+      const paths = task.factoryRun && delivery.hasChanges
+        ? await gitDelivery.changedFiles(project.path, task.baseCommit, delivery.headCommit).catch(() => task?.reviewPaths)
+        : undefined
       task = store.updateTask(task.id, {
+        ...(paths ? { reviewPaths: paths } : {}),
         deliveryStatus: successful
           ? delivery.hasChanges
             ? 'reviewable'

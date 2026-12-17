@@ -74,11 +74,13 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
         workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, parentTaskId: task.id,
         prompt: isSessionTask(task) ? delegationPrompt(latestUserMessage(deps.store, task), prompt) : prompt,
         ...(isSessionTask(task) && title ? { runTitle: title } : {}),
+        ...(isSessionTask(task) && choice.dependsOn?.length ? { dependsOn: choice.dependsOn } : {}),
+        ...(isSessionTask(task) && choice.expectedFiles?.length ? { expectedFiles: choice.expectedFiles } : {}),
         ...selection,
         ...(task.model ? { model: task.model } : {}),
         ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {})
       }) as Task
-      deps.recordSystemEvent(task.id, `Started task "${created.title}" in ${project.name}`)
+      deps.recordSystemEvent(task.id, `${created.factoryRun?.dependsOn?.length ? 'Queued' : 'Started'} task "${created.title}" in ${project.name}`)
       deps.recordSystemEvent(created.id, `Started by task "${task.title}"`)
       return created
     } catch (error) {

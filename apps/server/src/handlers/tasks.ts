@@ -1,3 +1,4 @@
+import { factoryPipeline } from '../tasks/factory-pipeline'
 import { activeAssignment, prepareFactory, validateRouting } from '../tasks/factory-run'
 import { resolveTaskFactory } from '../factories'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
@@ -191,6 +192,11 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
   ipc.handle('tasks:media', (taskId: string): TaskMediaEntry[] => store.readEventMedia(taskId))
   ipc.handle('tasks:events-page', (input): TaskEventsPage => store.readEventsPage(input))
   ipc.handle('tasks:usage-turns', (taskId: string) => store.getTurnUsage(taskId))
+  ipc.handle('tasks:pipeline', (taskId: string) => {
+    if (store.getTask(taskId)?.workspaceId !== store.getActiveWorkspace().id) throw Error('Task unavailable')
+    const factory = store.getTaskExecution(taskId)?.factory
+    return factory ? factoryPipeline(factory) : null
+  })
 
   ipc.handle('tasks:diff', async (taskId: string): Promise<TaskDiff> => {
     const task = store.getTask(taskId)
@@ -239,7 +245,9 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       const delegated = !session && !input.crew && parent && isSessionTask(parent)
       const runTitle = session || delegated ? input.runTitle?.trim().replace(/\s+/g, ' ') : undefined
       const emptySession = session && Boolean(runTitle) && !input.prompt.trim() && !explicitImages?.length && !attachments?.length && !input.fileReferences?.length
-      const document = input.factoryId !== undefined || delegated ? resolveTaskFactory(store, workspaceId, input.factoryId) : undefined
+      const document = input.factoryId !== undefined || delegated
+        ? resolveTaskFactory(store, workspaceId, input.factoryId) ?? (input.dependsOn?.length ? resolveTaskFactory(store, workspaceId, 'builder') : undefined)
+        : undefined
       if (!project) {
         if (input.checkoutMode === 'worktree') throw new Error('Worktree tasks require a project')
         if (input.startBase !== undefined) throw new Error('Task start bases require a project')
@@ -262,7 +270,20 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         reasoningEffort: input.reasoningEffort
       }
       const factory = !session && document ? prepareFactory(document, fallback) : undefined
+      if (input.dependsOn?.length) {
+        if (!delegated || !factory || !project || input.checkoutMode === 'local' || input.startBase) {
+          throw Error('Dependencies require a session factory with a managed worktree and automatic base')
+        }
+        for (const id of input.dependsOn) {
+          const upstream = store.getTask(id)
+          if (!upstream || upstream.parentTaskId !== parent.id || upstream.workspaceId !== workspaceId || upstream.checkoutMode !== 'worktree') {
+            throw Error('Choose a prerequisite from this session')
+          }
+        }
+        factory.run.dependsOn = [...new Set(input.dependsOn)]
+      }
       if (factory) {
+        if (delegated && project) factory.run.projectName = project.name
         if (delegated && input.factoryId && input.routingReason) {
           factory.run.routingSource = 'auto'
           factory.run.routingReason = input.routingReason.trim().replace(/\s+/g, ' ')
@@ -291,6 +312,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         ...(factory ? { factoryRun: factory.run } : {}),
         ...(session ? { kind: 'session' as const } : {}),
         ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
+        ...(input.expectedFiles?.length ? { expectedFiles: [...new Set(input.expectedFiles)] } : {}),
         ...(input.startBase === undefined ? {} : { startBase: input.startBase }),
         workspaceId,
         ...(project ? { projectId: project.id } : {}),

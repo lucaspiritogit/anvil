@@ -1,3 +1,4 @@
+import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -60,7 +61,7 @@ test('independent settings and composer choices survive selection, rename and SQ
     fontSize: 18, defaultAgentId: 'codex', defaultModel: 'work-model',
     overviewBackgroundMode: 'image', overviewBackgroundColor: '#123456', overviewWallpaperId: 'work.png',
     caffeineMode: true,
-    keybindings: { toggleSidebar: 'Mod+Shift+B', focusTaskComposer: 'Mod+Shift+N', cycleThinking: 'Mod+Shift+T' }
+    keybindings: { ...DEFAULT_KEYBINDINGS, toggleSidebar: 'Mod+Shift+B', focusTaskComposer: 'Mod+Shift+N', cycleThinking: 'Mod+Shift+T' }
   }
   call('settings:set', { workspaceId: work.id, patch })
   call('workspaces:preferences:set', { workspaceId: work.id, patch: { composer } })

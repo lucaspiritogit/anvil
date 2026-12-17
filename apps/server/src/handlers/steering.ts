@@ -1,4 +1,5 @@
-import type { GateDecision } from '@anvil/protocol/factories'
+import { budgetBlock } from '../tasks/budget'
+import { canRetryStage, type GateDecision } from '@anvil/protocol/factories'
 import { sessionRequest, validateRouting } from '../tasks/factory-run'
 import { resolveTaskFactory, sessionFactories } from '../factories'
 import { randomUUID } from 'node:crypto'
@@ -163,7 +164,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
   const drain = async (taskId: string): Promise<void> => {
     const task = store.getTask(taskId)
     const [next, ...rest] = task?.promptQueue ?? []
-    if (!task || !next || !canDrain(task)) return
+    if (!task || !next || !canDrain(task) || budgetBlock(store, task)) return
     saveQueue(taskId, rest)
     try {
       await withTaskOperation(store, taskId, 'steer', (check) => resume(taskId, next.message, check, next, 'You (from queue)'))
@@ -182,7 +183,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const session = task?.parentTaskId ? store.getTask(task.parentTaskId) : undefined
     if (!task || !session || !isSessionTask(session) || isTaskSettled(session) || task.status === 'running' ||
       task.endedAt === undefined || notified.get(task.id) === task.endedAt) return
-    if (task.factoryRun?.waitingFor) return
+    if (task.factoryRun?.waitingFor || task.error?.startsWith('Budget paused')) return
     const report = store.getTaskReport(task.id)
     if (!report) return
     notified.set(task.id, task.endedAt)
@@ -199,10 +200,27 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     scheduleDrain(taskId)
   })
 
+  ipc.handle('tasks:updateBudget', ({ taskId, budget }): Task => {
+    const task = store.getTask(taskId)
+    const state = store.getTaskExecution(taskId)
+    if (!task || !state || task.workspaceId !== store.getActiveWorkspace().id || task.settledAt !== undefined) throw Error('Open task not found')
+    if (budget.maxWorkers && task.kind !== 'session') throw Error('Worker limits require a session')
+    store.saveTaskExecution({ ...state, budget: Object.keys(budget).length ? budget : undefined })
+    store.activityChanged()
+    const updated = store.getTask(taskId)!
+    send('task:updated', updated)
+    if (updated.kind === 'session' && updated.promptQueue?.length) scheduleDrain(taskId)
+    return updated
+  })
   ipc.handle('tasks:steer', async (input): Promise<void> => {
     const { taskId, mode = 'steer' } = input
     const task = requireOpenTask(taskId)
     validateRouting(isSessionTask(task), input)
+    if (input.retryStage && (mode !== 'steer' || !canRetryStage(task) ||
+      task.factoryRun?.stage !== input.retryStage.stage ||
+      task.endedAt !== input.retryStage.endedAt || taskOperationActive(store, taskId))) {
+      throw Error('This factory stage has changed. Review the current run before retrying.')
+    }
     const source = sourceRun(task, input.sourceTaskId)
     if (source && (input.runTarget || input.gateDecision || input.gateOpenedAt !== undefined || input.targets)) {
       throw Error('Use the run card to steer a worker or answer a factory question')

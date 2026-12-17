@@ -1,3 +1,4 @@
+import { normalizeKeybindings, SHORTCUTS } from '@anvil/protocol/keybindings'
 import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
 import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMENT_LIMITS, TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
 import { MIN_FONT_SIZE, MAX_FONT_SIZE, OVERVIEW_COLOR_PATTERN, WALLPAPER_ID_PATTERN } from '@anvil/protocol/appearance'
@@ -139,7 +140,13 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
     const list = input.presets === undefined || (Array.isArray(input.presets) && input.presets.length === 0) ? [] : presets(input.presets, `${field}.presets`)
     return normalizeCrewDefaults({ workflow: input.workflow, presets: list, defaultWorkflow: input.defaultWorkflow })
   }),
-  keybindings: optional(object({ toggleSidebar: text(128, false), focusTaskComposer: text(128, false), cycleThinking: text(128, false) })),
+  keybindings: optional((value, field) => {
+    const shape: Record<string, Check<string | undefined>> = {}
+    for (const shortcut of SHORTCUTS) shape[shortcut.id] = optional(text(128, false))
+    const bindings = object(shape)(value, field)
+    if (!bindings.toggleSidebar || !bindings.focusTaskComposer || !bindings.cycleThinking) invalid(field, 'is missing core shortcuts')
+    return normalizeKeybindings(bindings)
+  }),
   diffThemes: optional(object({
     dark: (value, field) => {
       if (!isDiffThemeName(value)) invalid(field, 'must name a diff theme')
@@ -305,9 +312,10 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:media': id,
   'tasks:diff': id,
   'tasks:usage-turns': id,
+  'tasks:pipeline': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), dependsOn: optional(array(id, 10)), expectedFiles: optional(array(text(1024), 64)), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
@@ -341,7 +349,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'factories:preview': object({ ...factoryVersion, edits: factoryEdits }),
   'factories:save': object({ ...factoryVersion, edits: factoryEdits }),
   'crews:skills': none,
-  'tasks:steer': object({ ...sessionRouting, sourceTaskId: optional(id), runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
+  'tasks:steer': object({ ...sessionRouting, sourceTaskId: optional(id), runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), retryStage: optional(object({ stage: text(1024), endedAt: optional(number(0)) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),
@@ -349,12 +357,21 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:cancel': id,
   'tasks:delete': id,
   'tasks:settle': id,
+  'tasks:updateBudget': object({
+    taskId: id,
+    budget: object({
+      maxTokens: optional(number(1)), maxWorkers: optional(number(1)), maxIterations: optional(number(1, 64)),
+      maxUsd: optional(number(0.000001, 1e9, false)), usdPerMillion: optional(number(0.000001, 1e9, false))
+    })
+  }),
   'tasks:updateSessionNotes': object({
     taskId: id,
     previousNotes: text(MAX_SESSION_NOTES_LENGTH, false),
     notes: text(MAX_SESSION_NOTES_LENGTH, false)
   }),
   'tasks:unarchive': id,
+  'tasks:rebase-dependencies': id,
+  'tasks:check-integration': array(id, 256),
   'tasks:merge-preview': id,
   'tasks:approve': object({ taskId: id, preview: object(mergePreview) }),
   'tasks:merge-and-push-preview': id,
