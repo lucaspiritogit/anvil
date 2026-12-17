@@ -147,3 +147,12 @@ test('cleans up replies and rejects answers that are not names', () => {
   expect(() => parseSessionName('Sure!\nFix the sidebar')).toThrow()
   expect(() => parseSessionName('x'.repeat(200))).toThrow()
 })
+
+test('ignores legacy pending names on long-lived sessions', async () => {
+  const { store, generateText, start, add } = setup()
+  add({ kind: 'session', title: 'My project' })
+  start()
+  expect(store.getTask('task')?.titlePending).toBeUndefined()
+  expect(store.getTask('task')?.title).toBe('My project')
+  expect(generateText).not.toHaveBeenCalled()
+})

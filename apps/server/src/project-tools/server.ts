@@ -12,10 +12,15 @@ export interface ProjectToolConnection {
 
 export type ProjectSource = { kind: 'new'; name: string } | { kind: 'clone'; url: string } | { kind: 'folder'; path: string }
 
+export interface FactoryChoice {
+  factoryId?: string
+  routingReason?: string
+}
+
 export type ProjectToolCall =
   | { name: 'anvil_list_projects' }
-  | { name: 'anvil_create_project'; source: ProjectSource; prompt?: string }
-  | { name: 'anvil_start_task'; projectId: string; prompt: string; title?: string }
+  | { name: 'anvil_create_project'; source: ProjectSource; prompt?: string } & FactoryChoice
+  | { name: 'anvil_start_task'; projectId: string; prompt: string; title?: string } & FactoryChoice
   | { name: 'anvil_write_notes'; notes: string }
   | { name: 'anvil_steer_task'; taskId: string }
   | { name: 'anvil_get_task_report'; taskId: string }
@@ -62,7 +67,22 @@ export const PROJECT_TOOLS: Tool[] = [{
   }
 }]
 
-export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS, {
+function withFactoryChoice(tool: Tool): Tool {
+  if (tool.name !== 'anvil_start_task' && tool.name !== 'anvil_create_project') return tool
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...tool.inputSchema.properties,
+        factory_id: { type: 'string', minLength: 1, maxLength: 255, description: 'In Auto, select the best factory id from this turn’s available factories when starting work.' },
+        routing_reason: { type: 'string', minLength: 1, maxLength: 240, description: 'One brief sentence for the user explaining why this factory fits the request.' }
+      }
+    }
+  }
+}
+
+export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS.map(withFactoryChoice), {
   name: 'anvil_write_notes',
   description: `Append the latest complete user message verbatim to shared memory if it is worth retaining. Never paraphrase, infer decisions, or save tool results. Skip sensitive content. Total limit ${MAX_SESSION_NOTES_LENGTH} characters.`,
   inputSchema: {
@@ -105,15 +125,23 @@ function text(value: unknown, field: string, max: number): string {
   return value.trim()
 }
 
+function factoryChoice(args: Record<string, unknown>): FactoryChoice {
+  if (args.factory_id === undefined && args.routing_reason === undefined) return {}
+  return {
+    factoryId: text(args.factory_id, 'factory_id', 255),
+    routingReason: text(args.routing_reason, 'routing_reason', 240)
+  }
+}
+
 export function projectToolCall(name: string, input: unknown): ProjectToolCall {
   if (name === 'anvil_list_projects') {
     record(input, [])
     return { name }
   }
   if (name === 'anvil_start_task') {
-    const args = record(input, ['project_id', 'prompt', 'title'])
+    const args = record(input, ['project_id', 'prompt', 'title', 'factory_id', 'routing_reason'])
     return {
-      name, projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000),
+      name, ...factoryChoice(args), projectId: text(args.project_id, 'project_id', 200), prompt: text(args.prompt, 'prompt', 100_000),
       ...(args.title === undefined ? {} : { title: text(args.title, 'title', 60) })
     }
   }
@@ -133,13 +161,14 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
     return { name, notes }
   }
   if (name === 'anvil_create_project') {
-    const args = record(input, ['name', 'clone_url', 'path', 'prompt'])
+    const args = record(input, ['name', 'clone_url', 'path', 'prompt', 'factory_id', 'routing_reason'])
     const given = (['name', 'clone_url', 'path'] as const).filter((key) => args[key] !== undefined)
     if (given.length !== 1) throw new Error('Give exactly one of name, clone_url or path')
     const source: ProjectSource = given[0] === 'name' ? { kind: 'new', name: text(args.name, 'name', 100) }
       : given[0] === 'clone_url' ? { kind: 'clone', url: text(args.clone_url, 'clone_url', 2048) }
         : { kind: 'folder', path: text(args.path, 'path', 4096) }
-    return { name, source, ...(args.prompt === undefined ? {} : { prompt: text(args.prompt, 'prompt', 100_000) }) }
+    if (args.prompt === undefined && (args.factory_id !== undefined || args.routing_reason !== undefined)) throw Error('A factory requires a task prompt')
+    return { name, source, ...factoryChoice(args), ...(args.prompt === undefined ? {} : { prompt: text(args.prompt, 'prompt', 100_000) }) }
   }
   throw new Error('Unknown project tool')
 }

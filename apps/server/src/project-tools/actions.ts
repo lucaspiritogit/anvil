@@ -4,7 +4,7 @@ import type { Project, Task } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { appendSessionQuote, delegationPrompt, latestUserMessage } from '../tasks/session-context'
 import type { Store } from '../store'
-import type { ProjectSource, ProjectToolHandler } from './server'
+import type { FactoryChoice, ProjectSource, ProjectToolHandler } from './server'
 
 export const TASKS_PER_TASK = 10
 
@@ -52,8 +52,11 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
     return await deps.invoke('projects:add', { path: source.path, workspaceId }) as Project
   }
 
-  const startTask = async (task: Task, project: Project, prompt: string, title?: string): Promise<Task> => {
+  const startTask = async (task: Task, project: Project, prompt: string, choice: FactoryChoice, title?: string): Promise<Task> => {
     const routing = deps.store.getTaskExecution(task.id)?.routing
+    const selection = routing?.factoryId ? { factoryId: routing.factoryId }
+      : isSessionTask(task) && choice.factoryId ? { factoryId: choice.factoryId, routingReason: choice.routingReason }
+        : {}
     const count = started.get(task.id) ?? 0
     if (isSessionTask(task)) {
       const inFlight = deps.store.getTasks(task.workspaceId).filter((candidate) => candidate.parentTaskId === task.id &&
@@ -71,7 +74,7 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
         workspaceId: task.workspaceId, projectId: project.id, agentId: task.agentId, parentTaskId: task.id,
         prompt: isSessionTask(task) ? delegationPrompt(latestUserMessage(deps.store, task), prompt) : prompt,
         ...(isSessionTask(task) && title ? { runTitle: title } : {}),
-        ...(routing?.factoryId ? { factoryId: routing.factoryId } : {}),
+        ...selection,
         ...(task.model ? { model: task.model } : {}),
         ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {})
       }) as Task
@@ -118,14 +121,14 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
     if (call.name === 'anvil_start_task') {
       const project = deps.store.getProjects(task.workspaceId).find((entry) => entry.id === call.projectId)
       if (!project) throw new Error('Project not found; call anvil_list_projects for the ids')
-      const created = await startTask(task, project, call.prompt, call.title)
+      const created = await startTask(task, project, call.prompt, call, call.title)
       return { task: { id: created.id, title: created.title, project: project.name } }
     }
     const project = await addProject(task, call.source)
     deps.recordSystemEvent(task.id, `Added project ${project.name} at ${project.path}`)
     if (!call.prompt) return { project: summary(project) }
     try {
-      const created = await startTask(task, project, call.prompt)
+      const created = await startTask(task, project, call.prompt, call)
       return { project: summary(project), task: { id: created.id, title: created.title } }
     } catch (error) {
       return { project: summary(project), taskError: error instanceof Error ? error.message : String(error) }

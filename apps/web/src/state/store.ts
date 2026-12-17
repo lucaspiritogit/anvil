@@ -21,7 +21,7 @@ import type {
   TaskMergeAndPushPreview,
   TaskMergePreview,
   TaskPushPreview,
-  Settings, Workspace, WorkspaceSnapshot, WorkspaceSettingsChange, TaskKind,
+  Settings, Workspace, WorkspaceSnapshot, WorkspaceSettingsChange,
   TaskResultNotice, TaskResultNoticeChange, TaskSteerMode
 } from '@anvil/protocol/types'
 
@@ -177,8 +177,7 @@ interface AnvilState {
   gitInitError: string | null
 
   taskComposerFocusRequest: number
-  taskComposerKind: TaskKind
-  newTaskDialog: { parentTaskId?: string } | null
+  newSessionOpen: boolean
   factoriesOpen: boolean
   setFactoriesOpen: (open: boolean) => void
   settingsOpen: boolean
@@ -239,10 +238,9 @@ interface AnvilState {
   showAnalytics: () => void
   showBoard: (sessionId?: string) => void
   showShipQueue: () => void
-  focusTaskComposer: (kind?: TaskKind) => void
-  setTaskComposerKind: (kind: TaskKind) => void
-  openNewTaskDialog: (parentTaskId?: string) => void
-  closeNewTaskDialog: () => void
+  focusTaskComposer: () => void
+  openNewSession: () => void
+  closeNewSession: () => void
 
   applyEvent: (event: TaskEvent) => void
   applyEvents: (events: TaskEvent[]) => void
@@ -490,8 +488,7 @@ export const useStore = create<AnvilState>((set, get) => ({
   shippingTaskIds: {},
 
   taskComposerFocusRequest: 0,
-  taskComposerKind: 'task',
-  newTaskDialog: null,
+  newSessionOpen: false,
   factoriesOpen: false,
   setFactoriesOpen: (open) => set(open ? { factoriesOpen: true, settingsOpen: false, taskMenu: null } : { factoriesOpen: false }),
   settingsOpen: false,
@@ -678,10 +675,13 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ machineId, projectId: requestedProjectId, kind, sessionMode, factoryId, parentTaskId, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
+  startTask: async ({ machineId, projectId: requestedProjectId, kind, sessionMode, factoryId, parentTaskId, runTitle, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
+    if (get().view.kind === 'home' && kind !== 'session' && !parentTaskId && projectId !== get().activeProjectId) {
+      throw new Error('The selected project changed. Review the task and try again.')
+    }
     if (projectId && !get().projects.some((project) => project.id === projectId)) throw new Error('The project was removed. Review the task and try again.')
     const workspaceId = get().activeWorkspaceId ?? undefined
     const input = {
@@ -690,6 +690,7 @@ export const useStore = create<AnvilState>((set, get) => ({
       ...(kind === 'session' ? { kind, sessionMode } : {}),
       ...(factoryId ? { factoryId } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
+      ...(runTitle ? { runTitle } : {}),
       ...(startBase ? { startBase } : {}),
       ...(images?.length ? { images } : {}),
       ...(attachments?.length ? { attachments } : {}),
@@ -1018,21 +1019,20 @@ export const useStore = create<AnvilState>((set, get) => ({
   showAnalytics: () => set({ ...evictTaskEvents(), view: { kind: 'analytics' } }),
   showBoard: (sessionId) => set({ ...evictTaskEvents(), view: sessionId ? { kind: 'board', sessionId } : { kind: 'board' } }),
   showShipQueue: () => set({ ...evictTaskEvents(), view: { kind: 'ship-queue' } }),
-  focusTaskComposer: (kind) => set((state) => {
+  focusTaskComposer: () => set((state) => {
     if (!state.activeWorkspaceId || state.workspaceSwitching || state.factoriesOpen || state.settingsOpen || state.taskMenu) return state
     return {
       ...evictTaskEvents(),
       view: { kind: 'home' },
-      taskComposerKind: kind === 'session' ? 'session' : 'task',
+      newSessionOpen: false,
       taskComposerFocusRequest: state.taskComposerFocusRequest + 1
     }
   }),
-  setTaskComposerKind: (kind) => set({ taskComposerKind: kind }),
-  openNewTaskDialog: (parentTaskId) => set((state) => {
+  openNewSession: () => set(state => {
     if (!state.activeWorkspaceId || state.workspaceSwitching || state.factoriesOpen || state.settingsOpen) return state
-    return { newTaskDialog: parentTaskId ? { parentTaskId } : {} }
+    return { newSessionOpen: true }
   }),
-  closeNewTaskDialog: () => set({ newTaskDialog: null }),
+  closeNewSession: () => set({ newSessionOpen: false }),
 
   applyEvent: (event) => set((s) => reduceTaskEvent(s, event)),
   applyEvents: (events) => set((s) => {

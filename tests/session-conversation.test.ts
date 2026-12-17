@@ -40,3 +40,9 @@ test('focus keeps user content verbatim and replaces assistant task references w
   expect(messages.map(message => message.text)).toEqual([userText, 'I started “Fix authentication”.', 'Check “Fix authentication”'])
   expect(sessionConversation(events, 'other', tasks)[2].text).toBe('Check ' + id)
 })
+
+test('keeps the source task separate from the question and scoped to the session', () => {
+  const input = [delivery(`You (from task ${id}):\nWhat changed here?`)]
+  expect(sessionConversation(input, 'session', tasks)[0]).toMatchObject({ sourceTaskId: id, text: 'What changed here?' })
+  expect(sessionConversation(input, 'other', tasks)[0].sourceTaskId).toBeUndefined()
+})

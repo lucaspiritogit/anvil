@@ -407,6 +407,7 @@ export const TASK_EVENT_CATEGORIES: TaskEventCategory[] = [
 ]
 
 export interface TaskEvent {
+  sourceTaskId?: string
   /** Persisted insertion order, supplied on history pages and live IPC output. */
   sequence?: number
   /** Stable for tool snapshots: a repeated ID replaces the previous event in place. */
@@ -586,6 +587,7 @@ export type TaskChecksStatus = 'running' | 'passed' | 'failed'
 export type TaskSteerMode = 'steer' | 'queue'
 
 export interface TaskQueuedPrompt {
+  sourceTaskId?: string
   sessionMode?: 'auto' | 'chat' | 'factory'
   factoryId?: string
   id: string

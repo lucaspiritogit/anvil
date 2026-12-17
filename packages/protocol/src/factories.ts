@@ -32,7 +32,7 @@ export type FactoryDocument = FactoryInspection & { id: string; revision: string
 export type FactoryLibrary = {
   root: string
   active: string | null
-  items: { id: string; name: string; stages: number; error?: string }[]
+  items: { id: string; name: string; description?: string; stages: number; error?: string }[]
 }
 export type FactoryVersion = { id: string; revision: string }
 export type FactoryDraft = FactoryVersion & { edits: FactoryFiles }
@@ -52,6 +52,10 @@ export type GateDecision = 'approve' | 'revise' | 'stop'
 export interface FactoryRun extends FactoryVersion {
   name: string
   stage: string
+  worker?: string
+  assignment?: string
+  routingReason?: string
+  routingSource?: 'auto' | 'manual' | 'default'
   waitingFor?: string
   gateKind?: 'approval' | 'question'
   planRevision?: { gate: string; original: string; previous?: string }

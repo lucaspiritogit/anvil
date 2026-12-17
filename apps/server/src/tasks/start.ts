@@ -1,3 +1,4 @@
+import { sessionFactories } from '../factories'
 import { factoryReadOnly, sessionRequest, stagePrompt } from './factory-run'
 import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
@@ -49,7 +50,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         const request = promptWithAttachments(task.prompt, attachments)
         const readOnly = factoryReadOnly(state.factory) || task.kind === 'session' && agent.executionProtocol === 'codex-app-server'
         const customPrompt = state.factory ? stagePrompt(task, state.factory, request)
-          : state.routing ? sessionRequest(request, state.routing, store.getProjects(task.workspaceId)) : undefined
+          : state.routing ? sessionRequest(request, state.routing, store.getProjects(task.workspaceId), sessionFactories(store, task.workspaceId, state.routing.sessionMode)) : undefined
         if (state.factory) recordSystemEvent(task.id, state.factory.run.name + ' · ' + state.factory.run.stage)
         if (!project) {
           if (!isLocalTask(task)) throw new Error('Tasks without a project run in a local directory')

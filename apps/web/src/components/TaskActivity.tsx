@@ -4,7 +4,7 @@ import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { cn } from '../ui'
 import { progressLabel } from './output-follow'
 
-function activityLabel(task: Task, event?: TaskEvent): string {
+export function activityLabel(task: Task, event?: TaskEvent): string {
   if (task.deliveryStatus === 'preparing') return 'Preparing branch…'
   if (task.deliveryStatus === 'merge_conflict' && (!event || event.stream === 'system' || event.ts < (task.mergeConflict?.createdAt ?? 0))) {
     return `Resolving merge conflicts with ${task.mergeConflict?.targetBranch ?? 'the target branch'}…`

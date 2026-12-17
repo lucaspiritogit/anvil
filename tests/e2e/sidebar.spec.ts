@@ -129,7 +129,7 @@ test('the sidebar has an icon-only + button, quiet search and / focuses search w
   await expect(search).not.toBeFocused()
 
   await newTask.click()
-  await expect(page.getByRole('dialog', { name: 'New task' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Task prompt' })).toBeFocused()
 })
 
 test('the footer shows Board, Analytics and Settings as icon-only buttons', async ({ page }) => {
@@ -153,7 +153,7 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')
   const nav = sidebar.getByRole('navigation', { name: 'Sessions and tasks' })
   const sessions = nav.getByRole('region', { name: 'Sessions' })
-  const standalone = nav.getByRole('region', { name: 'Standalone tasks' })
+  const standalone = nav.getByRole('region', { name: 'Tasks', exact: true })
   const boardTask = (title: string) => page.getByRole('main').getByRole('button', { name: `Open task: ${title}`, exact: true })
 
   await expect(sessions.getByRole('heading', { name: /Sessions/ })).toBeVisible()
@@ -200,7 +200,7 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
 
   await sidebar.getByRole('searchbox', { name: 'Search tasks' }).fill('release notes')
   await expect(sessions.locator(':scope > ul > li[data-task-id]')).toHaveCount(1)
-  await expect(standalone.getByText('No standalone tasks match.')).toBeVisible()
+  await expect(standalone.getByText('No tasks match.')).toBeVisible()
 })
 
 test('the Sessions create button starts a session in the current checkout and opens it', async ({ page }) => {
@@ -213,20 +213,15 @@ test('the Sessions create button starts a session in the current checkout and op
   await expect(page.getByRole('button', { name: 'Execution location' })).toHaveAttribute('aria-description', 'Isolated worktree')
 
   await sessions.getByRole('button', { name: 'New session' }).click()
-  const composer = page.getByRole('form', { name: 'Start a session' })
-  await expect(page.getByRole('heading', { name: 'Start a session' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Execution location' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Execution location' })).toHaveAttribute('aria-description', 'Local checkout')
-
-  await composer.getByRole('button', { name: 'Start a task instead' }).click()
-  await expect(page.getByRole('form', { name: 'Start a task' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Let’s start building' })).toBeVisible()
-
-  await sessions.getByRole('button', { name: 'New session' }).click()
-  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Plan the release')
-  await composer.getByRole('textbox', { name: 'Task prompt' }).press('Enter')
-  await expect.poll(() => page.evaluate(() => window.composerTest.starts.map((start) => ({ kind: start.kind, checkoutMode: start.checkoutMode, crew: start.crew }))))
-    .toEqual([{ kind: 'session', checkoutMode: 'local', crew: undefined }])
+  const dialog = page.getByRole('dialog', { name: 'New session' })
+  await expect(dialog.getByRole('button', { name: 'Project', exact: true })).toHaveText('Workbench')
+  await expect(dialog.getByRole('button', { name: 'Create session' })).toBeDisabled()
+  await dialog.getByRole('textbox', { name: 'Session name' }).fill('Plan the release')
+  await dialog.getByRole('button', { name: 'Create session' }).click()
+  await expect(dialog).toHaveCount(0)
+  const starts = await page.evaluate(() => window.composerTest.starts)
+  expect(starts).toHaveLength(1)
+  expect(starts[0]).toMatchObject({ kind: 'session', checkoutMode: 'local', runTitle: 'Plan the release', prompt: '', projectId: 'project-1' })
   const started = sessions.getByRole('button', { name: 'Open session: Plan the release', exact: true })
   await expect(started).toHaveAttribute('aria-current', 'page')
 

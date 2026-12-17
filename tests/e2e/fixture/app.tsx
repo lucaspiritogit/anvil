@@ -1129,10 +1129,11 @@ window.anvil = {
         : undefined
       const localCheckout = !project || input.checkoutMode === 'local'
       const task: Task = {
-        ...base, ...input, workspaceId: input.workspaceId ?? selectedWorkspace, id, title: input.prompt || 'Image task',
+        ...base, ...input, workspaceId: input.workspaceId ?? selectedWorkspace, id, title: input.runTitle || input.prompt || 'Image task',
         projectId: input.projectId,
         checkoutMode: localCheckout ? 'local' : 'worktree',
-        status: 'running', deliveryStatus: project ? 'working' : 'unavailable', endedAt: undefined, reviewedAt: undefined,
+        status: input.kind === 'session' && !input.prompt ? 'succeeded' : 'running',
+        deliveryStatus: project && input.kind !== 'session' ? 'working' : 'unavailable', endedAt: undefined, reviewedAt: undefined,
         startedAt: Date.now(), workingStartedAt: Date.now(), filesChanged: 0, additions: 0, deletions: 0,
         branchName: localCheckout ? localBranch : `anvil/${id}`,
         baseBranch: localCheckout ? localBranch : worktreeBase,

@@ -237,7 +237,8 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       if (input.factoryId && input.crew) throw Error('Choose either a crew or a factory')
       const parent = input.parentTaskId ? store.getTask(input.parentTaskId) : undefined
       const delegated = !session && !input.crew && parent && isSessionTask(parent)
-      const runTitle = delegated ? input.runTitle?.trim().replace(/\s+/g, ' ') : undefined
+      const runTitle = session || delegated ? input.runTitle?.trim().replace(/\s+/g, ' ') : undefined
+      const emptySession = session && Boolean(runTitle) && !input.prompt.trim() && !explicitImages?.length && !attachments?.length && !input.fileReferences?.length
       const document = input.factoryId !== undefined || delegated ? resolveTaskFactory(store, workspaceId, input.factoryId) : undefined
       if (!project) {
         if (input.checkoutMode === 'worktree') throw new Error('Worktree tasks require a project')
@@ -261,6 +262,14 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         reasoningEffort: input.reasoningEffort
       }
       const factory = !session && document ? prepareFactory(document, fallback) : undefined
+      if (factory) {
+        if (delegated && input.factoryId && input.routingReason) {
+          factory.run.routingSource = 'auto'
+          factory.run.routingReason = input.routingReason.trim().replace(/\s+/g, ' ')
+        } else {
+          factory.run.routingSource = input.factoryId ? 'manual' : 'default'
+        }
+      }
       const assignment = activeAssignment(factory) ?? fallback
       const agent = getAgent(assignment.agentId)!
 
@@ -288,18 +297,19 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         ...(input.crew ? { crewPattern: input.crew.pattern === 'auto' ? 'single' as const : input.crew.pattern } : {}),
         ...assignment,
         prompt: taskPrompt,
-        title: runTitle || titleFor(input.prompt),
-        ...(!runTitle ? { titlePending: true } : {}),
+        title: runTitle || (session ? 'New session' : titleFor(input.prompt)),
+        ...(!session && !runTitle ? { titlePending: true } : {}),
         cwd,
-        status: 'running',
+        status: emptySession ? 'succeeded' : 'running',
         startedAt: Date.now(),
+        ...(emptySession ? { endedAt: Date.now() } : {}),
         exitCode: null,
         inputTokens: 0,
         outputTokens: 0,
         cachedTokens: 0,
         totalTokens: 0,
         costUsd: null,
-        deliveryStatus: 'preparing',
+        deliveryStatus: emptySession ? 'unavailable' : 'preparing',
         filesChanged: 0,
         additions: 0,
         deletions: 0
@@ -314,13 +324,17 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
           send('task:updated', task)
           return task
         }
-        initializeTask(task.id, cwd, {
+        const execution = initializeTask(task.id, cwd, {
           ...(factory ? { factory } : {}),
           ...(session ? { routing: { sessionMode: input.sessionMode ?? 'auto', factoryId: input.factoryId } } : {}),
           reasoningEffort: assignment.reasoningEffort,
           ...(images.length ? { hasImages: true } : {}),
           ...(attachments?.length ? { hasAttachments: true } : {})
         })
+        if (emptySession) {
+          store.saveTaskExecution({ ...execution, phase: 'complete' })
+          return task
+        }
       } catch (error) {
         store.taskImages.remove(task.id)
         store.taskAttachments.remove(task.id)

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { TaskEvent } from '@anvil/protocol/types'
 import {
-  buildRows, countStepTypes, filterRowsByType, finalResultId, foldContaining, foldLabel, foldStream, rawLines, rowId, rowStepType, tailLines,
+  buildRows, countStepTypes, filterRowsByType, finalResultId, foldContaining, foldLabel, foldStream, rawLines, rowId, rowStepKind, rowStepType, tailLines,
   type StreamItem
 } from '../apps/web/src/components/output-steps'
 
@@ -29,6 +29,18 @@ const stream = [
 ]
 
 describe('output step folding', () => {
+  test('Git commands recorded during automatic commits appear under Shell and count as commands', () => {
+    const rows = buildRows([
+      event('add', 'system', '$ git add --all', { kind: 'did_not_commit' }),
+      event('commit', 'system', '$ git commit -m "Build cinema ticket collection web app"', { kind: 'did_not_commit' }),
+      event('note', 'system', 'No commit', { kind: 'did_not_commit' }),
+      event('example', 'message', '$ git status')
+    ])
+    expect(rows.map(rowStepKind)).toEqual(['shell', 'shell', 'note', 'msg'])
+    expect(countStepTypes(rows).get('command')).toBe(2)
+    expect(filterRowsByType(rows, new Set(['command'])).map(rowId)).toEqual(['note', 'example'])
+  })
+
   test('Focus folds runs of routine steps into one labelled line and keeps order', () => {
     const items = foldStream(buildRows(stream), { mode: 'focus', open: new Set() })
     expect(shape(items)).toEqual(['m1', 'fold(2 reads, 1 thought, 1 search)', 'sh1', 'e1', 'r3', 'm2'])

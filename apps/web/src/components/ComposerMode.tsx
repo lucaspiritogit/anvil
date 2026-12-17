@@ -12,6 +12,13 @@ export function composerModeInput(value: string, session: boolean): SessionRouti
   return { sessionMode: value === 'chat' ? 'chat' : 'auto' }
 }
 
+export function factoryOptionDescription(item: FactoryLibrary['items'][number], active: boolean) {
+  if (item.error) return item.error
+  const summary = item.description?.trim().slice(0, 400) || 'Factory'
+  const stages = item.stages === 1 ? '1 stage' : item.stages + ' stages'
+  return [summary, stages, active ? 'workspace default' : undefined].filter(Boolean).join(' · ')
+}
+
 export function useComposerMode({ session, enabled, disabled, child = false }: {
   session: boolean
   enabled: boolean
@@ -47,9 +54,9 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
   }, [workspaceId, enabled, libraryOpen])
 
   const active = library?.items.find(item => item.id === library.active)
-  const delegation = active && !active.error ? `Use ${active.name} for delegated work.` : 'Delegate work when needed.'
+  const delegation = active && !active.error ? ` Fall back to ${active.name}.` : ''
   const options: MenuSelectOption[] = session ? [
-    { value: 'auto', label: 'Auto', description: `Discuss or act. ${delegation}` },
+    { value: 'auto', label: 'Auto', description: `Discuss, steer, or choose a factory for this message.${delegation}` },
     { value: 'chat', label: 'Chat', description: 'Discuss and investigate without starting tasks.' }
   ] : [
     { value: 'auto', label: child ? 'Default' : 'Single agent', description: child && active ? `Use ${active.name}.` : 'Run a task without a factory.' }
@@ -60,7 +67,7 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
         value: `factory:${item.id}`,
         label: item.name,
         icon: 'p-tool',
-        description: item.error || `Factory · ${item.stages} ${item.stages === 1 ? 'stage' : 'stages'}${active === item ? ' · workspace default' : ''}`,
+        description: factoryOptionDescription(item, active === item),
         disabled: Boolean(item.error)
       })
     }
@@ -68,11 +75,14 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
   }
   const value = enabled || (session && selection === 'chat') ? selection : 'auto'
   const picker = session || options.length > 1 ? (
-    <span className="flex min-w-0 max-w-44 shrink">
+    <span className="flex min-w-0 max-w-44 shrink items-center">
       <MenuSelect label={session ? 'Message mode' : 'Task workflow'} ghost
+        title={session ? 'For this message only' : undefined}
         value={value} options={options} onChange={select} disabled={disabled}
         placeholder="Factory unavailable"
-        className="rounded-ui-md border-transparent text-dim hover:border-transparent hover:text-fg" />
+        className={session && value !== 'auto' ? 'max-w-[calc(100%-1.5rem)] rounded-ui-md border-transparent text-ember-400' : 'rounded-ui-md border-transparent text-dim hover:border-transparent hover:text-fg'} />
+      {session && value !== 'auto' && <button type="button" title="Reset to Auto" aria-label="Reset to Auto"
+        className="size-6 shrink-0 rounded-ui-md text-dim hover:bg-hover hover:text-fg" disabled={disabled} onClick={() => select('auto')}>×</button>}
     </span>
   ) : null
   return {

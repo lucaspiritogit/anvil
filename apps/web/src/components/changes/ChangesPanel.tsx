@@ -9,7 +9,6 @@ import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
 import { MessageMarkdown } from '../MessageMarkdown'
-import { RiskFlags } from '../RiskFlags'
 import { ChangeKindMarker, ChangesFileList, FilePath, LineStats, ReviewProgress, ViewedCheckbox, type ChangedFile } from './ChangesFileList'
 import { ChangesEmptyState, FailureNote, LiveIndicator } from './ChangesEmptyState'
 import { changesEmptyState, childTasksWithChanges, fileChangeKind, fileLineStats, jumpToFile, loadViewed, patchKey, reviewProgress, saveViewed, withMember } from './review-state'
@@ -462,7 +461,6 @@ export function ChangesPanel({
           <button className={cn(btn.ghost, 'mt-3 inline-flex items-center gap-1.5 rounded-ui-md')} onClick={() => void loadTaskDiff(task.id)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry</button>
         </div>}
         {diff && opened && <Suspense fallback={<LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}>
-          {!approved && !previewing && <RiskFlags patch={diff.patch} expectedFiles={task.expectedFiles} />}
           <PatchFiles
             key={`${task.id}:${diff.patch}`}
             taskId={task.id}

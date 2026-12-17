@@ -22,7 +22,13 @@ export function sessionConversation(events: readonly TaskEvent[], sessionId: str
     if (event.workerId) continue
     if (event.kind === 'delivery') {
       const prefix = userTurn.exec(event.text)
-      if (prefix) messages.push({ ...event, text: event.text.slice(prefix[0].length), category: 'message' })
+      if (prefix) {
+        const sourceTaskId = /^You \(from task ([\w-]+)\)/.exec(prefix[0])?.[1]
+        messages.push({
+          ...event, text: event.text.slice(prefix[0].length), category: 'message',
+          ...(sourceTaskId && titles.has(sourceTaskId) ? { sourceTaskId } : {})
+        })
+      }
       continue
     }
     if (event.kind !== 'output' || event.category !== 'message' || event.stream !== 'stdout' || isToolResult(event)) continue

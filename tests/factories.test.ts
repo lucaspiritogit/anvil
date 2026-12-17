@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FactoryDocument, FactoryInspection, FactoryLibrary } from '@anvil/protocol/factories'
+import { sessionRequest } from '../apps/server/src/tasks/factory-run'
 import { registerFactoryHandlers } from '../apps/server/src/factories'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 
@@ -155,4 +156,22 @@ test('round trips model choices and resets without dropping worker instructions 
   expect(cleared.workerModels?.coordinator).toBeUndefined()
   expect(cleared.blueprint?.stages.plan['x-anvil-model']).toBeUndefined()
   expect(inspect(setStageModel(source, 'plan', { agentId: 'unknown', model: 'x' }), worker).errors).toHaveLength(1)
+})
+
+test('only shares valid routing metadata with Auto and refreshes descriptions after edits', () => {
+  const { list, invoke, get, root } = setup()
+  const builder = get('builder')
+  invoke('factories:select', { workspaceId: 'one', id: builder.id, revision: builder.revision })
+  invoke('factories:save', { id: builder.id, revision: builder.revision, edits: {
+    'factory.yaml': builder.files['factory.yaml'].replace(/^description:.*$/m, 'description: Small isolated changes')
+  } })
+  writeFileSync(join(root, 'factory/factory.yaml'), 'name: broken')
+  const library = list()
+  const prompt = sessionRequest('Implement it', { sessionMode: 'auto' }, [], library)
+  expect(prompt).toContain('Small isolated changes')
+  expect(prompt).toContain('"default":true')
+  expect(prompt).not.toContain('"id":"factory"')
+  expect(prompt).not.toContain(root)
+  expect(sessionRequest('Discuss it', { sessionMode: 'chat' }, [], library)).not.toContain('Available factories')
+  expect(sessionRequest('Fix it', { sessionMode: 'factory', factoryId: 'builder' }, [], library)).not.toContain('Available factories')
 })

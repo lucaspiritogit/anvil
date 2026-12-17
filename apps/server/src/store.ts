@@ -176,7 +176,7 @@ function toTask(row: TaskRow): Task {
     ...(row.model === null ? {} : { model: row.model }),
     prompt: row.prompt,
     title: row.title,
-    ...(row.titlePending ? { titlePending: true } : {}),
+    ...(row.titlePending && row.kind !== 'session' ? { titlePending: true } : {}),
     cwd: row.cwd,
     status: row.status,
     startedAt: row.startedAt,
@@ -275,7 +275,13 @@ function withLastMessage(task: Task, summary: string | null | undefined): Task {
 }
 
 function withExecutionSettings(task: Task, state: TaskExecutionState | undefined): Task {
-  if (state?.factory) task = { ...task, factoryRun: state.factory.run }
+  if (state?.factory) {
+    const { run, blueprint } = state.factory
+    const stage = blueprint.stages[run.stage]
+    const worker = run.stage === 'end' ? undefined : stage?.worker ?? blueprint.worker
+    const assignment = typeof stage?.prompt === 'string' ? stage.prompt : undefined
+    task = { ...task, factoryRun: { ...run, worker, assignment } }
+  }
   return state?.reasoningEffort === undefined ? task : { ...task, reasoningEffort: state.reasoningEffort }
 }
 
@@ -1354,12 +1360,26 @@ export class Store {
     }
   }
 
-  readConversation(taskId: string, limit: number): Pick<TaskEvent, 'ts' | 'kind' | 'text'>[] {
+  readConversation(taskId: string, limit: number): (Pick<TaskEvent, 'ts' | 'kind' | 'text'> & { sequence: number })[] {
     if (!this.getTask(taskId)) return []
     return this.taskConnection(taskId).db
-      .select({ ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
+      .select({ sequence: taskEvents.sequence, ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
       .where(and(eq(taskEvents.taskId, taskId), or(eq(taskEvents.kind, 'delivery'), eq(taskEvents.category, 'message'))))
       .orderBy(desc(taskEvents.sequence)).limit(limit).all().reverse()
+  }
+
+  readEarlierSessionMessages(taskId: string, beforeSequence: number) {
+    const db = this.taskConnection(taskId).db
+    const messages = (order: 'first' | 'last', limit: number) => db
+      .select({ sequence: taskEvents.sequence, ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
+      .where(and(
+        eq(taskEvents.taskId, taskId), lt(taskEvents.sequence, beforeSequence), eq(taskEvents.kind, 'delivery'),
+        sql`(${taskEvents.text} GLOB 'You:*' OR ${taskEvents.text} GLOB 'You (*):*')`
+      ))
+      .orderBy(order === 'first' ? asc(taskEvents.sequence) : desc(taskEvents.sequence)).limit(limit).all()
+    const first = messages('first', 4)
+    const last = messages('last', 32).reverse()
+    return [...first, ...last.filter(event => event.sequence > (first.at(-1)?.sequence ?? -1))]
   }
 
   private beginTaskReport(db: AnvilDatabase, taskId: string): void {

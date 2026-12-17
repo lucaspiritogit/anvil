@@ -6,6 +6,13 @@ function render(source: string, document: ReturnType<typeof parseDocument>) {
   return source.includes('\r\n') ? yaml.replaceAll('\n', '\r\n') : yaml
 }
 
+export function setFactoryDescription(source: string, description: string) {
+  const document = parseDocument(source)
+  if (description.trim()) document.set('description', description)
+  else document.delete('description')
+  return render(source, document)
+}
+
 export function setStageModel(source: string, stage: string, selection?: FactoryModel) {
   const document = parseDocument(source)
   const path = ['blueprint', 'stages', stage, 'x-anvil-model']

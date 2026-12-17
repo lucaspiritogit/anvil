@@ -15,6 +15,7 @@ import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFoll
 import { factoryMessage } from '@anvil/protocol/factories'
 import { SessionRunCard } from './SessionRunCard'
 import { sessionConversation } from './session-conversation'
+import { RunSummary } from './RunSummary'
 import { sessionRunPositions } from './session-runs'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
@@ -39,6 +40,14 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute:
 
 const scrollBehavior = (): ScrollBehavior =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+
+function SourceTaskLink({ taskId }: { taskId: string }) {
+  const title = useStore(state => state.tasks.find(candidate => candidate.id === taskId)?.title)
+  const openTask = useStore(state => state.openTask)
+  return <button type="button" className="mb-1 block max-w-full truncate text-xs text-dim hover:text-fg" onClick={() => void openTask(taskId)}>
+    From task · {title} ↗
+  </button>
+}
 
 interface TaskOutputProps {
   task: Task
@@ -173,13 +182,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const tasks = useStore(state => task.kind === 'session' && visible && mode !== 'raw' ? state.tasks : null)
   const rows = useMemo(() => {
     if (conversation) return buildRows(sessionConversation(events ?? [], task.id, tasks ?? []))
-    if (!task.factoryRun) return buildRows(events)
+    if (!task.factoryRun || mode === 'raw') return buildRows(events)
     return buildRows(events?.map(event => {
       if (event.category !== 'message') return event
       const text = factoryMessage(event.text)
       return text === event.text ? event : { ...event, text }
     }))
-  }, [events, task.factoryRun, task.id, conversation, tasks])
+  }, [events, task.factoryRun, task.id, conversation, tasks, mode])
   const detailIds = useMemo(() => {
     const edits = new Set<string>()
     const results = new Set<string>()
@@ -727,6 +736,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
             </div>}
           </div>}
         </div>
+        {(task.parentTaskId || task.factoryRun) && !embedded && mode !== 'raw' && <RunSummary task={task} event={history?.followingLatest ? events?.at(-1) : undefined} />}
         {history?.error && <div role="alert" className="shrink-0 px-5 py-2 text-xs text-danger">
           {history.error}
           <button className={cn(btn.ghost, 'ml-3 inline-flex items-center gap-1.5 rounded-ui-md')} onClick={() => load(attempt.current)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry output</button>
@@ -753,7 +763,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               else captureAnchor()
             }}>
             <div ref={headRef} className={cn('-mx-5 flex flex-col gap-2 bg-canvas px-5 pt-3 pb-2', !conversation && 'border-b border-line')}>
-              <PromptBlock text={task.prompt} ts={task.startedAt} conversation={conversation} />
+              {task.prompt && (!task.parentTaskId || embedded || mode === 'raw') && <PromptBlock text={task.prompt} ts={task.startedAt} conversation={conversation} />}
               {!conversation && <TurnHead worker={turnWorker ?? { agentId: task.agentId, model: task.model }} label={turnWorker?.label ?? task.agentLabel}
                 steps={turn.steps} live={live && !!history?.followingLatest} partial={!!history?.hasOlder} files={turn.files}
                 duration={Math.max(0, (task.endedAt ?? turn.last) - task.startedAt)} />}
@@ -775,7 +785,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                         <div key={width} className="h-3 rounded-ui-xs bg-line/60 motion-safe:animate-breathe" style={{ width: `${width}%` }} />
                       ))}
                     </div>}
-                    {history?.loaded && !runs?.size && events?.length === 0 && task.status !== 'running' && <p className={PLACEHOLDER}>No output recorded.</p>}
+                    {history?.loaded && !runs?.size && events?.length === 0 && task.status !== 'running' && <p className={PLACEHOLDER}>{conversation && !task.prompt ? 'Send your first message to start the conversation.' : 'No output recorded.'}</p>}
                     {history?.loaded && history.hasOlder && <div className="flex justify-center pt-3">
                       <button className={cn(btn.ghost, 'rounded-ui-md py-1 text-xs')} disabled={!!history.loading} onClick={() => load('older')}>
                         {history.loading === 'older' ? 'Loading earlier…' : 'Load earlier events'}
@@ -789,7 +799,10 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                       steps={turn.steps.length} partial={!!history?.hasOlder} plan={plan} className="mb-2" />}
                   </> : conversation && row?.kind === 'event' ? <div data-event-id={row.event.id} className="group relative my-2">
                     {row.event.kind === 'delivery'
-                      ? <PromptBlock text={row.event.text} ts={row.event.ts} conversation />
+                      ? <>
+                        {row.event.sourceTaskId && <SourceTaskLink taskId={row.event.sourceTaskId} />}
+                        <PromptBlock text={row.event.text} ts={row.event.ts} conversation />
+                      </>
                       : <div className="py-2 pr-8 font-sans text-[14.5px] leading-[23px] text-fg [overflow-wrap:anywhere]">
                         <MessageMarkdown text={row.event.text} cwd={task.cwd} />
                         <CopyButton copied={copiedId === row.event.id} onCopy={() => copyEvent(row.event.id, row.event.text)} />
@@ -1433,7 +1446,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
       className={cn('group', RAIL_ROW, ROW_FOCUS, expandable && 'cursor-pointer', highlight && JUMP_HIGHLIGHT, animate && 'motion-safe:animate-row-in')}>
       <StepTile kind={kind} />
       <div className="relative min-w-0">
-        <span className="sr-only">{uncommitted ? 'warning' : CATEGORY_LABEL[category]}</span>
+        <span className="sr-only">{kind === 'note' ? 'warning' : kind === 'shell' ? 'command' : CATEGORY_LABEL[category]}</span>
         {category === 'thinking' ? <>
           <div className="flex min-h-6 min-w-0 items-center gap-2.5">
             <span className={cn(STEP_LABEL, '[color:var(--step-color)]')}>{STEP_STYLE.think.label}</span>
@@ -1470,7 +1483,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
             <span className={cn(STEP_LABEL, category === 'error' ? 'text-danger-text' : '[color:var(--step-color)]')}>{STEP_STYLE[kind].label}</span>
             <div className={cn('min-w-0 flex-1 pt-0.5', toolResult && 'rounded-ui-sm bg-raised px-3 py-0.5 step-chip')}>
               <ClampedText text={event.text} lines={lines} expanded={expanded}
-                className={cn('font-mono text-xs leading-5', uncommitted ? 'text-warn' : category === 'error' ? 'text-danger-text' : toolResult ? 'text-soft' : 'text-dim')}
+                className={cn('font-mono text-xs leading-5', kind === 'note' ? 'text-warn' : category === 'error' ? 'text-danger-text' : toolResult || kind === 'shell' ? 'text-soft' : 'text-dim')}
                 markdown={markdown} cwd={cwd} showMoreLink={markdown} onToggle={toggle} onTruncated={onTruncated} />
             </div>
             <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />

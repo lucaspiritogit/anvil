@@ -18,14 +18,23 @@ function SectionLabel({ label, count, action }: { label: string; count: number; 
   )
 }
 
+function AddButton({ label, onClick }: { label: string; onClick?: () => void }) {
+  return <button type="button" aria-label={label} title={label} disabled={!onClick}
+    className="ml-auto grid size-6 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg disabled:text-faint focus-visible:outline focus-visible:outline-accent"
+    onClick={onClick}>
+    <Icon icon="plus" size={15} aria-hidden="true" />
+  </button>
+}
+
 function Empty({ children }: { children: string }): JSX.Element {
   return <p className="px-3.5 pb-2 text-[12px] text-faint">{children}</p>
 }
 
-export function SidebarTreeList({ tree, narrowing, onNewSession, collapsed, onToggleSession, scope, onToggleScope, snapshots, now, view, onNavigate }: {
+export function SidebarTreeList({ tree, narrowing, onNewSession, onNewTask, collapsed, onToggleSession, scope, onToggleScope, snapshots, now, view, onNavigate }: {
   tree: SidebarTree
   narrowing: boolean
   onNewSession?: () => void
+  onNewTask?: () => void
   collapsed: ReadonlySet<string>
   onToggleSession: (sessionId: string) => void
   scope: string | null
@@ -43,18 +52,7 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, collapsed, onTo
         <SectionLabel
           label="Sessions"
           count={tree.sessions.length}
-          action={(
-            <button
-              type="button"
-              aria-label="New session"
-              title="New session"
-              disabled={!onNewSession}
-              className="ml-auto grid size-6 place-items-center text-faint hover:bg-hover hover:text-fg disabled:hover:bg-transparent disabled:hover:text-faint focus-visible:outline focus-visible:outline-accent"
-              onClick={onNewSession}
-            >
-              <Icon icon="plus" size={13} aria-hidden="true" />
-            </button>
-          )}
+          action={<AddButton label="New session" onClick={onNewSession} />}
         />
         {tree.sessions.length === 0 && <Empty>{narrowing ? 'No sessions match.' : 'Long-lived chats that start tasks for you.'}</Empty>}
         <ul>
@@ -94,27 +92,25 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, collapsed, onTo
           })}
         </ul>
       </section>
-      {(tree.standalone.length > 0 || narrowing) && (
-        <section aria-label="Standalone tasks" className="mt-2 border-t border-line">
-          <SectionLabel label="Standalone tasks" count={tree.standalone.length} />
-          {tree.standalone.length === 0 && <Empty>No standalone tasks match.</Empty>}
-          <ul>
-            {tree.standalone.map((item) => (
-              <li key={item.task.id} data-task-id={item.task.id}>
-                <SidebarTaskRow
-                  item={item}
-                  machineName={machineName(item.task.machineId)}
-                  snapshot={snapshots.get(item.task.id)}
-                  now={now}
-                  active={activeId === item.task.id}
-                  standalone
-                  onNavigate={onNavigate}
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <section aria-label="Tasks" className="mt-2 border-t border-line">
+        <SectionLabel label="Tasks" count={tree.standalone.length} action={<AddButton label="New task" onClick={onNewTask} />} />
+        {tree.standalone.length === 0 && <Empty>{narrowing ? 'No tasks match.' : 'Start a task without a session.'}</Empty>}
+        <ul>
+          {tree.standalone.map((item) => (
+            <li key={item.task.id} data-task-id={item.task.id}>
+              <SidebarTaskRow
+                item={item}
+                machineName={machineName(item.task.machineId)}
+                snapshot={snapshots.get(item.task.id)}
+                now={now}
+                active={activeId === item.task.id}
+                standalone
+                onNavigate={onNavigate}
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   )
 }

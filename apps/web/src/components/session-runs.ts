@@ -29,6 +29,13 @@ export function sessionRunPositions(sessionId: string, tasks: readonly Task[], i
   return positions
 }
 
+export function factorySelectionLabel(factory: NonNullable<Task['factoryRun']>) {
+  if (factory.routingSource === 'auto') return 'Auto chose ' + factory.name
+  if (factory.routingSource === 'manual') return 'You chose ' + factory.name
+  if (factory.routingSource === 'default') return 'Workspace default · ' + factory.name
+  return factory.name
+}
+
 export function sessionRunState(task: Task) {
   const kind = taskStatusKind(task, task.endedAt ?? task.startedAt)
   const question = kind === 'needs-input' ? task.factoryRun?.waitingFor : undefined

@@ -130,7 +130,7 @@ function list(root: string, selection: string): FactoryLibrary {
       if (stat(folder)?.isSymbolicLink()) throw Error('Symlinks are unsupported · ' + id)
       if (!stat(folder)?.isDirectory() || !stat(join(folder, 'factory.yaml'))) continue
       const item = get(root, id)
-      items.push({ id, name: item.name || id, stages: Object.keys(item.blueprint?.stages ?? {}).length, error: item.errors[0] })
+      items.push({ id, name: item.name || id, description: item.description, stages: Object.keys(item.blueprint?.stages ?? {}).length, error: item.errors[0] })
     } catch (error) {
       items.push({ id, name: id, stages: 0, error: (error as Error).message })
     }
@@ -217,6 +217,15 @@ export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: str
   })
   ipc.handle('factories:preview', input => edit(root(), input, false))
   ipc.handle('factories:save', input => edit(root(), input, true))
+}
+
+export function sessionFactories(store: Pick<import('./store').Store, 'dataDirectory' | 'getWorkspaceDirectory'>, workspaceId: string, mode?: string): FactoryLibrary | undefined {
+  if (mode && mode !== 'auto') return undefined
+  try {
+    return list(library(store.dataDirectory), join(store.getWorkspaceDirectory(workspaceId), '.active-factory'))
+  } catch {
+    return undefined
+  }
 }
 
 export function resolveTaskFactory(store: Pick<import('./store').Store, 'dataDirectory' | 'getWorkspaceDirectory'>, workspaceId: string, id?: string): FactoryDocument | undefined {

@@ -301,7 +301,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   )
 
   const showComposer = !isTaskSettled(task)
-  const floating = showComposer && !browser.shown
+  const floating = showComposer && !browser.shown && !task.parentTaskId
   const composerRef = useRef<HTMLDivElement>(null)
   const [composerHeight, setComposerHeight] = useState(0)
   useLayoutEffect(() => {

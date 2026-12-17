@@ -1,6 +1,6 @@
 schemaVersion: "0.2.0"
 name: Factory
-description: Plan larger changes with you and verify every edit.
+description: Use for app implementation plans, changes across components or shared API contracts. Review the plan before editing, then implement and verify.
 repositories: []
 workerDefaults:
   harness:

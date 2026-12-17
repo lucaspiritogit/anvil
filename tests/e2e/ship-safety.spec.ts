@@ -60,13 +60,11 @@ test('passing checks show next to Ship', async ({ page }) => {
   await expect(ship(page)).not.toHaveAttribute('title', /Checks failed/)
 })
 
-test('risky files are called out above the diff and jump to the file', async ({ page }) => {
+test('Changes shows flagged files in the diff without a separate risk toolbar', async ({ page }) => {
   await page.goto(`${review}&risky=1`)
   await page.getByRole('tab', { name: /^Changes/ }).click()
-  const flags = page.getByRole('group', { name: 'Changes to look at' })
-  await expect(flags.getByRole('button')).toHaveText(['Secrets or env file1', 'Database migration1', 'Dependency lockfile1'])
-  await flags.getByRole('button', { name: /Secrets or env file/ }).click()
-  await expect(page.getByRole('region', { name: '.env.production' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: '.env.production' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Changes to look at' })).toHaveCount(0)
 })
 
 test('wide windows can show changes beside the output and fold them back into a tab', async ({ page }) => {

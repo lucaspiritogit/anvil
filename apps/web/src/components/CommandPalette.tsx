@@ -73,6 +73,7 @@ export function CommandPalette({ open, onClose, onOpenTerminal }: CommandPalette
 
   const commands: Command[] = [
     { id: 'new-task', icon: 'pencil', label: 'New task', onClick: () => { close(); focusTaskComposer() } },
+    { id: 'new-session', icon: 'p-session', label: 'New session', onClick: () => { close(); useStore.getState().openNewSession() } },
     { id: 'change-model', ref: modelRef, icon: 'brain-circuit', label: 'Change model',
       description: preferences.saveError ?? undefined, disabled: !agents.length,
       onClick: () => setNestedPicker('model') },

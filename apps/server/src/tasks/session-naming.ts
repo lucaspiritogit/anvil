@@ -118,7 +118,8 @@ export function createSessionNaming(
 
   const namePendingSessions = (): void => {
     if (closing.signal.aborted) return
-    for (const { id, titlePending } of store.getTasks()) {
+    for (const { id, titlePending, kind } of store.getTasks()) {
+      if (kind === 'session') continue
       if (!titlePending || naming.has(id)) continue
       naming.add(id)
       void nameSession(id)

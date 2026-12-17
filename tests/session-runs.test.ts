@@ -1,7 +1,11 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { delegationPrompt, parseDelegationPrompt } from '@anvil/protocol/session-delegation'
+import { RunSummary } from '../apps/web/src/components/RunSummary'
 import { expect, test } from 'vitest'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { buildRows, foldStream } from '../apps/web/src/components/output-steps'
-import { activeSessionRuns, factoryGateReply, liveRunTarget, sameRunTarget, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
+import { activeSessionRuns, factoryGateReply, factorySelectionLabel, liveRunTarget, sameRunTarget, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
 
 const run = (startedAt: number, patch: Partial<Task> = {}): Task => ({
   id: String(startedAt), parentTaskId: 'session', workspaceId: 'ws', title: 'Build', prompt: 'Do work',
@@ -112,4 +116,34 @@ test('a delivered correction is distinct from worker activity and subsequent tex
   expect(workerProgress(task, reply, 60).receipt).toBe('Correction sent · new worker output available')
   const failed = workerActivity(sent, { ...message(70, 'error'), stream: 'system', text: 'Steering message failed: connection closed' }, 70)
   expect(workerProgress(task, failed, 80).receipt).toContain('Correction failed')
+})
+
+test('run cards identify the factory and distinguish auto, manual, default and historical selections', () => {
+  const factory = { id: 'build', name: 'Build', stage: 'plan', revision: '1' }
+  expect(factorySelectionLabel(factory)).toBe('Build')
+  expect(factorySelectionLabel({ ...factory, routingSource: 'auto' })).toBe('Auto chose Build')
+  expect(factorySelectionLabel({ ...factory, routingSource: 'manual' })).toBe('You chose Build')
+  expect(factorySelectionLabel({ ...factory, routingSource: 'default' })).toBe('Workspace default · Build')
+})
+
+test('task output displays the request, agent suggestion, routing and live worker details', () => {
+  const prompt = delegationPrompt('Build the app', 'Start with a plan.\nCheck the tests.')
+  const task = run(1, {
+    prompt, model: 'small-model',
+    factoryRun: { id: 'feature', name: 'Features', stage: 'plan', worker: 'designer', revision: 'v1', routingSource: 'auto', routingReason: 'This needs a plan.' }
+  })
+  const html = renderToStaticMarkup(createElement(RunSummary, { task, event: { ...message(2), category: 'thinking' } }))
+  for (const text of ['Build the app', 'Session brief', 'Start with a plan.\nCheck the tests.', 'Auto chose Features', 'This needs a plan.', 'plan', 'designer', 'Thinking']) {
+    expect(html).toContain(text)
+  }
+  expect(html).not.toContain('following JSON')
+  expect(html).not.toContain('{&quot;suggestion')
+})
+
+test('subtask output preserves direct, duplicated, nested, and malformed requests verbatim', () => {
+  const prompt = delegationPrompt('Build this', 'Session suggestion')
+  for (const text of ['Direct request', delegationPrompt('Same', 'Same'), prompt + ' more', prompt.slice(0, -1)]) {
+    expect(parseDelegationPrompt(text)).toEqual({ message: text })
+  }
+  expect(parseDelegationPrompt(delegationPrompt(prompt, 'Next suggestion'))).toEqual({ message: prompt, brief: 'Next suggestion' })
 })

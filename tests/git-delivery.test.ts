@@ -41,7 +41,9 @@ test('concurrent first tasks initialize Git once and leave existing project file
   vi.stubEnv('GIT_CONFIG_GLOBAL', config)
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
   for (const variable of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) vi.stubEnv(variable, undefined)
-  onTestCleanup(() => vi.unstubAllEnvs())
+  onTestCleanup(() => {
+    vi.unstubAllEnvs()
+  })
   const tasks = await Promise.all(['first', 'second'].map((id) => manager.prepareBranch(project, id)))
   expect(tasks.filter((task) => task.initializedRepository)).toHaveLength(1)
   expect(tasks[0].baseCommit).toBe(tasks[1].baseCommit)

@@ -1,6 +1,6 @@
 schemaVersion: "0.2.0"
 name: Builder
-description: One agent answers or makes the change and reports its checks.
+description: Use for a focused fix or a small change in one component. One agent makes the change and runs checks.
 repositories: []
 workerDefaults:
   harness:

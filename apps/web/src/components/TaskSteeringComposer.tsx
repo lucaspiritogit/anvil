@@ -9,6 +9,8 @@ import { useComposerMode } from './ComposerMode'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
+import { taskName } from '../task-name'
+import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { clearComposerScreenshots, removeComposerScreenshot, setComposerScreenshotTarget, useComposerScreenshotDraft, useComposerScreenshots, type ComposerScreenshot } from '../state/composer-screenshots'
 import { useTaskMediaUrl } from './media/use-task-media-url'
@@ -174,7 +176,7 @@ function QueuedPrompts({ task, running, onError }: {
   )
 }
 
-export function TaskSteeringComposer({ task, contextControl, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers }: {
+export function TaskSteeringComposer({ task: output, contextControl: outputContext, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers }: {
   task: Task
   workers?: CrewWorker[]
   contextControl?: TaskContextControlProps
@@ -184,6 +186,12 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   decorate?: (message: string) => string
   hasExtraContent?: boolean
 }): JSX.Element {
+  const parent = useStore(state => output.parentTaskId
+    ? state.tasks.find(candidate => candidate.id === output.parentTaskId && candidate.workspaceId === output.workspaceId && isSessionTask(candidate))
+    : undefined)
+  const task = parent ?? output
+  const contextControl = parent ? undefined : outputContext
+  const openTask = useStore(state => state.openTask)
   const agent = useStore((state) => state.agents.find((agent) => agent.id === task.agentId))
   const supported = agent?.supportsSteering
   const steerTask = useStore((state) => state.steerTask)
@@ -199,7 +207,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     ?? reasoningOptions.find((option) => option.id === capabilities?.default)?.id
     ?? reasoningOptions[0]?.id
   const cancelTask = useStore((state) => state.cancelTask)
-  const draftKey = `steer:${task.id}`
+  const draftKey = `steer:${output.id}`
   const draft = useTaskComposerDraft(draftKey)
   const message = draft.prompt
   const setMessage = draft.setPrompt
@@ -211,9 +219,9 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const screenshots = useComposerScreenshotDraft(task.id)
-  const target = workers?.find((worker) => worker.id === screenshots.target)
-  const focusRequest = useComposerScreenshots((state) => state.focus?.taskId === task.id ? state.focus : null)
+  const screenshots = useComposerScreenshotDraft(output.id)
+  const target = parent ? undefined : workers?.find((worker) => worker.id === screenshots.target)
+  const focusRequest = useComposerScreenshots((state) => state.focus?.taskId === output.id ? state.focus : null)
   const handledFocus = useRef(focusRequest?.nonce ?? 0)
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
@@ -226,7 +234,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   }, [focusRequest])
   const running = task.status === 'running'
   const canSteer = running && !isSessionTask(task) && Boolean(supported)
-  const unavailable = !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
+  const unavailable = isTaskSettled(task) || !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
   const session = isSessionTask(task)
   const composer = useComposerMode({ session, enabled: session && !task.machineId, disabled: sending || unavailable })
   const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length || attachments.ready.length)
@@ -241,6 +249,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       const fallback = notes.length ? NOTES_ONLY_MESSAGE : screenshots.items.length ? SCREENSHOTS_ONLY_MESSAGE : attachments.ready.length ? FILES_ONLY_MESSAGE : NOTES_ONLY_MESSAGE
       await steerTask(task.id, decorate ? decorate(message.trim()) || fallback : message.trim() || fallback, mode, {
         ...(session ? composer.input : {}),
+        ...(parent ? { sourceTaskId: output.id } : {}),
         ...(changed && model && model !== task.model ? { model } : {}),
         ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {}),
         ...(screenshots.items.length ? { media: screenshots.items.map((item) => item.media.id) } : {}),
@@ -250,8 +259,10 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       composer.reset()
       draft.clearSubmitted()
       attachments.reset()
-      clearComposerScreenshots(task.id)
+      clearComposerScreenshots(output.id)
       onSent?.()
+      const view = useStore.getState().view
+      if (parent && view.kind === 'task' && view.taskId === output.id) void openTask(parent.id)
     } catch (failure) {
       setError(errorText(failure))
     } finally {
@@ -264,14 +275,17 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
     setStopping(true)
     setError(null)
     try {
-      await cancelTask(task.id)
+      await cancelTask(output.id)
     } catch (failure) {
       setError(errorText(failure))
     } finally {
       setStopping(false)
     }
   }
-  const placeholder = notes.length
+  const placeholder = parent
+    ? isTaskSettled(parent) ? 'Unarchive the main session to send messages' : 'Message the main session about this task…'
+    : session && !task.prompt && !task.lastMessage && !running ? 'Message this session…'
+    : notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
     : running ? `Message this ${session ? 'session' : 'task'} while it runs…` : 'Follow up…'
   const primaryTitle = running && session
@@ -319,20 +333,21 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
   const iconButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
-  if (task.factoryRun?.waitingFor && sessionRunState(task).question) {
-    return <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
+  const gate = output.factoryRun?.waitingFor && sessionRunState(output).question ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
       <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-lg border border-warn bg-raised">
         <p className="px-3 py-2 text-xs font-medium text-warn-text">
-          {task.factoryRun.gateKind === 'approval' ? 'Approval required' : 'Waiting for you'} · {task.factoryRun.name} · {task.factoryRun.stage}
+          {output.factoryRun.gateKind === 'approval' ? 'Approval required' : 'Waiting for you'} · {output.factoryRun.name} · {output.factoryRun.stage}
         </p>
-        <FactoryGate key={task.endedAt} task={task} />
+        <FactoryGate key={output.endedAt} task={output} />
       </div>
     </div>
-  }
+    : null
+  if (gate && !parent) return gate
 
-  return (
+  return <>
+    {gate}
     <form
-      aria-label="Steer task"
+      aria-label={parent ? 'Message main session' : 'Steer task'}
       className="px-5 pb-3.5 @max-[760px]:px-2.5 @max-[760px]:pb-2.5"
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files') || unavailable) return
@@ -349,6 +364,12 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
       <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border bg-raised/95 shadow-[0_12px_32px_rgb(0_0_0/0.55)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
+        {parent && <button type="button" onClick={() => void openTask(parent.id)}
+          className="flex w-full items-center gap-2 border-b border-line px-3.5 py-2 text-xs text-dim hover:bg-hover focus-visible:outline-accent">
+          <span className="shrink-0 font-medium text-ember-400">To main session</span>
+          <span className="truncate">{taskName(parent)}</span>
+          <span className="ml-auto shrink-0">Open session ↗</span>
+        </button>}
         <QueuedPrompts task={task} running={running && !session} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
@@ -369,7 +390,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             <span className="min-w-0 truncate text-soft">{target.label}</span>
             <button type="button" aria-label={`Send to the whole crew instead of ${target.label}`} title="Send to the whole crew instead"
               className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-              disabled={sending} onClick={() => setComposerScreenshotTarget(task.id, null)}>
+              disabled={sending} onClick={() => setComposerScreenshotTarget(output.id, null)}>
               <Icon icon="p-x" size={14} aria-hidden="true" />
             </button>
           </p>}
@@ -381,7 +402,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
         {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} className="border-x-0 border-t-0 border-dashed" />}
         <textarea
           ref={textarea}
-          aria-label="Message to agent"
+          aria-label={parent ? 'Message to main session' : 'Message to agent'}
           className="block max-h-44 min-h-11 w-full resize-none overflow-y-auto bg-transparent px-3.5 pt-2.5 pb-1 text-[14px] leading-[21px] text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
           rows={1}
           value={message}
@@ -442,7 +463,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             />
           </span> : <span className="min-w-0 truncate px-2">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
           {session && composer.picker}
-          {session && composer.input.sessionMode !== 'chat' && <button
+          {session && !parent && composer.input.sessionMode !== 'chat' && <button
             type="button"
             title={directUnavailable ? 'Send through the session to include notes and screenshots' : 'Start a task directly with this message and attached files'}
             className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-ui-md px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"
@@ -464,7 +485,7 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
             >
               <Icon icon="list-end" size={15} aria-hidden="true" />
             </button>}
-            {running && <button
+            {output.status === 'running' && <button
               type="button"
               aria-label="Stop task"
               title={stopping ? 'Stopping…' : 'Stop task'}
@@ -490,5 +511,5 @@ export function TaskSteeringComposer({ task, contextControl, notes = [], onRemov
         {(error || contextControl?.error) && <p role="alert" className="max-h-16 overflow-y-auto border-t border-line px-3.5 py-1.5 text-xs text-danger">{error || contextControl?.error}</p>}
       </div>
     </form>
-  )
+  </>
 }

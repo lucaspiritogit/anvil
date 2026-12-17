@@ -5,7 +5,7 @@ import { appendSessionQuote, delegationPrompt, latestUserMessage } from '../apps
 const session = { id: 'session', kind: 'session', prompt: 'Review the change', sessionNotes: 'Keep compatibility' } as Task
 
 function latest(...events: Pick<TaskEvent, 'text' | 'kind'>[]) {
-  return latestUserMessage({ readConversation: () => events.map((event, ts) => ({ ...event, ts })) }, session)
+  return latestUserMessage({ readConversation: () => events.map((event, ts) => ({ ...event, ts, sequence: ts + 1 })) }, session)
 }
 
 test('the agent can append only the complete latest user message and cannot overwrite a human edit', () => {

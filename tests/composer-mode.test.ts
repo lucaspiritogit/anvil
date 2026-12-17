@@ -1,6 +1,8 @@
 import { expect, test, vi } from 'vitest'
 import { checkoutChoices } from '../apps/web/src/components/new-task-checkout'
-import { composerModeInput } from '../apps/web/src/components/ComposerMode'
+import { parse } from 'yaml'
+import { setFactoryDescription } from '../apps/web/src/components/factory-models'
+import { composerModeInput, factoryOptionDescription } from '../apps/web/src/components/ComposerMode'
 import { useStore } from '../apps/web/src/state/store'
 
 test('new folders default to an isolated task without requesting a branch that does not exist yet', () => {
@@ -39,4 +41,16 @@ test('session creation, queued messages and direct child tasks forward independe
     useStore.setState(original)
     vi.unstubAllGlobals()
   }
+})
+
+test('workflow description edits preserve the blueprint and inform the factory override picker', () => {
+  const source = 'name: Build\r\nblueprint: { worker: builder }\r\n'
+  const description = 'Features: design, build & verify'
+  const edited = setFactoryDescription(source, description)
+  expect(edited).toContain('\r\n')
+  expect(parse(edited)).toEqual({ ...parse(source), description })
+  const option = { id: 'build', name: 'Build', stages: 3, description }
+  expect(factoryOptionDescription(option, true)).toBe(description + ' · 3 stages · workspace default')
+  expect(factoryOptionDescription({ ...option, error: 'Invalid worker' }, true)).toBe('Invalid worker')
+  expect(parse(setFactoryDescription(edited, ''))).toEqual(parse(source))
 })

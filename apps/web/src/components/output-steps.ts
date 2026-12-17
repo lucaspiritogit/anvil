@@ -125,7 +125,7 @@ export function rowStepKind(row: Row): StepKind {
   const event = row.event
   if (event.category === 'tool_use') return toolUseKind(event)
   if (isToolResult(event)) return event.category === 'error' ? 'error' : 'result'
-  if (event.kind === 'did_not_commit') return 'note'
+  if (event.kind === 'did_not_commit') return event.text.startsWith('$ git ') ? 'shell' : 'note'
   if (event.category === 'message') return 'msg'
   if (event.category === 'thinking') return 'think'
   if (event.category === 'error') return 'error'

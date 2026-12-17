@@ -135,7 +135,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const showBoard = useStore((state) => state.showBoard)
   const showShipQueue = useStore((state) => state.showShipQueue)
   const focusTaskComposer = useStore((state) => state.focusTaskComposer)
-  const openNewTaskDialog = useStore((state) => state.openNewTaskDialog)
+  const openNewSession = useStore((state) => state.openNewSession)
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useStore((state) => state.toggleSidebar)
   const [search, setSearch] = useState('')
@@ -231,22 +231,13 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
       <div className="relative flex shrink-0 flex-wrap items-center px-2 py-1.5">
         <FilterTabs filter={filter} counts={tree.counts} onChange={setFilter} />
         <QuietSearch key={workspaceId} value={search} onChange={setSearch} />
-        <button
-          type="button"
-          className={cn(ICON_BUTTON, 'disabled:text-faint disabled:hover:bg-transparent')}
-          aria-label="New task"
-          title="New task"
-          disabled={!workspaceId}
-          onClick={() => navigate(() => openNewTaskDialog())}
-        >
-          <Icon icon="plus" size={16} aria-hidden="true" />
-        </button>
       </div>
 
       <nav aria-label="Sessions and tasks" className="flex min-h-0 flex-1 flex-col border-t border-line">
         <SidebarTreeList
           tree={tree}
-          onNewSession={workspaceId ? () => navigate(() => focusTaskComposer('session')) : undefined}
+          onNewSession={workspaceId ? () => navigate(openNewSession) : undefined}
+          onNewTask={workspaceId ? () => navigate(focusTaskComposer) : undefined}
           narrowing={Boolean(query) || filter !== 'all'}
           collapsed={collapsed}
           onToggleSession={toggleSession}

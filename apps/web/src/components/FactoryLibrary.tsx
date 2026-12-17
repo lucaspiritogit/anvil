@@ -4,6 +4,7 @@ import { Icon } from '../icons'
 import { btn, cn, field, modal } from '../ui'
 import { useStore } from '../state/store'
 import { DeleteConfirmationDialog } from './DeleteConfirmationDialog'
+import { setFactoryDescription } from './factory-models'
 import { FactoryWorkflow } from './FactoryWorkflow'
 import { MenuSelect } from './MenuSelect'
 
@@ -250,6 +251,13 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
         {!!result?.errors.length && <div role="alert" className="max-h-32 overflow-auto whitespace-pre-wrap break-words bg-danger-tint px-3 py-2 leading-relaxed text-danger-text">
           {result.errors.map((message, index) => <p key={index}>{message}</p>)}
         </div>}
+        {!source && result?.blueprint && <label className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-3 py-2">
+          <span className="text-xs font-medium text-soft">When should Auto use this factory?</span>
+          <textarea key={generation} rows={1} defaultValue={result.description}
+            placeholder="Describe the work this factory handles best…"
+            className="max-h-24 min-w-0 flex-1 basis-72 resize-none rounded-ui-sm bg-canvas px-2 py-1.5 text-xs text-fg field-sizing-content focus-visible:outline-accent"
+            onChange={event => change('factory.yaml', setFactoryDescription(files['factory.yaml'], event.currentTarget.value))} />
+        </label>}
         {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
           <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
         </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} change={change} defaultModel={result.defaultModel} workerModels={result.workerModels} />}

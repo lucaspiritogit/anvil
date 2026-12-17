@@ -8,7 +8,7 @@ import { taskName } from '../task-name'
 import { showToast } from '../state/toasts'
 import { btn, cn } from '../ui'
 import {
-  activeSessionRuns, isActiveRun, liveRunTarget, sameRunTarget, sessionRunState,
+  activeSessionRuns, factorySelectionLabel, isActiveRun, liveRunTarget, sameRunTarget, sessionRunState,
   workerActivity, workerProgress, type WorkerActivity
 } from './session-runs'
 import { FactoryGate } from './FactoryGate'
@@ -78,7 +78,10 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
     return <button type="button" title={title} onClick={() => void openTask(task.id)}
       className="my-2 flex max-w-full items-center gap-2 rounded-ui-sm px-1 py-1 text-xs text-dim hover:bg-hover hover:text-fg">
       <StatusGlyph glyph={style.glyph} className={style.text} />
-      <span className="truncate">{title}</span>
+      <span className="min-w-0 text-left">
+        <span className="block truncate text-fg">{title}</span>
+        {factory && <span className="block truncate">{factorySelectionLabel(factory)}</span>}
+      </span>
       <span className={cn('shrink-0', style.text)}>{label}</span>
       <Icon icon="chevron-right" size={13} aria-hidden="true" />
     </button>
@@ -96,7 +99,8 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
             Open task<Icon icon="chevron-right" size={13} aria-hidden="true" />
           </span>
         </span>
-        {pinned && <span className="mt-0.5 block truncate text-dim">{[factory?.name, factory?.stage === 'end' ? undefined : factory?.stage, project, task.status === 'running' && (task.model ? describeModel(task.model, task.agentId).name : task.agentLabel)].filter(Boolean).join(' · ')}</span>}
+        {(pinned || factory) && <span className="mt-0.5 block truncate text-dim">{[factory && factorySelectionLabel(factory), factory?.stage === 'end' ? undefined : factory?.stage, project, task.status === 'running' && (task.model ? describeModel(task.model, task.agentId).name : task.agentLabel)].filter(Boolean).join(' · ')}</span>}
+        {factory?.routingSource === 'auto' && factory.routingReason && <span className="mt-0.5 block break-words text-soft">{factory.routingReason}</span>}
         {pinned && task.status === 'running' && <RunProgress key={JSON.stringify([task.id, factory?.stage, task.sessionId])} task={task} />}
       </button>
       {current && !target && <button type="button" className={cn(btn.ghost, 'text-xs')} aria-label={'Steer ' + title}

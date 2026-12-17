@@ -307,12 +307,13 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:usage-turns': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), runTitle: optional(text(60, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
     if (combinedBytes > TASK_ATTACHMENT_LIMITS.totalBytes) invalid(field, 'combined attachment bytes must be at most 20 MiB')
-    if (!hasTaskContent(input.prompt, input.images, input.attachments)) invalid(field, 'requires a prompt or an image or attachment')
+    const emptySession = input.kind === 'session' && input.runTitle?.trim() && !input.fileReferences?.length && !input.parentTaskId && !input.factoryId
+    if (!emptySession && !hasTaskContent(input.prompt, input.images, input.attachments)) invalid(field, 'requires a prompt or an image or attachment')
     return input
   },
   'crews:get': id,
@@ -340,7 +341,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'factories:preview': object({ ...factoryVersion, edits: factoryEdits }),
   'factories:save': object({ ...factoryVersion, edits: factoryEdits }),
   'crews:skills': none,
-  'tasks:steer': object({ ...sessionRouting, runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
+  'tasks:steer': object({ ...sessionRouting, sourceTaskId: optional(id), runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),

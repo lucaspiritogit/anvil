@@ -5,7 +5,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Project, Task } from '@anvil/protocol/types'
-import { ProjectToolServer, projectToolCall } from '../apps/server/src/project-tools/server'
+import { PROJECT_TOOLS, SESSION_TOOLS, ProjectToolServer, projectToolCall } from '../apps/server/src/project-tools/server'
 import { createProjectToolHandler, TASKS_PER_TASK } from '../apps/server/src/project-tools/actions'
 
 const caller = { id: 'caller', workspaceId: 'w1', agentId: 'codex', model: 'gpt', reasoningEffort: 'high', title: 'Plan the app' } as Task
@@ -123,4 +123,20 @@ test('forwards the lead’s title only as a run label, keeping the request intac
   const call = projectToolCall('anvil_start_task', { project_id: 'p-1', prompt: 'Fix the parser', title: 'Parser fix' })
   await f.handle('caller', call)
   expect(f.invoke).toHaveBeenLastCalledWith('tasks:start', expect.objectContaining({ runTitle: 'Parser fix', prompt: 'Fix the parser' }))
+})
+
+test('offers factory choice only to session agents and validates the reason before creating a project', async () => {
+  for (const name of ['anvil_start_task', 'anvil_create_project']) {
+    expect(SESSION_TOOLS.find(tool => tool.name === name)?.inputSchema.properties).toHaveProperty('factory_id')
+    expect(PROJECT_TOOLS.find(tool => tool.name === name)?.inputSchema.properties).not.toHaveProperty('factory_id')
+  }
+  const args = { name: 'app', prompt: 'Implement it', factory_id: 'builder' }
+  expect(() => projectToolCall('anvil_create_project', args)).toThrow('routing_reason')
+  expect(() => projectToolCall('anvil_create_project', { ...args, routing_reason: 'x'.repeat(241) })).toThrow('routing_reason')
+  const call = projectToolCall('anvil_create_project', { ...args, routing_reason: 'A focused change.' })
+  const f = fixture({ ...caller, kind: 'session', prompt: 'Implement it' })
+  await f.handle('caller', call)
+  expect(f.invoke).toHaveBeenLastCalledWith('tasks:start', expect.objectContaining({
+    factoryId: 'builder', routingReason: 'A focused change.'
+  }))
 })
