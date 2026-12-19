@@ -138,7 +138,7 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
           : <button type="submit" className={btn.primary} disabled={busy || stale || !message.trim()}>{busy ? 'Sending…' : 'Send correction'}</button>}
       </div>
     </form>}
-    {pinned && question && <FactoryGate key={task.endedAt} task={task} />}
+    {pinned && question && factory?.gateKind !== 'approval' && <FactoryGate key={task.endedAt} task={task} />}
   </article>
 }
 

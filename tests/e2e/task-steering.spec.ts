@@ -20,6 +20,60 @@ async function steeringRequests(page: Page): Promise<unknown[]> {
   return page.evaluate(() => (window as unknown as { steeringRequests: unknown[] }).steeringRequests)
 }
 
+test('reviews a full plan once in chat and submits the decision for that run', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
+  await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
+  await captureSteering(page)
+  const log = page.getByRole('log', { name: 'Task output' })
+  await expect(log).toHaveAttribute('aria-busy', 'false')
+  await page.evaluate(async () => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    const task = useStore.getState().tasks.find(task => task.id === 'output')!
+    const plan = '**Review the migration**\n\n' + Array.from({ length: 40 }, (_, i) => '- Step ' + i).join('\n')
+    useStore.getState().applyTaskUpdate({
+      ...task, status: 'pending', endedAt: 100, deliveryStatus: 'unavailable',
+      factoryRun: { id: 'factory', name: 'Factory', revision: 'v1', stage: 'plan', waitingFor: plan, gateKind: 'approval' }
+    })
+    for (const [id, category, text] of [['plan', 'message', plan + '\nANVIL_GATE 1'], ['wait', 'system', 'Waiting for your reply: ' + plan]]) {
+      window.dispatchEvent(new CustomEvent('fixture:output', { detail: {
+        taskId: task.id, id, text, category, ts: Date.now(), stream: 'stdout', kind: 'output'
+      } }))
+    }
+  })
+  const review = log.getByRole('region', { name: 'Review plan' })
+  await expect(log.locator('[data-event-id="plan"]')).toContainText('Step 39')
+  await expect(page.getByText('Review the migration')).toHaveCount(1)
+  expect(await review.evaluate(el => el.clientHeight > el.closest('[role="log"]')!.clientHeight)).toBe(true)
+  await review.getByRole('button', { name: 'Request changes' }).click()
+  await review.getByRole('textbox', { name: 'Revision feedback' }).fill('Revise step 2')
+  await review.getByRole('button', { name: 'Back', exact: true }).click()
+  await review.getByRole('button', { name: 'Approve plan' }).click()
+  await expect.poll(() => steeringRequests(page)).toEqual([{ taskId: 'output', message: 'Approve', gateOpenedAt: 100, gateDecision: 'approve' }])
+  await expect(review).toHaveCount(0)
+})
+
+test('keeps session plan feedback inside the conversation and targets the child run', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&sessions&steering=1&task=session-roadmap')
+  const log = page.getByRole('log', { name: 'Task output' })
+  await expect(log).toBeVisible()
+  await captureSteering(page)
+  await page.evaluate(async () => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    const task = useStore.getState().tasks.find(task => task.id === 'running')!
+    useStore.getState().applyTaskUpdate({
+      ...task, status: 'pending', endedAt: 101, deliveryStatus: 'unavailable',
+      factoryRun: { id: 'factory', name: 'Factory', revision: 'v1', stage: 'plan', waitingFor: 'Update the sidebar', gateKind: 'approval' }
+    })
+  })
+  const review = log.getByRole('region', { name: 'Review plan' })
+  await expect(review).toContainText('Update the sidebar')
+  await expect(page.getByRole('region', { name: 'Active runs' })).not.toContainText('Update the sidebar')
+  await review.getByRole('button', { name: 'Request changes' }).click()
+  await review.getByRole('textbox', { name: 'Revision feedback' }).fill('Include keyboard navigation')
+  await review.getByRole('button', { name: 'Send feedback' }).click()
+  await expect.poll(() => steeringRequests(page)).toEqual([{ taskId: 'running', message: 'Include keyboard navigation', gateOpenedAt: 101, gateDecision: 'revise' }])
+})
+
 for (const running of [false, true]) {
   test(`compact composer ${running ? 'steers an active turn' : 'continues a finished task'}`, async ({ page }) => {
     await page.goto(`/tests/e2e/fixture/?scenario=output&steering=1${running ? '&running=1' : ''}`)

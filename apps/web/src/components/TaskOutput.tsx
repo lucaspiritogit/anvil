@@ -15,7 +15,9 @@ import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFoll
 import { factoryMessage } from '@anvil/protocol/factories'
 import { SessionRunCard } from './SessionRunCard'
 import { sessionConversation } from './session-conversation'
-import { sessionRunPositions } from './session-runs'
+import { FactoryGate } from './FactoryGate'
+import { taskName } from '../task-name'
+import { sessionRunPositions, sessionRunState } from './session-runs'
 import { MessageMarkdown } from './MessageMarkdown'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -179,15 +181,22 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const [mode, setMode] = useState<OutputMode>('focus')
   const conversation = task.kind === 'session' && mode === 'focus'
   const tasks = useStore(state => task.kind === 'session' && visible && mode !== 'raw' ? state.tasks : null)
+  const approvals = useMemo(() => {
+    if (embedded || mode === 'raw' || history?.hasNewer) return []
+    const candidates = tasks ? tasks.filter(run => run.parentTaskId === task.id) : [task]
+    return candidates.filter(run => run.factoryRun?.gateKind === 'approval' && sessionRunState(run).question)
+  }, [embedded, mode, history?.hasNewer, tasks, task])
+  const planText = approvals.find(run => run.id === task.id)?.factoryRun?.waitingFor
   const rows = useMemo(() => {
     if (conversation) return buildRows(sessionConversation(events ?? [], task.id, tasks ?? []))
     if (!task.factoryRun || mode === 'raw') return buildRows(events)
-    return buildRows(events?.map(event => {
+    const output = planText ? events?.filter(event => event.category !== 'system' || event.text !== 'Waiting for your reply: ' + planText) : events
+    return buildRows(output?.map(event => {
       if (event.category !== 'message') return event
       const text = factoryMessage(event.text)
       return text === event.text ? event : { ...event, text }
     }))
-  }, [events, task.factoryRun, task.id, conversation, tasks, mode])
+  }, [events, task.factoryRun, task.id, conversation, tasks, mode, planText])
   const detailIds = useMemo(() => {
     const edits = new Set<string>()
     const results = new Set<string>()
@@ -243,6 +252,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     [showRuns, task.id, tasks, items, history, events])
   const displayedRows = useMemo(() => items.flatMap((item) => item.type === 'row' ? [item.row] : []), [items])
   const resultId = useMemo(() => finalResultId(matchedRows, running), [matchedRows, running])
+  const planIndex = planText && resultId ? items.findIndex(item => item.type === 'row' && item.row.kind === 'event' &&
+    item.row.event.id === resultId && item.row.event.text.trim() === planText.trim()) : -1
   const raw = useMemo(() => mode === 'raw' ? rawLines(matchedRows.flatMap((row) => row.kind === 'tool' ? [row.use, row.result] : [row.event])) : [], [mode, matchedRows])
   const toggleFold = useCallback((key: string): void => {
     setOpenFolds((current) => {
@@ -333,9 +344,13 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const tailFirst = opening && history?.loaded === true && !history.loading && !history.error
   const rangeExtractor = useCallback((range: Range): number[] => {
     const span = range.endIndex - range.startIndex + 2 * range.overscan
-    if (!tailFirst || range.startIndex > 0 || span >= range.count - 1) return defaultRangeExtractor(range)
-    return Array.from({ length: span + 1 }, (_, index) => range.count - 1 - span + index)
-  }, [tailFirst])
+    const indexes = tailFirst && range.startIndex === 0 && span < range.count - 1
+      ? Array.from({ length: span + 1 }, (_, index) => range.count - 1 - span + index)
+      : defaultRangeExtractor(range)
+    const review = planIndex < 0 ? range.count - 1 : planIndex + 1
+    if (approvals.length && !indexes.includes(review)) return [...indexes, review].sort((a, b) => a - b)
+    return indexes
+  }, [tailFirst, planIndex, approvals.length])
   const virtualizer = useVirtualizer({
     count: items.length + 2,
     enabled: visible,
@@ -626,6 +641,16 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     })
   }, [])
 
+  const reviewPlan = (run: Task, eventId = 'plan-' + run.id) => <div key={run.id + ':' + run.endedAt}
+    className="group relative my-2 min-w-0 rounded-r-ui-md border-l-2 border-accent bg-raised px-4 py-3">
+    <div className="mb-2 flex flex-wrap items-center gap-x-2 pr-6 text-xs text-dim">
+      <span className="font-medium text-warn-text">Approval required</span>
+      <span>{run.id === task.id ? run.factoryRun?.name : taskName(run)}</span>
+    </div>
+    <FactoryGate task={run} />
+    <CopyButton copied={copiedId === eventId} onCopy={() => copyEvent(eventId, run.factoryRun?.waitingFor ?? '')} />
+  </div>
+
   return (
     <MediaActionsProvider value={mediaActions}>
     <section id={embedded ? undefined : 'task-panel-output'} aria-label="Output" className={cn('relative flex flex-1 min-h-0 min-w-0', !visible && 'hidden')}
@@ -791,6 +816,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                     </div>}
                     {mode === 'raw' && history?.loaded && <RawLog lines={raw} copied={copiedId === RAW_COPY_ID} onCopy={() => copyEvent(RAW_COPY_ID, rawText(raw))} />}
                   </> : item.index === items.length + 1 ? <>
+                    {planIndex < 0 && approvals.map(run => reviewPlan(run))}
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
                     {conversation && history?.followingLatest !== false && running && <div role="status" className="flex items-center gap-2 py-2 text-xs text-dim"><StreamCursor className="text-run" />Working…</div>}
                     {!conversation && history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
@@ -815,6 +841,11 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                       animate={fresh.has(use.id)} onToggle={toggleExpanded} onCopy={copyEvent}
                       highlight={highlightId !== null && rowContains(row, highlightId)}
                       media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />
+                    : row.kind === 'event' && item.index === planIndex + 1
+                      ? <div data-event-id={row.event.id} data-output-category="message">
+                        {reviewPlan(task, row.event.id)}
+                        {mediaGroup && <MediaGroupView group={mediaGroup} animate={mediaFresh(mediaGroup)} onOpen={openMedia} />}
+                      </div>
                     : row.kind === 'event' && <EventRow event={row.event} railStart={railStart} railEnd={railEnd} expanded={isExpanded(row.event)} cwd={task.cwd}
                       copied={copiedId === row.event.id} thinking={thinkingLabels.get(row.event.id) === 'Thinking…' && !(live && history?.followingLatest) ? 'Thought' : thinkingLabels.get(row.event.id)}
                       result={row.event.id === resultId}

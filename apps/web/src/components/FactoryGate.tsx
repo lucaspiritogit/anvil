@@ -24,7 +24,8 @@ function PlanPreview({ task }: { task: Task }) {
         </button>
       })}
     </div>}
-    <div key={view} className="mb-2 max-h-[min(15vh,12rem)] overflow-auto break-words text-sm leading-relaxed text-soft">
+    <div key={view} className={cn('mb-2 break-words text-sm leading-relaxed [overflow-wrap:anywhere]',
+      task.factoryRun?.gateKind === 'approval' ? 'text-fg' : 'max-h-[min(15vh,12rem)] overflow-auto text-soft')}>
       {baseline === plan && <p className="text-xs text-warn-text">No changes to the plan.</p>}
       {rewritten && baseline ? <div className="grid gap-2 sm:grid-cols-2">
         <div className="min-w-0 border-l-2 border-danger-text pl-2">
@@ -70,10 +71,10 @@ export function FactoryGate({ task }: { task: Task }) {
     }
   }
   const submit = () => void send(revising ? 'revise' : undefined)
-  return <section aria-label={approval ? 'Review plan' : 'Factory question'} className="px-3 pb-2 text-xs">
+  return <section aria-label={approval ? 'Review plan' : 'Factory question'} className={cn('text-xs', approval ? 'font-sans' : 'px-3 pb-2')}>
     <PlanPreview task={task} />
-    {approval && !revising ? <div className="flex flex-wrap gap-2">
-      <button type="button" className={btn.primary} disabled={busy} onClick={() => void send('approve')}>Approve</button>
+    {approval && !revising ? <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
+      <button type="button" className={btn.primary} disabled={busy} onClick={() => void send('approve')}>Approve plan</button>
       <button type="button" className={btn.ghost} disabled={busy} onClick={() => setRevising(true)}>Request changes</button>
       <button type="button" className={cn(btn.danger, 'ml-auto')} disabled={busy} onClick={() => void send('stop')}>Stop</button>
     </div> : <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); submit() }}>

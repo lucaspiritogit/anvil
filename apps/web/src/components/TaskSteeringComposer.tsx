@@ -333,16 +333,17 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
   const iconButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
-  const gate = output.factoryRun?.waitingFor && sessionRunState(output).question ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
+  const question = output.factoryRun?.waitingFor && sessionRunState(output).question
+  const gate = question && output.factoryRun?.gateKind !== 'approval' ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
       <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-lg border border-warn bg-raised">
         <p className="px-3 py-2 text-xs font-medium text-warn-text">
-          {output.factoryRun.gateKind === 'approval' ? 'Approval required' : 'Waiting for you'} · {output.factoryRun.name} · {output.factoryRun.stage}
+          Waiting for you · {output.factoryRun?.name} · {output.factoryRun?.stage}
         </p>
         <FactoryGate key={output.endedAt} task={output} />
       </div>
     </div>
     : null
-  if (gate && !parent) return gate
+  if (question && !parent) return <>{gate}</>
 
   return <>
     {gate}
