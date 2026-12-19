@@ -93,7 +93,7 @@ export function readNativeAntigravityRateLimits(workspace: WorkspaceExecutionCon
   return new Promise((resolve, reject) => {
     const child = spawn(resolved.command, [...resolved.prefixArgs, '-p', '/usage', '--output-format', 'json'], {
       cwd: workspace.home,
-      env: { ...antigravityWorkspaceEnvironment(workspace), NO_COLOR: '1', FORCE_COLOR: '0' },
+      env: { ...antigravityWorkspaceEnvironment(workspace), NO_COLOR: '1', FORCE_COLOR: '0', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
       shell: resolved.viaShell,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true

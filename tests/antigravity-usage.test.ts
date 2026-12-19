@@ -123,7 +123,7 @@ test('readNativeAntigravityRateLimits runs agy in the workspace environment with
   expect(native.spawn).toHaveBeenCalledWith('/bin/agy', ['-p', '/usage', '--output-format', 'json'], expect.objectContaining({
     cwd: workspace.home,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: expect.objectContaining(antigravityWorkspaceEnvironment(workspace))
+    env: expect.objectContaining({ ...antigravityWorkspaceEnvironment(workspace), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
   }))
   native.spawn.mockReturnValueOnce(fakeChild('', 1))
   await expect(readNativeAntigravityRateLimits(workspace)).rejects.toThrow('Antigravity usage unavailable')
