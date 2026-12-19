@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { budgetBlock } from '../tasks/budget'
 import { canRetryStage, type GateDecision } from '@anvil/protocol/factories'
 import { sessionRequest, validateRouting } from '../tasks/factory-run'
@@ -103,7 +104,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
   }
 
   const steerLive = async (task: Task, { message, markNotesSent }: { message: string; markNotesSent?: () => void }): Promise<void> => {
-    if (!getAgent(task.agentId)?.supportsSteering) throw new Error('This agent cannot accept input while running.')
+    if (!agentCapabilities(getAgent(task.agentId)).steering) throw new Error('This agent cannot accept input while running.')
     if (!task.sessionId) throw new Error('This task does not have an agent session yet')
     if (!agentProcesses.isRunning(task.id)) throw new Error('The agent is between turns.')
     // Never redirect a racing send into a different issue's session.
@@ -121,7 +122,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const task = check()
     const source = sourceRun(task, sourceTaskId)
     const { message, markNotesSent } = fromAnvil ? { message: typed, markNotesSent: () => {} } : withNotes(source?.id ?? taskId, typed, media, files)
-    const routing = isSessionTask(task) ? { sessionMode: sessionMode ?? 'auto', factoryId } : undefined
+    const routing = isSessionTask(task) ? { sessionMode: task.origin?.kind === 'side' ? 'chat' as const : sessionMode ?? 'auto', factoryId } : undefined
     await resumeTaskTurn({ store, agentProcesses, gitDelivery, send }, {
       recordSystemEvent,
       check,
@@ -147,7 +148,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
           JSON.stringify(context), '', request
         ].join('\n')
       },
-      session: (current, prompt) => isSessionTask(current) && !startsWithAgentInvocation(message) ? sessionTurn(store, current, prompt) : undefined
+      session: (current, prompt) => isSessionTask(current) && (current.origin || !startsWithAgentInvocation(message)) ? sessionTurn(store, current, prompt) : undefined
     })
     markNotesSent()
     if (gateDecision) recordSystemEvent(taskId, 'Factory decision: ' + gateDecision)
@@ -220,6 +221,9 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
       task.factoryRun?.stage !== input.retryStage.stage ||
       task.endedAt !== input.retryStage.endedAt || taskOperationActive(store, taskId))) {
       throw Error('This factory stage has changed. Review the current run before retrying.')
+    }
+    if (task.origin?.kind === 'side' && (input.factoryId || input.sessionMode && input.sessionMode !== 'chat')) {
+      throw Error('Side chats are read only. Create a separate task to make changes.')
     }
     const source = sourceRun(task, input.sourceTaskId)
     if (source && (input.runTarget || input.gateDecision || input.gateOpenedAt !== undefined || input.targets)) {

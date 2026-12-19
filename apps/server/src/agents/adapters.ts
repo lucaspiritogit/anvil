@@ -1,4 +1,5 @@
 import type { WorkspaceExecutionContext } from './workspace-execution'
+import type { providerProtocols } from '@anvil/protocol/agent-capabilities'
 import type { AgentDefinition, ProviderModelList } from '@anvil/protocol/types'
 import type { AgentExecutor } from './agent-executor'
 import { CodexAppServerClient } from './codex-app-server'
@@ -70,8 +71,11 @@ export const antigravityAdapter: AgentAdapter = {
 }
 
 const registry = new AgentAdapterRegistry()
-registry.register(codexAdapter)
-registry.register(claudeAdapter)
-registry.register(antigravityAdapter)
+const builtins: Record<keyof typeof providerProtocols, AgentAdapter> = {
+  codex: codexAdapter,
+  claude: claudeAdapter,
+  antigravity: antigravityAdapter
+}
+for (const adapter of Object.values(builtins)) registry.register(adapter)
 export const registerAgentAdapter = (adapter: AgentAdapter): void => registry.register(adapter)
 export const getAgentAdapter = (id: string): AgentAdapter => registry.get(id)

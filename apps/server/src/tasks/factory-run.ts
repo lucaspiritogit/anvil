@@ -5,7 +5,7 @@ import type { Project, Task } from '@anvil/protocol/types'
 import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { getAgent, GIT_SYSTEM_PROMPT } from '../agents/registry'
-import { clipMiddle } from './task-report'
+import { clipMiddle, contextCharacters } from '../context/budget'
 
 export function validateRouting(session: boolean, input: SessionRouting): void {
   if (!session && input.sessionMode) throw Error('Only sessions have conversation modes')
@@ -116,9 +116,9 @@ export function factoryHandoffs(factory: FactoryExecution): string {
     if (factory.history[index + 1]?.startsWith(revisionRequest) && factory.history[index + 2]?.startsWith(stage + ': ')) {
       return stage + ': Superseded draft omitted.'
     }
-    return clipMiddle(entry, 1200)
+    return clipMiddle(entry, contextCharacters.olderSummary)
   })
-  return clipMiddle(summaries.join('\n\n'), 32000)
+  return clipMiddle(summaries.join('\n\n'), contextCharacters.factoryHistory)
 }
 
 type StageGate = NonNullable<FactoryStage['gates']>[string]
@@ -163,7 +163,23 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
   const required = gates.find(([, gate]) => !gate.when)
   const lastAnswer = factory.answered.at(-1)
   const decision = lastAnswer && stage?.gates?.[lastAnswer]
-  const handoffs = factoryHandoffs(factory)
+  const previous = factory.attempts?.slice().reverse().find(attempt => attempt.endedAt !== undefined &&
+    (factory.blueprint.stages[attempt.stage]?.worker ?? factory.blueprint.worker) === worker)
+  const boundary = previous ? previous.historyIndex : 0
+  const prior = factory.history.slice(0, boundary)
+  const earlier = prior.filter((entry, index) => {
+    const stage = entry.split(': ', 1)[0]
+    return !Object.hasOwn(factory.blueprint.stages, stage) || prior[index + 1]?.startsWith('Approved by user on the run card: ') ||
+      !factory.history.slice(index + 1).some(next => next.startsWith(stage + ': '))
+  })
+  const handoffs = factoryHandoffs({ ...factory, history: [...earlier, ...factory.history.slice(boundary)] })
+  const transition = factory.history.length ? {
+    stage: factory.run.stage, worker, previousStage: previous?.stage,
+    changedFiles: task.reviewPaths?.slice(0, 30).map(path => clipMiddle(path, 180)),
+    expectedFiles: task.expectedFiles?.slice(0, 30).map(path => clipMiddle(path, 180)),
+    answered: factory.answered, pendingGate: factory.gate,
+    newRecords: factory.history.length - boundary
+  } : undefined
   const approval = required && gateType(required) === 'approval'
   const delegated = task.parentTaskId && task.prompt ? parseDelegationPrompt(task.prompt) : undefined
   const brief = delegated?.brief
@@ -189,6 +205,7 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
     'Factory: ' + factory.run.name + ' / stage: ' + factory.run.stage + ' / worker: ' + worker,
     factory.workers[worker],
     ...scope,
+    transition && 'Worker handoff (context only): ' + JSON.stringify(transition),
     handoffs && 'Earlier handoffs and human replies:', handoffs,
     'Current assignment:', stage?.prompt ?? 'Choose the initial route without making changes.',
     stage?.inputs && 'Inputs: ' + stage.inputs,
@@ -229,7 +246,7 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
       ...factory,
       assignments: { ...factory.assignments, [stage]: { ...model, agentLabel: agent.label } },
       run: { ...factory.run, escalatedStage: stage },
-      history: [...factory.history, stage + ': ' + clipMiddle(factoryMessage(output.trim()).trim(), 8000)]
+      history: [...factory.history, stage + ': ' + clipMiddle(factoryMessage(output.trim()).trim(), contextCharacters.factorySummary)]
     }
   }
   const directive = /(?:^|\n)ANVIL_(GATE|ROUTE|REASK) (\d+)$/.exec(output.trim())
@@ -243,7 +260,7 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
     : required ?? (directive?.[1] === 'GATE' ? gates[index] : undefined)
   if (directive?.[1] === 'GATE' && !gate) throw Error('The worker selected an unknown factory gate')
   const summary = output.trim().slice(0, directive?.index).trim()
-  const history = [...factory.history, factory.run.stage + ': ' + clipMiddle(summary, 8000)]
+  const history = [...factory.history, factory.run.stage + ': ' + clipMiddle(summary, contextCharacters.factorySummary)]
   if (gate) {
     const waitingFor = summary || gate[1].prompt
     const gateKind = gateType(gate)

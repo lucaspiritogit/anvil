@@ -226,6 +226,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'settings:get': optional(workspaceId),
   'settings:set': object({ workspaceId, patch: settingsPatch }),
   'connections:status': optional(workspaceId),
+  'connections:test': workspaceId,
   'connections:configure': object({ workspaceId, tailscaleHttps: optional(boolean), tailscaleHttpsPort: optional(number(1, 65535, true)) }),
   'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
   'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
@@ -274,7 +275,9 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'projects:import-cancel': id,
   'projects:clone': object({ url: text(2048), workspaceId: optional(workspaceId) }),
   'projects:create': object({ name: text(64), workspaceId: optional(workspaceId) }),
-  'projects:update': object({ id, workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), setupCommand: optional(nullable(text(2_000))), autoSetup: optional(boolean), autoShip: optional(boolean), shipBranch: optional(nullable(text(255))) }),
+  'projects:worktrees': id,
+  'projects:cleanWorktree': object({ projectId: id, taskId: id, branch: text(1024) }),
+  'projects:update': object({ id, worktreeProfile: optional(object({ base: optional(text(1024)), commands: optional(array(text(2000), 12)), cleanup: oneOf('archive', 'manual', 'merged'), retainDays: number(0, 365) })), workspaceId: optional(workspaceId), monthlyTokenLimit: optional(nullable(number(0))), monthlyCostLimitUsd: optional(nullable(number(0, Number.MAX_SAFE_INTEGER, false))), finishOnPush: optional(boolean), shipPushes: optional(boolean), checkCommand: optional(nullable(text(2_000))), setupCommand: optional(nullable(text(2_000))), autoSetup: optional(boolean), autoShip: optional(boolean), shipBranch: optional(nullable(text(255))) }),
   'projects:remove': id,
   'projects:reveal': id,
   'terminals:create': object({ projectId: optional(id), taskId: optional(id), cols: number(2, 500), rows: number(1, 300) }),
@@ -311,11 +314,13 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:media-token': id,
   'tasks:media': id,
   'tasks:diff': id,
+  'tasks:review-file': object({ taskId: id, path: file, fingerprint: identifier, viewed: boolean, completedHead: optional(sha) }),
+  'tasks:compare': object({ taskId: id, from: oneOf('baseline', 'base', 'checkpoint'), checkpointId: optional(id), toCheckpointId: optional(id) }),
   'tasks:usage-turns': id,
   'tasks:pipeline': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), dependsOn: optional(array(id, 10)), expectedFiles: optional(array(text(1024), 64)), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, branchOf: optional(object({ taskId: id, kind: oneOf('fork', 'side', 'implementation'), checkpointId: optional(id), sequence: optional(number(1)) })), kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), dependsOn: optional(array(id, 10)), expectedFiles: optional(array(text(1024), 64)), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
@@ -356,6 +361,11 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:compact': id,
   'tasks:cancel': id,
   'tasks:delete': id,
+  'tasks:triage': object({ taskId: id, read: optional(boolean), snoozedUntil: optional(number(0, 8640000000000000)), activityAt: number(0) }),
+  'tasks:handoff': id,
+  'tasks:checkpoints': id,
+  'tasks:checkpoint': id,
+  'tasks:restore': object({ taskId: id, checkpointId: id, mode: oneOf('conversation', 'files', 'both') }),
   'tasks:settle': id,
   'tasks:updateBudget': object({
     taskId: id,

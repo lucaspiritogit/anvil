@@ -1,4 +1,6 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { requireBudget } from '../tasks/budget'
+import { captureCheckpoint } from '../tasks/checkpoints'
 import { taskDependencies } from '@anvil/protocol/task-dependencies'
 import { checkShipDependencies, dependencyBase, previewSquashGroup, rebaseWorktree, sharedContext, shipOrder } from '../tasks/dependencies'
 import type { HandlerRegistry } from '../handler-registry'
@@ -323,6 +325,8 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         check()
         requireReviewableTask(taskId)
       }
+      await captureCheckpoint({ store, gitDelivery }, task, 'Before shipping')
+      guard()
       const result = await gitDelivery.merge(project.path, branchName, preview, guard)
       guard()
       if (result.status === 'conflicted') return pauseMerge(task, preview, result, 'merge')
@@ -356,6 +360,8 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
         check()
         requireReviewableTask(taskId)
       }
+      await captureCheckpoint({ store, gitDelivery }, task, 'Before shipping')
+      reviewableGuard()
       const result = await gitDelivery.merge(project.path, branchName, preview, reviewableGuard)
       reviewableGuard()
       if (result.status === 'conflicted') {
@@ -785,7 +791,7 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
 
   const shipsInSession = (task: Task): boolean => {
     const agent = getAgent(task.agentId)
-    return Boolean(task.sessionId && agent && (agent.executionProtocol || agent.resumeArgs))
+    return Boolean(task.sessionId && agent && agentCapabilities(agent).resume)
   }
 
   const agentCanShip = (task: Task): boolean => Boolean(getAgent(task.agentId))
@@ -859,6 +865,8 @@ export function registerReviewHandlers(ipc: HandlerRegistry, {
       if (!current) throw new Error('Task not found')
       const owner = store.getProjects(current.workspaceId).find((item) => item.id === current.projectId)
       if (!owner) throw new Error('Project not found')
+      await captureCheckpoint({ store, gitDelivery }, current, 'Before shipping')
+      check()
       const pushNow = push ?? true
       if (isLocalTask(current)) {
         return commitLocalTask(taskId, pushNow, (task, local, pull) =>

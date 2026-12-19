@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import type { JSX } from 'react'
 import {
   CREW_DEFAULT_ROLES, CREW_PATTERNS, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_ROUNDS, REVIEW_LENSES, REVIEW_LENS_LABEL,
@@ -34,7 +35,7 @@ function nextLens(seats: CrewSeat[]): ReviewLens {
 }
 
 export function crewAgents(agents: AgentDefinition[]): AgentDefinition[] {
-  return agents.filter((agent) => agent.executionProtocol)
+  return agents.filter((agent) => agentCapabilities(agent).crew)
 }
 
 function SeatRow({ seat, agents, onChange, onRemove, removable, label, lens }: {

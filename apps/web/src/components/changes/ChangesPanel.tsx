@@ -9,6 +9,8 @@ import { Icon } from '../../icons'
 import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
 import { MessageMarkdown } from '../MessageMarkdown'
+import { useReviewRange } from './ReviewRange'
+import { fileFingerprint, unviewedTarget } from './review-state'
 import { ChangeKindMarker, ChangesFileList, FilePath, LineStats, ReviewProgress, ViewedCheckbox, type ChangedFile } from './ChangesFileList'
 import { ChangesEmptyState, FailureNote, LiveIndicator } from './ChangesEmptyState'
 import { changesEmptyState, childTasksWithChanges, fileChangeKind, fileLineStats, jumpToFile, loadViewed, patchKey, reviewProgress, saveViewed, withMember } from './review-state'
@@ -22,7 +24,8 @@ export interface CommentDraft {
 }
 
 interface PatchFilesProps {
-  taskId: string
+  task: Task
+  comparing: boolean
   patch: string
   comments: TaskComment[]
   draft: CommentDraft | null
@@ -158,7 +161,8 @@ const PatchFiles = lazy(async () => {
 
   return {
     default: memo(function PatchFiles({
-      taskId,
+      task,
+      comparing,
       patch,
       comments,
       draft,
@@ -183,7 +187,23 @@ const PatchFiles = lazy(async () => {
         { additions: 0, deletions: 0 }
       ), [summaries])
       const storageKey = useMemo(() => patchKey(patch), [patch])
-      const [viewed, setViewed] = useState<ReadonlySet<string>>(() => loadViewed(taskId, storageKey))
+      const taskId = comparing ? `${task.id}:compare` : task.id
+      const fingerprints = useMemo(() => new Map(files.map(file => [file.name, fileFingerprint(file)])), [files])
+      const saved = comparing ? undefined : task.reviewState?.files
+      const [saveError, setSaveError] = useState(false)
+      const [onlyUnviewed, setOnlyUnviewed] = useState(false)
+      const [viewed, setViewed] = useState<ReadonlySet<string>>(() => saved
+        ? new Set(files.filter(file => saved[file.name] === fingerprints.get(file.name)).map(file => file.name))
+        : loadViewed(taskId, storageKey))
+      const pending = useRef(new Map<string, boolean>())
+      const queue = useRef(Promise.resolve())
+      useEffect(() => {
+        if (!saved) return
+        setViewed(previous => {
+          const next = new Set(files.filter(file => pending.current.get(file.name) ?? (saved[file.name] === fingerprints.get(file.name))).map(file => file.name))
+          return next.size === previous.size && [...next].every(name => previous.has(name)) ? previous : next
+        })
+      }, [saved, files, fingerprints])
       const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(viewed))
       const [rendered, setRendered] = useState(DIFF_FILES_FIRST_BATCH)
       const [jump, setJump] = useState<{ name: string; at: number } | null>(null)
@@ -229,11 +249,26 @@ const PatchFiles = lazy(async () => {
       }, [])
 
       const markViewed = useCallback((name: string, checked: boolean): void => {
-        setViewed((previous) => withMember(previous, name, checked))
+        const next = withMember(stateRef.current.viewed, name, checked)
+        stateRef.current.viewed = next
+        setViewed(next)
         setCollapsed((previous) => withMember(previous, name, checked))
-      }, [])
+        if (comparing) return
+        pending.current.set(name, checked)
+        const completedHead = next.size === files.length ? task.headCommit : undefined
+        queue.current = queue.current.then(async () => {
+          try {
+            await window.anvil.tasks.reviewFile({ taskId, path: name, viewed: checked, fingerprint: fingerprints.get(name)!, completedHead })
+          } catch {
+            setSaveError(true)
+          } finally {
+            if (pending.current.get(name) === checked) pending.current.delete(name)
+          }
+        })
+      }, [comparing, taskId, files.length, fingerprints, task.headCommit])
 
       const jumpTo = useCallback((name: string): void => {
+        if (stateRef.current.viewed.has(name)) setOnlyUnviewed(false)
         const next = jumpToFile(files, name, stateRef.current)
         if (!next) return
         setRendered(next.rendered)
@@ -266,6 +301,16 @@ const PatchFiles = lazy(async () => {
               <LineStats additions={totals.additions} deletions={totals.deletions} />
             </span>
             <ReviewProgress viewed={progress.viewed} total={progress.total} />
+            <div className="flex items-center gap-1">
+              <button type="button" aria-pressed={onlyUnviewed} className={cn('h-7 rounded-ui-sm px-2 hover:bg-hover', onlyUnviewed ? 'bg-ember-950 text-accent' : 'text-soft')} onClick={() => setOnlyUnviewed(value => !value)}>Unviewed only</button>
+              {([-1, 1] as const).map(direction => <button key={direction} type="button" disabled={progress.viewed === progress.total}
+                className="size-7 rounded-ui-sm border border-line-strong text-sm text-soft hover:bg-hover disabled:opacity-40" aria-label={direction === 1 ? 'Next unviewed file' : 'Previous unviewed file'}
+                title={direction === 1 ? 'Next unviewed file' : 'Previous unviewed file'} onClick={() => {
+                  const target = unviewedTarget(files, viewed, jump?.name, direction)
+                  if (target) jumpTo(target)
+                }}>{direction === 1 ? '↓' : '↑'}</button>)}
+            </div>
+            {saveError && <span role="alert" className="text-warn">Review progress could not sync.</span>}
             {trailing}
             <button
               type="button"
@@ -281,7 +326,8 @@ const PatchFiles = lazy(async () => {
             <div ref={scrollerRef} data-diff-scroller className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [--diffs-font-size:13.5px] [--diffs-line-height:21px]">
               {note}
               <div className="flex flex-col gap-3 p-3">
-              {files.map((file, index) => (
+              {onlyUnviewed && progress.total === progress.viewed && <p className="text-sm text-dim">All files viewed.</p>}
+              {files.map((file, index) => onlyUnviewed && viewed.has(file.name) ? null : (
                 <PatchFileSection
                   key={file.name}
                   file={file}
@@ -413,8 +459,11 @@ export interface ChangesPanelProps {
 }
 
 export function ChangesPanel({
-  task, hidden, diff, diffError, opened, comments, draft, onDraftChange, deliveryLabels
+  task, hidden, diff: entire, diffError: entireError, opened, comments, draft, onDraftChange, deliveryLabels
 }: ChangesPanelProps): JSX.Element {
+  const range = useReviewRange(task, !hidden && opened)
+  const diff = range.comparing ? range.diff : entire
+  const diffError = range.comparing ? range.error : entireError
   const loadTaskDiff = useStore((s) => s.loadTaskDiff)
   const addComment = useStore((s) => s.addComment)
   const removeComment = useStore((s) => s.removeComment)
@@ -426,10 +475,10 @@ export function ChangesPanel({
   const approved = task.deliveryStatus === 'approved'
   const reviewable = task.deliveryStatus === 'reviewable' || approved
   const canLoadPartial = state === 'failed' && hasPartialTaskDiff(task)
-  const partial = state === 'failed' && (Boolean(diff) || canLoadPartial)
+  const partial = state === 'failed' && (Boolean(entire) || canLoadPartial)
   const showsDiff = state === 'diff' || partial
   const previewing = !reviewable && showsDiff
-  const readOnlyDiff = approved || previewing
+  const readOnlyDiff = approved || previewing || range.comparing
   const taskId = task.id
   const pendingCount = useMemo(() => (comments ?? NO_COMMENTS).filter((comment) => comment.sentAt === null).length, [comments])
   const selectLine = useMemo(() => readOnlyDiff ? () => {} : onDraftChange, [onDraftChange, readOnlyDiff])
@@ -443,8 +492,8 @@ export function ChangesPanel({
     : 'Select a line to leave a note for the agent'}</span>, [pendingCount, readOnlyDiff])
 
   useEffect(() => {
-    if (canLoadPartial && !diff && !diffError) void loadTaskDiff(taskId)
-  }, [canLoadPartial, diff, diffError, loadTaskDiff, taskId])
+    if (canLoadPartial && !entire && !entireError) void loadTaskDiff(taskId)
+  }, [canLoadPartial, entire, entireError, loadTaskDiff, taskId])
 
   const lastMessage = task.lastMessage?.trim()
   const agentNote = useMemo(() => lastMessage
@@ -454,21 +503,23 @@ export function ChangesPanel({
   return (
     <section id="task-panel-changes" aria-label="Code changes" className={cn('@container/changes flex flex-col min-h-0 min-w-0 flex-1', hidden && 'hidden')}>
       {showsDiff ? <>
+        {range.toolbar}
         {partial && <FailureNote task={task} />}
         {(!diff || !opened) && !diffError && <LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}
         {diffError && <div role="alert" className="p-5 text-sm text-danger">
           <p>{diffError}</p>
-          <button className={cn(btn.ghost, 'mt-3 inline-flex items-center gap-1.5 rounded-ui-md')} onClick={() => void loadTaskDiff(task.id)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry</button>
+          {!range.comparing && <button className={cn(btn.ghost, 'mt-3 inline-flex items-center gap-1.5 rounded-ui-md')} onClick={() => void loadTaskDiff(task.id)}><Icon icon="p-retry" size={14} aria-hidden="true" />Retry</button>}
         </div>}
         {diff && opened && <Suspense fallback={<LiveIndicator label="Loading changes" className="flex-1 justify-center p-6" />}>
           <PatchFiles
-            key={`${task.id}:${diff.patch}`}
-            taskId={task.id}
+            key={`${task.id}:${range.comparing}:${diff.patch}`}
+            task={task}
+            comparing={range.comparing}
             patch={diff.patch}
-            comments={comments ?? NO_COMMENTS}
-            draft={draft}
+            comments={range.comparing ? NO_COMMENTS : comments ?? NO_COMMENTS}
+            draft={range.comparing ? null : draft}
             themes={themes ?? DEFAULT_DIFF_THEMES}
-            note={agentNote}
+            note={range.comparing ? null : agentNote}
             trailing={diffTrailing}
             onSelectLine={selectLine}
             onSubmit={submitComment}

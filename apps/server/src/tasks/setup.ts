@@ -161,16 +161,31 @@ export function describeSetup(result: SetupResult): string {
 
 /** Runs the project's setup in a new worktree and records what happened on the task. */
 export async function installDependencies(
-  project: Pick<Project, 'setupCommand' | 'autoSetup'>,
+  project: Pick<Project, 'setupCommand' | 'autoSetup' | 'worktreeProfile'>,
   cwd: string,
   record: (text: string, failed: boolean) => void,
   options: { timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<SetupResult | undefined> {
   const command = setupCommandFor(project, cwd)
-  if (!command) return undefined
-  record(`Installing dependencies: ${command}`, false)
-  const result = await runSetupCommand(command, cwd, options)
-  record(describeSetup(result), !result.ok)
+  let result: SetupResult | undefined
+  if (command) {
+    record(`Installing dependencies: ${command}`, false)
+    result = await runSetupCommand(command, cwd, options)
+    record(describeSetup(result), !result.ok)
+    if (!result.ok) return result
+  }
+  const steps = project.worktreeProfile?.commands ?? []
+  for (const [index, step] of steps.entries()) {
+    if (options.signal?.aborted) break
+    const label = `Worktree setup ${index + 1}/${steps.length}`
+    record(`${label} · ${step}`, false)
+    const outcome = await runSetupCommand(step, cwd, options)
+    if (!outcome.ok) {
+      record(`${label} failed. Remaining steps skipped.\n${outcome.output.slice(-2000)}`, true)
+      break
+    }
+    record(`${label} completed in ${Math.max(1, Math.round(outcome.durationMs / 1000))}s.`, false)
+  }
   return result
 }
 

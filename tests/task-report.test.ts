@@ -23,19 +23,23 @@ function fixture() {
   let store = new Store(configFile, { migrationsFolder })
   store.addProject({ id: 'project', name: 'Project', path: root, createdAt: 0,
     monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github' })
-  const agents = new AgentProcessManager(configFile)
-  const context: TaskContext = {
-    store, agentProcesses: agents as never, gitDelivery: new GitDeliveryManager() as never, send: () => {}
+  const boot = () => {
+    const agents = new AgentProcessManager(configFile)
+    const context: TaskContext = {
+      store, agentProcesses: agents as never, gitDelivery: new GitDeliveryManager() as never, send: () => {}
+    }
+    const events = registerTaskEvents(context)
+    const completion = createTaskCompletion(context, events.recordSystemEvent)
+    const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
+    const registry = createHandlerRegistry()
+    registerTaskHandlers(registry, { ...context, ...events, ...execution })
+    registerSteeringHandlers(registry, { ...context, ...events, ...execution })
+    return { agents, registry }
   }
-  const events = registerTaskEvents(context)
-  const completion = createTaskCompletion(context, events.recordSystemEvent)
-  const execution = registerTaskExecution({ ...context, recordSystemEvent: events.recordSystemEvent }, completion)
-  const registry = createHandlerRegistry()
-  registerTaskHandlers(registry, { ...context, ...events, ...execution })
-  registerSteeringHandlers(registry, { ...context, ...events, ...execution })
+  let live = boot()
   onTestCleanup(async () => {
-    agents.emit('closing')
-    await agents.close()
+    live.agents.emit('closing')
+    await live.agents.close()
     store.close()
     rmSync(root, { recursive: true, force: true })
   })
@@ -43,8 +47,8 @@ function fixture() {
     for (let index = 0; index < 12; index++) await new Promise<void>((resolve) => setImmediate(resolve))
   }
   const start = async (checkoutMode: 'local' | 'worktree' = 'local', projectId: string | undefined = 'project'): Promise<string> => {
-    const task = await registry.invoke('tasks:start', { ...(projectId ? { projectId, checkoutMode } : {}), agentId: 'codex', prompt: 'Fix the parser' }) as Task
-    await vi.waitFor(() => expect(agents.isRunning(task.id)).toBe(true))
+    const task = await live.registry.invoke('tasks:start', { ...(projectId ? { projectId, checkoutMode } : {}), agentId: 'codex', prompt: 'Fix the parser' }) as Task
+    await vi.waitFor(() => expect(live.agents.isRunning(task.id)).toBe(true))
     store.updateTask(task.id, { sessionId: `session-${task.id}` })
     return task.id
   }
@@ -52,15 +56,20 @@ function fixture() {
     store.appendEvent({ id: randomUUID(), taskId, ts: Date.now(), stream: 'stdout', kind: 'output', category, text })
   }
   const finish = async (taskId: string, text: string, code = 0): Promise<void> => {
-    agents.finishTurn(taskId, text, code)
+    live.agents.finishTurn(taskId, text, code)
     await tick()
   }
   return {
-    agents, registry, start, say, finish, tick,
+    start, say, finish, tick,
+    get agents() { return live.agents },
+    get registry() { return live.registry },
     get store() { return store },
-    reopen() {
+    async reopen() {
+      live.agents.emit('closing')
+      await live.agents.close()
       store.close()
       store = new Store(configFile, { migrationsFolder })
+      live = boot()
       return store
     }
   }
@@ -164,7 +173,7 @@ test('a session carries a preview of its last message once a turn ends, and ordi
   expect(f.store.getTask(session.id)).toMatchObject({ kind: 'session', status: 'succeeded', lastMessage: preview })
   expect(f.store.getTasks().find((task) => task.id === session.id)?.lastMessage).toBe(preview)
   expect(f.store.updateTask(session.id, { title: 'Weekly plan', lastMessage: 'ignored' })?.lastMessage).toBe(preview)
-  expect(f.reopen().getTask(session.id)?.lastMessage).toBe(preview)
+  expect((await f.reopen()).getTask(session.id)?.lastMessage).toBe(preview)
 
   await f.registry.invoke('tasks:steer', { taskId: session.id, message: 'Yes, start it' })
   expect(f.store.getTask(session.id)).toMatchObject({ status: 'running', lastMessage: preview })
@@ -181,7 +190,7 @@ test('an app restart saves the report of the interrupted run', async () => {
   const f = fixture()
   const id = await f.start()
   f.say(id, 'Parser fixed, starting tests.')
-  expect(f.reopen().getTaskReport(id)).toMatch(/Error: Interrupted by app restart[\s\S]*Parser fixed, starting tests\.$/)
+  expect((await f.reopen()).getTaskReport(id)).toMatch(/Error: Interrupted by app restart[\s\S]*Parser fixed, starting tests\.$/)
 })
 
 test('tasks finished before reports existed use the last message before they ended', () => {

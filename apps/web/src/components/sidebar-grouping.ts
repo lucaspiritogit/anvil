@@ -4,13 +4,14 @@ import { taskActivityAt } from '@anvil/protocol/task-review'
 import { sessionRunAttention } from './session-notifications'
 import { needsAttention, taskStatusKind, type TaskStatusKind } from './task-status'
 
-export type SidebarFilter = 'all' | 'active' | 'needs-you' | 'done'
+export type SidebarFilter = 'all' | 'active' | 'needs-you' | 'done' | 'snoozed'
 
 export const SIDEBAR_FILTERS: readonly { id: SidebarFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'active', label: 'Active' },
   { id: 'needs-you', label: 'Needs you' },
-  { id: 'done', label: 'Done' }
+  { id: 'done', label: 'Done' },
+  { id: 'snoozed', label: 'Snoozed' }
 ]
 
 export type OrphanReason = 'missing' | 'archived' | 'not-session'
@@ -38,14 +39,15 @@ export interface SidebarTree {
   counts: Record<SidebarFilter, number>
 }
 
-export function matchesSidebarFilter(status: TaskStatusKind, filter: SidebarFilter): boolean {
+export function matchesSidebarFilter(status: TaskStatusKind, filter: SidebarFilter, snoozed = false, unread = false): boolean {
+  if (filter === 'snoozed') return snoozed
   switch (filter) {
     case 'all':
       return true
     case 'active':
       return status === 'running' || status === 'needs-input'
     case 'needs-you':
-      return needsAttention(status)
+      return !snoozed && (unread || needsAttention(status))
     case 'done':
       return status === 'done'
   }
@@ -84,7 +86,8 @@ function byActivity(first: SidebarTreeTask, second: SidebarTreeTask): number {
     taskActivityAt(second.task) - taskActivityAt(first.task)
 }
 
-export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {}, snapshots }: {
+export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {}, snapshots, now = Date.now() }: {
+  now?: number
   workspaceId: string | null
   projects: Project[]
   tasks: Task[]
@@ -96,22 +99,24 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
   const projectById = new Map(projects.map((project) => [project.id, project]))
   const live = tasks.filter((task) => task.workspaceId === workspaceId && task.settledAt === undefined)
   const all = new Map(tasks.filter((task) => task.workspaceId === workspaceId).map((task) => [task.id, task]))
-  const counts: Record<SidebarFilter, number> = { all: 0, active: 0, 'needs-you': 0, done: 0 }
+  const counts: Record<SidebarFilter, number> = { all: 0, active: 0, 'needs-you': 0, done: 0, snoozed: 0 }
   const sessions = new Map<string, SidebarTreeSession & { matches: boolean }>()
   const standalone: SidebarTreeTask[] = []
   const narrowing = normalizeSidebarQuery(query) !== '' || filter !== 'all'
   const projectOf = (task: Task) => task.projectId ? projectById.get(task.projectId) : undefined
+  const matches = (task: Task, status: TaskStatusKind, tab: SidebarFilter) =>
+    matchesSidebarFilter(status, tab, (task.triage?.snoozedUntil ?? 0) > now, task.triage?.seenAt === 0)
   const passes = (task: Task, status: TaskStatusKind) =>
-    matchesSidebarFilter(status, filter)
+    matches(task, status, filter)
     && matchesSidebarSearch(task, projectOf(task), query, snapshots?.get(task.id)?.children.map((issue) => issue.title))
-  const tally = (status: TaskStatusKind) => {
-    for (const option of SIDEBAR_FILTERS) if (matchesSidebarFilter(status, option.id)) counts[option.id] += 1
+  const tally = (task: Task, status: TaskStatusKind) => {
+    for (const option of SIDEBAR_FILTERS) if (matches(task, status, option.id)) counts[option.id] += 1
   }
 
   for (const task of live) {
     if (!isSessionTask(task)) continue
     const status = taskStatusKind(task, taskSeenAt[task.id])
-    tally(status)
+    tally(task, status)
     sessions.set(task.id, {
       session: task, project: projectOf(task), status, children: [], totalChildren: 0, runningChildren: 0, attention: [],
       matches: passes(task, status)
@@ -121,7 +126,7 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
   for (const task of live) {
     if (isSessionTask(task)) continue
     const status = taskStatusKind(task, taskSeenAt[task.id])
-    tally(status)
+    tally(task, status)
     const item: SidebarTreeTask = { task, project: projectOf(task), status }
     const parent = task.parentTaskId ? sessions.get(task.parentTaskId) : undefined
     if (!parent) {
@@ -134,7 +139,7 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
     }
     parent.totalChildren += 1
     if (status === 'running' && !(task.deliveryStatus === 'preparing' && task.deliveryError)) parent.runningChildren += 1
-    const attention = sessionRunAttention(task)
+    const attention = sessionRunAttention(task, now)
     if (attention) parent.attention.push({ ...item, status: attention })
     parent.children.push(item)
   }

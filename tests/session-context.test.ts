@@ -250,8 +250,7 @@ function fixture() {
     get agents() { return live.agents },
     get store() { return live.store },
     async crash(): Promise<void> {
-      await live.agents.close()
-      live.store.close()
+      await shutdown()
       live = boot()
     },
     recover: () => live.recovery.resumeInterrupted(live.store.getOpenedWorkspaces().map((workspace) => workspace.id)),
@@ -272,6 +271,74 @@ function fixture() {
     refreshes: (taskId: string) => live.store.readEvents(taskId).filter((event) => event.text === SESSION_CONTEXT_REFRESHED).length
   }
 }
+
+test('migrates legacy conversation data once and preserves it across execution writes and restarts', async () => {
+  const f = fixture()
+  const { id } = await f.session('Plan the release', 'First answer')
+  const execution = f.store.getTaskExecution(id)!
+  const conversation = {
+    routing: { sessionMode: 'chat' },
+    handoff: { objective: 'Release', memory: 'Keep the changelog', recentTurns: [] }
+  }
+  const db = f.store.taskDatabase(id).$client
+  db.prepare('DELETE FROM task_conversations WHERE task_id = ?').run(id)
+  db.prepare('UPDATE task_executions SET state = ? WHERE task_id = ?').run(JSON.stringify({ ...execution, ...conversation }), id)
+  await f.crash()
+  expect(f.store.getConversationState(id)).toEqual(conversation)
+  expect(f.store.getTaskExecution(id)).toEqual(execution)
+  f.store.saveTaskExecution({ ...execution, budgetQueued: true })
+  await f.crash()
+  expect(f.store.getConversationState(id)).toEqual(conversation)
+  expect(f.store.getTaskExecution(id)?.budgetQueued).toBe(true)
+  await expect(f.delegate(id)).rejects.toThrow('Chat mode')
+})
+
+test('restores the previous routing and provider turn when dispatch fails', async () => {
+  const f = fixture()
+  const { id } = await f.session('Plan the release', 'First answer')
+  await f.steer(id, 'Continue planning')
+  await f.finish(id, 'Second answer')
+  const before = f.store.getTask(id)!
+  expect(before.sessionTurns).toBeGreaterThan(0)
+  const conversation = f.store.getConversationState(id)
+  vi.spyOn(f.agents, 'startResumed').mockImplementationOnce(async () => {
+    expect(f.store.getConversationState(id).routing?.sessionMode).toBe('chat')
+    throw new Error('Provider unavailable')
+  })
+  await expect(f.steer(id, 'Just discuss', { sessionMode: 'chat' })).rejects.toThrow('Provider unavailable')
+  expect(f.store.getConversationState(id)).toEqual(conversation)
+  expect(f.store.getTask(id)).toMatchObject({
+    status: before.status, sessionId: before.sessionId, sessionTurns: before.sessionTurns
+  })
+})
+
+test('conversation branches use bounded history at the selected message and keep the source independent', async () => {
+  const f = fixture()
+  const source = await f.session('Plan the release', 'First answer')
+  const sequence = f.store.readConversation(source.id, 100).find(event => event.text === 'First answer')!.sequence
+  f.say(source.id, 'Later information')
+  const create = async (kind: 'fork' | 'side') => await f.registry.invoke('tasks:start', {
+    kind: 'session', projectId: 'project', agentId: 'codex', runTitle: 'Alternate', prompt: '',
+    branchOf: { kind, taskId: source.id, sequence }
+  }) as Task
+  const fork = await create('fork')
+  expect(fork.sessionId).toBeUndefined()
+  expect(f.store.getTask(fork.id)?.origin?.taskId).toBe(source.id)
+  await f.steer(fork.id, 'What is next?')
+  expect(f.agents.starts.at(-1)?.prompt).toContain('First answer')
+  expect(f.agents.starts.at(-1)?.prompt).not.toContain('Later information')
+  await f.finish(fork.id, 'Ready.')
+  const side = await create('side')
+  await expect(f.steer(side.id, 'Implement', { sessionMode: 'auto' })).rejects.toThrow(/read only/)
+  await f.steer(side.id, 'Explain')
+  expect(f.agents.starts.at(-1)).toMatchObject({ taskId: side.id, readOnly: true })
+  expect(f.agents.starts.at(-1)?.prompt).toContain('Chat only')
+  expect(f.store.getTask(source.id)?.sessionId).toBe('agent-1')
+  const handoff = f.registry.invoke('tasks:handoff', side.id)
+  expect(handoff).toMatchObject({ objective: 'Plan the release', recentTurns: [expect.objectContaining({ reply: 'First answer' })] })
+  expect(JSON.stringify(handoff).length).toBeLessThanOrEqual(8000)
+  await f.finish(side.id, 'Done.')
+})
 
 test('resumes a session while its context is small, with a briefing ready if the saved agent session is gone', async () => {
   const f = fixture()

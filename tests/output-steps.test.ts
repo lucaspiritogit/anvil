@@ -29,6 +29,17 @@ const stream = [
 ]
 
 describe('output step folding', () => {
+  test('completed commands group separately, leaving unpaired and failed tools visible', () => {
+    const rows = buildRows([
+      ...tool('a', 'Read\na'), ...tool('b', 'Read\nb'),
+      ...tool('c', 'Bash\nls'), ...tool('d', 'Shell\npwd'),
+      event('e', 'tool_use', 'Shell\nnpm test'), event('tool-result:e', 'error', 'failed'),
+      event('f', 'tool_use', 'Read\nx'), event('g', 'tool_use', 'Read\ny')
+    ])
+    const items = foldStream(rows, { mode: 'focus', open: new Set(['fold:c']) })
+    expect(shape(items)).toEqual(['fold(2 reads)', 'fold(2 commands):open', 'c', 'd', 'e', 'f', 'g'])
+  })
+
   test('Git commands recorded during automatic commits appear under Shell and count as commands', () => {
     const rows = buildRows([
       event('add', 'system', '$ git add --all', { kind: 'did_not_commit' }),

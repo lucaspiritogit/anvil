@@ -1141,8 +1141,7 @@ test('stores arbitrary file attachments outside the repo, routes valid raster im
 
   const dispatched = agentProcesses.starts.find((start) => start.taskId === task.id)
   expect(stored![0].path).toContain(join('task-attachments', task.id, 'logo.svg'))
-  expect(dispatched.prompt).toContain(stored![0].path)
-  expect(dispatched.prompt).toContain(stored![1].path)
+  for (const file of stored!) expect(dispatched.prompt).toContain(JSON.stringify(file.path))
   expect(dispatched.images).toEqual([png])
   expect(task.prompt).toBe('Use these files')
   expect(JSON.stringify(store.readEvents(task.id))).not.toContain(Buffer.from(svgBytes).toString('base64'))

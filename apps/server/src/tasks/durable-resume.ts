@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { AGENT_RUN_RESTART_LIMIT, type AgentRun } from '@anvil/protocol/agent-runs'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
@@ -50,7 +51,7 @@ export function createDurableResume(deps: DurableResumeDependencies): { resumeIn
   const resumeTask = async (task: Task, run: AgentRun): Promise<void> => {
     const agent = getAgent(task.agentId)!
     if (!task.sessionId) throw new Error('the agent never saved a session to resume.')
-    if (!agent.executionProtocol && !agent.resumeArgs) throw new Error(`${agent.label} cannot resume its saved session.`)
+    if (!agentCapabilities(agent).resume) throw new Error(`${agent.label} cannot resume its saved session.`)
     const restart = run.restarts + 1
     await withTaskOperation(store, task.id, 'steer', (check) => resumeTaskTurn(deps, {
       recordSystemEvent,

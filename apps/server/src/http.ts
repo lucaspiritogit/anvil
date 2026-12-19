@@ -117,6 +117,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   build?: string
   rendererOrigin?: string
   rendererDirectory?: string
+  endpointId?: string
   externalOrigin?: string
   portForwards?: HttpPortForwards
   isReady?(): boolean
@@ -186,7 +187,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     version: options.version,
     build: options.build ?? options.version,
     ready: options.isReady?.() ?? true
-  }))
+  }, 200, options.endpointId ? { 'X-Anvil-Endpoint': options.endpointId } : {}))
   app.get('/events', (context) => {
     let cleanup = (): void => {}
     const body = new ReadableStream<Uint8Array>({

@@ -1,9 +1,47 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseProject } from './composer-setup'
+import { chooseProject, restoreComposerSelection } from './composer-setup'
 
 async function selectProject(page: Page): Promise<void> {
   await chooseProject(page.getByRole('button', { name: 'Project', exact: true }), 'anvil', 'Anvil')
 }
+
+test('terminal selection survives a rejected follow-up', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&steering=1&steerFailure=1&platform=linux')
+  const input = page.getByRole('textbox', { name: 'Message to agent' })
+  await input.fill('Check this')
+  await page.keyboard.press('Control+t')
+  await page.locator('[data-terminal] canvas:visible').dblclick({ position: { x: 20, y: 7 } })
+  await page.getByRole('button', { name: 'Add to composer' }).click()
+  await expect(input).toBeFocused()
+  await input.press('Enter')
+  await expect(page.getByText('The agent rejected steering')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Terminal context' })).toContainText('Project')
+  await expect(input).toHaveValue('Check this')
+})
+
+test('terminal selection attaches to the draft and can be removed before sending', async ({ page }) => {
+  await restoreComposerSelection(page)
+  await page.goto('/tests/e2e/fixture/?platform=linux')
+  await selectProject(page)
+  const prompt = page.getByRole('textbox', { name: 'Task prompt' })
+  await prompt.fill('Explain this')
+  await page.keyboard.press('Control+t')
+  const canvas = page.getByRole('region', { name: 'Project terminal', exact: true }).locator('canvas')
+  await expect(canvas).toBeVisible()
+  const attach = async () => {
+    await canvas.dblclick({ position: { x: 20, y: 7 } })
+    await page.getByRole('button', { name: 'Add to composer' }).click()
+    await expect(prompt).toBeFocused()
+    await expect(prompt).toHaveValue('Explain this')
+    await expect(page.getByRole('list', { name: 'Terminal context' })).toContainText('Project')
+  }
+  await attach()
+  await page.getByRole('button', { name: 'Remove terminal selection 1' }).click()
+  await expect(page.getByRole('list', { name: 'Terminal context' })).toHaveCount(0)
+  await attach()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.composerTest.starts[0]?.prompt)).toBe('Explain this\n\nSelected terminal output:\n~~~text\nProject\n~~~')
+})
 
 for (const [platform, modifier] of [['darwin', 'Meta'], ['linux', 'Control']] as const) {
   test(`${modifier}+T and close hide the project terminal without replacing its session`, async ({ page }) => {

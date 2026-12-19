@@ -38,8 +38,9 @@ const READ_TOOL = /^(?:read|view)\b/i
 const SEARCH_TOOL = /^(?:grep|glob|search|find|ls|list|web ?search|web ?fetch|fetch|codebase_search|rg|ripgrep)\b/i
 const SHELL_TOOL = /^(?:bash|shell|terminal|exec|execute|run|command|powershell|sh)\b/i
 const EDIT_TOOL = /^(?:edit|multi_?edit|write|notebook_?edit|apply_?patch|str_replace|create)/i
-const ROUTINE_KINDS: ReadonlySet<StepKind> = new Set(['read', 'search', 'think', 'system'])
+const ROUTINE_KINDS: ReadonlySet<StepKind> = new Set(['read', 'search', 'think', 'system', 'shell'])
 const FOLD_NOUN: Partial<Record<StepKind, [string, string]>> = {
+  shell: ['command', 'commands'],
   read: ['read', 'reads'],
   search: ['search', 'searches'],
   think: ['thought', 'thoughts'],
@@ -167,7 +168,7 @@ export function isRoutineRow(row: Row): boolean {
     const { use, result } = row
     return result.category === 'tool_result' && !!result.text && !result.media?.length && !use.media?.length && !use.edits?.length
   }
-  return !row.event.media?.length && row.event.kind !== 'did_not_commit'
+  return row.event.category !== 'tool_use' && !row.event.media?.length && row.event.kind !== 'did_not_commit'
 }
 
 export function foldLabel(rows: readonly Row[]): string {
@@ -196,7 +197,9 @@ export function foldStream(rows: readonly Row[], options: { mode: OutputMode; op
     const first = rows[index]
     let end = index + 1
     if (routine(index)) {
-      while (end < rows.length && routine(end) && rowHead(rows[end]).workerId === rowHead(first).workerId) end++
+      const commands = rowStepKind(first) === 'shell'
+      while (end < rows.length && routine(end) && rowHead(rows[end]).workerId === rowHead(first).workerId
+        && (rowStepKind(rows[end]) === 'shell') === commands) end++
     }
     if (end - index >= minRun) {
       const run = rows.slice(index, end)

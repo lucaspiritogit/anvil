@@ -1,8 +1,7 @@
 import type { FactoryCreation, FactoryDocument, FactoryDraft, FactoryInspection, FactoryLibrary, FactoryVersion } from '@anvil/protocol/factories'
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
-import { createHttpClient, createRpcInvoker } from './http-client'
-import { createMachineRouter, type MachinesHost } from './machines'
+import { createHttpClient, createMachineRouter, createRpcInvoker, type MachinesHost } from '@anvil/client-runtime'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
 import type { WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
@@ -355,6 +354,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
     },
     connections: {
       status: (workspaceId?: string): Promise<ConnectionsStatus> => invoke('connections:status', workspaceId),
+      test: (workspaceId: string): Promise<ConnectionsStatus> => invoke('connections:test', workspaceId),
       configure: (input: IpcRequests['connections:configure']): Promise<ConnectionsStatus> => invoke('connections:configure', input),
       onChanged: (handler: (change: ConnectionsStatusChange) => void): (() => void) => subscribe('connections:changed', handler)
     },
@@ -436,6 +436,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       gitStatus: (id: string): Promise<ProjectGitStatus> =>
         invoke('projects:git-status', id),
       gitInit: (id: string): Promise<ProjectGitStatus> => invoke('projects:git-init', id),
+      worktrees: (projectId: string): Promise<import('@anvil/protocol/types').WorktreeEntry[]> => invoke('projects:worktrees', projectId),
+      cleanWorktree: (input: IpcRequests['projects:cleanWorktree']): Promise<void> => invoke('projects:cleanWorktree', input),
       branches: (id: string): Promise<ProjectBranches> => invoke('projects:branches', id),
       githubOwner: (id: string): Promise<string | null> => invoke('projects:github-owner', id),
       files: (input: IpcRequests['projects:files']): Promise<ProjectFileList> => invoke('projects:files', input),
@@ -469,6 +471,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       media: (taskId: string): Promise<TaskMediaEntry[]> => invoke('tasks:media', taskId),
       mediaUrl,
       diff: (taskId: string): Promise<TaskDiff> => invoke('tasks:diff', taskId),
+      reviewFile: (input: IpcRequests['tasks:review-file']): Promise<void> => invoke('tasks:review-file', input),
+      compare: (input: IpcRequests['tasks:compare']): Promise<TaskDiff> => invoke('tasks:compare', input),
       usageTurns: (taskId: string): Promise<TaskTurnUsage[]> => invoke('tasks:usage-turns', taskId),
       pipeline: (taskId: string): Promise<import('@anvil/protocol/factories').FactoryPipeline | null> => invoke('tasks:pipeline', taskId),
       issueDiff: (input: IpcRequests['tasks:issue-diff']): Promise<TaskDiff> => invoke('tasks:issue-diff', input),
@@ -482,6 +486,11 @@ export function createAnvilApi(url: string, host: ClientHost) {
       compact: (taskId: string): Promise<void> => invoke('tasks:compact', taskId),
       cancel: (taskId: string): Promise<boolean> => invoke('tasks:cancel', taskId),
       delete: (taskId: string): Promise<void> => invoke('tasks:delete', taskId),
+      triage: (input: IpcRequests['tasks:triage']): Promise<Task> => invoke('tasks:triage', input),
+      handoff: (taskId: string): Promise<import('@anvil/protocol/types').TaskHandoff | null> => invoke('tasks:handoff', taskId),
+      checkpoints: (taskId: string): Promise<import('@anvil/protocol/types').TaskCheckpoint[]> => invoke('tasks:checkpoints', taskId),
+      checkpoint: (taskId: string): Promise<import('@anvil/protocol/types').TaskCheckpoint> => invoke('tasks:checkpoint', taskId),
+      restore: (input: IpcRequests['tasks:restore']): Promise<Task> => invoke('tasks:restore', input),
       settle: (taskId: string): Promise<Task> => invoke('tasks:settle', taskId),
       updateBudget: (input: IpcRequests['tasks:updateBudget']): Promise<Task> => invoke('tasks:updateBudget', input),
       updateSessionNotes: (input: IpcRequests['tasks:updateSessionNotes']): Promise<Task> => invoke('tasks:updateSessionNotes', input),
@@ -515,6 +524,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       onEvent: (handler: (event: TaskEvent) => void): (() => void) =>
         subscribe<TaskEvent>('task:event', handler),
       onUpdated: (handler: (task: Task) => void): (() => void) => subscribe<Task>('task:updated', handler),
+      onRewound: (handler: (input: { taskId: string }) => void): (() => void) => subscribe<{ taskId: string }>('task:rewound', handler),
       onDeleted: (handler: (taskId: string) => void): (() => void) => subscribe<string>('task:deleted', handler)
     },
     taskResultNotices: {

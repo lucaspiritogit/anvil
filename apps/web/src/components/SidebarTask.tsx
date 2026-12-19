@@ -87,8 +87,8 @@ function RowShell({ task, noun, active, machineName, project, landing, className
   const deadline = settlementDeadline(task)
 
   useEffect(() => {
-    if (active && finishedUnseen) markTaskSeen(task.id)
-  }, [active, finishedUnseen, markTaskSeen, task.id])
+    if (active && finishedUnseen && task.triage?.seenAt !== 0) markTaskSeen(task.id)
+  }, [active, finishedUnseen, markTaskSeen, task.id, task.triage?.seenAt])
 
   const changeArchiveStatus = async (): Promise<void> => {
     if (updating) return
@@ -150,25 +150,31 @@ function RowShell({ task, noun, active, machineName, project, landing, className
       >
         {children}
       </button>
-      {(eligible || actions) && (
-        <span className="absolute right-2 top-1 z-20 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100 [@media(hover:none)]:opacity-100">
-          {actions}
-          {eligible && (
-            <button
-              aria-label={`${archived ? 'Unarchive' : 'Archive'} ${noun}: ${taskName(task)}`}
-              title={archived ? `Unarchive ${noun}` : deadline === undefined ? `Archive ${noun}` : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
-              className={cn(
-                'grid place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
-                archived ? 'h-6 px-2 text-xs font-medium text-fg' : 'size-6'
-              )}
-              disabled={updating}
-              onClick={() => void changeArchiveStatus()}
-            >
-              {archived ? 'Unarchive' : <SidebarGlyph icon="archive" size={14} />}
-            </button>
-          )}
-        </span>
-      )}
+      <span className="absolute right-2 top-1 z-20 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+        {actions}
+        {!archived && <button
+          type="button"
+          aria-label={`Inbox actions for ${taskName(task)}`}
+          title="Inbox actions"
+          aria-haspopup="menu"
+          className="grid size-6 place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:text-fg focus-visible:text-fg"
+          onClick={(event) => openTaskContextMenu(event, task.id)}
+        >•••</button>}
+        {eligible && (
+          <button
+            aria-label={`${archived ? 'Unarchive' : 'Archive'} ${noun}: ${taskName(task)}`}
+            title={archived ? `Unarchive ${noun}` : deadline === undefined ? `Archive ${noun}` : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
+            className={cn(
+              'grid place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
+              archived ? 'h-6 px-2 text-xs font-medium text-fg' : 'size-6'
+            )}
+            disabled={updating}
+            onClick={() => void changeArchiveStatus()}
+          >
+            {archived ? 'Unarchive' : <SidebarGlyph icon="archive" size={14} />}
+          </button>
+        )}
+      </span>
       {error && (
         <p role="alert" className="relative z-10 border-t border-danger/30 bg-danger-tint/70 px-3 py-1.5 text-xs text-danger-text">
           {error}
@@ -178,17 +184,18 @@ function RowShell({ task, noun, active, machineName, project, landing, className
   )
 }
 
-function RowTime({ task, now, active, hideOnHover }: { task: Task; now: number; active: boolean; hideOnHover: boolean }): JSX.Element {
+function RowTime({ task, now, active }: { task: Task; now: number; active: boolean }): JSX.Element {
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
-  const unseen = isTaskFinishedUnseen(task, seenAt) && !active
+  const unseen = isTaskFinishedUnseen(task, seenAt) && (!active || task.triage?.seenAt === 0)
+  const wake = task.triage?.snoozedUntil
   return (
     <span className={cn(
       'flex shrink-0 items-center gap-1.5 font-mono text-[12px] leading-5 tabular-nums transition-opacity',
       active ? 'text-soft' : 'text-dim',
-      hideOnHover && 'group-hover:opacity-0 group-focus-within:opacity-0'
+      'group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0'
     )}>
       {unseen && <span aria-hidden="true" className="size-1.5 shrink-0 bg-accent" />}
-      {taskRelativeTime(task, now)}
+      {wake && wake > now ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`}>◷ {new Date(wake).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span> : taskRelativeTime(task, now)}
     </span>
   )
 }
@@ -207,7 +214,6 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
   const landing = useLanding(task.id)
   const meta = taskRowMeta(task, snapshot?.children.length)
   const badge = taskBadge(task, shipping, snapshot)
-  const eligible = isTaskSettled(task) || canSettleTask(task)
   const marker = shipping ? 'running' : status
   const sub = [
     standalone && project && <span key="project" className="truncate">{project.name}</span>,
@@ -239,7 +245,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
         <span className={cn('min-w-0 flex-1 truncate text-[13.5px] leading-5', active ? 'font-medium text-fg' : status === 'running' || standalone ? 'text-fg' : 'text-soft group-hover:text-fg')}>
           <SessionTitle task={task} />
         </span>
-        <RowTime task={task} now={now} active={active} hideOnHover={eligible} />
+        <RowTime task={task} now={now} active={active} />
       </span>
       {sub.length > 0 && (
         <span className={cn('flex w-full min-w-0 items-center gap-1.5 pl-[26px] text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
@@ -266,7 +272,6 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
   const { session: task, project, status, totalChildren, runningChildren, attention } = group
   const landing = useLanding(task.id)
   const asks = task.status !== 'running' && sessionAsksQuestion(task)
-  const eligible = isTaskSettled(task) || canSettleTask(task)
   const badge = !expanded && attention.length > 0 ? attention : undefined
   const name = taskName(task)
   const sub = asks
@@ -342,11 +347,11 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
             data-attention-badge
             title={badge.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
             aria-label={`${badge.length} ${badge.length === 1 ? 'task needs' : 'tasks need'} you`}
-            className={cn('flex h-4 shrink-0 items-center px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, eligible && 'group-hover:opacity-0 group-focus-within:opacity-0')}
+            className={cn('flex h-4 shrink-0 items-center px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, 'group-hover:opacity-0 group-focus-within:opacity-0')}
           >
             {badge.length}
           </span>
-        ) : <RowTime task={task} now={now} active={active} hideOnHover={eligible || totalChildren > 0} />}
+        ) : <RowTime task={task} now={now} active={active} />}
       </span>
       <span className={cn('flex w-full min-w-0 items-center gap-1.5 pl-[26px] text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
         {sub}

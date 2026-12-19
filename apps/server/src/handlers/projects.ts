@@ -13,6 +13,7 @@ import { githubRemoteGit } from '../github-cli'
 import { git } from '../git/command'
 import { requireBranchName } from '../git/repository'
 import { githubRepository } from '@anvil/protocol/github-repository'
+import { registerWorktrees } from './worktree-manager'
 import { createProjectImporter } from './project-import'
 
 interface ProjectHandlerDependencies extends Pick<TaskContext, 'store' | 'gitDelivery' | 'agentProcesses'>, Partial<Pick<TaskContext, 'send'>> {
@@ -78,6 +79,7 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
   store, gitDelivery, agentProcesses, send, stopTask, deferTaskCleanup, skipTaskCleanup, projectsChanged,
   cloneRepository = cloneHttpsRepository
 }: ProjectHandlerDependencies): () => Promise<void> {
+  registerWorktrees(ipc, { store, gitDelivery, agentProcesses })
   const importer = createProjectImporter(store, projectsChanged)
   ipc.handle('projects:import-begin', (input) => importer.begin(input))
   ipc.handle('projects:import-chunk', (input) => importer.chunk(input))
@@ -228,6 +230,7 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
       checkCommand: input.checkCommand,
       setupCommand: input.setupCommand,
       autoSetup: input.autoSetup,
+      worktreeProfile: input.worktreeProfile,
       autoShip: input.autoShip,
       shipBranch: input.shipBranch
     }, workspaceId)
@@ -264,7 +267,9 @@ export function registerProjectHandlers(ipc: HandlerRegistry, {
   ipc.handle('projects:branches', async (id) => {
     const project = store.getProjects().find((item) => item.id === id)
     if (!project) throw new Error('Project not found')
-    return gitDelivery.branches(project.path)
+    const branches = await gitDelivery.branches(project.path)
+    const preferred = branches.worktreeBases?.find(base => base.ref === project.worktreeProfile?.base)
+    return preferred ? { ...branches, defaultWorktreeBase: preferred } : branches
   })
 
   ipc.handle('projects:github-owner', async (id) => {

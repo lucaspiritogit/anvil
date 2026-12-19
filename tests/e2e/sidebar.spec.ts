@@ -3,6 +3,27 @@ import { chooseProject, restoreComposerSelection } from './composer-setup'
 
 const fixture = '/tests/e2e/fixture/'
 
+test('task triage supports snoozing and restoring a review', async ({ page }) => {
+  await page.goto(fixture + '?sessions')
+  const row = page.getByRole('button', { name: 'Open task: Review sidebar changes' })
+  await row.hover()
+  await page.getByRole('button', { name: 'Inbox actions for Review sidebar changes' }).click()
+  await page.getByRole('menuitem', { name: 'Snooze for 1 hour' }).click()
+  await page.getByRole('tab', { name: 'Snoozed 1' }).click()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Unsnooze' }).click()
+  await expect(row).toHaveCount(0)
+  await page.getByRole('tab', { name: /Needs you/ }).click()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Mark as read' }).click()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Mark as unread' }).click()
+  await row.click()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Review changes' }).click()
+  await expect(page.locator('#task-tab-changes')).toHaveAttribute('aria-selected', 'true')
+})
+
 test('mobile navigation overlays a full-width workspace and supports every dismissal path', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 })
   await page.goto(fixture)
@@ -106,7 +127,8 @@ test('the sidebar has an icon-only + button, quiet search and / focuses search w
   const search = sidebar.getByRole('searchbox', { name: 'Search tasks' })
   const sessionsNav = sidebar.getByRole('navigation', { name: 'Sessions and tasks' })
   const newTask = sidebar.getByRole('button', { name: 'New task', exact: true })
-  await expect(newTask).toHaveText('')
+  await expect(newTask).toHaveText('+')
+  await expect(newTask.locator('[aria-hidden="true"]')).toBeVisible()
   await expect(newTask).toHaveAttribute('title', 'New task')
   await expect(sessionsNav.getByRole('button', { name: 'New session' })).toBeVisible()
   await expect(sessionsNav.getByText('Long-lived chats that start tasks for you.')).toBeVisible()
@@ -135,9 +157,10 @@ test('the sidebar has an icon-only + button, quiet search and / focuses search w
 test('the footer shows Board, Analytics and Settings as icon-only buttons', async ({ page }) => {
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')
-  for (const name of ['Board', 'Analytics', 'Settings']) {
-    await expect(sidebar.getByRole('button', { name, exact: true })).toHaveText('')
-    await expect(sidebar.getByRole('button', { name, exact: true }).locator('svg')).toBeVisible()
+  for (const [name, glyph] of Object.entries({ Board: '#', Analytics: '∑', Settings: '⚙' })) {
+    const button = sidebar.getByRole('button', { name, exact: true })
+    await expect(button).toHaveText(glyph)
+    await expect(button.locator('[aria-hidden="true"]')).toBeVisible()
   }
   await sidebar.getByRole('button', { name: 'Board', exact: true }).click()
   await expect(sidebar.getByRole('button', { name: 'Board', exact: true })).toHaveAttribute('aria-current', 'page')

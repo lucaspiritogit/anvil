@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import {
-  describeSetup, detectSetupCommand, linkDependencies, lockfileFingerprint, removeDependencyLinks, runSetupCommand, setupCommandFor, setupNote
+  describeSetup, detectSetupCommand, installDependencies, linkDependencies, lockfileFingerprint, removeDependencyLinks, runSetupCommand, setupCommandFor, setupNote
 } from '../apps/server/src/tasks/setup'
 import { sharedToolCaches } from '../apps/server/src/agents/workspace-execution'
 import { computeSignals, repositoryParts } from '../apps/server/src/orchestration/triage'
@@ -12,6 +12,16 @@ import { bordaTally, parseLanePlan } from '../apps/server/src/orchestration/resu
 import { rankScores } from '../apps/server/src/orchestration/patterns/best-of-n'
 import { dedupeFindings } from '../apps/server/src/orchestration/review'
 import { onTestCleanup } from './test-cleanup'
+
+test('approved worktree commands report progress and stop at the first failure', async () => {
+  const records: string[] = []
+  await installDependencies({ autoSetup: false, worktreeProfile: {
+    cleanup: 'manual', retainDays: 0, commands: ['node -v', 'node -e "process.exit(3)"', 'node -v']
+  } }, directory(), text => records.push(text))
+  expect(records).toHaveLength(4)
+  expect(records[1]).toContain('1/3 completed')
+  expect(records[3]).toContain('2/3 failed')
+})
 
 function directory(): string {
   const path = realpathSync(mkdtempSync(join(tmpdir(), 'anvil-setup-')))

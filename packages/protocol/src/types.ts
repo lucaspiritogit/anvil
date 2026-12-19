@@ -16,7 +16,6 @@ export interface TaskExecutionState {
   budget?: import('./budget').RunBudgetSettings
   budgetQueued?: boolean
   factory?: import('./factories').FactoryExecution
-  routing?: import('./factories').SessionRouting
   taskId: string
   projectPath: string
   parentIssueId: string
@@ -141,7 +140,25 @@ export type DeliveryStatus =
   | 'failed'
   | 'unavailable'
 
+export interface WorktreeProfile {
+  base?: string
+  commands?: string[]
+  cleanup: 'archive' | 'manual' | 'merged'
+  retainDays: number
+}
+
+export interface WorktreeEntry {
+  taskId: string
+  path: string
+  branch: string
+  title: string
+  bytes: number | null
+  orphan: boolean
+  reason?: string
+}
+
 export interface Project {
+  worktreeProfile?: WorktreeProfile
   id: string
   name: string
   path: string
@@ -494,6 +511,7 @@ export interface ConnectionsStatus {
   tailscaleUrl?: string
   tailscalePort?: number
   tailscaleSetupUrl?: string
+  tailscaleCheck?: { checkedAt: number, result: 'verified' | 'mismatch' | 'unreachable' | 'httpError' }
   pending: boolean
   error?: string
 }
@@ -514,7 +532,44 @@ export interface WorkspacePreferences {
   lastProjectId: string | null
 }
 
+export interface TaskCheckpoint {
+  id: string
+  taskId: string
+  label: string
+  createdAt: number
+  commit: string | null
+  sequence: number
+}
+
+export interface TaskConversationState {
+  routing?: import('./factories').SessionRouting
+  handoff?: TaskHandoff
+}
+
+export interface TaskHandoff {
+  objective: string
+  memory: string
+  inherited?: string
+  branch?: string
+  changedFiles?: string[]
+  stage?: string
+  pending?: string
+  workerReports?: string[]
+  blocker?: string
+  recentTurns: { source: string; message: string; reply: string }[]
+}
+
+export interface ConversationOrigin {
+  kind: 'fork' | 'side' | 'implementation'
+  taskId: string
+  title: string
+  checkpointId?: string
+  sequence?: number
+  base?: { commit: string; branch: string; snapshot?: string }
+}
+
 export interface Task {
+  origin?: ConversationOrigin
   unpricedTokens?: number
   budget?: import('./budget').RunBudgetSettings
   machineId?: string
@@ -548,6 +603,8 @@ export interface Task {
   /** Open working interval, absent while paused. Recovery discards uncheckpointed intervals. */
   workingStartedAt?: number
   reviewedAt?: number
+  reviewState?: { files: Record<string, string>; baseline?: string }
+  triage?: { seenAt?: number; snoozedUntil?: number }
   settledAt?: number
   unarchivedAt?: number
   exitCode?: number | null
@@ -655,6 +712,7 @@ export type TaskUsage = Pick<
 
 /** Usage of one agent turn: one run of the task's agent, or of one crew worker. */
 export interface TaskTurnUsage extends TaskUsage {
+  stage?: string | null
   id: string
   taskId: string
   /** Set when a crew worker ran the turn. */

@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { CrewWorker } from '@anvil/protocol/crews'
 import type { Task, TaskComment, TaskQueuedPrompt, TaskSteerMode } from '@anvil/protocol/types'
@@ -16,7 +17,8 @@ import { clearComposerScreenshots, removeComposerScreenshot, setComposerScreensh
 import { useTaskMediaUrl } from './media/use-task-media-url'
 import { Icon } from '../icons'
 import { useComposerAttachments, type ComposerAttachment } from '../state/composer-attachments'
-import { useTaskComposerDraft } from '../state/task-composer-drafts'
+import { useTaskComposerDraft, withTerminalContext } from '../state/task-composer-drafts'
+import { TerminalContext } from './TerminalContext'
 import { ComposerSlashPicker } from './ComposerSlashPicker'
 import { useComposerSlashCommands, type SlashSetting } from '../state/composer-slash-commands'
 
@@ -193,7 +195,7 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
   const contextControl = parent ? undefined : outputContext
   const openTask = useStore(state => state.openTask)
   const agent = useStore((state) => state.agents.find((agent) => agent.id === task.agentId))
-  const supported = agent?.supportsSteering
+  const supported = agentCapabilities(agent).steering
   const steerTask = useStore((state) => state.steerTask)
   const [chosenModel, setChosenModel] = useState<string>()
   const [chosenEffort, setChosenEffort] = useState<string>()
@@ -247,8 +249,9 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
     try {
       const changed = chosenModel !== undefined || chosenEffort !== undefined
       const fallback = notes.length ? NOTES_ONLY_MESSAGE : screenshots.items.length ? SCREENSHOTS_ONLY_MESSAGE : attachments.ready.length ? FILES_ONLY_MESSAGE : NOTES_ONLY_MESSAGE
-      await steerTask(task.id, decorate ? decorate(message.trim()) || fallback : message.trim() || fallback, mode, {
-        ...(session ? composer.input : {}),
+      const prompt = (decorate ? decorate(message.trim()) : message.trim()) || fallback
+      await steerTask(task.id, withTerminalContext(prompt, draft.terminal), mode, {
+        ...(task.origin?.kind === 'side' ? { sessionMode: 'chat' as const } : session ? composer.input : {}),
         ...(parent ? { sourceTaskId: output.id } : {}),
         ...(changed && model && model !== task.model ? { model } : {}),
         ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {}),
@@ -306,7 +309,7 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
         parentTaskId: task.id,
         ...composer.direct,
         agentId: task.agentId,
-        prompt: message.trim(),
+        prompt: withTerminalContext(message.trim(), draft.terminal),
         ...(model ? { model } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(attachments.ready.length ? { attachments: attachments.ready } : {})
@@ -401,6 +404,7 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
           <span role="status" className="font-mono text-[11px] text-ok">{notice}</span>
         </div>}
         {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} className="border-x-0 border-t-0 border-dashed" />}
+        <TerminalContext draft={draft} input={textarea} disabled={sending || unavailable} />
         <textarea
           ref={textarea}
           aria-label={parent ? 'Message to main session' : 'Message to agent'}
@@ -463,8 +467,8 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
               effort={{ value: reasoningEffort, options: reasoningOptions, onChange: (_, __, effort) => setChosenEffort(effort) }}
             />
           </span> : <span className="min-w-0 truncate px-2">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
-          {session && composer.picker}
-          {session && !parent && composer.input.sessionMode !== 'chat' && <button
+          {session && (task.origin?.kind === 'side' ? <span className="text-xs text-dim">Read only</span> : composer.picker)}
+          {session && task.origin?.kind !== 'side' && !parent && composer.input.sessionMode !== 'chat' && <button
             type="button"
             title={directUnavailable ? 'Send through the session to include notes and screenshots' : 'Start a task directly with this message and attached files'}
             className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-ui-md px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"

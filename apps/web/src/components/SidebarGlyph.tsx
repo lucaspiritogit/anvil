@@ -2,6 +2,7 @@ import { cn } from '../ui'
 
 const characters = {
   all: '*',
+  snoozed: '◷',
   running: '▶',
   'needs-input': '!',
   review: '◆',

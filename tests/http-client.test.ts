@@ -160,3 +160,31 @@ test('project import cancellation does not start a transfer and a failed chunk c
   expect(channels).toEqual(['projects:import-begin', 'projects:import-cancel'])
   expect(release).toHaveBeenCalledOnce()
 })
+
+test('discards stale health failures and late events after reconnect and disposal', async () => {
+  vi.stubGlobal('EventSource', FakeEventSource)
+  let reject!: (error: Error) => void
+  const pending = new Promise<Response>((_, fail) => { reject = fail })
+  vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(pending).mockResolvedValue(Response.json({ ok: true })))
+  const ready = vi.fn()
+  const failure = vi.fn()
+  const client = createHttpClient('http://localhost', ready, failure)
+  const first = FakeEventSource.current
+  first.onopen!()
+  const listener = vi.fn()
+  client.subscribe('test', listener)
+  client.reconnect()
+  const second = FakeEventSource.current
+  second.onopen!()
+  await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce())
+  reject(Error('obsolete'))
+  const message = { data: JSON.stringify({ channel: 'test', payload: 1 }) }
+  first.onmessage!(message)
+  second.onmessage!(message)
+  client.close()
+  second.onerror!()
+  second.onmessage!(message)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(listener).toHaveBeenCalledOnce()
+  expect(failure).not.toHaveBeenCalled()
+})

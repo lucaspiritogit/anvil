@@ -1,3 +1,4 @@
+import { providerRegistration } from '@anvil/protocol/agent-capabilities'
 import type { AgentDefinition } from '@anvil/protocol/types'
 
 /**
@@ -16,37 +17,26 @@ export const GIT_SYSTEM_PROMPT = [
 
 export const BUILTIN_AGENTS: AgentDefinition[] = [
   {
-    id: 'codex',
+    ...providerRegistration('codex'),
     label: 'Codex',
     description: 'App-server over stdio, unrestricted execution without approval prompts.',
     command: 'codex',
     args: ['app-server', '--listen', 'stdio://'],
-    executionProtocol: 'codex-app-server',
-    supportsSteering: true,
-    supportsCompaction: true,
-    defaultModel: 'gpt-5.6-sol',
-    models: { kind: 'adapter', adapterId: 'codex' }
+    defaultModel: 'gpt-5.6-sol'
   },
   {
-    id: 'claude',
+    ...providerRegistration('claude'),
     label: 'Claude',
     description: 'Native Claude Code streaming with your Claude subscription.',
     command: 'claude',
-    args: [],
-    executionProtocol: 'claude-code',
-    supportsSteering: true,
-    supportsCompaction: true,
-    models: { kind: 'adapter', adapterId: 'claude' }
+    args: []
   },
   {
-    id: 'antigravity',
+    ...providerRegistration('antigravity'),
     label: 'Antigravity',
     description: 'ACP server over stdio with your Google Antigravity subscription.',
     command: 'agy',
-    args: ['acp', '--process-per-session'],
-    executionProtocol: 'acp',
-    supportsSteering: true,
-    models: { kind: 'adapter', adapterId: 'antigravity' }
+    args: ['acp', '--process-per-session']
   }
 ]
 

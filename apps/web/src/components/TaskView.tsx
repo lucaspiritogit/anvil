@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { BudgetPause } from './RunBudget'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
@@ -10,6 +11,7 @@ import { ActiveSessionRuns } from './SessionRunCard'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskHeader } from './TaskHeader'
+import { ConversationBranch, ConversationSource } from './ConversationBranch'
 import { TaskDetails } from './TaskDetails'
 import { planProgress } from './task-details'
 import { TaskIssues } from './TaskIssues'
@@ -188,7 +190,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const commentError = useStore((s) => s.commentError)
   const [draft, setDraft] = useState<CommentDraft | null>(null)
   const settings = useStore((s) => s.settings)
-  const supportsCompaction = useStore((s) => s.agents.find((agent) => agent.id === task.agentId)?.supportsCompaction)
+  const supportsCompaction = useStore((s) => agentCapabilities(s.agents.find((agent) => agent.id === task.agentId)).compaction)
   const [compacting, setCompacting] = useState(false)
   const [compactError, setCompactError] = useState('')
   const compactBusy = compacting || task.contextCompacting === true
@@ -254,7 +256,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   useEffect(() => {
     if (!detailsOpen) return
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"]')) return
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"], dialog[open]')) return
       event.preventDefault()
       setDetailsOpen(false)
     }
@@ -352,6 +354,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       {(task.budget || (task.error || task.deliveryError)?.startsWith('Budget paused')) && <BudgetPause task={task} />}
       {task.contextCompactionError && <Notice>{task.contextCompactionError}</Notice>}
       {reviewable && commentError && <Notice>{commentError}</Notice>}
+      {task.origin && <ConversationSource task={task} />}
 
       <div className="relative flex flex-1 min-h-0 min-w-0">
       <div className="flex flex-1 min-h-0 min-w-0 flex-col">
@@ -399,6 +402,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           {split ? 'Hide changes' : 'Changes beside output'}
         </button>}
         <div className={cn('flex items-center gap-1.5 self-center', !(wide && showsDiff) && 'ml-auto')}>
+          <ConversationBranch task={task} />
           <TaskPorts taskId={task.id}
             onOpenBrowser={window.anvil.browser.navigate ? (url) => {
               browser.setShown(true)

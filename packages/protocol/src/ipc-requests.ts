@@ -24,6 +24,7 @@ export interface IpcRequests {
   'settings:get': string | undefined
   'settings:set': { workspaceId: string; patch: Partial<Settings> }
   'connections:status': string | undefined
+  'connections:test': string
   'connections:configure': ConnectionsConfigure
   'workspaces:list': undefined
   'workspaces:snapshot': undefined
@@ -60,7 +61,9 @@ export interface IpcRequests {
   'projects:import-cancel': string
   'projects:clone': { url: string; workspaceId?: string }
   'projects:create': { name: string; workspaceId?: string }
-  'projects:update': { id: string; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; setupCommand?: string | null; autoSetup?: boolean; autoShip?: boolean; shipBranch?: string | null }
+  'projects:worktrees': string
+  'projects:cleanWorktree': { projectId: string; taskId: string; branch: string }
+  'projects:update': { id: string; worktreeProfile?: import('./types').WorktreeProfile; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; setupCommand?: string | null; autoSetup?: boolean; autoShip?: boolean; shipBranch?: string | null }
   'projects:remove': string
   'projects:reveal': string
   'terminals:create': { projectId?: string; taskId?: string; cols: number; rows: number }
@@ -86,10 +89,12 @@ export interface IpcRequests {
   'tasks:media-token': string
   'tasks:media': string
   'tasks:diff': string
+  'tasks:review-file': { taskId: string; path: string; fingerprint: string; viewed: boolean; completedHead?: string }
+  'tasks:compare': { taskId: string; from: 'baseline' | 'base' | 'checkpoint'; checkpointId?: string; toCheckpointId?: string }
   'tasks:usage-turns': string
   'tasks:pipeline': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': import('./factories').SessionRouting & { kind?: TaskKind; parentTaskId?: string; dependsOn?: string[]; expectedFiles?: string[]; runTitle?: string; routingReason?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
+  'tasks:start': import('./factories').SessionRouting & { branchOf?: Pick<import('./types').ConversationOrigin, 'taskId' | 'kind' | 'checkpointId' | 'sequence'>; kind?: TaskKind; parentTaskId?: string; dependsOn?: string[]; expectedFiles?: string[]; runTitle?: string; routingReason?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
   'crews:get': string
   'crews:message': import('./crews').CrewMessageInput
   'crews:answer': import('./crews').CrewAnswerInput
@@ -111,6 +116,11 @@ export interface IpcRequests {
   'tasks:compact': string
   'tasks:cancel': string
   'tasks:delete': string
+  'tasks:triage': { taskId: string; read?: boolean; snoozedUntil?: number; activityAt: number }
+  'tasks:handoff': string
+  'tasks:checkpoints': string
+  'tasks:checkpoint': string
+  'tasks:restore': { taskId: string; checkpointId: string; mode: 'conversation' | 'files' | 'both' }
   'tasks:settle': string
   'tasks:updateBudget': { taskId: string; budget: import('./budget').RunBudgetSettings }
   'tasks:updateSessionNotes': { taskId: string; previousNotes: string; notes: string }

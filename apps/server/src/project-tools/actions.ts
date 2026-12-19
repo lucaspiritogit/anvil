@@ -9,7 +9,7 @@ import type { FactoryChoice, ProjectSource, ProjectToolHandler } from './server'
 export const TASKS_PER_TASK = 10
 
 export interface ProjectToolDependencies {
-  store: Pick<Store, 'readConversation' | 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace' | 'updateTask' | 'getTaskReport' | 'getTaskExecution'>
+  store: Pick<Store, 'readConversation' | 'getTask' | 'getTasks' | 'getProjects' | 'getActiveWorkspace' | 'updateTask' | 'getTaskReport' | 'getConversationState'>
   invoke(channel: string, input: unknown): unknown
   initRepository(path: string): Promise<unknown>
   steerWorker(sessionId: string, childId: string, message: string): Promise<void>
@@ -53,7 +53,7 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
   }
 
   const startTask = async (task: Task, project: Project, prompt: string, choice: FactoryChoice, title?: string): Promise<Task> => {
-    const routing = deps.store.getTaskExecution(task.id)?.routing
+    const routing = deps.store.getConversationState(task.id).routing
     const selection = routing?.factoryId ? { factoryId: routing.factoryId }
       : isSessionTask(task) && choice.factoryId ? { factoryId: choice.factoryId, routingReason: choice.routingReason }
         : {}
@@ -105,7 +105,7 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
       return { report: deps.store.getTaskReport(child.id) ?? `Task ${child.id} is still running.` }
     }
     if (task.factoryRun) throw Error('Factory workers cannot create projects or delegate tasks')
-    if (isSessionTask(task) && deps.store.getTaskExecution(task.id)?.routing?.sessionMode === 'chat') {
+    if (isSessionTask(task) && deps.store.getConversationState(task.id).routing?.sessionMode === 'chat') {
       throw Error('Chat mode cannot create projects or start tasks')
     }
     if (call.name === 'anvil_steer_task') {

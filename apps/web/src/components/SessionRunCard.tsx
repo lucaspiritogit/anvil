@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { useEffect, useId, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
 import { describeModel } from '../model-options'
@@ -47,7 +48,7 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
   const { question, hasDiff, style, label } = sessionRunState(task)
   const title = taskName(task)
   const factory = task.factoryRun
-  const supportsSteering = useStore(state => state.agents.find(agent => agent.id === task.agentId)?.supportsSteering)
+  const supportsSteering = useStore(state => agentCapabilities(state.agents.find(agent => agent.id === task.agentId)).steering)
   const steerTask = useStore(state => state.steerTask)
   const [target, setTarget] = useState<ReturnType<typeof liveRunTarget>>()
   const [message, setMessage] = useState('')

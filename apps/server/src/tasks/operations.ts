@@ -1,7 +1,7 @@
 import type { Task } from '@anvil/protocol/types'
 import type { Store } from '../store'
 
-export type TaskOperation = 'branch' | 'compact' | 'steer' | 'review' | 'merge' | 'merge-repair' | 'commit' | 'push' | 'pull' | 'pull-request' | 'draft' | 'ship'
+export type TaskOperation = 'cleanup' | 'checkpoint' | 'branch' | 'compact' | 'steer' | 'review' | 'merge' | 'merge-repair' | 'commit' | 'push' | 'pull' | 'pull-request' | 'draft' | 'ship'
 
 interface Reservation { operation: TaskOperation; cancelled: boolean }
 const reservations = new WeakMap<Store, Map<string, Reservation>>()

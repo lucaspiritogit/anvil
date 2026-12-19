@@ -1,5 +1,5 @@
 {
-  "include": ["package.json", "apps/web/**/*", "packages/client-api/**/*", "packages/protocol/**/*", "tests/e2e/fixture/app.tsx", "tests/e2e/fixture/accounts.ts", "tests/e2e/fixture/task-events.ts"],
+  "include": ["package.json", "apps/web/**/*", "packages/client-api/**/*", "packages/client-runtime/**/*", "packages/protocol/**/*", "tests/e2e/fixture/app.tsx", "tests/e2e/fixture/accounts.ts", "tests/e2e/fixture/task-events.ts", "tests/e2e/fixture/replay.ts", "tests/e2e/fixture/ReplayControls.tsx"],
   "compilerOptions": {
     "composite": true,
     "target": "ES2022",
@@ -15,6 +15,7 @@
     "isolatedModules": true,
     "noEmit": true,
     "paths": {
+      "@anvil/client-runtime": ["./packages/client-runtime/src/index.ts"],
       "@anvil/client-api": ["./packages/client-api/src/index.ts"],
       "@anvil/protocol/*": ["./packages/protocol/src/*"],
       "@dither-kit/*": ["./apps/web/src/components/dither-kit/*"],

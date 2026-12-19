@@ -1,4 +1,5 @@
-import type { Task } from '@anvil/protocol/types'
+import type { Project, Task } from '@anvil/protocol/types'
+import { cleanupDue, worktreeInventory } from '../apps/server/src/handlers/worktree-manager'
 import { integrateCommits, previewSquashGroup, rebaseWorktree, shipOrder } from '../apps/server/src/tasks/dependencies'
 import { overlappingFiles } from '@anvil/protocol/task-dependencies'
 import { expect, test, vi } from 'vitest'
@@ -12,6 +13,35 @@ import { GitDeliveryManager, type PreparedCheckout } from '../apps/server/src/gi
 import { setGitIdentityFallback } from '../apps/server/src/git/command'
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+test('worktree inventory protects running, dirty and unowned checkouts and retains orphan branches', async () => {
+  const { directory, repo, manager, worktrees } = await fixture()
+  const checkout = await manager.prepareBranch(repo, 'registered')
+  const project = { path: repo, id: 'p', worktreeProfile: { cleanup: 'merged', retainDays: 1 } } as Project
+  const task = { projectId: 'p', workspaceId: 'w', checkoutMode: 'worktree', status: 'running', branchName: checkout.branchName, deliveryStatus: 'approved', reviewedAt: 100 } as Task
+  expect(cleanupDue(project, task, 86400100)).toBe(false)
+  let current: Task | undefined = task
+  const dependencies = {
+    store: { getWorkspaceDirectory: () => directory, getTask: (id: string) => id === 'registered' ? current : undefined },
+    agentProcesses: { isTaskActive: () => false }
+  } as unknown as Parameters<typeof worktreeInventory>[0]
+  const inspect = () => worktreeInventory(dependencies, project, 'w')
+  const remove = () => worktreeInventory(dependencies, project, 'w', { taskId: 'registered', branch: checkout.branchName })
+  expect((await inspect())[0].reason).toBe('In use')
+  task.status = 'succeeded'
+  expect(cleanupDue(project, task, 86400099)).toBe(false)
+  expect(cleanupDue(project, task, 86400100)).toBe(true)
+  expect((await inspect())[0].bytes).toBeGreaterThan(0)
+  await writeFile(join(checkout.cwd, 'local.txt'), 'keep')
+  await expect(remove()).rejects.toThrow('Uncommitted')
+  await rm(join(checkout.cwd, 'local.txt'))
+  current = undefined
+  git(repo, 'worktree', 'add', '-b', 'manual', join(worktrees, 'manual'))
+  expect((await inspect()).find(row => row.taskId === 'manual')?.reason).toBe('Ownership unverified')
+  await remove()
+  expect(existsSync(checkout.cwd)).toBe(false)
+  expect(git(repo, 'branch', '--list', checkout.branchName)).toBe(checkout.branchName)
+})
 
 async function fixture(initialCommit = true) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'anvil-git-delivery-')))

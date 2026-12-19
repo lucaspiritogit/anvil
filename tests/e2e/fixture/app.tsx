@@ -1,6 +1,8 @@
 import { DEFAULT_CREW_DEFAULTS } from '@anvil/protocol/crews'
 import { pageTaskEvents } from './task-events'
 import { fixtureAccounts } from './accounts'
+import { loadRecording, recordings } from './replay'
+import { chooseCapture, ReplayControls } from './ReplayControls'
 import React, { useState } from 'react'
 import { useTaskIssues } from '../../../apps/web/src/hooks/use-task-issues'
 import { createRoot } from 'react-dom/client'
@@ -59,6 +61,7 @@ let tasks: Task[] = [
   { ...base, id: 'failed', title: 'Retry provider setup', prompt: 'Retry provider setup', projectId: projects[1].id, status: 'failed', deliveryStatus: 'agent_failed', reviewedAt: undefined },
   { ...base, id: 'settled', title: 'Clean up old logs', prompt: 'Clean up old logs', settledAt: now - 60000 }
 ]
+if (query.has('incremental')) tasks = tasks.map(task => task.id === 'review' ? { ...task, headCommit: 'a'.repeat(40) } : task)
 if (query.has('usage')) {
   tasks = tasks.map((task) => task.id === 'approved'
     ? { ...task, startedAt: now, inputTokens: 126268, outputTokens: 1759, totalTokens: 128027, costUsd: 12.34 }
@@ -148,6 +151,11 @@ window.addEventListener('fixture:remove-project', (event) => {
   projects = projects.filter((project) => project.id !== id)
   window.dispatchEvent(new CustomEvent('fixture:projects-changed', { detail: projects }))
 })
+const replayName = query.get('replay')
+const trace = replayName === 'captured' ? loadRecording(await chooseCapture(), tasks.find(task => task.id === 'output')!, Date.now())
+  : replayName && Object.hasOwn(recordings, replayName)
+  ? loadRecording(recordings[replayName], tasks.find(task => task.id === 'output')!, now) : undefined
+if (trace) tasks = [trace.initial]
 const updates = new Set<(task: Task) => void>()
 const update = (task: Task): Task => {
   tasks = tasks.map((item) => item.id === task.id ? task : item)
@@ -256,6 +264,7 @@ const crewHistory = (taskId: string, size: number): TaskEvent[] => Array.from({ 
   return { ...common, id: `crew-${index}`, category: 'message', text: `## Progress ${index}\n\n${Array.from({ length: 12 }, (_, line) => `- Updated [File${line}.tsx](apps/web/src/components/File${line}.tsx:${line}) so that \`value${line}\` is **memoized** and _stable_ across renders, see https://example.com/docs/${line}`).join('\n')}\n\n| File | Change | Notes |\n| --- | --- | --- |\n${Array.from({ length: 8 }, (_, line) => `| \`File${line}.tsx\` | +${line} −${line} | ${'note '.repeat(6)} |`).join('\n')}\n\n\`\`\`ts\n${Array.from({ length: 20 }, (_, line) => `const value${line} = compute(${line})`).join('\n')}\n\`\`\`` }
 })
 const events = (taskId: string): TaskEvent[] => {
+  if (trace) return []
   if (query.has('crewHistory')) return crewHistory(taskId, Number(query.get('crewHistory')))
   if (query.has('historySize')) return Array.from({ length: Number(query.get('historySize')) }, (_, index) => ({
     id: `history-${index + 1}`, taskId, ts: index, stream: 'stdout', kind: 'output', category: 'message',
@@ -796,6 +805,8 @@ window.anvil = {
     gitStatus: async (id) => ({ isRepository: true, repoRoot: projects.find((project) => project.id === id)!.path, gitAvailable: true, pathExists: true }),
     gitInit: async (id) => window.anvil.projects.gitStatus(id),
     githubOwner: async (projectId: string) => query.has('githubAvatars') && projectId === projects[0]?.id ? 'anvil-org' : null,
+    worktrees: async () => [],
+    cleanWorktree: async () => {},
     branches: async (projectId) => ({ currentBranch: projectBranches[projectId] ?? 'main', branches: [
       { name: 'main', checkedOut: (projectBranches[projectId] ?? 'main') === 'main' },
       { name: 'feature/composer', checkedOut: projectBranches[projectId] === 'feature/composer' },
@@ -1022,6 +1033,7 @@ window.anvil = {
   },
   connections: {
     status: async () => structuredClone(connectionStatus),
+    test: async () => ({ ...connectionStatus, tailscaleCheck: { checkedAt: Date.now(), result: 'verified' as const } }),
     configure: async ({ tailscaleHttps }: ConnectionsConfigure) => {
       window.connectionsTest.calls.push({
         ...(tailscaleHttps !== undefined ? { tailscaleHttps } : {}),
@@ -1042,7 +1054,8 @@ window.anvil = {
           window.connectionsTest.failNextRebind = false
           connectionStatus = { ...connectionStatus, tailscaleHttps: false, pending: false, error: 'Port unavailable for testing' }
         } else {
-          connectionStatus = { ...connectionStatus, tailscaleHttps: nextTailscale, pending: false, error: undefined }
+          connectionStatus = { ...connectionStatus, tailscaleHttps: nextTailscale, pending: false, error: undefined,
+            tailscaleUrl: nextTailscale ? 'https://host.tailnet.ts.net' : undefined }
         }
         window.dispatchEvent(new CustomEvent('fixture:connections-changed', {
           detail: { workspaceId: selectedWorkspace, status: structuredClone(connectionStatus) }
@@ -1129,7 +1142,8 @@ window.anvil = {
         : undefined
       const localCheckout = !project || input.checkoutMode === 'local'
       const task: Task = {
-        ...base, ...input, workspaceId: input.workspaceId ?? selectedWorkspace, id, title: input.runTitle || input.prompt || 'Image task',
+          ...base, ...input, workspaceId: input.workspaceId ?? selectedWorkspace, id, title: input.runTitle || input.prompt || 'Image task',
+          ...(input.branchOf ? { origin: { ...input.branchOf, title: tasks.find(task => task.id === input.branchOf?.taskId)?.title ?? 'Source' } } : {}),
         projectId: input.projectId,
         checkoutMode: localCheckout ? 'local' : 'worktree',
         status: input.kind === 'session' && !input.prompt ? 'succeeded' : 'running',
@@ -1194,8 +1208,22 @@ window.anvil = {
       }
       return pageTaskEvents(taskHistory(input.taskId), input)
     },
+    handoff: async () => ({ objective: 'Review the sidebar', memory: '', recentTurns: [] }),
+    checkpoints: async taskId => query.has('incremental') ? ['Stage · implement', 'Before follow-up', 'Task started'].map((label, index) => ({
+      id: 'checkpoint-' + index, taskId, label, createdAt: now - index * 1000, sequence: 3 - index, commit: String(index).repeat(40)
+    })) : [],
+    checkpoint: async taskId => ({ taskId, id: 'manual', label: 'Manual', createdAt: Date.now(), sequence: 0, commit: null }),
+    restore: async ({ taskId }) => tasks.find(item => item.id === taskId)!,
     usageTurns: async () => [],
     pipeline: async () => null,
+    compare: async ({ from }) => from === 'baseline' ? { patch: '', commits: [] } : reviewDiff,
+    reviewFile: async ({ taskId, path, fingerprint, viewed, completedHead }) => {
+      const task = tasks.find(item => item.id === taskId)!
+      const files = { ...task.reviewState?.files }
+      if (viewed) files[path] = fingerprint
+      else delete files[path]
+      update({ ...task, reviewState: { files, baseline: completedHead ?? task.reviewState?.baseline } })
+    },
     diff: async () => {
       diffRequests += 1
       if (query.has('diffFailure') && diffRequests === 1) throw new Error('Could not load the task diff')
@@ -1320,6 +1348,7 @@ window.anvil = {
       return () => window.removeEventListener('fixture:output', receive)
     },
     onUpdated: (listener: (task: Task) => void) => { updates.add(listener); return () => updates.delete(listener) },
+    onRewound: () => () => undefined,
     onDeleted: () => () => undefined,
     delete: async (taskId: string) => {
       if (query.has('deleteFailure')) throw new Error('Deletion failed for testing')
@@ -1342,6 +1371,13 @@ window.anvil = {
     unarchive: async (taskId: string) => {
       const task = tasks.find((item) => item.id === taskId)!
       return update({ ...task, settledAt: undefined, unarchivedAt: Date.now() })
+    },
+    triage: async ({ taskId, activityAt, read, snoozedUntil }) => {
+      const task = tasks.find((item) => item.id === taskId)!
+      const triage = { ...task.triage }
+      if (read !== undefined) triage.seenAt = read ? activityAt : 0
+      if (snoozedUntil !== undefined) triage.snoozedUntil = snoozedUntil
+      return update({ ...task, triage })
     },
     settle: async (taskId: string) => {
       if (query.has('settleFailure')) throw new Error('Settlement failed for testing')
@@ -1420,7 +1456,7 @@ const outputTask = tasks.find((task) => task.id === outputTaskId) ?? tasks.find(
 const stopInitialView = useStore.subscribe((state) => {
   if (!state.ready) return
   stopInitialView()
-  if (query.get('scenario') === 'output') {
+  if (trace || query.get('scenario') === 'output') {
     useStore.setState({ activeProjectId: outputTask.projectId, view: { kind: 'task', taskId: outputTask.id } })
   } else if (query.get('scenario') === 'review') {
     useStore.setState({ activeProjectId: projects[0].id, view: { kind: 'task', taskId: 'review' } })
@@ -1452,4 +1488,6 @@ function WorkspaceControls(): React.JSX.Element {
     <button onClick={() => void window.workspaceTest.create(name)}>Create test workspace</button>
   </div>
 }
-createRoot(document.getElementById('root')!).render(query.has('issuesRefresh') ? <IssuesRefreshFixture /> : <><App />{query.has('workspaces') && <WorkspaceControls />}</>)
+createRoot(document.getElementById('root')!).render(trace
+  ? <div className="flex h-full flex-col"><ReplayControls trace={trace} update={update} /><div className="min-h-0 flex-1"><App /></div></div>
+  : query.has('issuesRefresh') ? <IssuesRefreshFixture /> : <><App />{query.has('workspaces') && <WorkspaceControls />}</>)

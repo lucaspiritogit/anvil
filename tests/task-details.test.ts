@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { checkoutLabel, patchFileStats, planProgress, planProgressLabel, tokenShares } from '../apps/web/src/components/task-details'
+import { checkoutLabel, inputMix, patchFileStats, planProgress, planProgressLabel, tokenShares, usageByStage } from '../apps/web/src/components/task-details'
 
 describe('planProgressLabel', () => {
   test('counts complete issues and falls back to Details without a plan', () => {
@@ -50,6 +50,19 @@ describe('patchFileStats', () => {
 })
 
 describe('tokenShares', () => {
+  test('mixed providers count cached tokens once and distinguish unknown cache ratios', () => {
+    expect(inputMix(200, 120, 40, 300)).toEqual({ fresh: 140, cacheShare: 120 / 260 })
+    expect(inputMix(0, 0, 0, 0).cacheShare).toBeNull()
+  })
+
+  test('turns are grouped by stage and unknown costs stay unknown', () => {
+    const turn = { id: '1', taskId: 't', agentId: 'codex', model: null, workerId: null, startedAt: 1, updatedAt: 2,
+      totalTokens: 10, inputTokens: 8, outputTokens: 2, cachedTokens: 0, costUsd: null }
+    expect(usageByStage([turn, { ...turn, stage: 'plan', costUsd: 0.25 }, { ...turn, stage: 'plan' }])).toEqual([
+      { name: 'Other turns', total: 10, turns: 1, cost: null },
+      { name: 'plan', total: 20, turns: 2, cost: 0.25 }
+    ])
+  })
   test('separates cached input for Codex only', () => {
     expect(tokenShares({ agentId: 'codex', inputTokens: 100, outputTokens: 20, cachedTokens: 60 }).map((share) => share.tokens)).toEqual([40, 20, 60])
     expect(tokenShares({ agentId: 'claude', inputTokens: 100, outputTokens: 20, cachedTokens: 60 }).map((share) => share.tokens)).toEqual([100, 20, 60])

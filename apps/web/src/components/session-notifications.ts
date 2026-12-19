@@ -3,7 +3,8 @@ import type { CenterView, TaskPanel } from '../state/store'
 import { dismissToast, showToast, useToasts } from '../state/toasts'
 import { taskName } from '../task-name'
 
-export function sessionRunAttention(task: Task) {
+export function sessionRunAttention(task: Task, now = Date.now()) {
+  if ((task.triage?.snoozedUntil ?? 0) > now) return undefined
   if (!task.parentTaskId || task.settledAt !== undefined || task.status === 'cancelled') return
   if (task.status === 'pending' && task.factoryRun?.waitingFor) return 'needs-input'
   if (task.status === 'failed') return 'failed'

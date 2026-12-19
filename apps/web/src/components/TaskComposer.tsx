@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import type { JSX } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../icons'
@@ -10,7 +11,8 @@ import { ComposerFilePicker } from './ComposerFilePicker'
 import { ComposerSlashPicker } from './ComposerSlashPicker'
 import { useComposerSlashCommands, type SlashSetting } from '../state/composer-slash-commands'
 import { useComposerFileMentions } from '../state/composer-file-mentions'
-import { useTaskComposerDraft } from '../state/task-composer-drafts'
+import { useTaskComposerDraft, withTerminalContext } from '../state/task-composer-drafts'
+import { TerminalContext } from './TerminalContext'
 import { useComposerAttachments } from '../state/composer-attachments'
 import { cn } from '../ui'
 import { useComposerMode } from './ComposerMode'
@@ -137,7 +139,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree'
   const worktreeUnavailable = isolated && (gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
-  const crewUnavailable = !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agent.executionProtocol ? `${agent.label} cannot run in a crew` : undefined
+  const crewUnavailable = !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
   const pattern = crewUnavailable ? 'single' : prefixed?.pattern ?? crewPattern
@@ -195,7 +197,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         agentId: primary.agentId,
         checkoutMode: projectId ? checkoutMode : 'local',
         ...(isolated && gitStatus?.isRepository !== false && startBase ? { startBase } : {}),
-        prompt: requestPrompt,
+        prompt: withTerminalContext(requestPrompt, draft.terminal),
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
         model: primary.model,
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
@@ -286,6 +288,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         }}
       >
         <fieldset disabled={busy} className="min-w-0">
+          <TerminalContext draft={draft} input={promptRef} disabled={busy} />
           <textarea
             aria-label="Task prompt"
             ref={promptRef}

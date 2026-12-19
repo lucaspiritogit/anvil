@@ -188,6 +188,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     }
   }
   const openTaskTools = async (taskId: string, selection: { issueTracker: boolean; workerId?: string } = { issueTracker: true }) => {
+    if (store.getTask(taskId)?.origin?.kind === 'side') return { mcpServers: [], close: async () => {} }
     if (selection.workerId) return openWorkerTools(taskId, selection.workerId)
     const issueConnection = selection.issueTracker ? await issueTools.open(taskId) : undefined
     let browserConnection: BrowserCapabilityConnection | undefined

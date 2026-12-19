@@ -142,6 +142,7 @@ test('changing the Tailscale HTTPS port restarts Tailscale on the new port', asy
   let tailscaleEnabled = false
   const tailscale: TailscaleConnection = {
     status: () => ({ tailscaleHttps: tailscaleEnabled }),
+    async test() {},
     async configure(enabled, port) {
       calls.push([enabled, port])
       tailscaleEnabled = enabled

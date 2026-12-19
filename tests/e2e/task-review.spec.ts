@@ -1,5 +1,28 @@
 import { expect, test } from '@playwright/test'
 
+test('review filters and navigates unviewed files and compares with a saved review', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=review&incremental')
+  await page.getByRole('tab', { name: /^Changes/ }).click()
+  const review = page.getByRole('region', { name: 'Code changes' })
+  const list = review.getByRole('navigation', { name: 'Changed files' })
+  await list.getByRole('checkbox', { name: 'Viewed README.md' }).check()
+  await review.getByRole('button', { name: 'Unviewed only' }).click()
+  await expect(review.getByRole('region', { name: 'README.md' })).toHaveCount(0)
+  await review.getByRole('button', { name: 'Next unviewed file' }).click()
+  await expect(review.getByRole('region', { name: 'src/sidebar.ts' })).toBeInViewport()
+  await list.getByRole('checkbox', { name: 'Viewed src/sidebar.ts' }).check()
+  await expect(review.getByText('Last reviewed aaaaaaa')).toBeVisible()
+  await review.getByLabel('Review range').selectOption('baseline')
+  await expect(review.getByText('No file changes in this range.')).toBeVisible()
+  await review.getByLabel('Review range').selectOption('')
+  await expect(review.getByText('2 of 2 viewed')).toBeVisible()
+  await review.getByLabel('Review range').selectOption('latest-stage')
+  await expect(review.getByText('0 of 2 viewed')).toBeVisible()
+  await review.getByLabel('Review range').selectOption('checkpoint-2')
+  await review.getByLabel('End checkpoint').selectOption('checkpoint-0')
+  await expect(review.getByText('Comparison only', { exact: false })).toBeVisible()
+})
+
 test('review gives Pierre the full width, with per-file viewed state and a preserved output draft', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   const errors: string[] = []

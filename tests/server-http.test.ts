@@ -269,10 +269,11 @@ test('loopback proxies with an external origin, such as Tailscale Serve, still g
   mkdirSync(join(rendererDirectory, 'assets'))
   writeFileSync(join(rendererDirectory, 'assets', 'index-def456.js'), script)
   const http = createAnvilHttpServer(registerTestIpc(), {
-    version: 'test', rendererDirectory, externalOrigin: 'https://anvil.tailnet.ts.net',
+    version: 'test', rendererDirectory, externalOrigin: 'https://anvil.tailnet.ts.net', endpointId: 'current',
   })
   const url = await http.listen(0)
   onTestCleanup(() => http.close())
+  expect((await fetch(`${url}/health`)).headers.get('X-Anvil-Endpoint')).toBe('current')
   const encoding = await new Promise<string | undefined>((resolve, reject) => {
     const probe = request(`${url}/assets/index-def456.js`, { headers: {
       Host: 'anvil.tailnet.ts.net', 'Accept-Encoding': 'gzip',

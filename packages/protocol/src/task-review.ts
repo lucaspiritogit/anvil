@@ -18,7 +18,7 @@ export function taskActivityAt(task: Task): number {
 export function isTaskFinishedUnseen(task: Task, seenAt: number | undefined): boolean {
   if (task.settledAt !== undefined || isTaskWorking(task)) return false
   if (task.status !== 'succeeded' && task.status !== 'failed') return false
-  return taskActivityAt(task) > (seenAt ?? 0)
+  return taskActivityAt(task) > (task.triage?.seenAt ?? seenAt ?? 0)
 }
 
 export type TaskInboxGroup = 'needs-you' | 'working' | 'done'

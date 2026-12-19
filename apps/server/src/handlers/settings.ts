@@ -115,6 +115,12 @@ export function registerConnectionsHandlers(
     store.getSettings(workspaceId)
     return snapshot()
   })
+  ipc.handle('connections:test', async (workspaceId) => {
+    if (closed || pending || !tailscale?.status().tailscaleHttps) throw new Error('Wait for Tailscale HTTPS to start before testing.')
+    if (store.getActiveWorkspace().id !== workspaceId) throw new Error('Workspace changed. Reload Connections and try again.')
+    await tailscale.test()
+    return publish(workspaceId)
+  })
   ipc.handle('connections:configure', async ({ workspaceId, tailscaleHttps, tailscaleHttpsPort }, context) => {
     if (closed) throw new Error('Anvil server is closing.')
     if (pending) throw new Error('Connection settings are still changing. Try again when the change finishes.')

@@ -56,7 +56,7 @@ function TerminalSession({ projectId, taskId, active, visible, onExit }: {
     <div className={cn('min-h-0 flex-1 flex-col', active ? 'flex' : 'hidden')}>
       {error ? <p role="alert" className="p-3 text-xs text-danger">Could not open the {projectId ? 'project ' : ''}terminal. Close the session and try again.</p>
         : sessionId ? <>
-          <GhosttyTerminal key={sessionId} sessionId={sessionId} visible={visible && active} className="min-h-0 flex-1"
+          <GhosttyTerminal key={sessionId} sessionId={sessionId} allowContext visible={visible && active} className="min-h-0 flex-1"
             onExit={(code) => { setExited(true); onExit(code) }} />
           <div className="hidden shrink-0 [@media(pointer:coarse)]:block">
             <TerminalCommandInput key={sessionId} sessionId={sessionId} disabled={exited} />

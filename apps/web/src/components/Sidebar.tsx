@@ -81,12 +81,13 @@ const FILTER_ICONS: Record<SidebarFilter, SidebarGlyphName> = {
   all: 'all',
   active: 'running',
   'needs-you': 'needs-input',
-  done: 'done'
+  done: 'done',
+  snoozed: 'snoozed'
 }
 
 function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; counts: Record<SidebarFilter, number>; onChange: (filter: SidebarFilter) => void }): JSX.Element {
   return (
-    <div role="tablist" aria-label="Filter sessions and tasks" className="mr-1 grid min-w-0 flex-1 grid-cols-4 gap-0.5 border-r border-line pr-1">
+    <div role="tablist" aria-label="Filter sessions and tasks" className="mr-1 grid min-w-0 flex-1 grid-cols-5 gap-0.5 border-r border-line pr-1">
       {SIDEBAR_FILTERS.map((option) => {
         const selected = option.id === filter
         const count = counts[option.id]
@@ -156,8 +157,8 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
 
   const snapshots = useSidebarIssueSnapshots(false)
   const tree = useMemo(() => sidebarTree({
-    workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt
-  }), [workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt])
+    workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt, now
+  }), [workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt, now])
   const toggleSession = useCallback((sessionId: string) => setCollapsed((previous) => {
     const next = new Set(previous)
     if (!next.delete(sessionId)) next.add(sessionId)

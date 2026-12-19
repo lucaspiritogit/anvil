@@ -1,4 +1,7 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { budgetBlock, requireBudget } from './budget'
+import { captureCheckpoint } from './checkpoints'
+import { resetProviderSession } from './provider-session'
 import { activeAssignment, advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
@@ -25,7 +28,7 @@ interface TaskRetry {
 }
 
 export interface TaskExecution {
-  initializeTask(taskId: string, projectPath: string, settings?: Pick<TaskExecutionState, 'reasoningEffort' | 'hasImages' | 'hasAttachments' | 'factory' | 'routing'>): TaskExecutionState
+  initializeTask(taskId: string, projectPath: string, settings?: Pick<TaskExecutionState, 'reasoningEffort' | 'hasImages' | 'hasAttachments' | 'factory'>): TaskExecutionState
   resumeTask(taskId: string): TaskExecutionState
   acceptTaskResume(taskId: string): void
   rollbackTaskResume(taskId: string, previousState: TaskExecutionState): void
@@ -240,7 +243,7 @@ export function registerTaskExecution(
             taskId: task.id, issueId: state.currentIssueId ?? undefined,
             workspace: resolveTaskWorkspace(store, task.id), agent, cwd: task.cwd,
             ...(project ? { projectPath: project.path } : {}), model: task.model, reasoningEffort: state.reasoningEffort,
-            readOnly: factoryReadOnly(state.factory) || task.kind === 'session' && agent.executionProtocol === 'codex-app-server',
+            readOnly: task.origin?.kind === 'side' || factoryReadOnly(state.factory) || task.kind === 'session' && agentCapabilities(agent).readOnlyLead,
             issueTracker: !local,
             resumeSessionId: sessionId,
             autoCompact: shouldCompactContext(store.getTask(task.id) ?? task, store.getSettings(task.workspaceId)),
@@ -323,6 +326,8 @@ export function registerTaskExecution(
           store.saveTaskExecution(state)
           throw Error('The worker reported no tool calls or file changes for an edit assignment. Inspect the output and retry the stage.')
         }
+        await captureCheckpoint({ store, gitDelivery }, initialTask, 'Stage · ' + state.factory.run.stage)
+        check()
         const factory = advanceFactory(state.factory, info.result?.output ?? '')
         const phase = factory.run.waitingFor ? 'blocked' : factory.run.stage === 'end' ? 'complete' : 'working'
         const assignment = activeAssignment(factory)
@@ -335,7 +340,7 @@ export function registerTaskExecution(
         }
         if (factory.run.stage !== 'end') {
           const task = store.updateTask(info.taskId, {
-            ...assignment, sessionId: undefined, contextUsed: null, contextSize: null, contextCompactionError: null
+            ...assignment, ...resetProviderSession()
           })!
           const reason = budgetBlock(store, task)
           if (reason) {
@@ -435,7 +440,7 @@ export function registerTaskExecution(
     requireBudget(store, task)
     const agent = getAgent(task.agentId)
     if (!agent) throw new Error(`Unknown agent: ${task.agentId}`)
-    const resumeSessionId = task.sessionId && (agent.executionProtocol || agent.resumeArgs) ? task.sessionId : undefined
+    const resumeSessionId = task.sessionId && agentCapabilities(agent).resume ? task.sessionId : undefined
     const prompt = resumeSessionId ? options.prompt : freshSessionPrompt(task, options.prompt)
     requireProjectCheckoutAvailable(store, task, true)
     let resolveExit!: (info: ExitInfo) => void

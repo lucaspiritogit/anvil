@@ -1,4 +1,8 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { requireBudget } from './budget'
+import { captureCheckpoint } from './checkpoints'
+import { buildHandoff } from './handoff'
+import { beginProviderTurn } from './provider-session'
 import type { GateDecision, SessionRouting } from '@anvil/protocol/factories'
 import { activeAssignment, factoryReadOnly, replyToFactory, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
@@ -11,7 +15,7 @@ import { installDependencies } from './setup'
 import { requireProjectCheckoutAvailable, usesManagedWorktree } from './checkout'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { promptWithAttachments } from '../task-attachment-storage'
-import { SESSION_CONTEXT_REFRESHED, type SessionTurn } from './session-context'
+import { handoffPrompt, SESSION_CONTEXT_REFRESHED, type SessionTurn } from './session-context'
 
 interface ResumeOptions {
   check: (expected?: Task) => Task
@@ -40,7 +44,7 @@ export async function resumeTaskTurn(
   if (task.settledAt !== undefined) throw new Error('This task is archived and cannot be resumed')
   let agent = getAgent(task.agentId)
   if (!agent) throw new Error(`Unknown agent: ${task.agentId}`)
-  if (task.sessionId && !agent.executionProtocol && !agent.resumeArgs) throw new Error('This agent cannot resume its saved session')
+  if (task.sessionId && !agentCapabilities(agent).resume) throw new Error('This agent cannot resume its saved session')
   const project = store.getProjects(task?.workspaceId).find((item) => item.id === task.projectId)
   if (task.projectId !== undefined && !project) throw new Error('Project not found')
   if (!project && planned) throw new Error('Tasks without a project run in a local directory')
@@ -77,7 +81,7 @@ export async function resumeTaskTurn(
       }
     } else if (project && usesManagedWorktree(task)) {
       guard()
-      const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined
+      const base = task.origin?.base ?? (task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase) : undefined)
       const prepared = await gitDelivery.prepareBranch(project.path, task.id, () => { guard() }, base)
       location = { cwd: prepared.cwd, baseCommit: prepared.baseCommit, baseBranch: prepared.baseBranch, branchName: prepared.branchName }
       // Retain the temporary checkout even if dispatch is interrupted. The
@@ -94,7 +98,11 @@ export async function resumeTaskTurn(
     }
     const current = guard()
     requireBudget(store, current)
+    await captureCheckpoint({ store, gitDelivery }, { ...current, ...location }, 'Before follow-up')
+    guard()
     const previousState = store.getTaskExecution(task.id)
+    const conversation = settings?.routing ? store.getConversationState(task.id) : undefined
+    let providerTurn: ReturnType<typeof beginProviderTurn> | undefined
     let running: Task | undefined
     const newWorker = settings?.gateDecision !== undefined
     let turn: SessionTurn | undefined
@@ -104,7 +112,6 @@ export async function resumeTaskTurn(
       if (state && settings) {
         const factory = state.factory
         if (settings.reasoningEffort !== undefined) state = { ...state, reasoningEffort: settings.reasoningEffort }
-        if (settings.routing) state = { ...state, routing: settings.routing }
         if (settings.factoryReply && factory && factory.run.stage !== 'end') {
           const next = replyToFactory(factory, settings.factoryReply, settings.gateDecision)
           const assignment = activeAssignment(next)
@@ -121,21 +128,24 @@ export async function resumeTaskTurn(
         ? stagePrompt({ ...current, ...assignment }, state.factory, current.prompt)
         : prompt(current, state)
       turn = session?.(current, request)
-      const message = turn?.prompt ?? request
-      const resumeSessionId = turn?.fresh || newWorker ? undefined : current.sessionId
+      const rejoining = !turn && !current.sessionId && !state?.factory && current.kind !== 'session'
+      const message = turn?.prompt ?? (rejoining ? [handoffPrompt(buildHandoff(store, current)), 'Current request:', request].join('\n') : request)
+      providerTurn = beginProviderTurn(current, { newWorker, conversation: !!turn, fresh: !!turn?.fresh })
+      const { resumeSessionId, patch } = providerTurn
       const managed = usesManagedWorktree(current) && Boolean(location.branchName ?? current.branchName)
       const guidance = managed ? GIT_SYSTEM_PROMPT : ''
       const basePrompt = guidance && gitInstructions ? `${guidance}\n\n${message}` : message
       const executionPrompt = resumeSessionId ? basePrompt : promptWithAttachments(basePrompt, attachments)
       const fallbackPrompt = promptWithAttachments(turn?.briefing ?? basePrompt, attachments)
       guard()
-      running = store.updateTask(task.id, {
-        ...(newWorker ? { sessionId: undefined, contextUsed: null, contextSize: null } : {}),
-        ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), ...assignment,
-        status: 'running', endedAt: undefined, exitCode: null, error: undefined,
-        deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined,
-        ...(turn ? { sessionTurns: (current.sessionTurns ?? 0) + 1 } : {})
-      })!
+      running = store.transaction(() => {
+        if (conversation && settings?.routing) store.saveConversationState(task.id, { ...conversation, routing: settings.routing })
+        return store.updateTask(task.id, {
+          ...patch, ...location, ...(settings?.model !== undefined ? { model: settings.model } : {}), ...assignment,
+          status: 'running', endedAt: undefined, exitCode: null, error: undefined,
+          deliveryStatus: managed ? 'working' : 'unavailable', deliveryError: undefined
+        })!
+      }, current.workspaceId)
       // No scheduled callback: startup errors return to the invoking handler.
       await agentProcesses.startResumed({
         workspace,
@@ -145,7 +155,7 @@ export async function resumeTaskTurn(
         },
         taskId: task.id, issueId: state?.currentIssueId ?? undefined, agent, cwd: running.cwd,
         ...(project ? { projectPath: project.path } : {}), model: running.model, reasoningEffort: state?.reasoningEffort,
-        readOnly: factoryReadOnly(state?.factory) || current.kind === 'session' && agent.executionProtocol === 'codex-app-server',
+        readOnly: current.origin?.kind === 'side' || factoryReadOnly(state?.factory) || current.kind === 'session' && agentCapabilities(agent).readOnlyLead,
         issueTracker: planned && !state?.factory,
         resumeSessionId,
         autoCompact: shouldCompactContext(current, store.getSettings(current.workspaceId)),
@@ -168,10 +178,10 @@ export async function resumeTaskTurn(
             if (rollbackExecution) rollbackExecution(task.id, previousState)
             else store.saveTaskExecution(previousState)
           }
-          const saved = turn?.fresh || newWorker ? current : latest
+          if (conversation && running) store.saveConversationState(task.id, conversation)
           return store.updateTask(task.id, {
-            ...current, ...location, model: current.model, title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName, sessionId: saved.sessionId,
-            contextUsed: saved.contextUsed, contextSize: saved.contextSize, contextCompactionError: latest.contextCompactionError, sessionTurns: current.sessionTurns,
+            ...current, ...location, ...providerTurn?.rollback(latest),
+            title: latest.title, titlePending: latest.titlePending, branchName: latest.branchName,
             inputTokens: latest.inputTokens, outputTokens: latest.outputTokens, cachedTokens: latest.cachedTokens,
             totalTokens: latest.totalTokens, costUsd: latest.costUsd
           }, current)!

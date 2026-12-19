@@ -1,6 +1,9 @@
 import { IssueTracker } from './anvil-issue-tracker/tracker'
 import { WorkspaceStorage, type AnvilDatabase, type WorkspaceConnection } from './workspace-storage'
 import { sqliteTransaction } from './sqlite-transaction'
+import type { TaskConversationState } from '@anvil/protocol/types'
+import { migrateConversationState, readConversationState, writeConversationState } from './tasks/conversation-state'
+import { resetProviderSession } from './tasks/provider-session'
 import { moveWorkspaceDirectory, relocateTaskPaths } from './workspace-directories'
 import { resolveWorkspaceDirectory } from '@anvil/app-data'
 import { normalizeWorkspaceName, readRootConfig, writeRootConfig, type RootConfig } from './root-config'
@@ -153,6 +156,7 @@ function toProject(row: ProjectRow): Project {
     finishOnPush: row.finishOnPush,
     shipPushes: row.shipPushes,
     ...(row.checkCommand === null ? {} : { checkCommand: row.checkCommand }),
+    ...(row.worktreeProfile ? { worktreeProfile: row.worktreeProfile } : {}),
     ...(row.setupCommand === null ? {} : { setupCommand: row.setupCommand }),
     ...(row.autoSetup ? {} : { autoSetup: false }),
     ...(row.autoShip ? { autoShip: true } : {}),
@@ -184,6 +188,8 @@ function toTask(row: TaskRow): Task {
     ...(row.workingStartedAt === null ? {} : { workingStartedAt: row.workingStartedAt }),
     ...(row.endedAt === null ? {} : { endedAt: row.endedAt }),
     ...(row.reviewedAt === null ? {} : { reviewedAt: row.reviewedAt }),
+    ...(row.reviewState ? { reviewState: row.reviewState } : {}),
+    ...(row.triage ? { triage: row.triage } : {}),
     ...(row.settledAt === null ? {} : { settledAt: row.settledAt }),
     ...(row.unarchivedAt === null ? {} : { unarchivedAt: row.unarchivedAt }),
     exitCode: row.exitCode,
@@ -215,6 +221,7 @@ function toTask(row: TaskRow): Task {
     deletions: row.deletions,
     ...(row.deliveryError === null ? {} : { deliveryError: row.deliveryError }),
     ...(row.sessionId === null ? {} : { sessionId: row.sessionId }),
+    ...(row.origin ? { origin: row.origin } : {}),
     ...(row.sessionNotes === null ? {} : { sessionNotes: row.sessionNotes }),
     ...(row.sessionTurns ? { sessionTurns: row.sessionTurns } : {})
   }
@@ -344,6 +351,8 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     workingTimeMs: task.workingTimeMs ?? 0,
     workingStartedAt: task.workingStartedAt ?? null,
     reviewedAt: task.reviewedAt ?? null,
+    reviewState: task.reviewState ?? null,
+    triage: task.triage ?? null,
     settledAt: task.settledAt ?? null,
     unarchivedAt: task.unarchivedAt ?? null,
     exitCode: task.exitCode ?? null,
@@ -362,6 +371,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     contextSize: task.contextSize ?? null,
     contextCompactionError: task.contextCompactionError ?? null,
     sessionId: task.sessionId ?? null,
+    origin: task.origin ?? null,
     sessionNotes: task.sessionNotes ?? null,
     sessionTurns: task.sessionTurns ?? 0,
     promptQueue: task.promptQueue?.length ? task.promptQueue : null
@@ -773,13 +783,13 @@ export class Store {
 
   updateProject(
     id: string,
-    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup'>> & { checkCommand?: string | null; setupCommand?: string | null; shipBranch?: string | null },
+    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup' | 'worktreeProfile'>> & { checkCommand?: string | null; setupCommand?: string | null; shipBranch?: string | null },
     workspaceId = this.getActiveWorkspace().id
   ): Project | undefined {
     const db = this.workspaceConnection(workspaceId).db
     if (patch.monthlyTokenLimit === undefined && patch.monthlyCostLimitUsd === undefined && patch.finishOnPush === undefined &&
       patch.shipPushes === undefined && patch.checkCommand === undefined && patch.autoShip === undefined &&
-      patch.setupCommand === undefined && patch.autoSetup === undefined && patch.shipBranch === undefined) {
+      patch.worktreeProfile === undefined && patch.setupCommand === undefined && patch.autoSetup === undefined && patch.shipBranch === undefined) {
       return this.getProjects(workspaceId).find((project) => project.id === id)
     }
     db.update(projects).set({
@@ -790,6 +800,7 @@ export class Store {
       checkCommand: patch.checkCommand === undefined ? undefined : patch.checkCommand?.trim() || null,
       setupCommand: patch.setupCommand === undefined ? undefined : patch.setupCommand?.trim() || null,
       autoSetup: patch.autoSetup,
+      worktreeProfile: patch.worktreeProfile,
       autoShip: patch.autoShip,
       shipBranch: patch.shipBranch === undefined ? undefined : patch.shipBranch?.trim() || null
     }).where(eq(projects.id, id)).run()
@@ -1134,6 +1145,9 @@ export class Store {
       ...withoutDerived({ ...current, ...patch }),
       ...(patch.status === 'running' ? { reviewedAt: undefined, settledAt: undefined, unarchivedAt: undefined } : {})
     }
+    if (current.status !== next.status || current.deliveryStatus !== next.deliveryStatus ||
+      current.endedAt !== next.endedAt || current.startedAt !== next.startedAt || current.error !== next.error ||
+      current.deliveryError !== next.deliveryError || current.settledAt !== next.settledAt) next.triage = undefined
     if ((next.deliveryStatus === 'merge_conflict') !== (next.mergeConflict !== undefined)) {
       throw new Error('Merge conflict tasks require matching ownership metadata')
     }
@@ -1313,7 +1327,7 @@ export class Store {
     if (!this.getTask(taskId)) return []
     const rows = this.taskConnection(taskId).db
       .select({ id: taskEvents.id, sequence: taskEvents.sequence, workerId: taskEvents.workerId, ts: taskEvents.ts, media: taskEvents.media })
-      .from(taskEvents).where(and(eq(taskEvents.taskId, taskId), isNotNull(taskEvents.media)))
+      .from(taskEvents).where(and(and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false)), isNotNull(taskEvents.media)))
       .orderBy(asc(taskEvents.sequence)).all()
     let expired: Set<string> | undefined
     return rows.flatMap((row) => {
@@ -1329,7 +1343,7 @@ export class Store {
 
   private hasUserStopEvent(taskId: string): boolean {
     return !!this.taskConnection(taskId).db.select({ sequence: taskEvents.sequence }).from(taskEvents)
-      .where(and(eq(taskEvents.taskId, taskId), eq(taskEvents.text, 'Stop requested by user.'))).limit(1).get()
+      .where(and(and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false)), eq(taskEvents.text, 'Stop requested by user.'))).limit(1).get()
   }
 
   /** Bounded compatibility API for array consumers. */
@@ -1350,7 +1364,7 @@ export class Store {
     const connection = this.taskConnection(taskId)
     // Keep rows and navigation metadata in the same read snapshot.
     return sqliteTransaction(connection.sqlite, () => {
-      const scope = eq(taskEvents.taskId, taskId)
+      const scope = and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false))
       const rows = connection.db.select().from(taskEvents).where(and(scope,
         before ? lt(taskEvents.sequence, before.sequence) : after ? gt(taskEvents.sequence, after.sequence) : undefined
       )).orderBy(after ? asc(taskEvents.sequence) : desc(taskEvents.sequence)).limit(limit).all()
@@ -1382,7 +1396,7 @@ export class Store {
       ? or(inArray(taskEvents.kind, kinds as TaskEvent['kind'][]), inArray(taskEvents.category, kinds as TaskEvent['category'][]))
       : undefined
     const rows = db.select().from(taskEvents).where(and(
-      eq(taskEvents.taskId, taskId), gt(taskEvents.sequence, cursor), kindFilter,
+      and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false)), gt(taskEvents.sequence, cursor), kindFilter,
       query === undefined ? undefined : sql`instr(lower(${taskEvents.text}), lower(${query})) > 0`
     )).orderBy(asc(taskEvents.sequence)).limit(limit + 1).all()
     const hasMore = rows.length > limit
@@ -1393,11 +1407,69 @@ export class Store {
     }
   }
 
-  readConversation(taskId: string, limit: number): (Pick<TaskEvent, 'ts' | 'kind' | 'text'> & { sequence: number })[] {
+  saveCheckpoint(task: Task, label: string, commit: string | null): import('@anvil/protocol/types').TaskCheckpoint {
+    const db = this.taskConnection(task.id).db
+    const sequence = db.select({ sequence: taskEvents.sequence }).from(taskEvents).where(eq(taskEvents.taskId, task.id))
+      .orderBy(desc(taskEvents.sequence)).limit(1).get()?.sequence ?? 0
+    const excluded = db.all<{ start: number; end: number }>(sql`
+      select min(sequence) as start, max(sequence) as end from (
+        select sequence, sum(case when hidden = 0 then 1 else 0 end) over (order by sequence) as segment, hidden
+        from task_events where task_id = ${task.id}
+      ) where hidden = 1 group by segment
+    `).map(({ start, end }): [number, number] => [start, end])
+    const checkpoint = { id: randomUUID(), taskId: task.id, createdAt: Date.now(), label, commit, sequence }
+    db.insert(schema.taskCheckpoints).values({ ...checkpoint, excluded, notes: task.sessionNotes ?? null }).run()
+    return checkpoint
+  }
+
+  listCheckpoints(taskId: string): import('@anvil/protocol/types').TaskCheckpoint[] {
+    const table = schema.taskCheckpoints
+    return this.taskConnection(taskId).db.select({
+      id: table.id, taskId: table.taskId, label: table.label, createdAt: table.createdAt, commit: table.commit, sequence: table.sequence
+    }).from(table).where(eq(table.taskId, taskId)).orderBy(desc(table.createdAt), desc(sql`rowid`)).all()
+  }
+
+  private checkpointScope(taskId: string, checkpointId: string) {
+    const table = schema.taskCheckpoints
+    const row = this.taskConnection(taskId).db.select().from(table).where(and(eq(table.taskId, taskId), eq(table.id, checkpointId))).get()
+    if (!row) throw Error('Checkpoint not found')
+    const visible = and(lte(taskEvents.sequence, row.sequence),
+      ...row.excluded.map(([start, end]) => or(lt(taskEvents.sequence, start), gt(taskEvents.sequence, end))))
+    return { row, visible }
+  }
+
+  checkpointConversation(taskId: string, checkpointId: string, limit: number) {
+    const { visible } = this.checkpointScope(taskId, checkpointId)
+    return this.taskConnection(taskId).db
+      .select({ sequence: taskEvents.sequence, ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
+      .where(and(eq(taskEvents.taskId, taskId), visible, or(eq(taskEvents.kind, 'delivery'), eq(taskEvents.category, 'message'))))
+      .orderBy(desc(taskEvents.sequence)).limit(limit).all().reverse()
+  }
+
+  restoreConversation(taskId: string, checkpointId: string): Task {
+    const { row, visible } = this.checkpointScope(taskId, checkpointId)
+    const db = this.taskConnection(taskId).db
+    return this.transaction(() => {
+      db.update(taskEvents).set({ hidden: sql`not (${visible})` }).where(eq(taskEvents.taskId, taskId)).run()
+      db.delete(taskReports).where(eq(taskReports.taskId, taskId)).run()
+      this.saveTaskReport(db, taskId)
+      return this.updateTask(taskId, {
+        ...resetProviderSession(), sessionNotes: row.notes ?? undefined
+      })!
+    }, this.getTask(taskId)!.workspaceId)
+  }
+
+  checkpointNotes(taskId: string, checkpointId: string): string | undefined {
+    return this.checkpointScope(taskId, checkpointId).row.notes ?? undefined
+  }
+
+  readConversation(taskId: string, limit: number, throughSequence?: number): (Pick<TaskEvent, 'ts' | 'kind' | 'text'> & { sequence: number })[] {
     if (!this.getTask(taskId)) return []
     return this.taskConnection(taskId).db
       .select({ sequence: taskEvents.sequence, ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
-      .where(and(eq(taskEvents.taskId, taskId), or(eq(taskEvents.kind, 'delivery'), eq(taskEvents.category, 'message'))))
+      .where(and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false),
+        throughSequence === undefined ? undefined : lte(taskEvents.sequence, throughSequence),
+        or(eq(taskEvents.kind, 'delivery'), eq(taskEvents.category, 'message'))))
       .orderBy(desc(taskEvents.sequence)).limit(limit).all().reverse()
   }
 
@@ -1406,7 +1478,7 @@ export class Store {
     const messages = (order: 'first' | 'last', limit: number) => db
       .select({ sequence: taskEvents.sequence, ts: taskEvents.ts, kind: taskEvents.kind, text: taskEvents.text }).from(taskEvents)
       .where(and(
-        eq(taskEvents.taskId, taskId), lt(taskEvents.sequence, beforeSequence), eq(taskEvents.kind, 'delivery'),
+        and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false)), lt(taskEvents.sequence, beforeSequence), eq(taskEvents.kind, 'delivery'),
         sql`(${taskEvents.text} GLOB 'You:*' OR ${taskEvents.text} GLOB 'You (*):*')`
       ))
       .orderBy(order === 'first' ? asc(taskEvents.sequence) : desc(taskEvents.sequence)).limit(limit).all()
@@ -1417,7 +1489,7 @@ export class Store {
 
   private beginTaskReport(db: AnvilDatabase, taskId: string): void {
     const latest = db.select({ sequence: taskEvents.sequence }).from(taskEvents)
-      .where(eq(taskEvents.taskId, taskId)).orderBy(desc(taskEvents.sequence)).limit(1).get()
+      .where(and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false))).orderBy(desc(taskEvents.sequence)).limit(1).get()
     const afterSequence = latest?.sequence ?? 0
     db.insert(taskReports).values({ taskId, afterSequence })
       .onConflictDoUpdate({ target: taskReports.taskId, set: { afterSequence } }).run()
@@ -1432,7 +1504,7 @@ export class Store {
 
   private lastAgentMessage(db: AnvilDatabase, taskId: string, range: { after?: number; until?: number }): string | null {
     const scope = and(
-      eq(taskEvents.taskId, taskId),
+      and(eq(taskEvents.taskId, taskId), eq(taskEvents.hidden, false)),
       range.after === undefined ? undefined : gt(taskEvents.sequence, range.after),
       range.until === undefined ? undefined : lte(taskEvents.ts, range.until)
     )
@@ -1503,6 +1575,7 @@ export class Store {
     this.initializedWorkspaces.add(workspaceId)
     try {
       this.seedWorkspace(workspaceId, connection.db)
+      migrateConversationState(connection.db)
       // An open interval has no reliable end after a crash. Retain checkpoints,
       // but never turn closed-app downtime into measured work during recovery.
       connection.db.update(tasks).set({ workingStartedAt: null }).where(isNotNull(tasks.workingStartedAt)).run()
@@ -1566,6 +1639,14 @@ export class Store {
     if (this.temporaryDirectory) rmSync(this.dataDirectory, { recursive: true, force: true })
   }
 
+  getConversationState(taskId: string): TaskConversationState {
+    return readConversationState(this.taskDatabase(taskId), taskId)
+  }
+
+  saveConversationState(taskId: string, state: TaskConversationState): void {
+    writeConversationState(this.taskDatabase(taskId), taskId, state)
+  }
+
   getTaskExecution(taskId: string): TaskExecutionState | undefined {
     if (!this.getTask(taskId)) return undefined
     const db = this.taskConnection(taskId).db
@@ -1579,7 +1660,8 @@ export class Store {
       const db = this.taskConnection(state.taskId).db
       db.insert(schema.taskExecutions).values({ taskId: state.taskId, state })
         .onConflictDoUpdate({ target: schema.taskExecutions.taskId, set: { state } }).run()
-      this.updateTask(state.taskId, {})
+      this.updateTask(state.taskId, task.factoryRun?.waitingFor !== state.factory?.run.waitingFor ||
+        task.factoryRun?.stage !== state.factory?.run.stage ? { triage: undefined } : {})
       return state
     }, task.workspaceId)
   }

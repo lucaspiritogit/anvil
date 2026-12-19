@@ -163,6 +163,26 @@ you're building and why.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, storage, migrations, and
 commit conventions.
 
+### Client and session architecture
+
+The web store and client API share HTTP, streaming subscriptions, machine routing, and task history through `@anvil/client-runtime`. Provider capabilities live in `packages/protocol/src/agent-capabilities.ts`. The UI uses them to offer actions and the server checks them before dispatch. Forks and side chats use portable handoffs.
+
+Each workspace stores routing and inherited handoffs in `task_conversations`, keyed by task ID. Opening an older workspace moves those fields out of execution records in a transaction. Execution records track work in progress. Provider session IDs and context counters remain on the task so a worker can be replaced without clearing conversation history.
+
+### Context and performance checks
+
+Run `npm run benchmark` to check prompt budgets and measure a generated lockfile diff, a 500-turn session, and a stream of 8,000 events. Each timing is the median of five runs after warmup, with a one-second regression threshold per workload. Sizes count characters or events. Actual token usage depends on the model.
+
+### Replay agent output
+
+Run `npm run dev:replay -- approval` to open the web app with a simulated agent and an in-memory workspace. The loopback Vite server starts on port 4175 or the next free port. Set `BROWSER=none` to print the link without launching a browser. Stop the server with Ctrl+C.
+
+The scenario menu offers `approval`, `long-task`, `tool-failure`, `factory-revision`, and `context-compaction`. These synthetic timelines exercise the normal task renderer and event subscriptions. Pause, step, change speed or restart from the toolbar. Append `&paused` to the replay URL to inspect the initial state. Actions in the fixture do not dispatch to real agents.
+
+For a local recording, use `npm run dev:replay -- captured` and choose a sanitized JSON array of Anvil task events from a single task, in arrival order. The browser reads up to 16 MiB and 50,000 events. Each event needs `taskId`, `id`, `ts` (milliseconds), `kind`, `stream`, `category`, and `text`. Remove credentials, personal data and private file contents before loading. The player remaps IDs, preserves relative timestamps and repeated snapshots, and omits attachments and metadata. It displays the supplied text as agent output. Captures contain no task status changes. Restarting a capture asks you to choose the file again.
+
+To author a reusable fixture, pass the event array and a text redaction function to `captureEvents` in `tests/e2e/fixture/replay.ts`. Review the returned recording before adding it to `recordings`. A frame can include a task state change and an output event, with `after` specifying the delay in milliseconds since the previous frame.
+
 ## Acknowledgments
 
 These videos from Jaymin and Brett helped me put Anvil's philosophy into words.

@@ -1,19 +1,12 @@
+import { clipMiddle, contextCharacters } from '../context/budget'
 import { factoryMessage } from '@anvil/protocol/factories'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
 import type { Task } from '@anvil/protocol/types'
 
-export const MAX_TASK_REPORT_CHARACTERS = 1_600
+export const MAX_TASK_REPORT_CHARACTERS = contextCharacters.taskReport
 const MAX_LISTED_ISSUES = 3
-const OMITTED = ' […] '
 
-export function clipMiddle(value: string, limit: number): string {
-  if (value.length <= limit) return value
-  const available = limit - OMITTED.length
-  const headLength = Math.ceil(available * 0.6)
-  const head = value.slice(0, headLength).replace(/\s+\S{0,30}$|[\uD800-\uDBFF]$/, '')
-  const tail = value.slice(value.length - (available - headLength)).replace(/^\S{0,30}\s+|^[\uDC00-\uDFFF]/, '')
-  return `${head}${OMITTED}${tail}`
-}
+export { clipMiddle }
 
 function field(value: string, limit: number): string {
   return clipMiddle(value.replace(/\s+/g, ' ').trim(), limit)

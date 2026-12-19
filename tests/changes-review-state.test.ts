@@ -9,6 +9,8 @@ import {
   fileChangeKind,
   fileLineStats,
   jumpToFile,
+  fileFingerprint,
+  unviewedTarget,
   loadViewed,
   patchKey,
   reviewProgress,
@@ -237,6 +239,17 @@ describe('file list helpers', () => {
     expect([...withMember(start, 'a', false)]).toEqual([])
     expect([...start]).toEqual(['a'])
   })
+})
+
+test('only modified file fingerprints change and navigation wraps past viewed files', () => {
+  const files = parsePatchFiles(PATCH)[0].files
+  const updated = parsePatchFiles(PATCH.replace('const next = 2', 'const next = 3'))[0].files
+  expect(fileFingerprint(files[0])).toBe(fileFingerprint(updated[0]))
+  expect(fileFingerprint(files[1])).not.toBe(fileFingerprint(updated[1]))
+  const viewed = new Set([files[1].name])
+  expect(unviewedTarget(files, viewed, files[0].name, 1)).toBe(files[2].name)
+  expect(unviewedTarget(files, viewed, files[0].name, -1)).toBe(files.at(-1)?.name)
+  expect(unviewedTarget(files, new Set(files.map(file => file.name)), undefined, 1)).toBeUndefined()
 })
 
 describe('jumpToFile', () => {

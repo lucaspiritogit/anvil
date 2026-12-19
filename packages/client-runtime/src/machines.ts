@@ -1,10 +1,10 @@
+import { createSubscriptions } from './subscriptions'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import type { Project, Task, WorkspaceSnapshot } from '@anvil/protocol/types'
 import { createHttpClient } from './http-client'
 
 type HttpClient = ReturnType<typeof createHttpClient>
-type Listener = (payload: unknown) => void
 
 export interface MachinesHost {
   list(): Promise<DesktopMachine[]>
@@ -22,7 +22,7 @@ export interface RemoteTaskRecord {
 }
 
 const STORAGE_KEY = 'anvil.remote-tasks'
-const FORWARDED_CHANNELS = ['task:updated', 'task:event', 'task:deleted', 'crew:updated', 'terminals:output', 'terminals:exit', 'ports:changed'] as const
+const FORWARDED_CHANNELS = ['task:updated', 'task:event', 'task:deleted', 'task:rewound', 'crew:updated', 'terminals:output', 'terminals:exit', 'ports:changed'] as const
 const SESSION_CHANNELS = new Set(['terminals:attach', 'terminals:dispose'])
 
 function readRecords(storage: Storage | undefined): Map<string, RemoteTaskRecord> {
@@ -46,7 +46,8 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
   const records = readRecords(storage)
   const clients = new Map<string, HttpClient>()
   const sessions = new Map<string, string>()
-  const listeners = new Map<string, Set<Listener>>()
+  const subscriptions = createSubscriptions()
+  let disposed = false
   let machines: DesktopMachine[] = []
   let homeId: string | undefined
   const machineListeners = new Set<(machines: DesktopMachine[]) => void>()
@@ -54,9 +55,7 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
   const save = (): void => {
     try { storage?.setItem(STORAGE_KEY, JSON.stringify([...records.values()])) } catch {}
   }
-  const emit = (channel: string, payload: unknown): void => {
-    for (const listener of listeners.get(channel) ?? []) listener(payload)
-  }
+  const { emit } = subscriptions
   const localize = (record: RemoteTaskRecord, task: Task): Task => ({
     ...task,
     workspaceId: record.workspaceId,
@@ -71,6 +70,7 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
 
   const refresh = async (machineId: string, client: HttpClient): Promise<void> => {
     const tasks = await client.invoke<'tasks:list', Task[]>('tasks:list').catch((): Task[] => [])
+    if (clients.get(machineId) !== client) return
     for (const task of tasks) {
       const record = records.get(task.id)
       if (!record || record.machineId !== machineId) continue
@@ -115,16 +115,10 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
     return existing
   }
 
-  const listen = (channel: string, listener: Listener): (() => void) => {
-    let set = listeners.get(channel)
-    if (!set) { set = new Set(); listeners.set(channel, set) }
-    set.add(listener)
-    return () => { set.delete(listener) }
-  }
-
   const routed = (machineId: string | undefined): string | undefined => machineId && machineId !== homeId ? machineId : undefined
 
   const setMachines = (list: DesktopMachine[]): void => {
+    if (disposed) return
     const next = list.filter((machine) => !machine.home)
     homeId = list.find((machine) => machine.home)?.id
     machines = next
@@ -138,10 +132,9 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
     for (const listener of machineListeners) listener(next)
   }
 
-  if (host) {
-    host.onChanged(setMachines)
-    void host.list().then(setMachines, () => {})
-  }
+  let changed = false
+  const unsubscribe = host?.onChanged(list => { changed = true; setMachines(list) })
+  void host?.list().then(list => { if (!changed) setMachines(list) }, () => {})
 
   const machineOf = (input: unknown, channel: string): string | undefined => {
     if (typeof input === 'string') return routed(SESSION_CHANNELS.has(channel) ? sessions.get(input) : records.get(input)?.machineId)
@@ -199,9 +192,9 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
     taskOrigin: (taskId: string): string | undefined => records.get(taskId)?.machineId,
     isLocal: (machineId: string): boolean => machines.some((machine) => machine.id === machineId && machine.local),
     tracks: (taskId: string): boolean => records.has(taskId),
-    onPortsChanged(machineId: string, listener: Listener): () => void {
+    onPortsChanged(machineId: string, listener: (payload: unknown) => void): () => void {
       client(machineId)
-      return listen(`ports:changed@${machineId}`, listener)
+      return subscriptions.subscribe(`ports:changed@${machineId}`, listener)
     },
     trackSession(sessionId: string, machineId: string): void {
       sessions.set(sessionId, machineId)
@@ -212,7 +205,7 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
     withRemoteTasks,
     tasksFor,
     isForwarded: (channel: string): boolean => (FORWARDED_CHANNELS as readonly string[]).includes(channel),
-    subscribe: listen,
+    subscribe: subscriptions.subscribe,
     async start(
       machineId: string,
       input: IpcRequests['tasks:start'],
@@ -234,6 +227,11 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
       return track(record)
     },
     close(): void {
+      if (disposed) return
+      disposed = true
+      unsubscribe?.()
+      machineListeners.clear()
+      subscriptions.clear()
       for (const existing of clients.values()) existing.close()
       clients.clear()
     }

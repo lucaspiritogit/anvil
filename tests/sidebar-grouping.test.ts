@@ -5,6 +5,20 @@ import {
 } from '../apps/web/src/components/sidebar-grouping'
 import { TASK_STATUS, TASK_STATUS_ORDER, taskStatusKind } from '../apps/web/src/components/task-status'
 
+test('snoozed tasks retain execution state and return to attention at the deadline', () => {
+  const task = makeTask('child', { parentTaskId: 'lead', deliveryStatus: 'reviewable', triage: { snoozedUntil: 500 } })
+  const tasks = [session('lead'), task]
+  const input = { workspaceId: 'ws-1', projects: [project], tasks, taskSeenAt: seen(tasks) }
+  const before = sidebarTree({ ...input, now: 499, filter: 'snoozed' })
+  expect(before.counts['needs-you']).toBe(0)
+  expect(before.sessions[0].attention).toHaveLength(0)
+  expect(before.sessions[0].children[0].status).toBe('review')
+  const after = sidebarTree({ ...input, now: 500, filter: 'needs-you' })
+  expect(after.counts.snoozed).toBe(0)
+  expect(after.sessions[0].attention).toHaveLength(1)
+  expect(tree([makeTask('manual', { triage: { seenAt: 0 } })]).counts['needs-you']).toBe(1)
+})
+
 const project: Project = {
   id: 'proj-a', name: 'Anvil', path: '/tmp/proj-a', createdAt: 1, monthlyTokenLimit: null,
   monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github'
@@ -141,7 +155,7 @@ describe('sidebar tree', () => {
     expect(shape(tree(tasks, { filter: 'active' }))).toEqual({ sessions: [['s1', ['c-run']], ['s2', []]], standalone: [] })
     expect(shape(tree(tasks, { filter: 'needs-you' }))).toEqual({ sessions: [['s2', []]], standalone: ['t-fail'] })
     expect(shape(tree(tasks, { filter: 'done' }))).toEqual({ sessions: [['s1', ['c-done']]], standalone: ['t-done'] })
-    expect(tree(tasks).counts).toEqual({ all: 6, active: 2, 'needs-you': 2, done: 2 })
+    expect(tree(tasks).counts).toEqual({ all: 6, active: 2, 'needs-you': 2, done: 2, snoozed: 0 })
   })
 
   test('search matches a session by itself or by a child', () => {

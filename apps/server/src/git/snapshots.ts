@@ -19,7 +19,7 @@ async function withScratch<T>(action: (directory: string) => Promise<T>): Promis
   }
 }
 
-async function workingTree(repoRoot: string): Promise<string> {
+export async function workingTree(repoRoot: string): Promise<string> {
   return withScratch(async (directory) => {
     const index = join(directory, 'index')
     const current = (await git(repoRoot, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).stdout.trim()

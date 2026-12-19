@@ -93,6 +93,7 @@ export const projects = sqliteTable(
     shipPushes: integer('ship_pushes', { mode: 'boolean' }).notNull().default(false),
     checkCommand: text('check_command'),
     setupCommand: text('setup_command'),
+    worktreeProfile: text('worktree_profile', { mode: 'json' }).$type<import('@anvil/protocol/types').WorktreeProfile>(),
     autoSetup: integer('auto_setup', { mode: 'boolean' }).notNull().default(true),
     autoShip: integer('auto_ship', { mode: 'boolean' }).notNull().default(false),
     shipBranch: text('ship_branch'),
@@ -134,6 +135,8 @@ export const tasks = sqliteTable(
     workingTimeMs: integer('working_time_ms').notNull().default(0),
     workingStartedAt: integer('working_started_at'),
     reviewedAt: integer('reviewed_at'),
+    reviewState: text('review_state', { mode: 'json' }).$type<NonNullable<import('@anvil/protocol/types').Task['reviewState']>>(),
+    triage: text('triage', { mode: 'json' }).$type<NonNullable<import('@anvil/protocol/types').Task['triage']>>(),
     settledAt: integer('settled_at'),
     unarchivedAt: integer('unarchived_at'),
     exitCode: integer('exit_code'),
@@ -168,6 +171,7 @@ export const tasks = sqliteTable(
     contextSize: integer('context_size'),
     contextCompactionError: text('context_compaction_error'),
     sessionId: text('session_id'),
+    origin: text('conversation_origin', { mode: 'json' }).$type<import('@anvil/protocol/types').ConversationOrigin>(),
     sessionNotes: text('session_notes'),
     sessionTurns: integer('session_turns').notNull().default(0)
   },
@@ -246,6 +250,7 @@ export const taskTurnUsage = sqliteTable(
       .notNull()
       .references(() => tasks.id, { onDelete: 'cascade' }),
     workerId: text('worker_id'),
+    stage: text('stage'),
     agentId: text('agent_id').notNull(),
     model: text('model'),
     startedAt: integer('started_at').notNull(),
@@ -282,12 +287,24 @@ export const taskComments = sqliteTable(
   ]
 )
 
+export const taskCheckpoints = sqliteTable('task_checkpoints', {
+  id: text('id').primaryKey(),
+  taskId: text('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  createdAt: integer('created_at').notNull(),
+  commit: text('snapshot_commit'),
+  sequence: integer('event_sequence').notNull(),
+  excluded: text('excluded', { mode: 'json' }).$type<[number, number][]>().notNull(),
+  notes: text('notes')
+}, (table) => [index('task_checkpoints_task_idx').on(table.taskId, table.createdAt)])
+
 export const taskEvents = sqliteTable(
   'task_events',
   {
     // Insertion order is how the log is read back, so the ordering key is the
     // primary key rather than the event's own id.
     sequence: integer('sequence').primaryKey({ autoIncrement: true }),
+    hidden: integer('hidden', { mode: 'boolean' }).notNull().default(false),
     id: text('id').notNull().unique(),
     taskId: text('task_id')
       .notNull()
@@ -329,6 +346,12 @@ export const workspacePreferences = sqliteTable('workspace_preferences', {
   composer: text('composer', { mode: 'json' }).$type<ComposerPreferences>().notNull(),
   lastProjectId: text('last_project_id').references(() => projects.id, { onDelete: 'set null' })
 }, (table) => [index('workspace_preferences_project_idx').on(table.lastProjectId)])
+
+export const taskConversations = sqliteTable('task_conversations', {
+  taskId: text('task_id').primaryKey().references(() => tasks.id, { onDelete: 'cascade' }),
+  routing: text('routing', { mode: 'json' }).$type<import('@anvil/protocol/factories').SessionRouting>(),
+  handoff: text('handoff', { mode: 'json' }).$type<import('@anvil/protocol/types').TaskHandoff>()
+})
 
 export const taskExecutions = sqliteTable('task_executions', {
   taskId: text('task_id').primaryKey().references(() => tasks.id, { onDelete: 'cascade' }),

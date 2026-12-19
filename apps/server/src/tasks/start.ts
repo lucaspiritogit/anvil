@@ -1,4 +1,7 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { taskDependencies } from '@anvil/protocol/task-dependencies'
+import { captureCheckpoint } from './checkpoints'
+import { handoffPrompt } from './session-context'
 import { dependencyBase, sharedContext } from './dependencies'
 import { budgetBlock } from './budget'
 import { sessionFactories } from '../factories'
@@ -77,11 +80,13 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
         if (state.hasAttachments && !attachments) throw new Error('The original task attachments were cleared')
         const workspace = resolveWorkspaceExecution(store, task.workspaceId)
-        const request = promptWithAttachments(task.prompt, attachments)
-        const readOnly = factoryReadOnly(state.factory) || task.kind === 'session' && agent.executionProtocol === 'codex-app-server'
+        const { routing, handoff } = task.kind === 'session' || task.origin ? store.getConversationState(task.id) : {}
+        const request = promptWithAttachments(handoff ? [handoffPrompt(handoff), 'Current request:', task.prompt].join('\n') : task.prompt, attachments)
+        const readOnly = factoryReadOnly(state.factory) || task.kind === 'session' && agentCapabilities(agent).readOnlyLead
         const customPrompt = state.factory ? stagePrompt(task, state.factory, request)
-          : state.routing ? sessionRequest(request, state.routing, store.getProjects(task.workspaceId), sessionFactories(store, task.workspaceId, state.routing.sessionMode)) : undefined
+          : routing ? sessionRequest(request, routing, store.getProjects(task.workspaceId), sessionFactories(store, task.workspaceId, routing.sessionMode)) : undefined
         if (state.factory) recordSystemEvent(task.id, state.factory.run.name + ' · ' + state.factory.run.stage)
+        if (!project || isLocalTask(task)) await captureCheckpoint(context, task, 'Task started')
         if (!project) {
           if (!isLocalTask(task)) throw new Error('Tasks without a project run in a local directory')
           const cwd = resolveProjectlessTaskDirectory(store, task)
@@ -134,8 +139,8 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
           return localTask
         }
 
-        const base = task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase)
-          : dependencies.local.length ? await dependencyBase(project.path, dependencies.local) : undefined
+        const base = task.origin?.base ?? (task.startBase ? await gitDelivery.resolveWorktreeBase(project.path, task.startBase)
+          : dependencies.local.length ? await dependencyBase(project.path, dependencies.local) : undefined)
         const prepared = await gitDelivery.prepareBranch(project.path, task.id, requireRunningTask, base)
         if (store.getTask(task.id)?.status !== 'running') {
           await gitDelivery.releaseWorktree(project.path, task.id, prepared.branchName)
@@ -157,6 +162,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         }
         await installDependencies(project, prepared.cwd, (text, failed) => recordSystemEvent(task.id, text, undefined, failed ? 'error' : undefined))
         requireRunningTask()
+        await captureCheckpoint(context, preparedTask, 'Task started')
         const prompt = customPrompt ?? planningPrompt(request, state)
         requireRunningTask()
         agentProcesses.start({

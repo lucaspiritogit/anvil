@@ -157,6 +157,28 @@ for (const viewport of [{ width: 1440, height: 900, docked: true }, { width: 900
   })
 }
 
+test('checkpoint history supports forks and explicit restore scopes', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 980 })
+  await page.goto('/tests/e2e/fixture/?scenario=review&incremental')
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  const history = page.getByRole('region', { name: 'Checkpoints' })
+  await history.getByRole('button', { name: 'Save checkpoint' }).click()
+  await expect(history.getByText('Stage · implement')).toBeVisible()
+  await history.getByRole('button', { name: 'Fork here' }).first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await history.getByRole('button', { name: 'Restore…' }).first().click()
+  const scope = history.getByLabel('Restore scope')
+  await expect(scope).toHaveValue('conversation')
+  await scope.selectOption('files')
+  await scope.selectOption('both')
+  await expect(history.getByText(/A recovery checkpoint/)).toBeVisible()
+  await history.getByRole('button', { name: 'Confirm restore' }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('checkpoints.png') })
+  await history.getByRole('button', { name: 'Confirm restore' }).click()
+  await expect(scope).toHaveCount(0)
+})
+
 test('details button falls back to an icon without a plan', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=review')
   await page.getByRole('button', { name: 'Details', exact: true }).click()

@@ -1,7 +1,8 @@
 import { create } from 'zustand'
+import { emptyHistory, eventCursor, projectTaskEvent, projectTaskPage, type HistoryDirection, type HistoryRequest, type TaskEventHistory } from '@anvil/client-runtime'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import { hasPartialTaskDiff, hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
-import { DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
+import { DEFAULT_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
 import { hydrateComposer } from './composer-preferences'
 import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
@@ -16,7 +17,6 @@ import type {
   TaskComment,
   TaskDiff,
   TaskEvent,
-  TaskEventCursor,
   TaskEventsRequest,
   TaskMergeAndPushPreview,
   TaskMergePreview,
@@ -25,31 +25,11 @@ import type {
   TaskResultNotice, TaskResultNoticeChange, TaskSteerMode
 } from '@anvil/protocol/types'
 
-const MAX_LINES_IN_MEMORY = MAX_TASK_EVENT_PAGE_SIZE
+export type { TaskEventHistory } from '@anvil/client-runtime'
 
-type HistoryDirection = 'initial' | 'older' | 'newer' | 'latest'
-export interface TaskEventHistory {
-  taskId: string
-  oldestCursor: TaskEventCursor | null
-  newestCursor: TaskEventCursor | null
-  hasOlder: boolean
-  hasNewer: boolean
-  followingLatest: boolean
-  loaded: boolean
-  loading: HistoryDirection | null
-  error: string | null
-}
 let taskViewGeneration = 0
-interface HistoryRequest {
-  promise: Promise<void>
-  live: Map<string, TaskEvent>
-  direction: HistoryDirection
-  before?: number
-  after?: number
-  newestLiveSequence: number
-  background?: boolean
-}
-let historyRequest: HistoryRequest | null = null
+type PendingHistory = HistoryRequest & { promise: Promise<void> }
+let historyRequest: PendingHistory | null = null
 const TASK_EVENT_CACHE_SIZE = 8
 const TASK_EVENT_PREFETCH_TTL_MS = 15_000
 interface CachedTaskEvents { events: TaskEvent[]; hasOlder: boolean; at: number }
@@ -80,18 +60,6 @@ const evictTaskEvents = () => {
   historyRequest = null
   return { eventsByTask: {}, taskEventHistory: null }
 }
-const emptyHistory = (taskId: string): TaskEventHistory => ({
-  taskId, oldestCursor: null, newestCursor: null, hasOlder: false, hasNewer: false,
-  followingLatest: true, loaded: false, loading: null, error: null
-})
-const mergeEvents = (...groups: TaskEvent[][]): TaskEvent[] => {
-  const events = new Map<string, TaskEvent>()
-  for (const group of groups) for (const event of group) events.set(event.id, event)
-  return [...events.values()].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
-}
-const eventCursor = (event: TaskEvent | undefined): TaskEventCursor | null =>
-  event?.sequence === undefined ? null : { taskId: event.taskId, sequence: event.sequence }
-
 // A new selection invalidates asynchronous responses from the previous profile.
 const modelGenerations = new Map<string, number>()
 const modelRequests = new Map<string, Promise<void>>()
@@ -200,7 +168,7 @@ interface AnvilState {
   removeProject: (id: string) => Promise<void>
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup'>> & { checkCommand?: string | null; setupCommand?: string | null; shipBranch?: string | null },
+    patch: Partial<Pick<Project, 'monthlyTokenLimit' | 'monthlyCostLimitUsd' | 'finishOnPush' | 'shipPushes' | 'autoShip' | 'autoSetup' | 'worktreeProfile'>> & { checkCommand?: string | null; setupCommand?: string | null; shipBranch?: string | null },
     workspaceId?: string
   ) => Promise<void>
   selectProject: (id: string | null) => void
@@ -245,6 +213,7 @@ interface AnvilState {
   applyEvent: (event: TaskEvent) => void
   applyEvents: (events: TaskEvent[]) => void
   applyTaskUpdate: (task: Task) => void
+  reloadTaskHistory: (taskId: string) => void
   applyTaskDeleted: (taskId: string) => void
 
   saveSettings: (patch: Partial<Settings>, workspaceId?: string) => Promise<void>
@@ -256,44 +225,11 @@ function reduceTaskEvent(s: AnvilState, event: TaskEvent): AnvilState | Partial<
   const history = s.taskEventHistory
   if (s.workspaceSwitching || s.view.kind !== 'task' || s.view.taskId !== event.taskId || !history) return s
   const existing = s.eventsByTask[event.taskId] ?? []
-  // Production IPC always supplies sequence. Unknown ordering must never turn
-  // an old snapshot into an apparent new tail event.
-  const eventIndex = existing.findIndex((entry) => entry.id === event.id)
-  const previous = existing[eventIndex]
-  if (event.sequence === undefined && previous?.sequence === undefined) return s
-  const ordered = { ...event, sequence: event.sequence ?? previous!.sequence }
-  if (historyRequest) {
-    const request = historyRequest
-    request.newestLiveSequence = Math.max(request.newestLiveSequence, ordered.sequence!)
-    // Keep only updates that can overlap the page. A background tail burst
-    // must not evict an in-flight older page's snapshot overrides.
-    if ((request.before === undefined || ordered.sequence! < request.before) &&
-      (request.after === undefined || ordered.sequence! > request.after)) {
-      request.live.set(event.id, ordered)
-      if (request.live.size > MAX_LINES_IN_MEMORY) {
-        let discard: TaskEvent = ordered
-        for (const candidate of request.live.values()) {
-          if (request.direction === 'newer'
-            ? candidate.sequence! > discard.sequence!
-            : candidate.sequence! < discard.sequence!) discard = candidate
-        }
-        request.live.delete(discard.id)
-      }
-    }
-  }
-  const beyondTail = ordered.sequence! > (history.newestCursor?.sequence ?? 0)
-  if (!previous && beyondTail && historyRequest?.background) return s
-  const append = history.followingLatest && beyondTail
-  if (!previous && !append) {
-    if (!beyondTail || history.hasNewer) return s
-    return { taskEventHistory: { ...history, hasNewer: true } }
-  }
-  const merged = previous ? existing.map((entry, index) => index === eventIndex ? ordered : entry) : [...existing, ordered]
-  const events = merged.slice(-MAX_LINES_IN_MEMORY)
+  const next = projectTaskEvent(history, existing, event, historyRequest)
+  if (!next) return s
   return {
-    eventsByTask: { [event.taskId]: events },
-    taskEventHistory: { ...history, oldestCursor: eventCursor(events[0]), newestCursor: eventCursor(events.at(-1)),
-      hasOlder: history.hasOlder || merged.length > events.length }
+    ...(next.events ? { eventsByTask: { [event.taskId]: next.events } } : {}),
+    taskEventHistory: next.history
   }
 }
 
@@ -395,6 +331,10 @@ export const useStore = create<AnvilState>((set, get) => ({
   taskSeenAt: loadTaskSeenAt(),
   createdTask: null,
   markTaskSeen: (taskId) => {
+    const task = get().tasks.find((item) => item.id === taskId)
+    if (task && (task.status === 'failed' || task.status === 'succeeded') && task.triage?.seenAt !== (task.endedAt ?? task.startedAt)) {
+      void window.anvil.tasks.triage?.({ taskId, read: true, activityAt: task.endedAt ?? task.startedAt }).catch(() => {})
+    }
     set((state) => {
       const known = new Set(state.tasks.map((task) => task.id))
       const taskSeenAt = Object.fromEntries(Object.entries({ ...state.taskSeenAt, [taskId]: Date.now() })
@@ -675,7 +615,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
   },
 
-  startTask: async ({ machineId, projectId: requestedProjectId, kind, sessionMode, factoryId, parentTaskId, runTitle, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
+  startTask: async ({ branchOf, machineId, projectId: requestedProjectId, kind, sessionMode, factoryId, parentTaskId, runTitle, checkoutMode, startBase, agentId, prompt, model, reasoningEffort, images, attachments, fileReferences, crew }) => {
     if (get().workspaceSwitching || !get().ready) throw new Error('Workspace is still loading')
     const generation = workspaceGeneration
     const projectId = requestedProjectId === undefined ? get().activeProjectId : requestedProjectId
@@ -686,7 +626,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     const workspaceId = get().activeWorkspaceId ?? undefined
     const input = {
       workspaceId,
-      ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
+      ...(branchOf ? { branchOf } : {}), ...(projectId ? { projectId } : {}), checkoutMode, agentId, prompt, model,
       ...(kind === 'session' ? { kind, sessionMode } : {}),
       ...(factoryId ? { factoryId } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
@@ -801,7 +741,7 @@ export const useStore = create<AnvilState>((set, get) => ({
     const workspace = workspaceGeneration
     const workspaceId = state.activeWorkspaceId
     const view = taskViewGeneration
-    const request: HistoryRequest = {
+    const request: PendingHistory = {
       promise: Promise.resolve(), live: new Map(), direction, newestLiveSequence: 0,
       before: direction === 'older' ? history.oldestCursor!.sequence : undefined,
       after: direction === 'newer' ? history.newestCursor!.sequence : undefined
@@ -838,24 +778,8 @@ export const useStore = create<AnvilState>((set, get) => ({
         if (!current()) return
         const state = get()
         const retained = state.eventsByTask[taskId] ?? []
-        const live = [...request.live.values()]
-        const replacing = direction === 'initial' || direction === 'latest'
-        const fetched = mergeEvents(page.events, live.filter((event) =>
-          page.events.some((row) => row.id === event.id) ||
-          ((replacing || (direction === 'newer' && !page.hasNewer)) &&
-            event.sequence! > (page.newestCursor?.sequence ?? input.after?.sequence ?? 0))))
-        const merged = replacing ? fetched : mergeEvents(fetched, retained)
-        const events = direction === 'older' ? merged.slice(0, MAX_LINES_IN_MEMORY) : merged.slice(-MAX_LINES_IN_MEMORY)
-        const trimmed = merged.length > events.length
-        const hasOlder = direction === 'older' ? page.hasOlder :
-          replacing ? page.hasOlder || trimmed : history.hasOlder || trimmed
-        const hasNewer = direction === 'older' ? history.hasNewer || trimmed || state.taskEventHistory!.hasNewer :
-          page.hasNewer || request.newestLiveSequence > (events.at(-1)?.sequence ?? 0)
-        set({ eventsByTask: { [taskId]: events }, taskEventHistory: {
-          taskId, oldestCursor: eventCursor(events[0]), newestCursor: eventCursor(events.at(-1)),
-          hasOlder, hasNewer, followingLatest: direction !== 'older' && !hasNewer,
-          loaded: true, loading: null, error: null
-        } })
+        const next = projectTaskPage(state.taskEventHistory!, retained, page, request)
+        set({ eventsByTask: { [taskId]: next.events }, taskEventHistory: next.history })
       } catch (error) {
         if (!current()) return
         set({ taskEventHistory: { ...get().taskEventHistory!, loading: null,
@@ -1043,6 +967,15 @@ export const useStore = create<AnvilState>((set, get) => ({
     }
     return next
   }),
+
+  reloadTaskHistory: taskId => {
+    const { view } = get()
+    if (view.kind === 'task' && view.taskId === taskId) {
+      set(evictTaskEvents())
+      taskEventCache.delete(taskId)
+      void get().loadTaskEvents(taskId)
+    } else taskEventCache.delete(taskId)
+  },
 
   applyTaskUpdate: (task) =>
     set((s) => {

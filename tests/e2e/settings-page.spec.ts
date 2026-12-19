@@ -2,6 +2,25 @@ import { expect, test } from '@playwright/test'
 
 const fixture = '/tests/e2e/fixture/'
 
+test('worktree profiles require trust for edited steps and save the selected base', async ({ page }, testInfo) => {
+  await page.goto(fixture)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Source control' }).click()
+  await page.getByLabel('Default worktree base').selectOption('refs/heads/main')
+  await page.getByLabel('Worktree setup steps').fill('npm run build')
+  const save = page.getByRole('button', { name: 'Save profile', exact: true })
+  await expect(save).toBeDisabled()
+  await page.getByLabel(/I trust these commands/).check()
+  await save.click()
+  await expect(page.getByText('Profile up to date')).toBeVisible()
+  expect(await page.evaluate(() => window.projectSettingsTest.calls.at(-1)?.worktreeProfile)).toMatchObject({
+    base: 'refs/heads/main', commands: ['npm run build']
+  })
+  await page.getByRole('button', { name: 'Inspect worktrees' }).click()
+  await expect(page.getByText('0 checkouts · 0 orphaned')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('worktrees.png') })
+})
+
 test('Display previews and persists the light and dark diff themes', async ({ page }, testInfo) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -55,6 +74,12 @@ test('Connections offers only Tailscale sharing', async ({ page }) => {
   await expect(tailscale).toBeEnabled()
   await tailscale.click()
   await expect(tailscale).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Show QR code' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Test connection' }).click()
+  await expect(page.getByText('The HTTPS address reached this Anvil server.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy Tailscale URL' })).toBeVisible()
+  await page.getByRole('button', { name: 'Show QR code' }).click()
+  await expect(page.getByRole('button', { name: 'Hide QR code' })).toBeVisible()
   await tailscale.click()
   await expect(tailscale).not.toBeChecked()
 })

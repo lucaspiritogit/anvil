@@ -1,4 +1,23 @@
-import type { Issue, Task } from '@anvil/protocol/types'
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
+import type { Issue, Task, TaskTurnUsage } from '@anvil/protocol/types'
+
+export function inputMix(input: number, cached: number, output: number, total: number) {
+  const fresh = Math.max(0, Math.min(input, total - output - cached))
+  return { fresh, cacheShare: fresh + cached ? cached / (fresh + cached) : null }
+}
+
+export function usageByStage(turns: TaskTurnUsage[]) {
+  const rows = new Map<string, { name: string; total: number; turns: number; cost: number | null }>()
+  for (const turn of turns) {
+    const name = turn.stage ?? (turn.workerId ? 'Crew' : 'Other turns')
+    const row = rows.get(name) ?? { name, total: 0, turns: 0, cost: null }
+    row.total += turn.totalTokens
+    row.turns++
+    if (turn.costUsd !== null) row.cost = (row.cost ?? 0) + turn.costUsd
+    rows.set(name, row)
+  }
+  return [...rows.values()]
+}
 
 export interface PlanProgress {
   done: number
@@ -58,12 +77,14 @@ export function patchFileStats(patch: string): PatchFileStat[] {
   return files
 }
 
-export function tokenShares(task: Pick<Task, 'agentId' | 'inputTokens' | 'outputTokens' | 'cachedTokens'>): TokenShare[] {
-  const input = task.agentId === 'codex' ? Math.max(0, task.inputTokens - task.cachedTokens) : task.inputTokens
+export function tokenShares(task: Pick<Task, 'agentId' | 'inputTokens' | 'outputTokens' | 'cachedTokens'> & Partial<Pick<Task, 'totalTokens'>>): TokenShare[] {
+  const input = task.totalTokens === undefined
+    ? agentCapabilities(task.agentId).cachedInputIncluded ? Math.max(0, task.inputTokens - task.cachedTokens) : task.inputTokens
+    : inputMix(task.inputTokens, task.cachedTokens, task.outputTokens, task.totalTokens).fresh
   return [
     { key: 'input', label: 'Input', tokens: input },
     { key: 'output', label: 'Output', tokens: task.outputTokens },
-    { key: 'cached', label: 'Cache read', tokens: task.cachedTokens }
+    { key: 'cached', label: 'Cached input', tokens: task.cachedTokens }
   ]
 }
 

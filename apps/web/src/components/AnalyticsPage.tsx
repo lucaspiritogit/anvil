@@ -21,6 +21,7 @@ import { useStore } from '../state/store'
 import { cn } from '../ui'
 import { AsciiMeter, ASCII_METER_TONE, asciiBar } from './AsciiMeter'
 import { ProviderIcon } from './ProviderIcon'
+import { inputMix } from './task-details'
 
 const TOKEN_CONFIG: ChartConfig = {
   totalTokens: { label: 'Tokens', color: 'blue' }
@@ -167,7 +168,7 @@ export function TokenMixChart({ daily }: { daily: AnalyticsDailyPoint[] }): JSX.
       </ul>
       <div className="min-h-0 flex-1">
         <BarChart
-          data={daily}
+          data={daily.map((day) => ({ ...day, inputTokens: inputMix(day.inputTokens, day.cachedTokens, day.outputTokens, day.totalTokens).fresh }))}
           config={TOKEN_MIX_CONFIG}
           stackType="stacked"
           bloom="low"
@@ -249,7 +250,7 @@ function RankedList({ entries, empty, modelNames = false }: {
             <ProviderIcon company={rankingCompany(entry, modelNames)} size={15} />
             <span className="min-w-0 flex-1" />
             <span className="shrink-0 text-[11px] text-dim tabular-nums">
-              {count(entry.taskCount)}t · {formatTokens(entry.totalTokens)}
+              {count(entry.taskCount)}t · {formatTokens(entry.totalTokens)}{entry.reportedCostUsd > 0 && ` · ${formatCost(entry.reportedCostUsd)}`}
             </span>
           </div>
           <div className="flex items-center gap-2 pl-7 text-[10px] leading-none text-accent" aria-hidden="true">
@@ -263,12 +264,17 @@ function RankedList({ entries, empty, modelNames = false }: {
 }
 
 function TokenTotals({ analytics }: { analytics: WorkspaceAnalytics }): JSX.Element {
-  const total = analytics.tokens.total
+  const { input, cached, output, total } = analytics.tokens
+  const { fresh, cacheShare } = inputMix(input, cached, output, total)
   return (
     <div className="space-y-4">
-      <AsciiMeter label="Input" value={formatTokens(analytics.tokens.input)} ratio={total ? analytics.tokens.input / total : 0} />
+      <AsciiMeter label="Uncached input" value={formatTokens(fresh)} ratio={total ? fresh / total : 0} />
       <AsciiMeter label="Cached input" value={formatTokens(analytics.tokens.cached)} ratio={total ? analytics.tokens.cached / total : 0} tone="green" />
-      <AsciiMeter label="Output" value={formatTokens(analytics.tokens.output)} ratio={total ? analytics.tokens.output / total : 0} tone="purple" />
+      <AsciiMeter label="Output" value={formatTokens(output)} ratio={total ? output / total : 0} tone="purple" />
+      {cacheShare !== null && <div className="border-t border-dashed border-line pt-3 text-xs text-dim">
+        <div className="flex justify-between"><span>Cache share of input</span><strong className="text-fg">{percent(cacheShare)}</strong></div>
+        <p className="mt-1">Includes cache writes when reported together by the provider.</p>
+      </div>}
     </div>
   )
 }

@@ -65,11 +65,12 @@ async function main(): Promise<void> {
   const http = createAnvilHttpServer(httpRuntime, httpOptions)
   let tailscaleHttp: ReturnType<typeof createAnvilHttpServer> | undefined
   const tailscale = createTailscaleConnection({
-    async start(origin) {
+    async start(origin, endpointId) {
       tailscaleHttp = createAnvilHttpServer(httpRuntime, {
         ...httpOptions,
         // Tailscale connects to this loopback listener after enforcing tailnet access.
-        externalOrigin: origin
+        externalOrigin: origin,
+        endpointId
       })
       const target = await tailscaleHttp.listen(0)
       tailscalePort = Number(new URL(target).port)
@@ -138,6 +139,7 @@ async function main(): Promise<void> {
       if (headlessAccess === 'tailscale') {
         if (!status.tailscaleUrl) throw new Error('Tailscale HTTPS did not start.')
         console.log(`Anvil Tailscale URL: ${status.tailscaleUrl}`)
+        if (status.tailscaleCheck && status.tailscaleCheck.result !== 'verified') console.warn(`Tailscale endpoint check: ${status.tailscaleCheck.result}. Check Connections in Settings.`)
         console.log('Access is managed by Tailscale. No Anvil username or password is required.')
       }
     } else {

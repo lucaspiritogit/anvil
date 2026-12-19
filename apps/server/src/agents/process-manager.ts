@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import type { TaskInput, TaskEvent as ExecutorEvent } from './agent-executor'
 import type { WorkspaceExecutionContext } from './workspace-execution'
@@ -399,7 +400,7 @@ export class AgentProcessManager extends EventEmitter {
     this.requireAccountReady(opts.workspace.workspaceId)
     if (this.taskWorkspace && this.taskWorkspace(opts.taskId).workspaceId !== opts.workspace.workspaceId) throw new Error('Task workspace changed')
     if (this.isRunning(opts.taskId)) throw new Error('Wait for the active turn to finish before compacting')
-    if (!opts.agent.supportsCompaction) throw new Error('This agent does not support compaction')
+    if (!agentCapabilities(opts.agent).compaction) throw new Error('This agent does not support compaction')
     opts.beforeDispatch?.()
     const controller = new AbortController()
     this.serverExecutions.set(opts.taskId, controller)
@@ -432,7 +433,7 @@ export class AgentProcessManager extends EventEmitter {
     this.executionWorkspaces.set(key, opts.workspace.workspaceId)
     this.executionOwners.set(key, owner)
     this.serverExecutions.set(key, controller)
-    if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(key, client)
+    if (agentCapabilities(opts.agent).steering && client.steer) this.steeringExecutors.set(key, client)
     let started = false
     const onStarted = () => {
       if (started) return
@@ -453,7 +454,7 @@ export class AgentProcessManager extends EventEmitter {
       const taskTools = await this.openTaskTools?.(opts.taskId, { issueTracker: opts.issueTracker !== false, ...(workerId ? { workerId } : {}) })
       try {
         controller.signal.throwIfAborted()
-        if (!workerId && opts.autoCompact && opts.resumeSessionId && opts.agent.supportsCompaction && client.compact) {
+        if (!workerId && opts.autoCompact && opts.resumeSessionId && agentCapabilities(opts.agent).compaction && client.compact) {
           try {
             await this.compactSession(client, { ...input, mcpServers: taskTools?.mcpServers, signal: controller.signal })
           } catch (failure) {
@@ -464,7 +465,7 @@ export class AgentProcessManager extends EventEmitter {
           }
           controller.signal.throwIfAborted()
         }
-        if (opts.agent.supportsSteering && client.steer) this.steeringExecutors.set(key, client)
+        if (agentCapabilities(opts.agent).steering && client.steer) this.steeringExecutors.set(key, client)
         const toolNames = new Set(taskTools?.mcpServers.map((server) => server.name) ?? [])
         const instructions = [
           ...(taskTools && !input.readOnly ? [UI_SCREENSHOT_INSTRUCTION] : []),
@@ -609,11 +610,11 @@ export class AgentProcessManager extends EventEmitter {
       const owner = this.taskWorkspace(opts.taskId)
       if (owner.workspaceId !== opts.workspace.workspaceId) throw new Error('Task workspace does not match its persisted owner')
     }
-    if (opts.images?.length && !['acp', 'codex-app-server', 'claude-code'].includes(opts.agent.executionProtocol ?? '')) {
+    if (opts.images?.length && !agentCapabilities(opts.agent).imageInput) {
       throw new Error(`${opts.agent.label} does not support image attachments. Choose an agent with an image-capable model.`)
     }
     this.requireAccountReady(opts.workspace.workspaceId)
-    if (opts.workerId && !opts.agent.executionProtocol) throw new Error(`${opts.agent.label} cannot run as a crew worker`)
+    if (opts.workerId && !agentCapabilities(opts.agent).crew) throw new Error(`${opts.agent.label} cannot run as a crew worker`)
     opts.beforeDispatch?.()
     if (this.isRunning(opts.taskId, opts.workerId)) throw new Error(opts.workerId ? 'This worker is already running' : 'This task is already running')
     this.emit('turn-start', {

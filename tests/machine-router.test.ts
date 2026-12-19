@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { createMachineRouter } from '../packages/client-api/src/machines'
+import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
+import { createMachineRouter } from '@anvil/client-runtime'
 
 interface Call { channel: string; input: unknown }
 
@@ -190,4 +191,27 @@ test('a terminal created while its machine is home follows it after switching ba
   urls.length = 0
   await api.terminals.attach(sessionId)
   expect(urls).toEqual([`anvil://app/machines/${LOCAL_ID}/rpc`])
+})
+
+test('machine updates win over a late initial list and disposal releases the host subscription', async () => {
+  const off = vi.fn()
+  let update!: (list: DesktopMachine[]) => void
+  let resolve!: (list: DesktopMachine[]) => void
+  const initial = new Promise<DesktopMachine[]>(done => { resolve = done })
+  const router = createMachineRouter('anvil://app', {
+    list: () => initial, add: async () => [], remove: async () => [],
+    onChanged: listener => { update = listener; return off }
+  }, undefined)
+  const live = [{ id: 'm', label: 'Current', url: 'https://example.test' }]
+  const listener = vi.fn()
+  router.onMachinesChanged(listener)
+  update(live)
+  resolve([])
+  await initial
+  expect(router.machines()).toEqual(live)
+  router.close()
+  router.close()
+  update([])
+  expect(listener).toHaveBeenCalledOnce()
+  expect(off).toHaveBeenCalledOnce()
 })

@@ -43,6 +43,20 @@ const factory = prepareFactory({
 })
 const task = { baseCommit: 'abc1234' } as Task
 
+test('returning workers get current evidence, file paths and approvals without superseded reports', () => {
+  const next = structuredClone(factory)
+  next.run.stage = 'build'
+  next.history = ['check: outdated report', 'plan: keep the approved plan', 'Approved by user on the run card: review',
+    'build: changed the title', 'check: latest failure']
+  next.attempts = [{ stage: 'build', agent: 'Codex', startedAt: 1, endedAt: 2, historyIndex: 3, initialTokens: 0 }]
+  const prompt = stagePrompt({ ...task, reviewPaths: ['header.ts'] }, next, 'Change the header')
+  expect(prompt).toContain('"changedFiles":["header.ts"]')
+  expect(prompt).toContain('"newRecords":2')
+  expect(prompt).toContain('latest failure')
+  expect(prompt).toContain('keep the approved plan')
+  expect(prompt).not.toContain('outdated report')
+})
+
 test('routes clear scope without redundant confirmation and carries verified evidence into planning', () => {
   const triage = stagePrompt(task, factory, 'Change the header')
   expect(triage).toContain('Do not reconfirm explicit instructions')

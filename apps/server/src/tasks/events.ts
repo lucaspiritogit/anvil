@@ -1,5 +1,6 @@
 import { isAbsolute, relative } from 'node:path'
 import { trackFactoryAttempts } from './factory-pipeline'
+import { resetProviderSession } from './provider-session'
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import { randomUUID } from 'node:crypto'
 import type { ExitInfo, SessionInfo, UsageInfo } from '../agents/process-manager'
@@ -53,7 +54,7 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
   agentProcesses.on('session', (info: SessionInfo) => {
     const task = store.getTask(info.taskId)
     if (!task || task.sessionId === info.sessionId) return
-    const updated = store.updateTask(info.taskId, { sessionId: info.sessionId, contextUsed: null, contextSize: null, contextCompactionError: null, sessionTurns: 0 })
+    const updated = store.updateTask(info.taskId, resetProviderSession(info.sessionId))
     if (updated) send('task:updated', updated)
   })
 
@@ -79,7 +80,7 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
   agentProcesses.on('metadata-usage', (turn: TaskTurnUsage) => {
     const current = store.getTask(turn.taskId)
     if (!current) return
-    store.saveTurnUsage(turn)
+    store.saveTurnUsage({ ...turn, stage: 'Metadata' })
     const baseline = usageBaselines.get(turn.taskId)
     if (baseline) usageBaselines.set(turn.taskId, addUsage(baseline, turn))
     const task = store.updateTask(turn.taskId, addUsage(current, turn))
@@ -101,7 +102,7 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
     const turn = turns.get(taskId) ?? { id: randomUUID(), startedAt: Date.now() }
     turns.set(taskId, turn)
     store.saveTurnUsage({
-      ...turn, taskId, workerId: null, agentId: current.agentId, model: current.model ?? null, updatedAt: Date.now(),
+      ...turn, taskId, workerId: null, stage: current.factoryRun?.stage ?? null, agentId: current.agentId, model: current.model ?? null, updatedAt: Date.now(),
       inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens, totalTokens: usage.totalTokens, costUsd: usage.costUsd
     })
     const task = store.updateTask(taskId, addUsage(baseline, usage))

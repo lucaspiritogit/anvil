@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import type { ConnectionsStatus } from '@anvil/protocol/types'
 import { access } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir } from 'node:os'
@@ -33,8 +35,22 @@ function parseCommandJson(output: string, command: string): Record<string, unkno
 
 export const DEFAULT_TAILSCALE_HTTPS_PORT = 443
 
+type EndpointCheck = NonNullable<ConnectionsStatus['tailscaleCheck']>
+
+export async function checkTailscaleEndpoint(origin: string, endpointId: string, request = fetch): Promise<EndpointCheck> {
+  try {
+    const response = await request(`${origin}/health`, { redirect: 'error', signal: AbortSignal.timeout(5000) })
+    await response.body?.cancel()
+    const matches = response.headers.get('X-Anvil-Endpoint') === endpointId
+    return { checkedAt: Date.now(), result: !response.ok ? 'httpError' : matches ? 'verified' : 'mismatch' }
+  } catch {
+    return { checkedAt: Date.now(), result: 'unreachable' }
+  }
+}
+
 export interface TailscaleConnection {
-  status(): { tailscaleHttps: boolean, tailscaleUrl?: string, tailscalePort?: number, tailscaleSetupUrl?: string }
+  status(): Pick<ConnectionsStatus, 'tailscaleHttps' | 'tailscaleUrl' | 'tailscalePort' | 'tailscaleSetupUrl' | 'tailscaleCheck'>
+  test(): Promise<void>
   configure(enabled: boolean, port?: number): Promise<void>
   onStopped(listener: (message: string) => void): () => void
   exposePort?(port: number, host?: string, stopped?: (message: string) => void): Promise<string>
@@ -189,12 +205,26 @@ async function runCommand(binary: string, args: string[]): Promise<string> {
 
 /** Foreground Serve belongs to this process; stopping it removes only its own route. */
 export function createTailscaleConnection(proxy: {
-  start(origin: string): Promise<string>
+  start(origin: string, endpointId: string): Promise<string>
   stop(): Promise<void>
 }): TailscaleConnection {
   let child: ChildProcess | undefined
   let childClosed: Promise<void> | undefined
   let url: string | undefined
+  let endpointId: string | undefined
+  let check: EndpointCheck | undefined
+  let inFlight: Promise<void> | undefined
+  const test = async (): Promise<void> => {
+    if (!url || !endpointId) throw new Error('Tailscale HTTPS is disabled.')
+    if (inFlight) return inFlight
+    const id = endpointId
+    inFlight = checkTailscaleEndpoint(url, id).then((result) => {
+      if (id === endpointId) check = result
+    }).finally(() => {
+      if (id === endpointId) inFlight = undefined
+    })
+    return inFlight
+  }
   let hostname: string | undefined
   let servingPort: number | undefined
   let requestedPort: number | undefined
@@ -221,6 +251,9 @@ export function createTailscaleConnection(proxy: {
     child = undefined
     childClosed = undefined
     url = undefined
+    endpointId = undefined
+    check = undefined
+    inFlight = undefined
     hostname = undefined
     servingPort = undefined
     requestedPort = undefined
@@ -233,8 +266,10 @@ export function createTailscaleConnection(proxy: {
   }
 
   return {
+    test,
     status: () => ({
       tailscaleHttps: url !== undefined,
+      ...(url && check ? { tailscaleCheck: check } : {}),
       ...(url ? { tailscaleUrl: url } : {}),
       ...(url && servingPort ? { tailscalePort: servingPort } : {}),
       ...(setupUrl ? { tailscaleSetupUrl: setupUrl } : {})
@@ -312,7 +347,8 @@ export function createTailscaleConnection(proxy: {
       const origin = httpsUrl(dnsName, chosenPort)
       if (disposed) throw new Error('Anvil server is closing.')
       try {
-        const target = await proxy.start(origin)
+        const id = randomUUID()
+        const target = await proxy.start(origin, id)
         if (disposed) throw new Error('Anvil server is closing.')
         const started = startServe(binary, ['serve', `--https=${chosenPort}`, '--yes', target], {
           setupUrl: (link) => { setupUrl = link },
@@ -321,6 +357,9 @@ export function createTailscaleConnection(proxy: {
             const wasReady = url !== undefined
             child = undefined
             url = undefined
+            endpointId = undefined
+            check = undefined
+            inFlight = undefined
             hostname = undefined
             servingPort = undefined
             requestedPort = undefined
@@ -339,6 +378,9 @@ export function createTailscaleConnection(proxy: {
         servingPort = chosenPort
         requestedPort = port
         tailscaleBinary = binary
+        endpointId = id
+        await test()
+        if (disposed || child !== serving) throw new Error('Tailscale HTTPS stopped during verification.')
       } catch (error) {
         await stop()
         throw error

@@ -2,6 +2,7 @@ import type { JSX, ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import type { Issue, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { CopyableText } from './CopyableText'
+import { CheckpointHistory } from './CheckpointHistory'
 import { FactoryTimeline } from './FactoryTimeline'
 import { RunSummary } from './RunSummary'
 import { TaskDependencies } from './TaskDependencies'
@@ -14,7 +15,37 @@ import { taskName } from '../task-name'
 import { cn, ISSUE_STATUS, toolbar } from '../ui'
 import { StatusGlyph } from './StatusGlyph'
 import { TASK_STATUS, taskStatusKind } from './task-status'
-import { checkoutLabel, patchFileStats, planProgress, tokenShares, type PatchFileStat } from './task-details'
+import { checkoutLabel, inputMix, patchFileStats, planProgress, tokenShares, usageByStage, type PatchFileStat } from './task-details'
+
+function TurnBreakdown({ task }: { task: Task }): JSX.Element | null {
+  const [rows, setRows] = useState<ReturnType<typeof usageByStage>>([])
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!task.totalTokens) return
+    let live = true
+    const timer = window.setTimeout(() => {
+      void window.anvil.tasks.usageTurns(task.id).then((turns) => {
+        if (live) {
+          setRows(usageByStage(turns))
+          setFailed(false)
+        }
+      }).catch(() => { if (live) setFailed(true) })
+    }, 250)
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [task.id, task.totalTokens])
+  if (failed) return <p className="mt-2 text-xs text-dim">Turn usage unavailable.</p>
+  if (!rows.length) return null
+  const turns = rows.reduce((sum, row) => sum + row.turns, 0)
+  return <details className="mt-3 border-t border-line pt-2 text-xs text-soft">
+    <summary className="cursor-pointer">{turns} recorded {turns === 1 ? 'turn' : 'turns'} · Usage by stage</summary>
+    {rows.map(row => <div key={row.name} className="mt-2 flex gap-2 tabular-nums">
+      <span className="min-w-0 flex-1 truncate" title={row.name}>{row.name}</span>
+      <span>{formatTokensCompact(row.total)} tokens</span>
+      {row.cost !== null && <span>{formatCost(row.cost)}</span>}
+    </div>)}
+    <p className="mt-2 text-dim">Only recorded turns and reported costs are included.</p>
+  </details>
+}
 
 const SHARE_COLOR: Record<string, string> = { input: 'bg-run', output: 'bg-accent', cached: 'bg-line-strong' }
 const FILE_TONE: Record<PatchFileStat['status'], string> = { A: 'text-ok', M: 'text-warn', D: 'text-danger', R: 'text-run' }
@@ -103,6 +134,7 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
   const issues = snapshot?.children ?? []
   const plan = planProgress(issues)
   const shares = tokenShares(task)
+  const { cacheShare } = inputMix(task.inputTokens, task.cachedTokens, task.outputTokens, task.totalTokens)
   const shareTotal = shares.reduce((sum, share) => sum + share.tokens, 0)
 
   return (
@@ -177,6 +209,11 @@ export function TaskDetails({ task, snapshot, docked, onClose, onOpenChanges }: 
               </div>
             )}
           </dl>
+          {cacheShare !== null && <p className="mt-2 text-xs text-dim" title="May include both cache reads and writes.">Cache share of input · {Math.round(cacheShare * 100)}%</p>}
+          <TurnBreakdown key={task.id} task={task} />
+        </Section>
+        <Section title="Checkpoints">
+          <CheckpointHistory key={task.id} task={task} />
         </Section>
         <Section title="Run">
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">

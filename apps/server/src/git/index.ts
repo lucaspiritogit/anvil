@@ -132,7 +132,7 @@ export class GitDeliveryManager {
     projectPath: string,
     taskId: string,
     check: () => void = () => {},
-    base?: { commit: string; branch: string }
+    base?: { commit: string; branch: string; snapshot?: string }
   ): Promise<PreparedCheckout> {
     return prepareBranch(this.context, projectPath, taskId, check, base)
   }

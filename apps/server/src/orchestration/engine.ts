@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import {
   AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_ROLES, CREW_ROLE_LABEL, DEFAULT_CREW_MAX_PARALLEL_SESSIONS, crewIssues, crewTotals,
   type Crew, type CrewAnswerInput, type CrewFinding, type CrewFindingState, type CrewFixInput, type CrewIssue, type CrewItem, type CrewMessage, type CrewResolveInput, type CrewMessageInput, type CrewPattern, type CrewResultKind, type CrewRole, type CrewSeat,
@@ -141,7 +142,7 @@ export function validateCrewStart(input: CrewStartInput): void {
     for (const seat of entries ?? []) {
       const agent = getAgent(seat.agentId)
       if (!agent) throw new Error(`Unknown agent for ${role}: ${seat.agentId}`)
-      if (!agent.executionProtocol) throw new Error(`${agent.label} cannot run as a crew worker`)
+      if (!agentCapabilities(agent).crew) throw new Error(`${agent.label} cannot run as a crew worker`)
       seats++
     }
   }
@@ -986,7 +987,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const prompt = crewFollowupPrompt(message)
     if (agentProcesses.isRunning(taskId, worker.id)) {
       const agent = getAgent(worker.agentId)
-      if (agent?.supportsSteering && worker.sessionId) {
+      if (agent && agentCapabilities(agent).steering && worker.sessionId) {
         await agentProcesses.steer({ taskId, workerId: worker.id, sessionId: worker.sessionId, message: prompt })
         return
       }

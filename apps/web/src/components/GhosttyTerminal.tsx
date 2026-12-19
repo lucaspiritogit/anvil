@@ -4,6 +4,7 @@ import wasmUrl from 'ghostty-web/ghostty-vt.wasm?url'
 import type { TerminalOutput } from '@anvil/protocol/terminal'
 import { isTerminalShortcut } from '../keys'
 import { attachTerminalInput } from '../terminal-input'
+import { useTerminalReceiver } from './TerminalContext'
 
 let ghosttyModule: Promise<WebAssembly.Module> | undefined
 function compileGhostty(): Promise<WebAssembly.Module> {
@@ -26,7 +27,8 @@ async function loadGhostty(): Promise<Ghostty> {
   return new Ghostty(instance)
 }
 
-export function GhosttyTerminal({ sessionId, className, visible = true, onExit }: {
+export function GhosttyTerminal({ sessionId, className, visible = true, onExit, allowContext = false }: {
+  allowContext?: boolean
   sessionId: string
   className?: string
   visible?: boolean
@@ -34,6 +36,8 @@ export function GhosttyTerminal({ sessionId, className, visible = true, onExit }
 }): JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal | null>(null)
+  const [selected, setSelected] = useState('')
+  const receiver = useTerminalReceiver(state => visible && allowContext && selected ? state.receiver : null)
   const exitHandler = useRef(onExit)
   exitHandler.current = onExit
   const [error, setError] = useState<string | null>(null)
@@ -68,6 +72,9 @@ export function GhosttyTerminal({ sessionId, className, visible = true, onExit }
       term.attachCustomKeyEventHandler((event) => isTerminalShortcut(event) || event.key === 'Escape')
       hostElement.replaceChildren()
       term.open(hostElement)
+      const selection = allowContext ? term.onSelectionChange(() => {
+        if (active()) setSelected(term.getSelection().replace(/\r\n?/g, '\n').trimEnd())
+      }) : undefined
       const reportRequestFailure = (error: unknown): void => {
         if (active()) setError(error instanceof Error ? error.message : 'Terminal request failed')
       }
@@ -130,6 +137,7 @@ export function GhosttyTerminal({ sessionId, className, visible = true, onExit }
         if (trailingFitTimer) clearTimeout(trailingFitTimer)
         detachInput()
         input.dispose()
+        selection?.dispose()
         resize.dispose()
         term.dispose()
       }
@@ -150,7 +158,7 @@ export function GhosttyTerminal({ sessionId, className, visible = true, onExit }
       }
     })
     return () => { cancelled = true; cleanup() }
-  }, [sessionId])
+  }, [sessionId, allowContext])
   useEffect(() => {
     if (!visible) return
     const frame = requestAnimationFrame(() => {
@@ -161,10 +169,20 @@ export function GhosttyTerminal({ sessionId, className, visible = true, onExit }
     })
     return () => cancelAnimationFrame(frame)
   }, [visible])
-  return <div data-terminal data-terminal-session={sessionId} className={className} onKeyDown={(event) => {
+  return <div data-terminal data-terminal-session={sessionId} className={`relative ${className ?? ''}`} onKeyDown={(event) => {
     if (event.key === 'Escape') { (document.activeElement as HTMLElement)?.blur(); event.stopPropagation() }
   }}>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     <div ref={host} className="relative h-full w-full overflow-hidden bg-canvas caret-transparent" />
+    {receiver && <button type="button" disabled={selected.length > receiver.remaining}
+      className="absolute top-1 right-3 rounded-ui-sm border border-line-strong bg-overlay px-2 py-1 text-xs text-fg shadow-md hover:bg-hover disabled:text-dim"
+      onMouseDown={event => event.preventDefault()}
+      onClick={() => {
+        receiver.attach(selected)
+        terminal.current?.clearSelection()
+        setSelected('')
+      }}>
+      {selected.length > receiver.remaining ? `Select up to ${receiver.remaining} characters` : 'Add to composer'}
+    </button>}
   </div>
 }

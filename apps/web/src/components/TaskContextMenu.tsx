@@ -1,6 +1,7 @@
 import type { JSX, MouseEvent } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canSettleTask } from '@anvil/protocol/task-settlement'
+import { isTaskFinishedUnseen, taskActivityAt } from '@anvil/protocol/task-review'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
 import { useToasts } from '../state/toasts'
@@ -25,6 +26,8 @@ export function TaskContextMenu(): JSX.Element | null {
   const setTaskMenu = useStore((state) => state.setTaskMenu)
   const deleteTask = useStore((state) => state.deleteTask)
   const settleTask = useStore((state) => state.settleTask)
+  const seenAt = useStore((state) => state.taskSeenAt[menu?.taskId ?? ''])
+  const [custom, setCustom] = useState(false)
   const previousFocus = useRef(document.activeElement)
   const menuRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -41,15 +44,15 @@ export function TaskContextMenu(): JSX.Element | null {
 
   useLayoutEffect(() => {
     const element = menuRef.current
-    if (!element || !menu || confirming) return
+    if (!element || !menu || confirming || custom) return
     const bounds = element.getBoundingClientRect()
     element.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - bounds.width - 8))}px`
     element.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - bounds.height - 8))}px`
     element.querySelector('button')?.focus()
-  }, [menu, confirming])
+  }, [menu, confirming, custom])
 
   useEffect(() => {
-    if (confirming) {
+    if (confirming || custom) {
       dialogRef.current?.showModal()
       return
     }
@@ -78,7 +81,7 @@ export function TaskContextMenu(): JSX.Element | null {
       document.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('resize', close)
     }
-  }, [confirming, setTaskMenu])
+  }, [confirming, custom, setTaskMenu])
 
   const confirmDelete = async (): Promise<void> => {
     if (!task || deleting) return
@@ -93,6 +96,40 @@ export function TaskContextMenu(): JSX.Element | null {
   }
 
   if (!menu || !task) return null
+
+  const triage = (change: { read?: boolean; snoozedUntil?: number }): void => {
+    setTaskMenu(null)
+    void window.anvil.tasks.triage({ taskId: task.id, activityAt: taskActivityAt(task), ...change }).catch((cause: unknown) => {
+      useToasts.getState().show({ id: `triage-${task.id}`, title: 'Could not update inbox', body: String(cause) })
+    })
+  }
+  const unread = isTaskFinishedUnseen(task, seenAt)
+  const snoozed = (task.triage?.snoozedUntil ?? 0) > Date.now()
+  const item = 'block w-full px-3 py-1.5 text-left text-soft hover:bg-hover focus:bg-hover focus:outline-none'
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  tomorrow.setHours(9, 0, 0, 0)
+
+  if (custom) return (
+    <dialog ref={dialogRef} aria-label="Snooze task" className={cn(modal.panel, modal.width.narrow, 'm-auto text-fg backdrop:bg-black/55')}
+      onCancel={() => setTaskMenu(null)}>
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        const value = new Date(String(new FormData(event.currentTarget).get('until'))).getTime()
+        if (value > Date.now()) triage({ snoozedUntil: value })
+        else setError('Choose a future time.')
+      }}>
+        <label className={modal.title}>Snooze until
+          <input name="until" type="datetime-local" autoFocus required className="my-3 block w-full border border-line bg-raised p-2 text-sm" />
+        </label>
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+        <div className={modal.actions}>
+          <button type="button" className={btn.ghost} onClick={() => setTaskMenu(null)}>Cancel</button>
+          <button type="submit" className={btn.primary}>Snooze</button>
+        </div>
+      </form>
+    </dialog>
+  )
 
   const archive = (): void => {
     setTaskMenu(null)
@@ -148,9 +185,24 @@ export function TaskContextMenu(): JSX.Element | null {
       ref={menuRef}
       role="menu"
       aria-label="Task actions"
-      className="fixed z-[110] min-w-36 p-1 bg-overlay border border-line-strong shadow-[0_0_0_1px_var(--color-void)]"
+      className="fixed z-[110] max-h-[calc(100dvh-16px)] min-w-36 overflow-y-auto rounded-ui-md p-1 text-[13px] bg-overlay border border-line-strong shadow-md"
       style={{ left: menu.x, top: menu.y }}
     >
+      {task.settledAt === undefined && <div className="mb-1 border-b border-line pb-1">
+        {task.deliveryStatus === 'reviewable' && <button role="menuitem" className={item} onClick={() => {
+          setTaskMenu(null)
+          const { view, openTask } = useStore.getState()
+          if (view.kind === 'task' && view.taskId === task.id) document.getElementById('task-tab-changes')?.click()
+          else void openTask(task.id, 'changes')
+        }}>Review changes</button>}
+        {(task.status === 'succeeded' || task.status === 'failed') &&
+          <button role="menuitem" className={item} onClick={() => triage({ read: unread })}>{unread ? 'Mark as read' : 'Mark as unread'}</button>}
+        {snoozed ? <button role="menuitem" className={item} onClick={() => triage({ snoozedUntil: 0 })}>Unsnooze</button> : <>
+          <button role="menuitem" className={item} onClick={() => triage({ snoozedUntil: Date.now() + 3600000 })}>Snooze for 1 hour</button>
+          <button role="menuitem" className={item} onClick={() => triage({ snoozedUntil: tomorrow.getTime() })}>Snooze until tomorrow at 9</button>
+          <button role="menuitem" className={item} onClick={() => setCustom(true)}>Snooze until…</button>
+        </>}
+      </div>}
       {canSettleTask(task) && <button
         role="menuitem"
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-soft hover:bg-hover focus:bg-hover focus:outline-none"

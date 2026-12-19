@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import { temporaryTaskBranch } from '@anvil/protocol/task-branch'
 import type { FinalizedCheckout, FinalizeOptions, GitContext, PreparedCheckout } from './types'
@@ -42,9 +42,10 @@ export async function releaseWorktree(
     await withRepoLock(context, repoRoot, async () => {
       if (existsSync(worktree)) {
         await verifyTaskWorktree(repoRoot, worktree, expectedBranch)
+        if ((await git(worktree, ['status', '--porcelain', '--untracked-files=normal'])).stdout) return
         // Windows cannot remove the working directory of the Git process itself.
         const commonDir = (await git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim()
-        await git(commonDir, ['worktree', 'remove', '--force', worktree])
+        await git(commonDir, ['worktree', 'remove', worktree])
       }
     })
   } catch (error) {
@@ -62,6 +63,11 @@ export async function verifyTaskWorktree(repoRoot: string, worktree: string, bra
   }
 }
 
+async function recordOwner(worktree: string, taskId: string): Promise<void> {
+  const dir = (await git(worktree, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
+  await writeFile(join(dir, 'anvil-owner'), taskId, { flag: 'wx' })
+}
+
 async function taskCwd(projectPath: string, repoRoot: string, worktree: string): Promise<string> {
   const cwd = join(worktree, relative(repoRoot, await realpath(projectPath)))
   await mkdir(cwd, { recursive: true })
@@ -73,7 +79,7 @@ export async function prepareBranch(
   projectPath: string,
   taskId: string,
   check: () => void = () => {},
-  base?: { commit: string; branch: string }
+  base?: { commit: string; branch: string; snapshot?: string }
 ): Promise<PreparedCheckout> {
   const worktree = taskWorktree(context, taskId)
   const repoRoot = base ? await repositoryRoot(projectPath) : await ensureWorktreeRepository(context, projectPath, check)
@@ -91,7 +97,17 @@ export async function prepareBranch(
     const branchName = temporaryTaskBranch(taskId)
     check()
     await mkdir(dirname(worktree), { recursive: true })
-    await git(repoRoot, ['worktree', 'add', '-b', branchName, worktree, baseCommit])
+    let start = baseCommit
+    if (base?.snapshot) {
+      const tree = (await git(repoRoot, ['rev-parse', '--verify', base.snapshot + '^{tree}'])).stdout.trim()
+      if (tree !== (await git(repoRoot, ['rev-parse', baseCommit + '^{tree}'])).stdout.trim()) {
+        start = (await git(repoRoot, ['commit-tree', tree, '-p', baseCommit, '-m', 'Start from Anvil checkpoint'],
+          [0], {}, { name: 'Anvil', email: 'anvil@example.invalid' })).stdout.trim()
+      }
+      check()
+    }
+    await git(repoRoot, ['worktree', 'add', '-b', branchName, worktree, start])
+    await recordOwner(worktree, taskId)
     return { cwd: await taskCwd(projectPath, repoRoot, worktree), baseCommit, baseBranch, branchName, initializedRepository }
   })
 }
@@ -115,6 +131,7 @@ export async function checkoutBranch(
       await git(repoRoot, ['worktree', 'prune'])
       check()
       await git(repoRoot, ['worktree', 'add', worktree, branchName])
+      await recordOwner(worktree, taskId)
     }
     await verifyTaskWorktree(repoRoot, worktree, branchName)
     return {

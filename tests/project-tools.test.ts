@@ -23,7 +23,7 @@ function fixture(owner: Task = caller, existing: Task[] = []) {
   })
   const initRepository = vi.fn(async () => {})
   const handle = createProjectToolHandler({
-    store: { readConversation: () => [], getTaskExecution: () => undefined, getTask: (id) => id === owner.id ? owner : undefined, getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never, updateTask: () => undefined, getTaskReport: () => undefined },
+    store: { readConversation: () => [], getConversationState: () => ({}), getTask: (id) => id === owner.id ? owner : undefined, getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never, updateTask: () => undefined, getTaskReport: () => undefined },
     steerWorker: vi.fn(),
     invoke: invoke as never,
     initRepository,

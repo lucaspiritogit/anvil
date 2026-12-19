@@ -5,6 +5,7 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
+    "@anvil/client-runtime": "*",
     "@anvil/protocol": "*"
   }
 }

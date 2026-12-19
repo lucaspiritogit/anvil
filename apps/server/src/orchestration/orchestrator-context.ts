@@ -1,3 +1,4 @@
+import { contextCharacters } from '../context/budget'
 import type { CrewMessage, CrewWorker } from '@anvil/protocol/crews'
 import { boundary } from './verbatim'
 
@@ -6,7 +7,7 @@ export const ORCHESTRATOR_REFRESH_SHARE = 0.5
 /** Agents that report no context occupancy get a fresh session after this many routing turns. */
 export const ORCHESTRATOR_REFRESH_TURNS = 20
 /** How many characters a fresh orchestrator's briefing aims for; the request, notes and crew state always fit. */
-export const ORCHESTRATOR_BRIEFING_BUDGET = 60_000
+export const ORCHESTRATOR_BRIEFING_BUDGET = contextCharacters.orchestratorBriefing
 
 export const ORCHESTRATOR_CONTEXT_REFRESHED = 'Orchestrator context refreshed. A new session started from its notes and the user\'s messages; this log is unchanged.'
 

@@ -19,6 +19,7 @@ import { FactoryGate } from './FactoryGate'
 import { taskName } from '../task-name'
 import { sessionRunPositions, sessionRunState } from './session-runs'
 import { MessageMarkdown } from './MessageMarkdown'
+import { ConversationBranch } from './ConversationBranch'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
 import { MediaLightbox } from './media/MediaLightbox'
@@ -852,6 +853,8 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                       animate={fresh.has(row.event.id)} onToggle={toggleExpanded} onCopy={copyEvent}
                       highlight={highlightId === row.event.id}
                       media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />)}
+                  {row?.kind === 'event' && row.event.category === 'message' && row.event.sequence !== undefined &&
+                    <div className="pl-8"><ConversationBranch task={task} sequence={row.event.sequence} /></div>}
                   {runs?.get(item.index)?.map(run => <SessionRunCard key={run.id} task={run} />)}
                 </div>
               })}
@@ -1533,6 +1536,8 @@ function FoldRow({ fold, railStart, railEnd, onToggle }: {
   onToggle: (key: string) => void
 }): JSX.Element {
   const head = rowId(fold.rows[0])
+  const last = fold.rows[fold.rows.length - 1]
+  const duration = (last.kind === 'tool' ? last.result : last.event).ts - rowHead(fold.rows[0]).ts
   return (
     <div {...railProps('system', false, railStart, railEnd)} className={cn(RAIL_ROW, 'py-0.5')}>
       <span aria-hidden="true" className="relative z-[1] grid h-6 w-6 place-items-center rounded-ui-sm bg-canvas font-mono text-[12px] leading-none tracking-[1px] text-faint">···</span>
@@ -1541,6 +1546,7 @@ function FoldRow({ fold, railStart, railEnd, onToggle }: {
         onClick={() => onToggle(fold.key)}
         className="group flex min-h-6 w-full min-w-0 items-center gap-2.5 text-left text-[13px] text-dim hover:text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent">
         <span className="min-w-0 truncate">{fold.label}</span>
+        {duration >= 1000 && <span className="shrink-0 font-mono text-xs text-faint">{formatDuration(duration)}</span>}
         <Icon icon="p-chev" size={14} aria-hidden="true" className={cn('shrink-0 text-faint transition-transform duration-150 group-hover:text-dim', fold.open && 'rotate-90')} />
       </button>
     </div>

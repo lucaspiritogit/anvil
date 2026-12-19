@@ -1,3 +1,4 @@
+import { patchContext } from '../context/patch'
 import type { BranchSyncStatus, Issue, Task, TaskComment, TaskExecutionState, TaskMergeConflict } from '@anvil/protocol/types'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
@@ -158,13 +159,13 @@ export function shipInstructions(pull?: ShipPull): string {
 }
 
 export function shipPrompt(patch: string, pull?: ShipPull): string {
-  const limit = 60_000
+  const context = patchContext(patch)
   return [
     shipInstructions(pull),
     '```diff',
-    patch.slice(0, limit),
+    context.patch,
     '```',
-    ...(patch.length > limit ? ['The diff is truncated.'] : [])
+    ...(context.patchTruncated ? ['The diff is truncated.'] : [])
   ].join('\n')
 }
 

@@ -1,5 +1,19 @@
 import { expect, test } from 'vitest'
-import { chooseTailscalePort } from '../apps/server/src/tailscale'
+import { checkTailscaleEndpoint, chooseTailscalePort } from '../apps/server/src/tailscale'
+
+test('only verifies a successful response from the current Tailscale listener', async () => {
+  const origin = 'https://host.tailnet.ts.net:8443'
+  const probe = (id: string, status = 200) => checkTailscaleEndpoint(origin, 'current', async (url, options) => {
+    expect(url).toBe(origin + '/health')
+    expect(options?.redirect).toBe('error')
+    expect(options?.signal).toBeInstanceOf(AbortSignal)
+    return new Response('ok', { status, headers: { 'X-Anvil-Endpoint': id } })
+  })
+  expect((await probe('current')).result).toBe('verified')
+  expect((await probe('other')).result).toBe('mismatch')
+  expect((await probe('current', 503)).result).toBe('httpError')
+  expect((await checkTailscaleEndpoint(origin, 'current', async () => { throw new Error('Offline') })).result).toBe('unreachable')
+})
 
 const serving = (...ports: number[]) => ({
   Foreground: { other: { TCP: Object.fromEntries(ports.map((port) => [String(port), { HTTPS: true }])) } }

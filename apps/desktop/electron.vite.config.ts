@@ -25,7 +25,7 @@ export default defineConfig({
       outDir: resolve(desktopDirectory, '../../out/preload'),
       emptyOutDir: true,
       externalizeDeps: {
-        exclude: ['@anvil/client-api', '@anvil/protocol']
+        exclude: ['@anvil/client-api', '@anvil/client-runtime', '@anvil/protocol']
       },
       rolldownOptions: {
         input: { index: resolve(desktopDirectory, 'src/preload/index.ts') }

@@ -6,6 +6,7 @@ import { SETTINGS_SECTIONS } from '../settings-sections'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { OverviewBackgroundPicker, type OverviewAppearance } from './OverviewBackgroundPicker'
+import { WorktreeSettings } from './WorktreeSettings'
 import { GitHubSettings } from './GitHubSettings'
 import { Select } from './Select'
 import { asciiBar } from './AsciiMeter'
@@ -31,6 +32,7 @@ import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
 import { DEFAULT_CREW_DEFAULTS, type CrewDefaults } from '@anvil/protocol/crews'
 import { WorkflowLibrary } from './WorkflowLibrary'
+import { TailscaleEndpoint } from './TailscaleEndpoint'
 
 const DiffThemePreview = lazy(async () => ({
   default: (await import('./DiffThemePreview')).DiffThemePreview
@@ -342,6 +344,18 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     }
   }
 
+  const testEndpoint = async (): Promise<void> => {
+    if (!workspaceId) return
+    const revision = ++statusRevision.current
+    setRequestError('')
+    try {
+      const next = await window.anvil.connections.test(workspaceId)
+      if (revision === statusRevision.current) setStatus(next)
+    } catch (error) {
+      if (revision === statusRevision.current) setRequestError(errorMessage(error, 'Could not test this connection.'))
+    }
+  }
+
   const submitTailscalePort = (): void => {
     const port = Number(tailscalePortDraft)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -358,8 +372,12 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
     <div>
       <DesktopServerConnectionSettings />
       <section aria-labelledby="server-access-settings" className="mb-6 border border-line bg-raised">
-      <h3 id="server-access-settings" className="border-b border-line px-4 py-2.5 font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim">Server access</h3>
-      <p className="border-b border-line px-4 py-3 text-xs text-dim">Configure how other devices can reach the server currently shown above.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+        <h3 id="server-access-settings" className="font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim">Remote access</h3>
+        <span className={cn('font-mono text-xs', pending ? 'text-run' : status?.tailscaleCheck?.result === 'verified' ? 'text-ok' : status?.tailscaleHttps ? 'text-warn' : 'text-dim')}>
+          {pending ? 'Configuring' : !status ? 'Loading' : !status.tailscaleHttps ? 'Sharing off' : status.tailscaleCheck?.result === 'verified' ? 'Verified' : 'Unverified'}
+        </span>
+      </div>
       <div className="divide-y divide-line">
       <ToggleRow
         title="Tailscale HTTPS"
@@ -393,13 +411,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       {status?.tailscalePort !== undefined && status.tailscalePort !== tailscalePort && (
         <small className="mb-3 block text-xs text-warn">Port {tailscalePort} is used by another application, so Anvil is using port {status.tailscalePort}.</small>
       )}
-      {status?.tailscaleUrl && (
-        <label className={field.wrap}>
-          <span className={field.label}>Tailscale HTTPS address</span>
-          <input className={field.sized} readOnly value={status.tailscaleUrl} onFocus={(event) => event.target.select()} />
-          <small className={field.hint}>Open this address on your phone while connected to Tailscale.</small>
-        </label>
-      )}
+      {!pending && status?.tailscaleUrl && <TailscaleEndpoint key={status.tailscaleUrl} url={status.tailscaleUrl} check={status.tailscaleCheck} onTest={testEndpoint} />}
 
       {!status && !requestError && <p role="status" className="text-xs text-dim">Loading connection settings…</p>}
       {status?.tailscaleSetupUrl && (
@@ -795,6 +807,7 @@ export function SettingsPage(): JSX.Element {
                   }}
                 />
               </SettingsPanel>}
+              {activeProject && section === 'source-control' && <WorktreeSettings key={`${workspaceId}:${activeProject.id}`} project={activeProject} />}
               <GitHubSettings />
             </div>
             {section === 'shortcuts' && <SettingsPanel title="Shortcuts" aside="Select a shortcut, then press the keys you want to use. Escape cancels.">

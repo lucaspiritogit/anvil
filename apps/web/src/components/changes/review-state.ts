@@ -80,6 +80,20 @@ export function patchKey(patch: string): string {
   return `${patch.length.toString(36)}-${(hash >>> 0).toString(36)}`
 }
 
+export function fileFingerprint(file: FileDiffMetadata): string {
+  return patchKey(JSON.stringify([file.type, file.prevName, file.mode, file.prevMode, file.prevObjectId, file.newObjectId,
+    file.hunks, file.additionLines, file.deletionLines]))
+}
+
+export function unviewedTarget(files: readonly { name: string }[], viewed: ReadonlySet<string>, current: string | undefined, direction: 1 | -1) {
+  const index = files.findIndex(file => file.name === current)
+  const start = index === -1 && direction === -1 ? 0 : index
+  for (let offset = 1; offset <= files.length; offset++) {
+    const file = files[(start + direction * offset + files.length) % files.length]
+    if (!viewed.has(file.name)) return file.name
+  }
+}
+
 const VIEWED_KEY_PREFIX = 'anvil.changesViewed.'
 
 function defaultStorage(): ViewedStorage | null {

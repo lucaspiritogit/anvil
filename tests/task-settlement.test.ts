@@ -37,6 +37,28 @@ test('settles eligible tasks at the review TTL and persists manual settlement', 
     return task
   }
   try {
+    const inbox = addTask('inbox')
+    const action = { taskId: inbox.id, activityAt: inbox.endedAt }
+    call('tasks:triage', { ...action, snoozedUntil: now + 60000 })
+    call('tasks:triage', { ...action, read: false })
+    expect(store.getTask(inbox.id)?.triage).toEqual({ seenAt: 0, snoozedUntil: now + 60000 })
+    call('tasks:triage', { ...action, read: true, snoozedUntil: 0 })
+    expect(store.getTask(inbox.id)?.triage).toEqual({ seenAt: inbox.endedAt })
+    store.updateTask(inbox.id, { endedAt: now })
+    call('tasks:triage', { ...action, read: true })
+    expect(store.getTask(inbox.id)?.triage).toBeUndefined()
+    const file = { taskId: inbox.id, path: 'file.ts', fingerprint: 'file-v1', viewed: true, completedHead: inbox.headCommit }
+    call('tasks:review-file', file)
+    expect(store.getTask(inbox.id)?.reviewState).toEqual({ files: { 'file.ts': 'file-v1' }, baseline: inbox.headCommit })
+    store.updateTask(inbox.id, { headCommit: 'b'.repeat(40) })
+    expect((await call('tasks:compare', { taskId: inbox.id, from: 'baseline' })).patch).toBe(inbox.headCommit + '..' + 'b'.repeat(40))
+    await expect(call('tasks:compare', { taskId: inbox.id, from: 'checkpoint', checkpointId: 'missing' })).rejects.toThrow(/no longer available/)
+    const older = store.saveCheckpoint(inbox, 'Task started', 'c'.repeat(40))
+    const newer = store.saveCheckpoint(inbox, 'Stage · implement', 'd'.repeat(40))
+    expect((await call('tasks:compare', { taskId: inbox.id, from: 'checkpoint', checkpointId: older.id, toCheckpointId: newer.id })).patch)
+      .toBe(older.commit + '..' + newer.commit)
+    call('tasks:review-file', { ...file, viewed: false })
+    expect(store.getTask(inbox.id)?.reviewState?.files).toEqual({})
     addTask('reviewed')
     const approved: Task = await call('tasks:approve', { taskId: 'reviewed', preview: await call('tasks:merge-preview', 'reviewed') })
     expect(approved.reviewedAt).toBe(now)
