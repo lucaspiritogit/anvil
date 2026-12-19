@@ -9,6 +9,7 @@ import { Workspace } from './components/Workspace'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
 import { TaskContextMenu } from './components/TaskContextMenu'
 import { CommandPalette } from './components/CommandPalette'
+import { startWorkspaceUsage } from './workspace-usage-limits'
 import { notifySessionRuns } from './components/session-notifications'
 import { Toaster } from './components/Toaster'
 import { NewSessionDialog } from './components/NewSessionDialog'
@@ -58,6 +59,9 @@ export function App(): JSX.Element {
     setTerminalOpen(false)
     setTerminalCreated(false)
     setCommandPaletteOpen(false)
+  }, [workspaceId])
+  useEffect(() => {
+    if (workspaceId) return startWorkspaceUsage(workspaceId, window.anvil.accounts, useStore.subscribe)
   }, [workspaceId])
   const switching = useStore((s) => s.workspaceSwitching)
   const workspaceError = useStore((s) => s.workspaceError)

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vitest'
 import type { AnvilApi } from '@anvil/client-api'
 import type { AgentAccountTarget, AntigravityRateLimits, ClaudeRateLimits, CodexRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
-import { cachedWorkspaceUsage, emptyWorkspaceUsage, subscribeWorkspaceUsage, watchWorkspaceUsage, workspaceUsageProviders, type WorkspaceUsageSnapshot } from '../apps/web/src/workspace-usage-limits'
+import { emptyWorkspaceUsage, startWorkspaceUsage, useWorkspaceUsage, watchWorkspaceUsage, workspaceUsageProviders, type WorkspaceUsageSnapshot } from '../apps/web/src/workspace-usage-limits'
 import { ProviderLimits } from '../apps/web/src/components/ProviderLimits'
 
 vi.mock('../apps/web/src/components/ProviderIcon', () => ({
@@ -229,7 +229,7 @@ test('loads providers independently and preserves others when one fails', async 
   stop()
 })
 
-test('refreshes every minute and only after account changes in its workspace', async () => {
+test('refreshes every 15 minutes and responds to account changes in its workspace', async () => {
   vi.useFakeTimers()
   try {
     const fixture = accountsFixture()
@@ -243,12 +243,14 @@ test('refreshes every minute and only after account changes in its workspace', a
     fixture.emit(account('work', 'claude'))
     await settle()
     expect(fixture.rateLimits).toHaveBeenCalledTimes(4)
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
+    expect(fixture.status).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
     expect(fixture.rateLimits).toHaveBeenCalledTimes(7)
     expect(fixture.status).toHaveBeenCalledTimes(6)
     stop()
     expect(fixture.unsubscribe).toHaveBeenCalledOnce()
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
     expect(fixture.rateLimits).toHaveBeenCalledTimes(7)
   } finally {
     vi.useRealTimers()
@@ -318,7 +320,7 @@ test('hides stale provider cards when their refreshed account status is unavaila
     await settle()
     expect(workspaceUsageProviders(latest)).toHaveLength(3)
     fixture.status.mockRejectedValue(new Error('Account unavailable'))
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
     expect(workspaceUsageProviders(latest)).toEqual([])
     expect(latest.codex).toBeNull()
     expect(latest.claude).toBeNull()
@@ -393,27 +395,46 @@ test('keeps prior limits while a seeded watch refreshes account status', async (
   stop()
 })
 
-test('shares one watcher across quick remounts and serves the cached snapshot immediately', async () => {
-  vi.useFakeTimers()
+test('refreshes only the finishing provider and ignores repeated updates and other workspaces', async () => {
+  const fixture = accountsFixture()
+  const unsubscribe = vi.fn()
+  let update!: Parameters<Parameters<typeof startWorkspaceUsage>[2]>[0]
+  const stop = startWorkspaceUsage('work', fixture.api, (listener) => {
+    update = listener
+    return unsubscribe
+  })
   try {
-    const fixture = accountsFixture()
-    const first = vi.fn()
-    const stopFirst = subscribeWorkspaceUsage('shared', fixture.api, first, 1_000)
     await settle()
-    expect(cachedWorkspaceUsage('shared')?.claude).toEqual(claudeLimits)
-    expect(cachedWorkspaceUsage('shared')?.antigravity).toEqual(antigravityLimits)
-    stopFirst()
-    vi.advanceTimersByTime(500)
-    const second = vi.fn()
-    const stopSecond = subscribeWorkspaceUsage('shared', fixture.api, second, 1_000)
-    expect(second).toHaveBeenCalledTimes(1)
-    expect(second.mock.calls[0][0].codex).toEqual(codexLimits)
-    expect(fixture.status).toHaveBeenCalledTimes(3)
-    stopSecond()
-    vi.advanceTimersByTime(1_000)
-    expect(fixture.unsubscribe).toHaveBeenCalledTimes(1)
-    expect(cachedWorkspaceUsage('shared')?.codex).toEqual(codexLimits)
+    fixture.status.mockClear()
+    fixture.rateLimits.mockClear()
+    const task = { id: 'one', workspaceId: 'work', agentId: 'claude', status: 'running' } as const
+    const other = { ...task, id: 'two', workspaceId: 'personal', agentId: 'codex' }
+    for (const status of ['succeeded', 'failed', 'cancelled'] as const) {
+      const finished = { tasks: [{ ...task, status }, { ...other, status }] }
+      update({ tasks: [task, other] }, { tasks: [] })
+      update(finished, { tasks: [task, other] })
+      update({ tasks: [...finished.tasks] }, finished)
+      await settle()
+      expect(fixture.status).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'work', agentId: 'claude' })
+      expect(fixture.rateLimits).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'work', agentId: 'claude' })
+      fixture.status.mockClear()
+      fixture.rateLimits.mockClear()
+    }
   } finally {
-    vi.useRealTimers()
+    stop()
   }
+  expect(unsubscribe).toHaveBeenCalledOnce()
+})
+
+test('keeps limits cached and starts a fresh check on every workspace opening', async () => {
+  const fixture = accountsFixture()
+  const open = () => startWorkspaceUsage('shared', fixture.api, () => () => {})
+  const close = open()
+  await settle()
+  close()
+  expect(fixture.unsubscribe).toHaveBeenCalledOnce()
+  const reopen = open()
+  expect(useWorkspaceUsage.getState().shared.codex).toEqual(codexLimits)
+  expect(fixture.status).toHaveBeenCalledTimes(6)
+  reopen()
 })

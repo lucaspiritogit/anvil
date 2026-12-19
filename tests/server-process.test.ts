@@ -97,6 +97,7 @@ test('spawns Electron as Node, waits for its own ready signal and closes only it
   const connection = await pending
   expect(health).toHaveBeenCalledTimes(2)
   expect(spawn).toHaveBeenCalledWith('/electron', ['/app/out/server/index.js'], expect.objectContaining({
+    windowsHide: true,
     env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1', ANVIL_SERVER_PORT: '4790', ANVIL_DATA_DIR: '/data', ANVIL_RENDERER_ORIGIN: 'http://localhost:5173', ANVIL_BROWSER_HOST: '0' })
   }))
   await Promise.all([connection.close(), connection.close()])

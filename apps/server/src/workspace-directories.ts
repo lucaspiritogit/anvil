@@ -21,7 +21,7 @@ export function moveWorkspaceDirectory(source: string, destination: string): voi
     for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
       const worktree = join(worktrees, entry.name)
       if (entry.isDirectory() && existsSync(join(worktree, '.git'))) {
-        execFileSync('git', ['-C', worktree, 'worktree', 'repair', worktree], { stdio: 'pipe' })
+        execFileSync('git', ['-C', worktree, 'worktree', 'repair', worktree], { stdio: 'pipe', windowsHide: true })
       }
     }
   }

@@ -11,6 +11,7 @@ export function closeAgentServer(child: ChildProcess, closed: Promise<void>): Pr
 export function killAgentServer(child: ChildProcess, force = false): void {
   if (!child.pid) return
   if (process.platform === 'win32') {
+    if (child.exitCode !== null || child.signalCode !== null) return
     const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
     killer.on('error', () => { child.kill() })
   } else {

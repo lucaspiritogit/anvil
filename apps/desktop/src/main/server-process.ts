@@ -67,6 +67,7 @@ export async function connectToServer(options: {
   const existing = await existingServer(url)
   if (existing) return existing
   const child = spawn(options.executable, [options.entry], {
+    windowsHide: true,
     env: { ...environment, ELECTRON_RUN_AS_NODE: '1', ANVIL_DATA_DIR: options.dataDirectory,
       ANVIL_PACKAGED: options.packaged ? '1' : '0',
       ANVIL_BROWSER_HOST: options.browserHost ? '1' : '0',

@@ -1,5 +1,6 @@
+import { create } from 'zustand'
 import type { AnvilApi } from '@anvil/client-api'
-import type { AntigravityRateLimits, ClaudeRateLimits, CodexRateLimits, WorkspaceAgentAccount } from '@anvil/protocol/types'
+import type { AntigravityRateLimits, ClaudeRateLimits, CodexRateLimits, Task, WorkspaceAgentAccount } from '@anvil/protocol/types'
 import type { ProviderLimit, ProviderLimitsData } from './components/ProviderLimits'
 
 export interface WorkspaceUsageSnapshot {
@@ -88,11 +89,15 @@ export function workspaceUsageProviders(snapshot: WorkspaceUsageSnapshot, now: n
   return providers
 }
 
+type UsageTasks = { tasks: Pick<Task, 'id' | 'workspaceId' | 'agentId' | 'status'>[] }
+type SubscribeTasks = (listener: (current: UsageTasks, previous: UsageTasks) => void) => () => void
+
 export function watchWorkspaceUsage(
   workspaceId: string,
   accounts: Pick<AnvilApi['accounts'], 'status' | 'rateLimits' | 'onChanged'>,
   onChange: (snapshot: WorkspaceUsageSnapshot) => void,
-  initial: WorkspaceUsageSnapshot = emptyWorkspaceUsage()
+  initial: WorkspaceUsageSnapshot = emptyWorkspaceUsage(),
+  subscribeTasks?: SubscribeTasks
 ): () => void {
   let active = true
   let codexRequest = 0
@@ -183,70 +188,41 @@ export function watchWorkspaceUsage(
     if (account.agentId === 'claude') applyClaudeAccount(account, ++claudeRequest)
     if (account.agentId === 'antigravity') applyAntigravityAccount(account, ++antigravityRequest)
   })
+  const offTasks = subscribeTasks?.((current, previous) => {
+    if (current.tasks === previous.tasks) return
+    const running = new Set(previous.tasks.filter(task => task.workspaceId === workspaceId && task.status === 'running').map(task => task.id))
+    const finished = new Set(current.tasks.filter(task =>
+      task.workspaceId === workspaceId && running.has(task.id) &&
+      (task.status === 'succeeded' || task.status === 'failed' || task.status === 'cancelled')
+    ).map(task => task.agentId))
+    if (finished.has('codex')) loadCodex()
+    if (finished.has('claude')) loadClaude()
+    if (finished.has('antigravity')) loadAntigravity()
+  })
   onChange(snapshot)
-  loadCodex()
-  loadClaude()
-  loadAntigravity()
-  const timer = setInterval(() => {
+  const refresh = (): void => {
     loadCodex()
     loadClaude()
     loadAntigravity()
-  }, 60_000)
+  }
+  refresh()
+  const timer = setInterval(refresh, 15 * 60_000)
   return () => {
     active = false
     clearInterval(timer)
+    offTasks?.()
     off()
   }
 }
 
-type UsageAccounts = Pick<AnvilApi['accounts'], 'status' | 'rateLimits' | 'onChanged'>
+export const useWorkspaceUsage = create<Record<string, WorkspaceUsageSnapshot>>(() => ({}))
 
-interface SharedWorkspaceUsage {
-  snapshot: WorkspaceUsageSnapshot | null
-  listeners: Set<(snapshot: WorkspaceUsageSnapshot) => void>
-  stop: (() => void) | null
-  idle: ReturnType<typeof setTimeout> | null
-}
-
-const WORKSPACE_USAGE_LINGER_MS = 60_000
-const sharedUsage = new Map<string, SharedWorkspaceUsage>()
-
-export function cachedWorkspaceUsage(workspaceId: string): WorkspaceUsageSnapshot | null {
-  return sharedUsage.get(workspaceId)?.snapshot ?? null
-}
-
-export function subscribeWorkspaceUsage(
+export function startWorkspaceUsage(
   workspaceId: string,
-  accounts: UsageAccounts,
-  listener: (snapshot: WorkspaceUsageSnapshot) => void,
-  lingerMs: number = WORKSPACE_USAGE_LINGER_MS
+  accounts: Pick<AnvilApi['accounts'], 'status' | 'rateLimits' | 'onChanged'>,
+  subscribeTasks: SubscribeTasks
 ): () => void {
-  let entry = sharedUsage.get(workspaceId)
-  if (!entry) {
-    entry = { snapshot: null, listeners: new Set(), stop: null, idle: null }
-    sharedUsage.set(workspaceId, entry)
-  }
-  const shared = entry
-  if (shared.idle) {
-    clearTimeout(shared.idle)
-    shared.idle = null
-  }
-  shared.listeners.add(listener)
-  if (shared.snapshot) listener(shared.snapshot)
-  if (!shared.stop) {
-    shared.stop = watchWorkspaceUsage(workspaceId, accounts, (snapshot) => {
-      shared.snapshot = snapshot
-      for (const notify of shared.listeners) notify(snapshot)
-    }, shared.snapshot ?? emptyWorkspaceUsage())
-  }
-  return () => {
-    shared.listeners.delete(listener)
-    if (shared.listeners.size || shared.idle) return
-    shared.idle = setTimeout(() => {
-      shared.idle = null
-      if (shared.listeners.size) return
-      shared.stop?.()
-      shared.stop = null
-    }, lingerMs)
-  }
+  return watchWorkspaceUsage(workspaceId, accounts, (snapshot) => {
+    useWorkspaceUsage.setState({ [workspaceId]: snapshot })
+  }, useWorkspaceUsage.getState()[workspaceId], subscribeTasks)
 }
