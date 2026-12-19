@@ -50,15 +50,27 @@ export async function commitCheckout(
 ): Promise<FinalizedCheckout> {
   const { onFinisherCommand } = options
   const dirty = (await git(checkoutPath, ['status', '--porcelain=v1', '--untracked-files=all'])).stdout
-  const finisherCommitted = dirty.trim().length > 0
+  let finisherCommitted = false
   if (dirty.trim()) {
-    // The agent was asked to commit its own work and did not, so Anvil commits
-    // the remainder rather than losing it. Each command is reported as it runs.
-    for (const args of [['add', '--all'], ['commit', '-m', fallbackMessage]]) {
+    const report = (args: string[]) => {
       options.check?.()
       onFinisherCommand?.(formatGitCommand(args))
       options.check?.()
-      await git(checkoutPath, args)
+    }
+    const add = ['add', '--all']
+    report(add)
+    await git(checkoutPath, add)
+    options.check?.()
+    const stagedTree = (await git(checkoutPath, ['write-tree'])).stdout.trim()
+    const headTree = async () => (await git(checkoutPath, ['rev-parse', 'HEAD^{tree}'])).stdout.trim()
+    if (stagedTree !== await headTree()) {
+      const commit = ['commit', '-m', fallbackMessage]
+      report(commit)
+      const result = await git(checkoutPath, commit, [0, 1])
+      finisherCommitted = result.exitCode === 0
+      if (!finisherCommitted && stagedTree !== await headTree()) {
+        throw new Error(result.stderr.trim() || result.stdout.trim() || 'git commit failed')
+      }
     }
   }
 

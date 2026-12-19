@@ -444,6 +444,43 @@ test('renaming checks cancellation under the lock and immediately before mutatio
   expect(() => git(repo, 'show-ref', '--verify', 'refs/heads/cancelled')).toThrow()
 })
 
+test('skips an empty fallback commit when staging clears a reverted edit', async () => {
+  const { repo, manager } = await fixture()
+  const task = await manager.prepareBranch(repo, 'reverted')
+  const file = join(task.cwd, 'app', 'source.ts')
+  await writeFile(file, 'temporary edit\n')
+  git(task.cwd, 'add', '--all')
+  await writeFile(file, 'base\n')
+  const commands: string[] = []
+  const result = await manager.finalizeBranch(repo, 'reverted', task.branchName, task.baseBranch, task.baseCommit, 'Task', {
+    onFinisherCommand: command => commands.push(command)
+  })
+  expect(commands).toEqual(['$ git add --all'])
+  expect(result).toMatchObject({ headCommit: task.baseCommit, finisherCommitted: false, hasChanges: false })
+})
+
+test('delivers the agent commit if it lands between staging and the fallback commit', async () => {
+  const { repo, manager } = await fixture()
+  const task = await manager.prepareBranch(repo, 'late-commit')
+  await writeFile(join(task.cwd, 'change.txt'), 'change\n')
+  const result = await manager.finalizeBranch(repo, 'late-commit', task.branchName, task.baseBranch, task.baseCommit, 'Task', {
+    onFinisherCommand: command => {
+      if (command.startsWith('$ git commit')) git(task.cwd, 'commit', '-m', 'Agent commit')
+    }
+  })
+  expect(result).toMatchObject({ headCommit: git(task.cwd, 'rev-parse', 'HEAD'), finisherCommitted: false, hasChanges: true, filesChanged: 1 })
+  expect(git(task.cwd, 'log', '-1', '--format=%s')).toBe('Agent commit')
+})
+
+test('reports a rejected fallback commit when the staged work was not delivered', async () => {
+  const { repo, manager, finish } = await fixture()
+  const task = await manager.prepareBranch(repo, 'rejected')
+  await writeFile(join(task.cwd, 'change.txt'), 'change\n')
+  await writeFile(join(repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho "Review required" >&2\nexit 1\n', { mode: 0o755 })
+  await expect(finish('rejected', task)).rejects.toThrow('Review required')
+  expect(git(task.cwd, 'diff', '--cached', '--name-only')).toBe('change.txt')
+})
+
 test('cancellation between staging and committing preserves the uncommitted task files', async () => {
   const { repo, manager } = await fixture()
   const task = await manager.prepareBranch(repo, 'cancel-finisher')
