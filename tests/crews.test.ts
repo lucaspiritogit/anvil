@@ -516,7 +516,7 @@ test('builder + verifier: a builder with a large context gets a fresh fixer sess
 
 test('builder + verifier: stops after the fix budget and asks the human, and any failing verifier fails the round', async () => {
   const f = verifierFixture()
-  const crew: CrewStartInput = { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { ...VERIFY.workflow.roles, verifier: [{ agentId: 'claude' }, { agentId: 'antigravity' }] } } }
+  const crew: CrewStartInput = { ...VERIFY, workflow: { ...VERIFY.workflow, roles: { ...VERIFY.workflow.roles, verifier: [{ agentId: 'claude' }, { agentId: 'codex' }] } } }
   const task = await f.start('Add a toggle', crew)
   f.agentProcesses.finishWorker(task.id, (await f.latest(task.id, 'builder')).id, { sessionId: 'builder-session' })
   await f.tick()

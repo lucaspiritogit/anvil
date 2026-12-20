@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { useRef, useState } from 'react'
 import type { FactoryModel } from '@anvil/protocol/factories'
 import { describeModel } from '../model-options'
@@ -12,7 +13,7 @@ export function FactoryModelPicker({ label, value, inherited, onChange }: {
   inherited?: FactoryModel
   onChange: (model?: FactoryModel) => void
 }) {
-  const agents = useStore(state => state.agents).map(agent => {
+  const agents = useStore(state => state.agents).filter(agent => !agentCapabilities(agent).localTasksOnly).map(agent => {
     if (agent.id === 'codex') return { ...agent, label: 'OpenAI · Codex' }
     if (agent.id === 'claude') return { ...agent, label: 'Anthropic · Claude' }
     return agent

@@ -7,7 +7,6 @@ import { expect, test, vi } from 'vitest'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
 import type { AgentExecutor, TaskInput, TaskResult } from '../apps/server/src/agents/agent-executor'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
-import { AntigravityAcpClient } from '../apps/server/src/agents/antigravity-acp'
 import { registerAgentAdapter } from '../apps/server/src/agents/adapters'
 import { invalidateWorkspaceModels, listModels } from '../apps/server/src/agents/models'
 import { resolveTaskWorkspace, resolveWorkspaceExecution, type WorkspaceExecutionContext } from '../apps/server/src/agents/workspace-execution'
@@ -238,17 +237,17 @@ test('resumes an old session after switching and SQLite restart with its saved o
 test('launches separate real protocol processes using each profile environment', async () => {
   const { store, work, personal } = fixture()
   vi.stubEnv('OPENAI_API_KEY', 'inherited-secret')
-  for (const protocol of ['codex', 'acp'] as const) {
+  for (const protocol of ['codex'] as const) {
     const transcripts = new Map<string, string>()
     const manager = new AgentProcessManager(undefined, (_agentId, workspace) => {
       const transcript = join(testHome, `${protocol}-${workspace.workspaceId}.jsonl`)
       transcripts.set(workspace.workspaceId, transcript)
       const options = { command: process.execPath, args: [resolve('tests/fixtures/agent-server-lifecycle.cjs'), protocol, transcript],
         serverCwd: workspace.home, environment: workspace.environment, cancelTimeoutMs: 100 }
-      return protocol === 'codex' ? new CodexAppServerClient({ ...options, workspace }) : new AntigravityAcpClient(options)
+      return new CodexAppServerClient({ ...options, workspace })
     })
     onTestCleanup(() => manager.close())
-    const agent = getAgent(protocol === 'codex' ? 'codex' : 'antigravity')!
+    const agent = getAgent('codex')!
     const first = manager.startResumed({ taskId: 'work', workspace: resolveWorkspaceExecution(store, work), agent, cwd: testHome, prompt: 'cancel-me' })
     await first
     store.selectWorkspace(personal)

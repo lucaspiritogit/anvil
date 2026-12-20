@@ -31,7 +31,7 @@ function workspace(root: string): WorkspaceExecutionContext {
 }
 
 const claude = { id: 'claude', label: 'Claude', description: '', command: 'claude', args: [], executionProtocol: 'claude-code' } as AgentDefinition
-const antigravity = { id: 'antigravity', label: 'Antigravity', description: '', command: 'agy', args: [], executionProtocol: 'acp' } as AgentDefinition
+const antigravity = { id: 'antigravity', label: 'Antigravity', description: '', command: 'agy', args: [], executionProtocol: 'antigravity-cli' } as AgentDefinition
 
 test('frontmatter parsing reads quoted, block and plain values', () => {
   const parsed = parseFrontmatter('---\nname: "deploy"\ndescription: >\n  Ship the\n  app\nother: plain # note\n---\nBody line\n')
@@ -162,7 +162,7 @@ test('Codex custom prompt invocations expand from the prompts directory', async 
   expect(await expandCodexPrompt('$skill do it', codexHome)).toBe('$skill do it')
 })
 
-test('ACP agents return no commands', async () => {
+test('Antigravity CLI agents return no commands', async () => {
   const root = fixture()
   expect(await discoverAgentCommands(antigravity, workspace(root), '/project')).toEqual([])
 })

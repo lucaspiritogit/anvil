@@ -10,7 +10,6 @@ import { registerTaskEvents } from '../apps/server/src/tasks/events'
 import type { TaskContext } from '../apps/server/src/tasks/context'
 import type { TaskEvent as OutputEvent } from '@anvil/protocol/types'
 import { CodexAppServerOutput } from '../apps/server/src/agents/codex-app-server-output'
-import { AcpOutput } from '../apps/server/src/agents/acp-output'
 import type { AgentExecutor, TaskEvent, TaskInput } from '../apps/server/src/agents/agent-executor'
 import { ClaudeCodeOutput } from '../apps/server/src/agents/claude-code-output'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
@@ -33,19 +32,6 @@ test('reconciles tool and text snapshots and persists row identity', () => {
   expect(rows().filter((event) => event.category === 'tool_result').length, 'One result row per call, not per output line').toBe(1)
   expect(rows().find((event) => event.category === 'tool_result')?.text).toBe('/tmp\nfirst.ts\nsecond.ts\n')
   expect(codex.output, 'Tool output never becomes assistant output').toBe('')
-
-  // ACP patches replace prior fields, including explicit nulls, and completed content is a snapshot.
-  events.length = 0
-  const acp = new AcpOutput(input, record)
-  onTestCleanup(() => acp.flush())
-  acp.update({ sessionUpdate: 'tool_call', toolCallId: 'shell', title: 'Run command', kind: 'execute', status: 'pending' })
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shell', title: 'List files', rawInput: { command: 'pwd && ls' }, status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: '/tmp\nfirst.ts' } }] })
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '/tmp\nfirst.ts\nsecond.ts\n' } }] })
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed' })
-  expect(rows().filter((event) => event.category === 'tool_use').map((event) => event.text)).toStrictEqual(['List files\npwd && ls'])
-  expect(rows().filter((event) => event.category === 'tool_result').length).toBe(1)
-  expect(rows().find((event) => event.category === 'tool_result')?.text).toBe('/tmp\nfirst.ts\nsecond.ts\n')
-  expect(acp.output).toBe('')
 
   // Interleaved calls stay separate; authoritative snapshots replace rather than concatenate.
   events.length = 0
@@ -72,29 +58,19 @@ test('reconciles tool and text snapshots and persists row identity', () => {
   expect(rows().at(-2)?.text).toBe('docs/search\nACP')
   expect(rows().at(-1)?.text, 'Results retain every field').toBe('{"query":"ACP","matches":["tool calls"]}')
 
-  acp.update({ sessionUpdate: 'tool_call', toolCallId: 'named', name: 'bash', title: 'Run tests', kind: 'execute', rawInput: { command: 'npm test' }, status: 'in_progress' })
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'named', name: null, status: 'failed', rawOutput: { message: 'failed', details: 'assertion' } })
-  expect(rows().at(-2)?.text).toBe('bash\nnpm test')
-  expect(rows().at(-1)?.category).toBe('error')
-  expect(rows().at(-1)?.text).toBe('{"message":"failed","details":"assertion"}')
-  expect(rows().slice(-2).every(event => event.issueId === 'first-issue'), 'Late tool updates retain their producing turn despite input mutation').toBe(true)
   expect(rows().slice(0, 4).every(event => event.issueId === 'second-issue')).toBe(true)
-  const rowCount = rows().length
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'named', status: 'failed', rawOutput: { message: 'failed', details: 'assertion' } })
-  expect(rows().length).toBe(rowCount)
-
   // Partial text snapshots also persist in place rather than duplicating rows.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
-    const message = new AcpOutput(input, record)
+    const message = new CodexAppServerOutput(input, record)
     onTestCleanup(() => message.flush())
     const thought = new CodexAppServerOutput(input, record)
     onTestCleanup(() => thought.flush())
-    message.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Partial message' } })
+    message.notification('item/agentMessage/delta', { itemId: 'reply', delta: 'Partial message' })
     thought.notification('item/reasoning/textDelta', { itemId: 'thought', delta: 'Partial thinking' })
     vi.advanceTimersByTime(250)
     const partialIds = rows().slice(-2).map(row => row.id)
-    message.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' completed\n' } })
+    message.notification('item/agentMessage/delta', { itemId: 'reply', delta: ' completed\n' })
     thought.item({ id: 'thought', type: 'reasoning', content: ['Partial thinking completed'] }, true)
     message.flush()
     expect(rows().slice(-2).map(row => row.id)).toStrictEqual(partialIds)
@@ -104,7 +80,6 @@ test('reconciles tool and text snapshots and persists row identity', () => {
     vi.useRealTimers()
   }
 
-  // Both protocols persist snapshots in place, including success-to-error transitions.
   const directory = mkdtempSync(join(tmpdir(), 'anvil-output-'))
   const options = { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') }
   let store: Store | undefined
@@ -144,7 +119,7 @@ test('reconciles tool and text snapshots and persists row identity', () => {
   }
 })
 
-test('stores tool result images as media across Claude, ACP, Codex and crew workers', async () => {
+test('stores tool result images as media across Claude, Codex and crew workers', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'anvil-output-media-'))
   onTestCleanup(() => rmSync(directory, { recursive: true, force: true }))
   const storage = new TaskMediaStorage(directory)
@@ -203,20 +178,6 @@ test('stores tool result images as media across Claude, ACP, Codex and crew work
   unavailable.message(use)
   unavailable.message(imageResult)
   expect(result().text).toBe('Skipped image: Task media storage is unavailable')
-
-  const acp = new AcpOutput(input, record)
-  onTestCleanup(() => acp.flush())
-  const acpContent = [{ type: 'content' as const, content: { type: 'image' as const, mimeType: 'image/png', data: base64 } }]
-  acp.update({ sessionUpdate: 'tool_call', toolCallId: 'shot', title: 'design_reference', kind: 'read', status: 'in_progress' })
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shot', status: 'in_progress', content: acpContent })
-  const acpId = result().id
-  expect(result().media).toStrictEqual([{ ...reference, id: expect.any(String), source: 'design_reference' }])
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shot', status: 'completed', content: [...acpContent, { type: 'content', content: { type: 'image', mimeType: 'image/png', data: corrupt } }] })
-  acp.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shot', status: 'completed' })
-  expect(result().id, 'Snapshots keep one result row').toBe(acpId)
-  expect(result().text).toBe('1 image\nSkipped image: Invalid or truncated image header')
-  expect(result().media).toHaveLength(1)
-  expect(saves.filter((source) => source === 'design_reference')).toHaveLength(2)
 
   const codex = new CodexAppServerOutput(input, record)
   onTestCleanup(() => codex.flush())

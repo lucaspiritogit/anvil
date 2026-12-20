@@ -7,13 +7,10 @@ Anvil runs agent CLIs with full access to the task worktree and host machine.
 - Codex runs with the `dangerFullAccess` sandbox policy, equivalent to
   `--dangerously-skip-permissions`. It executes commands without asking for
   approval.
-- Antigravity runs through its ACP server. Anvil allows the tool permission
-  requests it raises during a task. Its Google sign-in is stored in the
-  workspace profile, and Google credential variables from the host environment
-  are not passed to it.
+- Claude Code runs the installed CLI. Ordinary task turns skip tool permission prompts. Read-only turns restrict available tools.
+- Antigravity uses its native CLI with explicit workspace opt-in. Its OS login may be shared across workspaces. Disconnecting disables Anvil's integration for that workspace and leaves the CLI signed in. Google credential variables from the host environment are excluded. The CLI controls tool permissions. Local tasks can modify the current checkout.
 
-Only run tasks from prompts and repositories you trust. Every task gets its own
-Git worktree, but the agent process itself is not sandboxed by Anvil.
+Only run tasks from prompts and repositories you trust. A Git worktree does not sandbox the agent process.
 
 ## Network exposure
 

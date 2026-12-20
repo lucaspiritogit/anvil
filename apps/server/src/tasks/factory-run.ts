@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { parseDelegationPrompt } from '@anvil/protocol/session-delegation'
 import { parse } from 'yaml'
 import { factoryMessage, strategyModel, factoryRoutes, type FactoryLibrary, type FactoryDocument, type FactoryExecution, type FactoryStage, type GateDecision, type SessionRouting } from '@anvil/protocol/factories'
@@ -64,6 +65,7 @@ export function prepareFactory(document: FactoryDocument, fallback?: Assignment)
   const workers: Record<string, string> = Object.create(null)
   const assignments: Record<string, Assignment> = Object.create(null)
   if (fallback) {
+    if (agentCapabilities(fallback.agentId).localTasksOnly) throw Error(`${fallback.agentLabel} cannot run factory stages.`)
     for (const key of ['start', ...Object.keys(blueprint.stages)]) {
       const stage = key === 'start' ? undefined : blueprint.stages[key]
       const worker = stage?.worker ?? blueprint.worker
@@ -74,6 +76,7 @@ export function prepareFactory(document: FactoryDocument, fallback?: Assignment)
       }
       const agent = getAgent(choice.agentId)
       if (!agent) throw Error('Unknown factory agent: ' + choice.agentId)
+      if (agentCapabilities(agent).localTasksOnly) throw Error(`${agent.label} cannot run factory stages.`)
       const sameModel = choice.agentId === fallback.agentId && choice.model === fallback.model
       assignments[key] = {
         agentId: agent.id, agentLabel: agent.label, model: choice.model,

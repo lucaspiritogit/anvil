@@ -7,13 +7,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { once } from 'node:events'
-import { AntigravityAcpClient } from '../apps/server/src/agents/antigravity-acp'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
 import { AgentProcessManager, type ExitInfo } from '../apps/server/src/agents/process-manager'
 import { getAgent } from '../apps/server/src/agents/registry'
 import type { TaskEvent, TaskInput } from '../apps/server/src/agents/agent-executor'
 
-type Executor = AntigravityAcpClient | CodexAppServerClient
+type Executor = CodexAppServerClient
 interface TranscriptEntry {
   pid: number
   event?: string
@@ -41,20 +40,20 @@ test('reuses and recovers protocol servers and awaits descendant shutdown', asyn
   const fixture = resolve('tests/fixtures/agent-server-lifecycle.cjs')
   const clients: Executor[] = []
   try {
-    for (const protocol of ['acp', 'codex'] as const) {
+    for (const protocol of ['codex'] as const) {
       let nextClient = 0
       const create = () => {
         const transcript = join(directory, `${protocol}-${++nextClient}.jsonl`)
         const options = { command: process.execPath, args: [fixture, protocol, transcript], cancelTimeoutMs: 50 }
-        const client = protocol === 'acp' ? new AntigravityAcpClient(options) : new CodexAppServerClient({ ...options, workspace: testWorkspace() })
+        const client = new CodexAppServerClient({ ...options, workspace: testWorkspace() })
         onTestCleanup(() => client.close())
         clients.push(client)
         const entries = async (): Promise<TranscriptEntry[]> => (await readFile(transcript, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
         return { client, transcript, entries }
       }
       const input = (prompt: string, extra: Partial<TaskInput> = {}): TaskInput => ({ workspace: testWorkspace(), taskId: prompt, cwd: directory, prompt, ...extra })
-      const freshMethod = protocol === 'acp' ? 'session/new' : 'thread/start'
-      const resumeMethod = protocol === 'acp' ? 'session/load' : 'thread/resume'
+      const freshMethod = 'thread/start'
+      const resumeMethod = 'thread/resume'
       const shared = create()
       expect(existsSync(shared.transcript), 'Construction must not launch a process').toBe(false)
       const events: TaskEvent[] = []
@@ -140,7 +139,7 @@ test('reuses and recovers protocol servers and awaits descendant shutdown', asyn
       })
       const exited = once(manager, 'exit')
       const waiting = new Promise<void>((resolve) => manager.on('event', (event) => { if (event.text === 'Waiting\n') resolve() }))
-      manager.start({ ...input('hang'), agent: getAgent(protocol === 'acp' ? 'antigravity' : 'codex')! })
+      manager.start({ ...input('hang'), agent: getAgent('codex')! })
       await waiting
       const shutdown = manager.close()
       expect(manager.close()).toBe(shutdown)

@@ -253,6 +253,7 @@ export class AgentProcessManager extends EventEmitter {
   async generateText(options: Pick<StartOptions, 'agent' | 'prompt' | 'cwd' | 'model' | 'reasoningEffort' | 'workspace'> & { usageTaskId?: string }): Promise<string> {
     if (this.shutdown) throw new Error('Agent processes are shutting down')
     this.requireAccountReady(options.workspace.workspaceId)
+    if (agentCapabilities(options.agent).localTasksOnly) throw new Error('Antigravity CLI cannot enforce read-only drafting.')
     const client = options.agent.executionProtocol ? this.executor(options.agent, options.workspace) : undefined
     if (!client) throw new Error('This agent does not support PR drafting')
     const taskId = `pr-draft-${randomUUID()}`
@@ -451,7 +452,11 @@ export class AgentProcessManager extends EventEmitter {
     }
     const exitEvent = workerId ? 'worker-exit' : 'exit'
     const completion = (async () => {
-      const taskTools = await this.openTaskTools?.(opts.taskId, { issueTracker: opts.issueTracker !== false, ...(workerId ? { workerId } : {}) })
+      const nativeOnly = agentCapabilities(opts.agent).localTasksOnly
+      if (nativeOnly && (opts.issueTracker !== false || opts.readOnly || workerId)) {
+        throw new Error('Antigravity CLI supports local text tasks only. Choose a provider with Anvil tools for this run.')
+      }
+      const taskTools = nativeOnly ? undefined : await this.openTaskTools?.(opts.taskId, { issueTracker: opts.issueTracker !== false, ...(workerId ? { workerId } : {}) })
       try {
         controller.signal.throwIfAborted()
         if (!workerId && opts.autoCompact && opts.resumeSessionId && agentCapabilities(opts.agent).compaction && client.compact) {

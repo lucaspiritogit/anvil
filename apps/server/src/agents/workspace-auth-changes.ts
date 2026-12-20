@@ -27,7 +27,7 @@ function revision(path: string, stats: BigIntStats | undefined): string {
     try {
       const configuration = !stats || stats.nlink === 0n ? {} : JSON.parse(readFileSync(path, 'utf8'))
       const account = configuration.oauthAccount
-      return JSON.stringify({
+      return createHash('sha256').update(JSON.stringify({
         primaryApiKey: configuration.primaryApiKey ?? null,
         oauthAccount: account ? {
           accountUuid: account.accountUuid,
@@ -42,13 +42,13 @@ function revision(path: string, stats: BigIntStats | undefined): string {
           planDisplayName: account.planDisplayName,
           claudeCodeTrialEndsAt: account.claudeCodeTrialEndsAt
         } : null
-      })
+      })).digest('hex')
     } catch {
       return 'unavailable'
     }
   }
   if (!stats || stats.nlink === 0n) return 'missing'
-  if (dirname(path).endsWith(join(...ANTIGRAVITY_DIRECTORY))) {
+  if (basename(path) === 'settings.json' && dirname(path).endsWith(join(...ANTIGRAVITY_DIRECTORY))) {
     try { return createHash('sha256').update(readFileSync(path)).digest('hex') }
     catch { return 'unavailable' }
   }

@@ -4,7 +4,7 @@ import type { AgentDefinition, ProviderModelList } from '@anvil/protocol/types'
 import type { AgentExecutor } from './agent-executor'
 import { CodexAppServerClient } from './codex-app-server'
 import { ClaudeCodeClient } from './claude-code'
-import { AntigravityAcpClient, discoverAntigravityModels } from './antigravity-acp'
+import { AntigravityCliClient, discoverAntigravityModels } from './antigravity-cli'
 
 export type AgentModelCatalogue = Pick<ProviderModelList, 'models' | 'displayByModel' | 'reasoningByModel' | 'capabilitiesByModel' | 'error'>
 
@@ -66,7 +66,7 @@ export const claudeAdapter: AgentAdapter = {
 
 export const antigravityAdapter: AgentAdapter = {
   id: 'antigravity',
-  createExecutor: (workspace) => new AntigravityAcpClient({ workspace }),
+  createExecutor: (workspace) => new AntigravityCliClient({ workspace }),
   listModels: (agent, workspace, signal) => discoverAntigravityModels(agent, workspace, signal)
 }
 

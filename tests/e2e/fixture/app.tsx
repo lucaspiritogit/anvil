@@ -854,7 +854,7 @@ window.anvil = {
     list: async () => [
       { id: 'codex', label: 'Codex', description: 'Codex agent', command: 'codex', args: [], defaultModel: 'gpt-5', supportsSteering: true, supportsCompaction: true, executionProtocol: 'codex-app-server' as const },
       { id: 'claude', label: 'Claude', description: 'Claude agent', command: 'claude', args: [], defaultModel: 'provider/model', supportsSteering: true, supportsCompaction: true, executionProtocol: 'claude-code' as const },
-      ...(query.has('antigravity') ? [{ id: 'antigravity', label: 'Antigravity', description: 'Antigravity agent', command: 'agy', args: ['acp'], supportsSteering: true }] : []),
+      ...(query.has('antigravity') ? [{ id: 'antigravity', label: 'Antigravity', description: 'Antigravity agent', command: 'agy', args: [], executionProtocol: 'antigravity-cli' as const, supportsSteering: false }] : []),
       { id: 'legacy-cli', label: 'Legacy CLI', description: 'Legacy CLI agent', command: 'legacy', args: [], defaultModel: 'legacy-model' }
     ],
     models: async (agentId: string): Promise<ProviderModelList> => agentId === 'antigravity' ? query.get('antigravity') === 'signed-out' ? {

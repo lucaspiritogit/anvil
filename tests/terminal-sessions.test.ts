@@ -113,11 +113,14 @@ test('Claude auth delegates subscription login and logout to its isolated native
   }
   const exit = vi.fn()
   f.manager.createClaudeAuth(workspace, false, exit)
-  expect(native.spawn).toHaveBeenCalledWith('/bin/claude', ['auth', 'login', '--claudeai'], expect.objectContaining({
+  expect(native.spawn).toHaveBeenCalledWith('/bin/claude', ['auth', 'login'], expect.objectContaining({
     cwd: '/work/home', env: claudeAuthEnvironment(workspace)
   }))
   f.exit(0)
   expect(exit).toHaveBeenCalledWith(0)
+  f.manager.createClaudeAuth(workspace, false, exit, true)
+  expect(native.spawn).toHaveBeenLastCalledWith('/bin/claude', ['auth', 'login', '--console'], expect.anything())
+  f.exit(0)
   f.manager.createClaudeAuth(workspace, true, exit)
   expect(native.spawn).toHaveBeenLastCalledWith('/bin/claude', ['auth', 'logout'], expect.objectContaining({ env: claudeAuthEnvironment(workspace) }))
   native.resolveCommand.mockReturnValue(null)
@@ -131,16 +134,14 @@ test('Antigravity auth runs the documented login in the isolated workspace envir
     environment: { HOME: '/work/home', PATH: '/bin', GEMINI_API_KEY: 'global-secret', GOOGLE_APPLICATION_CREDENTIALS: '/global.json' }
   }
   const exit = vi.fn()
-  f.manager.createAntigravityAuth(workspace, false, exit)
-  expect(native.spawn).toHaveBeenCalledWith('/bin/agy', ['acp', '--login'], expect.objectContaining({
+  f.manager.createAntigravityAuth(workspace, exit)
+  expect(native.spawn).toHaveBeenCalledWith('/bin/agy', ['login', '--no-browser'], expect.objectContaining({
     cwd: '/work/home', env: { HOME: '/work/home', PATH: '/bin' }
   }))
   f.exit(0)
   expect(exit).toHaveBeenCalledWith(0)
-  f.manager.createAntigravityAuth(workspace, true, exit)
-  expect(native.spawn).toHaveBeenLastCalledWith('/bin/agy', [], expect.objectContaining({ cwd: '/work/home', env: { HOME: '/work/home', PATH: '/bin' } }))
   native.resolveCommand.mockReturnValue(null)
-  expect(() => f.manager.createAntigravityAuth(workspace, false, exit)).toThrow('Antigravity requires a directly executable CLI')
+  expect(() => f.manager.createAntigravityAuth(workspace, exit)).toThrow('Antigravity requires a directly executable CLI')
 })
 
 test('terminal IPC rejects paths, commands, environment and invalid dimensions, but accepts control bytes', () => {

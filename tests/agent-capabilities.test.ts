@@ -11,15 +11,15 @@ test('the provider registry, discovery API and executors agree on advertised cap
     expect(capabilities).toEqual(agentCapabilities(agent.id))
     expect(agent.models).toEqual({ kind: 'adapter', adapterId: agent.id })
     expect(capabilities).toMatchObject({
-      steering: true, resume: true, imageInput: true, crew: true,
-      streamingUsage: true, cachedTokenUsage: true, dynamicTools: true,
+      steering: agent.id !== 'antigravity', resume: true, imageInput: agent.id !== 'antigravity', crew: agent.id !== 'antigravity',
+      streamingUsage: true, cachedTokenUsage: true, dynamicTools: agent.id !== 'antigravity',
       readOnlyChat: agent.id !== 'antigravity', readOnlyLead: agent.id === 'codex',
-      compaction: agent.id !== 'antigravity', cachedInputIncluded: agent.id === 'codex',
+      compaction: agent.id !== 'antigravity', cachedInputIncluded: agent.id !== 'claude',
       nativeFork: false, nativeRollback: false
     })
     const client = getAgentAdapter(agent.id).createExecutor(testWorkspace())
     try {
-      expect(client.steer).toBeTypeOf('function')
+      expect(typeof client.steer === 'function').toBe(capabilities.steering)
       if (capabilities.compaction) expect(client.compact).toBeTypeOf('function')
     } finally {
       await client.close?.()

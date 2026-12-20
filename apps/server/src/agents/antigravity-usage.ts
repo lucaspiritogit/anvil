@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import type { AntigravityRateLimitGroup, AntigravityRateLimitWindow, AntigravityRateLimits } from '@anvil/protocol/types'
-import { antigravityWorkspaceEnvironment } from './antigravity-acp'
+import { antigravityWorkspaceEnvironment } from './antigravity-cli'
 import { resolveCommand } from './resolve'
 import type { WorkspaceExecutionContext } from './workspace-execution'
 
@@ -70,7 +70,7 @@ export function parseAntigravityRateLimits(value: unknown): AntigravityRateLimit
   if (typeof usage.status === 'string' && usage.status !== 'SUCCESS') {
     throw new Error('Antigravity usage command did not succeed')
   }
-  const command = record(usage.command)
+  const command = Array.isArray(usage.groups) ? { name: 'usage', data: usage } : record(usage.command)
   if (command.name !== 'usage') throw new Error('Invalid Antigravity usage response')
   const data = record(command.data)
   if (data.groups === undefined || data.groups === null) return { google: null, claude: null }
@@ -89,12 +89,11 @@ export function parseAntigravityRateLimits(value: unknown): AntigravityRateLimit
 
 export function readNativeAntigravityRateLimits(workspace: WorkspaceExecutionContext): Promise<AntigravityRateLimits> {
   const resolved = resolveCommand('agy')
-  if (!resolved) return Promise.reject(new Error('Antigravity unavailable'))
+  if (!resolved || resolved.viaShell) return Promise.reject(new Error('Antigravity unavailable'))
   return new Promise((resolve, reject) => {
-    const child = spawn(resolved.command, [...resolved.prefixArgs, '-p', '/usage', '--output-format', 'json'], {
+    const child = spawn(resolved.command, [...resolved.prefixArgs, 'usage', '--json'], {
       cwd: workspace.home,
       env: { ...antigravityWorkspaceEnvironment(workspace), NO_COLOR: '1', FORCE_COLOR: '0', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
-      shell: resolved.viaShell,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     })

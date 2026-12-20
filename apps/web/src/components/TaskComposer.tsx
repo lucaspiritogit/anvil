@@ -138,7 +138,8 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   }, [taskComposerFocusRequest])
 
   const isolated = Boolean(projectId) && checkoutMode === 'worktree'
-  const worktreeUnavailable = isolated && (gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
+  const localOnly = agentCapabilities(agent).localTasksOnly
+  const worktreeUnavailable = isolated && (localOnly || gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
   const crewUnavailable = !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
@@ -148,7 +149,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
   const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
   const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
-  const mode = useComposerMode({ session: false, enabled: !machineId && !crew, disabled: busy })
+  const mode = useComposerMode({ session: false, enabled: !machineId && !crew && !localOnly, disabled: busy })
   const modelPickerShown = primary === builderSeat
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
@@ -202,7 +203,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         model: primary.model,
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
         ...(primary.reasoningEffort !== undefined ? { reasoningEffort: primary.reasoningEffort } : {}),
-        ...mode.input,
+        ...(!localOnly ? mode.input : {}),
         ...(crew ? { crew } : {})
       })
       mode.reset()
@@ -364,7 +365,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
               <Icon icon="plus" size={17} aria-hidden="true" />
             </button>
             {modelPickerShown && modelPicker}
-            {mode.picker}
+            {!localOnly && mode.picker}
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
               <button
                 type="submit"
@@ -379,6 +380,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
             </div>
           </div>
         </fieldset>
+        {localOnly && <p className="px-5 pb-3 text-xs text-dim">{isolated ? 'Choose Local to use Antigravity CLI.' : 'Antigravity CLI uses your local permissions. Anvil tools and image input are unavailable.'}</p>}
         {error && <p role="alert" className="px-5 pb-4 text-xs text-danger max-[700px]:px-4">{error}</p>}
       </form>
       </div>

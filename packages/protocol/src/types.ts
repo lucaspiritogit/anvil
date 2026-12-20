@@ -393,7 +393,7 @@ export interface AgentDefinition {
   defaultModel?: string
   /** How to enumerate this agent's models. Omitted when the CLI takes none. */
   models?: ModelSource
-  executionProtocol?: 'acp' | 'codex-app-server' | 'claude-code'
+  executionProtocol?: 'antigravity-cli' | 'codex-app-server' | 'claude-code'
   /** The adapter can inject user input into an active turn without restarting it. */
   supportsCompaction?: boolean
   supportsSteering?: boolean
@@ -846,7 +846,7 @@ export interface AgentAccountTarget {
 }
 
 export interface AgentAccountConnect extends AgentAccountTarget {
-  method: 'apiKey' | 'chatgpt' | 'deviceAuth' | 'native'
+  method: 'apiKey' | 'chatgpt' | 'deviceAuth' | 'native' | 'console'
   apiKey?: string
 }
 

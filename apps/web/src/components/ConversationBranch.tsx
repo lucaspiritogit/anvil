@@ -37,7 +37,7 @@ function BranchDialog({ task, sequence, checkpointId, hasSnapshot, close }: Prop
   const [error, setError] = useState('')
   const side = kind === 'side'
   const implementation = kind === 'implementation'
-  const available = side ? agents.filter(a => agentCapabilities(a).readOnlyChat) : agents
+  const available = agents.filter(a => side ? agentCapabilities(a).readOnlyChat : !agentCapabilities(a).localTasksOnly)
   const agent = available.find(a => a.id === selection.agentId) ?? available[0]
   const model = agent?.id === selection.agentId ? selection.model : agent?.defaultModel ?? ''
   const title = ((side ? 'Side chat · ' : 'Fork · ') + task.title).slice(0, 60)

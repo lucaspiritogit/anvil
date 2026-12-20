@@ -110,8 +110,8 @@ test('discovers native model capabilities without dispatching a prompt and close
   expect(() => process.kill(entries[0].pid, 0)).toThrow()
 })
 
-test('required MCP, changed task state and API credentials stop execution before a model prompt', async () => {
-  for (const scenario of ['mcp-failed', 'api-auth', 'api-provider', 'oauth-env', 'api-key-auth', 'stale']) {
+test('required MCP, changed task state and injected OAuth credentials stop execution before a model prompt', async () => {
+  for (const scenario of ['mcp-failed', 'oauth-env', 'stale']) {
     const f = await fixture(scenario)
     let accepted = false
     const result = await f.client.execute({ ...f.input, onStarted: () => { accepted = true },
@@ -212,6 +212,12 @@ test('rejects steering during compaction and after cancellation', async () => {
   await expect(compacting.client.steer({ taskId: 'task', sessionId: 'saved-session', message: 'Wait' })).rejects.toThrow(/not accepting input/)
   compactController.abort()
   expect((await compaction).status).toBe('cancelled')
+})
+
+test.each(['api-auth', 'api-provider', 'api-key-auth'])('uses the account configured by Claude Code for %s', async scenario => {
+  const f = await fixture(scenario)
+  const result = await f.client.execute(f.input, () => {})
+  expect(result.status, result.error).toBe('succeeded')
 })
 
 test('accepts native subscription metadata when initialization omits its optional token source and plan', async () => {

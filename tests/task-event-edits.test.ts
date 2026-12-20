@@ -3,7 +3,6 @@ import { structuredPatchEdit, taskEventEditLines, textEdit, unifiedDiffEdit } fr
 import { testWorkspace } from './workspace-fixture'
 import { ClaudeCodeOutput } from '../apps/server/src/agents/claude-code-output'
 import { CodexAppServerOutput } from '../apps/server/src/agents/codex-app-server-output'
-import { AcpOutput } from '../apps/server/src/agents/acp-output'
 import type { TaskEvent } from '../apps/server/src/agents/agent-executor'
 import type { TaskEvent as OutputEvent } from '@anvil/protocol/types'
 
@@ -67,11 +66,4 @@ test('agent adapters attach file edits to their tool calls', () => {
   codex.flush()
   expect(outputEvents(codexEvents).find((event) => event.category === 'tool_use')?.edits?.map((edit) => [edit.path, edit.additions, edit.deletions]))
     .toEqual([['/repo/a.ts', 1, 1], ['/repo/new.ts', 1, 0]])
-
-  const acpEvents: TaskEvent[] = []
-  const acp = new AcpOutput(input, (event) => { acpEvents.push(event) })
-  acp.update({ sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Edit source', kind: 'edit', status: 'completed', locations: [{ path: '/repo/a.ts' }],
-    content: [{ type: 'diff', path: '/repo/a.ts', oldText: 'a\nb', newText: 'a\nc' }] })
-  acp.flush()
-  expect(outputEvents(acpEvents).find((event) => event.category === 'tool_use')?.edits).toEqual([{ path: '/repo/a.ts', additions: 1, deletions: 1, hunks: '@@ -1,2 +1,2 @@\n a\n-b\n+c' }])
 })

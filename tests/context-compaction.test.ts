@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { contextOccupancy, CONTEXT_COMPACTED, shouldCompactContext } from '@anvil/protocol/task-context'
 import { CodexAppServerOutput } from '../apps/server/src/agents/codex-app-server-output'
-import { AcpOutput } from '../apps/server/src/agents/acp-output'
 import { CodexAppServerClient } from '../apps/server/src/agents/codex-app-server'
 import { AgentProcessManager } from '../apps/server/src/agents/process-manager'
 import { getAgent } from '../apps/server/src/agents/registry'
@@ -26,11 +25,6 @@ test('occupancy is separate from billed usage and compaction items are deduplica
   const lines = events.filter((event) => event.type === 'output').map((event) => event.event)
   expect(lines).toHaveLength(1)
   expect(lines[0]).toMatchObject({ category: 'system', stream: 'system', text: CONTEXT_COMPACTED })
-  const acpEvents: TaskEvent[] = []
-  const acp = new AcpOutput(input(), (event) => acpEvents.push(event))
-  acp.update({ sessionUpdate: 'usage_update', used: 800, size: 1000 })
-  expect(acpEvents).toEqual([{ type: 'context', taskId: 'task', contextUsed: 800, contextSize: 1000 }])
-  expect(acp.usage).toBeUndefined()
 })
 
 test('automatic compaction requires a resumed session, known occupancy and the workspace threshold', () => {

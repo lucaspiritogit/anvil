@@ -67,7 +67,7 @@ test('captures process output, cancels tasks and awaits shutdown', async () => {
         server.removeAllListeners()
       })
       const exited = once(server, 'exit')
-      server.start({ workspace: testWorkspace(), taskId: mode, agent: { ...agent, id: 'antigravity', executionProtocol: 'acp' }, prompt: 'Wait', cwd: process.cwd() })
+      server.start({ workspace: testWorkspace(), taskId: mode, agent: { ...agent, id: 'claude', executionProtocol: 'claude-code' }, prompt: 'Wait', cwd: process.cwd() })
       if (mode === 'stop') server.cancel(mode)
       if (mode === 'shutdown') await server.close()
       const [result] = await exited as [ExitInfo]
@@ -111,10 +111,10 @@ test('captures immutable issue ownership for sequential CLI and server turns', a
     async execute(input, emit) {
       await Promise.resolve()
       if (input.prompt === 'fail') throw new Error('transport failed')
-      const output = new (await import('../apps/server/src/agents/acp-output')).AcpOutput(input, emit)
-      output.line('turn started', 'system', 'system')
-      output.update({ sessionUpdate: 'tool_call', toolCallId: 'same-tool', title: 'Shell', status: 'pending' })
-      output.update({ sessionUpdate: 'tool_call_update', toolCallId: 'same-tool', status: 'completed', rawOutput: 'done' })
+      const output = new (await import('../apps/server/src/agents/codex-app-server-output')).CodexAppServerOutput(input, emit)
+      output.item({ id: 'same-tool', type: 'commandExecution', command: 'pwd', status: 'inProgress' }, false)
+      output.item({ id: 'same-tool', type: 'commandExecution', command: 'pwd', status: 'completed', aggregatedOutput: 'done', exitCode: 0 }, true)
+      output.flush()
       return { taskId: input.taskId, status: 'succeeded', output: '', changedFiles: [] }
     }
   }
@@ -122,9 +122,9 @@ test('captures immutable issue ownership for sequential CLI and server turns', a
   onTestCleanup(() => manager.close())
   const events: TaskEvent[] = []
   manager.on('event', event => events.push(event))
-  for (const executionProtocol of [undefined, 'acp', 'codex-app-server'] as const) {
+  for (const executionProtocol of [undefined, 'codex-app-server'] as const) {
     const agent: AgentDefinition = {
-      id: executionProtocol === 'acp' ? 'antigravity' : 'test', label: 'Test', description: '', command: process.execPath,
+      id: 'test', label: 'Test', description: '', command: process.execPath,
       args: ['-e', 'process.stdout.write("message\\ntrailing"); process.stderr.write("error")'],
       executionProtocol
     }
@@ -169,7 +169,7 @@ test('passes images intact to native server adapters and rejects text-only execu
   const events: TaskEvent[] = []
   manager.on('event', (event) => events.push(event))
   const agent: AgentDefinition = { id: 'fixture', label: 'Fixture', description: '', command: process.execPath, args: [] }
-  for (const executionProtocol of ['acp', 'codex-app-server', 'claude-code'] as const) {
+  for (const executionProtocol of ['codex-app-server', 'claude-code'] as const) {
     const exit = once(manager, 'exit')
     manager.start({ workspace: testWorkspace(), taskId: executionProtocol, agent: { ...agent, executionProtocol }, prompt: 'Image task', images, cwd: process.cwd() })
     await exit
@@ -178,7 +178,8 @@ test('passes images intact to native server adapters and rejects text-only execu
     expect(manager.isRunning(executionProtocol)).toBe(false)
   }
   expect(() => manager.start({ workspace: testWorkspace(), taskId: 'unsupported', agent, prompt: 'Image task', images, cwd: process.cwd() })).toThrow(/does not support image attachments/)
-  expect(received).toHaveLength(3)
+  expect(() => manager.start({ workspace: testWorkspace(), taskId: 'text-only', agent: { ...agent, executionProtocol: 'antigravity-cli' }, prompt: 'Image task', images, cwd: process.cwd() })).toThrow(/image/i)
+  expect(received).toHaveLength(2)
   expect(events).toHaveLength(0)
 })
 
@@ -207,7 +208,7 @@ test('enables task tools for server turns and releases them after success, failu
     ], close: () => { active.delete(taskId) } }
   })
   onTestCleanup(() => manager.close())
-  for (const executionProtocol of ['acp', 'codex-app-server', 'claude-code'] as const) {
+  for (const executionProtocol of ['codex-app-server', 'claude-code'] as const) {
     for (const prompt of ['success', 'fail', 'cancel']) {
       const taskId = `${executionProtocol}-${prompt}`
       const exited = once(manager, 'exit')
@@ -342,7 +343,7 @@ test('runs crew worker sessions side by side inside one task', async () => {
     await manager.close()
     manager.removeAllListeners()
   })
-  const agent: AgentDefinition = { id: 'antigravity', label: 'Antigravity', description: '', command: 'antigravity', args: [], executionProtocol: 'acp', supportsSteering: true }
+  const agent: AgentDefinition = { id: 'claude', label: 'Claude', description: '', command: 'claude', args: [], executionProtocol: 'claude-code', supportsSteering: true }
   const events: TaskEvent[] = []
   const sessions: unknown[] = []
   const usage: unknown[] = []
@@ -390,7 +391,7 @@ test('reports a turn whose startup throws synchronously as a failed start', () =
   const lifecycle: [string, unknown][] = []
   manager.on('turn-start', (info) => lifecycle.push(['turn-start', info]))
   manager.on('turn-start-failed', (info) => lifecycle.push(['turn-start-failed', info]))
-  const agent: AgentDefinition = { id: 'custom', label: 'Custom', description: '', command: process.execPath, args: [], executionProtocol: 'acp' }
+  const agent: AgentDefinition = { id: 'custom', label: 'Custom', description: '', command: process.execPath, args: [], executionProtocol: 'claude-code' }
   expect(() => manager.start({ workspace: testWorkspace(), taskId: 'sync-throw', agent, prompt: 'run', cwd: process.cwd() })).toThrow('no executor')
   expect(lifecycle).toEqual([
     ['turn-start', { taskId: 'sync-throw', agentId: 'custom' }],

@@ -1,3 +1,4 @@
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useMachineNames } from '../hooks/use-machine-names'
 import { Icon } from '../icons'
@@ -25,7 +26,7 @@ function SessionSetup({ onClose }: { onClose: () => void }) {
   const nameRef = useRef<HTMLInputElement>(null)
   const projectRef = useRef<HTMLButtonElement>(null)
   const projects = useStore(state => state.projects)
-  const agents = useStore(state => state.agents)
+  const agents = useStore(state => state.agents).filter(agent => !agentCapabilities(agent).localTasksOnly)
   const startTask = useStore(state => state.startTask)
   const openTask = useStore(state => state.openTask)
   const [name, setName] = useState('')

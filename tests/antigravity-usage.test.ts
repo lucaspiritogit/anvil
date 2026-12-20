@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
-import { antigravityWorkspaceEnvironment } from '../apps/server/src/agents/antigravity-acp'
+import { antigravityWorkspaceEnvironment } from '../apps/server/src/agents/antigravity-cli'
 import { parseAntigravityRateLimits, readNativeAntigravityRateLimits } from '../apps/server/src/agents/antigravity-usage'
 import { testWorkspace } from './workspace-fixture'
 
@@ -120,7 +120,7 @@ test('readNativeAntigravityRateLimits runs agy in the workspace environment with
   }), 0))
   const result = await readNativeAntigravityRateLimits(workspace)
   expect(result.google?.fiveHour?.usedPercent).toBeCloseTo(20)
-  expect(native.spawn).toHaveBeenCalledWith('/bin/agy', ['-p', '/usage', '--output-format', 'json'], expect.objectContaining({
+  expect(native.spawn).toHaveBeenCalledWith('/bin/agy', ['usage', '--json'], expect.objectContaining({
     cwd: workspace.home,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: expect.objectContaining({ ...antigravityWorkspaceEnvironment(workspace), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })

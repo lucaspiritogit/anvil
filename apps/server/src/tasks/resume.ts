@@ -124,6 +124,9 @@ export async function resumeTaskTurn(
         agent = getAgent(assignment.agentId)
         if (!agent) throw Error('Unknown factory agent: ' + assignment.agentId)
       }
+      if (agentCapabilities(agent).localTasksOnly && (planned || current.kind === 'session' || state?.factory)) {
+        throw new Error(`${agent.label} now supports local text tasks only. Start a local task or choose another provider.`)
+      }
       const request = state?.factory && state.factory.run.stage !== 'end' && settings?.factoryReply
         ? stagePrompt({ ...current, ...assignment }, state.factory, current.prompt)
         : prompt(current, state)

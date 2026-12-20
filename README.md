@@ -52,23 +52,13 @@ The builds are unsigned for now, so your OS may warn on first launch. I recommen
 
 ## Supported agents
 
-Anvil drives agent CLIs already on your PATH, with no hosted backend.
+Anvil runs the provider CLIs installed on the machine hosting your workspace. Connect each workspace under **Settings → Providers**. The CLI handles authentication and determines which models and permissions your account has. Existing model choices are preserved. Check the selected account and billing method before starting work.
 
-- Codex (default) runs through the Codex app server over stdio.
-- Claude runs through Claude Code.
-- Antigravity: Through the `agy` ACP server over stdio, using your Google
-  Antigravity subscription
+- **Codex** uses the [Codex app server](https://developers.openai.com/codex/app-server) over stdio. Connect with ChatGPT or your own API key. New workspaces have no hardcoded model.
+- **Claude Code** uses the installed CLI and its streaming interface. Choose [Claude Code default or Anthropic Console](https://code.claude.com/docs/en/cli-reference) when signing in. Console uses API billing. Subscription usage windows only appear for supported subscription profiles.
+- **Antigravity** uses the [native CLI](https://antigravity.google/docs/cli/reference/) for sign-in, models and usage. Click **Connect** once per workspace to allow use of the current CLI account. The CLI can share its login across workspaces. **Disconnect** removes this workspace's access. To sign out on the machine, use `agy logout` directly. Install a current version of `agy` with stream-json input and output. Choose **Local** for text tasks in the current checkout. Anvil does not attach project tools or override the CLI's tool permissions. Use Codex or Claude Code for sessions, worktrees, crews, factories, read-only drafting, images or live steering. Old task history remains available. Old session identifiers may require starting a new task.
 
-### Antigravity setup
-
-1. Install the Antigravity CLI:
-   `curl -fsSL https://antigravity.google/cli/install.sh | bash`
-2. Open Settings, go to Providers, and press Connect on the Antigravity row.
-   Open the link shown in the terminal panel, sign in, and paste the code.
-
-The login is stored per workspace, so connect once in every workspace that
-should use it. It needs a personal Google account with an Antigravity plan.
-To sign out, press Disconnect and type `/logout` in the terminal panel.
+Provider terms and account limits apply. Review [OpenAI's app-server authentication guidance](https://developers.openai.com/codex/app-server#auth-endpoints) and [Anthropic's Claude Code terms](https://code.claude.com/docs/en/legal-and-compliance) before deploying. This integration targets personal, user-operated installations. Do not offer app-server authentication as a hosted or commercial service.
 
 ## Usage
 

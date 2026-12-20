@@ -47,16 +47,14 @@ function missingSession(message: string): boolean {
   return /^(?:No conversation found with session ID:|No session found with session ID:|Session .* (?:not found|does not exist)\.?$)/i.test(message)
 }
 
-function requireSubscription(initialized: ClaudeObject, usage: ClaudeObject): void {
+function requireNativeAccount(initialized: ClaudeObject, usage: ClaudeObject): void {
   const account = claudeObject(initialized.account)
-  const subscriptionType = usage.subscription_type ?? account.subscriptionType
-  const subscription = typeof subscriptionType === 'string' && ['pro', 'max', 'team', 'enterprise'].includes(subscriptionType)
-  if (account.apiProvider !== 'firstParty' ||
-    account.tokenSource !== undefined && account.tokenSource !== 'claude.ai' ||
-    account.tokenSource !== 'claude.ai' && !subscription ||
-    account.apiKeySource !== undefined && account.apiKeySource !== 'none') {
-    throw new Error('Claude subscription is not authenticated for this workspace. Connect a Claude subscription account and retry.')
-  }
+  if (account.tokenSource === 'CLAUDE_CODE_OAUTH_TOKEN') throw new Error('Sign in directly with Claude Code in this workspace.')
+  if (typeof account.apiProvider === 'string' && ['bedrock', 'vertex', 'foundry'].includes(account.apiProvider)) return
+  if (account.apiProvider !== 'firstParty') throw new Error('Choose a supported Claude Code provider in this workspace.')
+  if (typeof account.apiKeySource === 'string' && account.apiKeySource && account.apiKeySource !== 'none') return
+  if (account.tokenSource === 'claude.ai' || (!account.tokenSource && (account.subscriptionType || usage.subscription_type))) return
+  throw new Error('Connect Claude Code in this workspace and retry.')
 }
 
 // Ending the turn closes Claude and kills its process tree, so wait for background
@@ -115,7 +113,7 @@ export class ClaudeCodeClient implements AgentExecutor {
       signal?.throwIfAborted()
       const usage = await Promise.race([connection.request('get_usage', { skip_behaviors: true }), connection.failure])
       signal?.throwIfAborted()
-      requireSubscription(initialized, usage)
+      requireNativeAccount(initialized, usage)
       if (!Array.isArray(initialized.models)) throw new Error('Claude did not report its available models')
       const models: string[] = []
       const displayByModel: NonNullable<ProviderModelList['displayByModel']> = {}
@@ -316,7 +314,7 @@ export class ClaudeCodeClient implements AgentExecutor {
         const initialized = await request(Promise.race([connection.initialize(), initializationFailure]))
         if (terminal) throw new Error(failureText(terminal))
         const baseline = await request(connection.request('get_usage', { skip_behaviors: true }))
-        requireSubscription(initialized, baseline)
+        requireNativeAccount(initialized, baseline)
         output.setUsageBaseline(claudeObject(baseline.session).model_usage)
         await this.requireMcp(connection, input, signal, request)
         signal.throwIfAborted()

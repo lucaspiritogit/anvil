@@ -397,13 +397,17 @@ test('updates projects, validates task references and selects supported agents a
   expect(titleFor('a'.repeat(73))).toBe(`${'a'.repeat(69)}...`)
   expect(call('projects:list')).toStrictEqual([project])
   expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['codex', 'claude', 'antigravity'])
+  for (const options of [{ checkoutMode: 'worktree' }, { kind: 'session' }]) {
+    await expect(call('tasks:start', { projectId: project.id, agentId: 'antigravity', prompt: 'Test', ...options })).rejects.toThrow(/local text tasks only/)
+  }
   expect(() => call('agents:models', { agentId: 'missing' })).toThrow(/Unknown agent/)
   expect(() => call('agents:models', { agentId: 'opencode' })).toThrow(/Unknown agent/)
   await expect(call('tasks:start', { projectId: project.id, agentId: 'opencode', prompt: 'Unsupported agent' })).rejects.toThrow(/Unknown agent/)
   store.setSettings({ defaultAgentId: 'opencode', defaultModel: 'old-model' })
   const fallbackSettings = call('settings:get')
   expect(fallbackSettings.defaultAgentId).toBe('codex')
-  expect(fallbackSettings.defaultModel).toBe(call('agents:list')[0].defaultModel)
+  expect(fallbackSettings.defaultModel).toBe('')
+  expect(call('agents:list')[0].defaultModel).toBeUndefined()
   expect(call('settings:set', { caffeineMode: false }).defaultAgentId).toBe('codex')
   const codexSettings = call('settings:set', { defaultAgentId: 'codex', defaultModel: 'selected-model' })
   expect(codexSettings.defaultAgentId).toBe('codex')

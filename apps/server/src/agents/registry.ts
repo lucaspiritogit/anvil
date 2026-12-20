@@ -21,22 +21,21 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
     label: 'Codex',
     description: 'App-server over stdio, unrestricted execution without approval prompts.',
     command: 'codex',
-    args: ['app-server', '--listen', 'stdio://'],
-    defaultModel: 'gpt-5.6-sol'
+    args: ['app-server', '--listen', 'stdio://']
   },
   {
     ...providerRegistration('claude'),
     label: 'Claude',
-    description: 'Native Claude Code streaming with your Claude subscription.',
+    description: 'Uses Claude Code with the account configured in this workspace.',
     command: 'claude',
     args: []
   },
   {
     ...providerRegistration('antigravity'),
     label: 'Antigravity',
-    description: 'ACP server over stdio with your Google Antigravity subscription.',
+    description: 'Native Antigravity CLI for local tasks. Uses your workspace login and CLI permissions.',
     command: 'agy',
-    args: ['acp', '--process-per-session']
+    args: []
   }
 ]
 

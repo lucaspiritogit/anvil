@@ -1,3 +1,4 @@
+import { setAntigravityEnabled } from '../apps/server/src/agents/antigravity-cli'
 import { expect, test, vi } from 'vitest'
 import { join } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -35,6 +36,7 @@ const work: AgentAccountTarget = { workspaceId: 'work', agentId: 'codex' }
 const personal: AgentAccountTarget = { workspaceId: 'personal', agentId: 'codex' }
 
 function fixture(codexAuthUrl = CODEX_AUTH_URL) {
+  setAntigravityEnabled(testWorkspace('work'), false)
   const profiles = new Map<string, CodexAccount | null>()
   const claudeProfiles = new Map<string, ClaudeAccountStatus>()
   const antigravityProfiles = new Map<string, boolean | Error>()
@@ -178,7 +180,7 @@ test('rejects Claude usage for signed-out and API-key profiles and closes failed
   const target = { workspaceId: 'work', agentId: 'claude' as const }
   await expect(f.accounts.rateLimits(target)).rejects.toThrow('require a Claude subscription')
   f.claudeProfiles.set('work', { loggedIn: true, subscription: false, email: null, subscriptionType: null })
-  await expect(f.accounts.status(target)).resolves.toMatchObject({ status: 'signed-out', accounts: [] })
+  await expect(f.accounts.status(target)).resolves.toMatchObject({ status: 'connected', accounts: ['Claude Code (API or cloud provider)'] })
   await expect(f.accounts.rateLimits(target)).rejects.toThrow('require a Claude subscription')
   expect(f.claudeRequest).not.toHaveBeenCalled()
   f.claudeProfiles.set('work', { loggedIn: true, subscription: true, email: null, subscriptionType: 'max' })
@@ -228,7 +230,7 @@ const terminalAuthCases: TerminalAuthCase[] = [
   },
   {
     name: 'Antigravity native auth', target: { ...work, agentId: 'antigravity' }, connect: { ...work, agentId: 'antigravity', method: 'native' }, terminalSessionId: 'antigravity-terminal',
-    exit: (f, exitCode) => { f.createAntigravityAuth.mock.lastCall![2](exitCode) }
+    exit: (f, exitCode) => { f.createAntigravityAuth.mock.lastCall![1](exitCode) }
   }
 ]
 
@@ -557,6 +559,14 @@ test('accounts:connect validator rejects native login for codex', () => {
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, agentId: 'codex', method: 'native' }])).toThrow('unsupported agent login method')
 })
 
+test('Claude Console sign-in uses the native billing option only when requested', async () => {
+  const f = fixture()
+  const target = { workspaceId: 'work', agentId: 'claude' as const }
+  const state = await f.accounts.connect({ ...target, method: 'console' })
+  expect(f.createClaudeAuth).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'work' }), false, expect.any(Function), true)
+  await f.accounts.cancel(target, state.sessionId!)
+})
+
 test('Claude login waits for fresh authentication and completes after a credential metadata change', async () => {
   vi.useFakeTimers()
   onTestCleanup(() => { vi.useRealTimers() })
@@ -565,7 +575,7 @@ test('Claude login waits for fresh authentication and completes after a credenti
   f.claudeProfiles.set('work', { loggedIn: true, subscription: true, email: 'work@example.test', subscriptionType: 'pro' })
   const pending = await f.accounts.connect({ ...target, method: 'native' })
   expect(pending).toMatchObject({ status: 'pending', terminalSessionId: 'claude-terminal', authAction: 'sign-in' })
-  expect(f.createClaudeAuth).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'work' }), false, expect.any(Function))
+  expect(f.createClaudeAuth).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'work' }), false, expect.any(Function), false)
   await vi.advanceTimersByTimeAsync(3000)
   expect(await f.accounts.status(target)).toMatchObject({ status: 'pending', sessionId: pending.sessionId, authAction: 'sign-in' })
   const workspace = testWorkspace('work')
@@ -609,7 +619,7 @@ test('Claude logout, failed auth, cancellation and timeout retain workspace owne
   f.active.delete('work')
   f.claudeProfiles.set('work', { loggedIn: true, subscription: true, email: null, subscriptionType: 'pro' })
   expect(await f.accounts.disconnect(target)).toMatchObject({ status: 'pending', terminalSessionId: 'claude-terminal', authAction: 'sign-out' })
-  expect(f.createClaudeAuth).toHaveBeenLastCalledWith(expect.objectContaining({ workspaceId: 'work' }), true, expect.any(Function))
+  expect(f.createClaudeAuth).toHaveBeenLastCalledWith(expect.objectContaining({ workspaceId: 'work' }), true, expect.any(Function), false)
   f.claudeProfiles.delete('work')
   await vi.advanceTimersByTimeAsync(3000)
   await vi.waitFor(() => expect(f.locked.has('work')).toBe(false))
@@ -637,6 +647,10 @@ test('reads Antigravity status from the workspace probe as connected, signed-out
   const target = { workspaceId: 'work', agentId: 'antigravity' as const }
   expect(await f.accounts.status(target)).toMatchObject({ status: 'signed-out', accounts: [] })
   f.antigravityProfiles.set('work', true)
+  f.antigravityProfiles.set('personal', true)
+  expect(await f.accounts.status(target)).toMatchObject({ status: 'signed-out' })
+  await f.accounts.connect({ ...target, method: 'native' })
+  expect(f.createAntigravityAuth).not.toHaveBeenCalled()
   expect(await f.accounts.status(target)).toMatchObject({ status: 'connected', accounts: ['Google account'] })
   expect(await f.accounts.status({ workspaceId: 'personal', agentId: 'antigravity' })).toMatchObject({ status: 'signed-out', accounts: [] })
   expect(f.readAntigravity.mock.calls[0][0]).toMatchObject({ workspaceId: 'work', home: testWorkspace('work').home })
@@ -650,6 +664,7 @@ test('reads Antigravity rate limits for connected workspaces and rejects signed-
   await expect(f.accounts.rateLimits(target)).rejects.toThrow('require a connected Antigravity account')
   expect(f.readAntigravityUsage).not.toHaveBeenCalled()
   f.antigravityProfiles.set('work', true)
+  await f.accounts.connect({ ...target, method: 'native' })
   const gate = deferred()
   f.setReadGate(gate.promise)
   const first = f.accounts.rateLimits(target)
@@ -677,11 +692,11 @@ test('Antigravity sign-in, sign-out, failure, cancellation and timeout follow th
 
   const pending = await f.accounts.connect({ ...target, method: 'native' })
   expect(pending).toMatchObject({ status: 'pending', terminalSessionId: 'antigravity-terminal', authAction: 'sign-in' })
-  expect(f.createAntigravityAuth).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'work' }), false, expect.any(Function))
+  expect(f.createAntigravityAuth).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'work' }), expect.any(Function))
   expect(f.locked.has('work')).toBe(true)
   const invalidations = f.invalidate.mock.calls.length
   f.antigravityProfiles.set('work', true)
-  f.createAntigravityAuth.mock.lastCall![2](0)
+  f.createAntigravityAuth.mock.lastCall![1](0)
   await vi.waitFor(() => expect(f.locked.has('work')).toBe(false))
   expect(f.dispose).toHaveBeenCalledWith('antigravity-terminal')
   expect(f.invalidate.mock.calls.length).toBe(invalidations + 1)
@@ -689,14 +704,10 @@ test('Antigravity sign-in, sign-out, failure, cancellation and timeout follow th
   expect(connected).toMatchObject({ status: 'connected', accounts: ['Google account'] })
   expect(connected.terminalSessionId).toBeUndefined()
 
-  const signingOut = await f.accounts.disconnect(target)
-  expect(signingOut).toMatchObject({ status: 'pending', terminalSessionId: 'antigravity-terminal', authAction: 'sign-out' })
-  expect(signingOut.message).toContain('/logout')
-  expect(f.createAntigravityAuth).toHaveBeenLastCalledWith(expect.objectContaining({ workspaceId: 'work' }), true, expect.any(Function))
+  const signedOut = await f.accounts.disconnect(target)
+  expect(f.createAntigravityAuth).toHaveBeenCalledOnce()
+  expect(await f.accounts.status(target)).toMatchObject({ status: 'signed-out' })
   f.antigravityProfiles.delete('work')
-  f.createAntigravityAuth.mock.lastCall![2](130)
-  await vi.waitFor(() => expect(f.locked.has('work')).toBe(false))
-  const signedOut = await f.accounts.status(target)
   expect(signedOut).toMatchObject({ status: 'signed-out', accounts: [] })
   expect(signedOut.authAction).toBeUndefined()
 
@@ -706,7 +717,7 @@ test('Antigravity sign-in, sign-out, failure, cancellation and timeout follow th
   expect(f.locked.has('work')).toBe(false)
 
   const failed = await f.accounts.connect({ ...target, method: 'native' })
-  f.createAntigravityAuth.mock.lastCall![2](1)
+  f.createAntigravityAuth.mock.lastCall![1](1)
   await vi.waitFor(() => expect(f.locked.has('work')).toBe(false))
   expect(f.changed.mock.lastCall?.[0]).toMatchObject({ status: 'error', message: 'Antigravity authentication stopped. Retry the connection.' })
   expect((await f.accounts.cancel(target, failed.sessionId!)).status).toBe('signed-out')
@@ -735,7 +746,7 @@ test('Antigravity account IPC accepts native login and usage targets without upd
   expect(() => validateIpcRequest('agents:update-install', [{ agentId: 'antigravity' }])).toThrow()
 })
 
-test('Claude account IPC accepts only native subscription login and supported usage targets', () => {
+test('Claude account IPC accepts only native Claude Code login and supported usage targets', () => {
   const target = { workspaceId: 'default', agentId: 'claude' }
   expect(() => validateIpcRequest('accounts:connect', [{ ...target, method: 'native' }])).not.toThrow()
   for (const method of ['apiKey', 'chatgpt', 'deviceAuth']) {

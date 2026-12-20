@@ -10,7 +10,7 @@ import type { TerminalSnapshot } from '@anvil/protocol/terminal'
 import type { WorkspaceExecutionContext } from './agents/workspace-execution'
 import { resolveCommand } from './agents/resolve'
 import { claudeAuthEnvironment } from './agents/claude-workspace'
-import { ANTIGRAVITY_ACP_PROFILE, antigravityWorkspaceEnvironment } from './agents/antigravity-acp'
+import { antigravityWorkspaceEnvironment } from './agents/antigravity-cli'
 
 const requireForNodePty = createRequire(import.meta.url)
 
@@ -74,20 +74,20 @@ export class TerminalSessionManager {
       workspace.home, workspace.environment, 80, 10, onExit)
   }
 
-  createClaudeAuth(workspace: WorkspaceExecutionContext, logout: boolean, onExit: (exitCode: number) => void): { sessionId: string } {
+  createClaudeAuth(workspace: WorkspaceExecutionContext, logout: boolean, onExit: (exitCode: number) => void, consoleLogin = false): { sessionId: string } {
     const resolved = resolveCommand('claude')
     if (!resolved || resolved.viaShell) throw new Error('Claude Code requires a directly executable CLI')
-    const args = logout ? ['auth', 'logout'] : ['auth', 'login', '--claudeai']
+    const args = logout ? ['auth', 'logout'] : ['auth', 'login', ...(consoleLogin ? ['--console'] : [])]
     return this.create('auth', workspace.workspaceId, resolved.command, [...resolved.prefixArgs, ...args],
       workspace.home, claudeAuthEnvironment(workspace), 80, 10, onExit)
   }
 
-  createAntigravityAuth(workspace: WorkspaceExecutionContext, logout: boolean, onExit: (exitCode: number) => void): { sessionId: string } {
-    const resolved = resolveCommand(ANTIGRAVITY_ACP_PROFILE.command)
+  createAntigravityAuth(workspace: WorkspaceExecutionContext, onExit: (exitCode: number) => void): { sessionId: string } {
+    const resolved = resolveCommand('agy')
     if (!resolved || resolved.viaShell) throw new Error('Antigravity requires a directly executable CLI')
-    const args = logout ? [] : ['acp', '--login']
+    const args = ['login', '--no-browser']
     return this.create('auth', workspace.workspaceId, resolved.command, [...resolved.prefixArgs, ...args],
-      workspace.home, antigravityWorkspaceEnvironment(workspace), 80, logout ? 24 : 10, onExit)
+      workspace.home, antigravityWorkspaceEnvironment(workspace), 80, 10, onExit)
   }
 
   private create(kind: Session['kind'], workspaceId: string, command: string, args: string[], cwd: string,

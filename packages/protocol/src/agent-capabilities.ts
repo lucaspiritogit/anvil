@@ -13,6 +13,7 @@ export interface AgentCapabilities {
   streamingUsage: boolean
   cachedTokenUsage: boolean
   dynamicTools: boolean
+  localTasksOnly: boolean
   cachedInputIncluded: boolean
   nativeFork: boolean
   nativeRollback: boolean
@@ -20,7 +21,7 @@ export interface AgentCapabilities {
 
 const cli: AgentCapabilities = {
   resume: false, steering: false, compaction: false, imageInput: false, crew: false,
-  streamingUsage: false, cachedTokenUsage: false, dynamicTools: false,
+  streamingUsage: false, cachedTokenUsage: false, dynamicTools: false, localTasksOnly: false,
   readOnlyChat: false, readOnlyLead: false, cachedInputIncluded: false, nativeFork: false, nativeRollback: false
 }
 
@@ -32,13 +33,13 @@ const streaming: AgentCapabilities = {
 const protocols: Record<Protocol, AgentCapabilities> = {
   'codex-app-server': { ...streaming, compaction: true, readOnlyChat: true, readOnlyLead: true, cachedInputIncluded: true },
   'claude-code': { ...streaming, compaction: true, readOnlyChat: true },
-  acp: streaming
+  'antigravity-cli': { ...cli, localTasksOnly: true, resume: true, streamingUsage: true, cachedTokenUsage: true, cachedInputIncluded: true }
 }
 
 export const providerProtocols = {
   codex: 'codex-app-server',
   claude: 'claude-code',
-  antigravity: 'acp'
+  antigravity: 'antigravity-cli'
 } as const satisfies Record<string, Protocol>
 
 export function providerRegistration(id: keyof typeof providerProtocols) {

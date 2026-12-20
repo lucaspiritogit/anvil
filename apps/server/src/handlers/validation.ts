@@ -234,10 +234,10 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), sessionId: id }),
   'accounts:codex-callback': object({ workspaceId, agentId: oneOf('codex'), sessionId: id, callbackUrl: text(8192) }),
   'accounts:connect': (value, field) => {
-    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
+    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native', 'console'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
     if (input.agentId === 'codex'
       ? !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method)
-      : input.method !== 'native') invalid(field, 'has an unsupported agent login method')
+      : input.method !== 'native' && !(input.agentId === 'claude' && input.method === 'console')) invalid(field, 'has an unsupported agent login method')
     if ((input.method === 'apiKey') !== (input.apiKey !== undefined)) invalid(field, 'requires a key only for API key login')
     return input
   },

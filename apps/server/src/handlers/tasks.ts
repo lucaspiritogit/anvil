@@ -407,6 +407,9 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
         ...(attachments && supportsInlineImages ? extractVisionImages(attachments) : [])
       ]
       const checkoutMode = session ? 'local' : input.checkoutMode ?? (project ? 'worktree' : 'local')
+      if (agentCapabilities(agent).localTasksOnly && (session || checkoutMode !== 'local' || factory || input.crew)) {
+        throw new Error(`${agent.label} supports local text tasks only. Choose a provider with Anvil tools for this run.`)
+      }
       if (checkoutMode === 'local' && input.startBase !== undefined) throw new Error('Local checkout tasks cannot choose a worktree start base')
       const taskId = randomUUID()
       const startBase = input.startBase ?? (checkoutMode === 'worktree' && !input.dependsOn?.length && !input.branchOf ? project?.worktreeProfile?.base : undefined)
