@@ -90,7 +90,7 @@ export class CodexAppServerConnection implements CodexAppServerProtocol {
   private send(message: unknown): void {
     if (this.failureError) throw this.failureError
     if (this.closing) throw new Error('Codex connection is closed')
-    // Codex deliberately omits the jsonrpc field. Never use an ACP connection here.
+    // Codex deliberately omits the jsonrpc field.
     this.child.stdin.write(`${JSON.stringify(message)}\n`, (error) => { if (error) this.fail(agentTransportFailure(error)) })
   }
 

@@ -1,5 +1,5 @@
 /**
- * The stable app-server subset Anvil uses, not ACP.
+ * The stable app-server subset Anvil uses.
  * Reference: https://learn.chatgpt.com/docs/app-server
  * Checked against `codex app-server generate-ts` from codex-cli 0.153.4.
  * Extra response fields and unknown notifications are allowed for forward compatibility.

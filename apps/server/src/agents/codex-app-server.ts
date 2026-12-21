@@ -16,7 +16,7 @@ interface CodexExecution extends ConnectionHandlers {
   thread(): string | undefined
 }
 
-/** One lazy app-server with thread-scoped routing. No ACP messages are used. */
+/** One lazy app-server with thread-scoped routing. */
 export class CodexAppServerClient implements AgentExecutor {
   private readonly server = new LazyAgentServer<CodexAppServerConnection>()
   private readonly executions = new Set<CodexExecution>()

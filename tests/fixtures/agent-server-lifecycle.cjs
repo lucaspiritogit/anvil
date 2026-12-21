@@ -48,17 +48,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return respond(id, { thread: { id: sessionId } })
   }
   if (method === 'thread/resume') {
-    const sessionId = params.sessionId ?? params.threadId
+    const sessionId = params.threadId
     const session = sessions.get(sessionId)
     if (!session) process.exit(11)
     text(session, 'old history')
     return respond(id, { thread: { id: sessionId } })
   }
   if (method === 'turn/start') {
-    const session = sessions.get(params.sessionId ?? params.threadId)
-    session.requestId = id
+    const session = sessions.get(params.threadId)
     session.turnId = `turn-${++nextTurn}`
-    session.prompt = (params.prompt ?? params.input)[0].text
+    session.prompt = params.input[0].text
     if (session.prompt === 'crash') return process.exit(3)
     respond(id, { turn: { id: session.turnId, status: 'inProgress', items: [], error: null } })
     if (['cancel-me', 'hang'].includes(session.prompt)) {
@@ -81,7 +80,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return
   }
   if (method === 'turn/interrupt') {
-    const session = sessions.get(params.sessionId ?? params.threadId)
+    const session = sessions.get(params.threadId)
     if (session.prompt === 'hang') return
     respond(id, {})
     finish(session, true)
