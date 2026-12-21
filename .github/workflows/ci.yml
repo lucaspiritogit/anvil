@@ -168,7 +168,7 @@ jobs:
             ${{ matrix.server_artifact }}
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: updates-${{ matrix.name }}
@@ -178,7 +178,7 @@ jobs:
             release/*.blockmap
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 30
 
   release:
     name: Publish release and checksums
@@ -188,11 +188,35 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.release_commit }}
       - uses: actions/download-artifact@v4
         with:
           pattern: binary-*
           path: release
           merge-multiple: true
+      - name: Verify every platform is present
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          missing=0
+          for name in \
+            "Anvil-${version}-arm64.dmg" \
+            "Anvil-${version}-x64.dmg" \
+            "Anvil-${version}-setup.exe" \
+            "Anvil-${version}.AppImage" \
+            "Anvil-server-${version}-macos-arm64.tar.gz" \
+            "Anvil-server-${version}-macos-x64.tar.gz" \
+            "Anvil-server-${version}-windows-x64.zip" \
+            "Anvil-server-${version}-linux-x64.tar.gz"; do
+            if [[ ! -s "release/$name" ]]; then
+              echo "::error::Missing release file $name. Re-run all jobs if its artifact has expired."
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Generate SHA-256 checksums
         working-directory: release
         run: |
@@ -204,7 +228,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
         run: |
-          cat > release-notes.md <<'NOTES'
+          notes="docs/releases/${RELEASE_TAG}.md"
+          if [[ -f "$notes" ]]; then
+            cat "$notes" > release-notes.md
+            printf '\n## Downloads\n\n' >> release-notes.md
+          fi
+          cat >> release-notes.md <<'NOTES'
           Download the desktop app or the Anvil server archive for your platform below.
           macOS desktop builds use Anvil's self-signed certificate and are not notarized by Apple.
           macOS may require an explicit security override on first launch.
