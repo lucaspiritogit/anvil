@@ -31,7 +31,12 @@ workspace data. A saved local or remote selection takes precedence over
 exists. This prevents a later environment change from silently redirecting a
 client whose target was chosen explicitly.
 
-## Unsigned builds
+## Build signing
 
-Release builds are unsigned for now, so your OS may warn on first launch.
-Building from source is recommended until signing is set up.
+Release builds of the macOS app are signed with Anvil's own self-signed
+certificate. They are not notarized by Apple, and macOS does not trust the
+certificate by default, so it may block the first launch until you allow it.
+Windows and Linux builds are unsigned, and Windows may also warn on first launch.
+
+Each release includes `SHA256SUMS.txt`. Compare your download against it, or build
+from source if you prefer not to rely on the published builds.

@@ -15,6 +15,8 @@ Use the desktop app or run a standalone server locally or through Tailscale HTTP
   worktree, so agents never collide with your checkout or each other.
 - **Shows you what is happening.** Follow live output, task status, issues,
   elapsed time, context usage, tokens, and cost.
+- **Combines agents when one is not enough.** Run a crew that builds, verifies, and
+  reviews, or define your own stages in a factory.
 - **Puts the diff first.** Review one cumulative diff, comment on exact lines,
   request changes, merge the branch, or open a pull request.
 - **Ships from a server you own.** Anvil runs agents, Git
@@ -48,7 +50,10 @@ You can also download the latest DMG from
 [Releases](https://github.com/lucaspiritogit/anvil/releases), open it, drag Anvil
 into Applications, and launch it there.
 
-The builds are unsigned for now, so your OS may warn on first launch. I recommend building from source first until i get signing going.
+The macOS app is signed with Anvil's own self-signed certificate and is not
+notarized by Apple, so macOS may block the first launch until you allow it. The
+Windows and Linux builds are unsigned. Each release includes `SHA256SUMS.txt` to
+check your download, or you can build from source.
 
 ## Supported agents
 
@@ -77,6 +82,82 @@ through completion, restart, and follow-ups. Worktrees are removed only when the
 task is deleted or settled; committed branches remain available. Approved tasks
 settle automatically two days after review, and no-change tasks two days after
 completion. Tasks can also be settled manually.
+
+## Crews and factories
+
+A task runs one agent by default. Crews and factories run several steps for the
+same task:
+
+- **Crews** put several agents on one request using a built-in pattern, such as
+  a builder followed by a verifier.
+- **Factories** run stages that you define in YAML and Markdown. A stage can
+  pause to ask you a question or wait for you to approve a plan.
+
+A task uses one or the other. Both work with Codex and Claude Code.
+
+### Run a crew
+
+Crews need a project. To use a crew for one task, start the prompt with a prefix:
+
+| Prefix | Pattern | What happens |
+| --- | --- | --- |
+| `/single` | Single | One builder does the work. Runs as a crew only when you add reviewers |
+| `/verify` | Builder + verifier | One agent builds, then a fresh agent checks the result |
+| `/lanes` | Split into lanes | A planner splits the work, agents build the parts in parallel, and Anvil merges them. Falls back to one builder if the work cannot be split |
+| `/best-of` | Best of N | Several agents build the same task and Anvil keeps the best result |
+| `/council` | Council of models | Agents propose plans and vote, then one builder implements the final plan |
+| `/superteam` | Super team | A council plans, then a builder, verifiers, and reviewers follow |
+
+To use a crew for every new task:
+
+1. Open **Settings → Crews** and pick a built-in workflow.
+2. Name it, choose the agent and model for each role, and select **Save workflow**.
+3. Select it under **Default workflow**.
+
+You can also set **Default workflow** to a built-in pattern, or to **Auto** to let
+Anvil choose one for each task. **Role defaults** sets the agents that built-in
+patterns use, and any reviewers you add there also run with **Single**.
+**Execution limits** sets the number of fix rounds, parallel sessions, and an
+optional budget. Roles you leave empty use the model selected in the composer.
+
+Best of N scores attempts with the project's **Check command** in **Settings →
+Source control**, then with an optional eval command in **Execution limits**. The
+smallest change wins a tie.
+
+An orchestrator reads your request first. It starts the crew for work in the
+repository, or answers directly if you only asked a question. It also routes your
+follow-ups to the right agent.
+
+Follow the agents and their findings in the task's **Crew** tab. When the crew
+stops, you can send findings back to the builder, accept the change as is, or
+switch to another pattern.
+
+### Run a factory
+
+Anvil installs two factories. **Builder** has one stage. **Factory** triages the
+request, then implements and verifies the change. It asks you to approve a plan
+first when the change spans services or a shared contract.
+
+1. Open **Factories** from the sidebar and choose one. Select **New factory** or
+   **Duplicate** to make your own.
+2. Choose models in **Workflow** and edit prompts, stages, and workers in
+   **Files**, then select **Save files**.
+3. In the task composer, open the **Single agent** menu and pick the factory. The
+   menu is hidden while your default workflow runs a crew.
+
+In a session, use the **Auto** menu to pick a factory for one message. If you leave
+it on **Auto**, the agent chooses a factory when it starts a task. **Set active**
+marks the factory it falls back to in that workspace.
+
+When a run reaches an approval, choose **Approve plan**, **Request changes**, or
+**Stop**. If a stage fails, use **Retry stage**.
+
+Factories are shared by all workspaces and stored in the `factories` folder of
+Anvil's data directory. **Use an existing folder** at the bottom of the Factories
+window shows the full path. Each factory needs a `factory.yaml` with a blueprint
+and a `workers/<name>/worker.md` for each worker. Exactly one worker must have
+`workerRole: foreman`, and the blueprint must name it as its `worker`. To add an
+existing factory, copy its folder there and select **Reload from disk**.
 
 ## Server and remote access
 
