@@ -1,38 +1,33 @@
-# Repository Guidelines
+# Commands
 
-## Project structure
+- Install with `npm ci`. It needs Node 24.15 or later and fails on older versions. In Claude Code cloud sessions the default `node` is 22, so run `export PATH=/opt/node24/bin:$PATH` first.
+- Typecheck with `npm run typecheck`. It does not cover `tests/`; after changing tests, also run `npm run typecheck:tests`.
+- Run one test file with `npx vitest run tests/<name>.test.ts`, and one UI spec with `npx playwright test tests/e2e/<name>.spec.ts`.
+- `npm run dev` starts Electron. Unset `ELECTRON_RUN_AS_NODE` first, or Electron starts as plain Node.
+- After changing `apps/server/src/db/schema.ts`, run `npm run db:generate` and commit the generated SQL, snapshot and journal together. Do not hand-edit generated migrations.
 
-Anvil is a full-stack open source product platform for design and code, built as an Electron desktop app and standalone Node server with TypeScript, React, Zustand, and Tailwind CSS.
+# Checking your work
 
-- `apps/server/src/` owns design canvas files, agent processes, the issue tracker, Git worktrees, SQLite storage, and HTTP handlers.
-- `apps/server/src/db/` contains the Drizzle SQLite schema and generated migrations.
-- `apps/desktop/src/` owns Electron main and preload code.
-- `apps/web/src/` contains the browser UI used by the standalone server and Electron, including design mode.
-- `packages/protocol/`, `packages/client-api/`, and `packages/app-data/` contain shared contracts and host-neutral helpers.
-- `tests/` contains issue tracker tests and test doubles. `scripts/` contains maintenance and test runners. `public/` holds static assets.
+- Run the typecheck and the tests that cover your change, once. Re-run only what failed. Leave the full suite to the release workflow unless you are asked to run it.
+- For a change the user can see or call, run the app as the `verify` skill in `.agents/skills/verify/` describes.
+- For a migration or a bug that is hard to reproduce, check as much as you need to.
 
-## Development commands
+# Conventions
 
-- `npm ci`: install locked dependencies locally and rebuild native Electron modules. Use `npm install` when changing dependencies.
-- `npm run dev`: start Electron with Vite development tooling. Unset `ELECTRON_RUN_AS_NODE` first.
-- `npm run typecheck`: check main-process and renderer TypeScript.
-- `npm run build`: typecheck and generate production bundles in `out/`.
-- `npm run pack` / `npm run dist`: build unpacked Windows output or an installer.
-- `npm run pack:mac` / `npm run dist:mac`: build a local unsigned macOS app or DMG in `release/` for the current architecture.
-- `npm run db:generate`: generate migrations after changing the schema. Include generated SQL, snapshots, and journal changes together; do not hand-edit generated migrations.
+- Do not add comments to the code unless asked. Leave existing comments in place while they are still true.
+- Do what was asked. List other work worth doing at the end instead of doing it.
+- Prefix commit subjects with `feat:`, `fix:`, `chore:` or `docs:`.
+- In pull requests, explain the behavior, link relevant issues, report the checks you ran, and include screenshots for visible UI changes.
+- Push a `v*` tag or run `npm run release` only when asked, because the tag publishes a public release.
 
-## Testing
+# Product decisions
 
-Run `npm run typecheck` to verify that the code works, only run unit or integration tests focused on the task to verify behavior, do not run the full suite of tests unless explicitly told so.
+- The issue tracker is for agents only. The user reviews one final diff per task, not individual issues.
+- Issue plans have no limit on the number of issues.
 
-## Coding guidelines
+# Gotchas
 
-Do not add comments to the code, unless explicitly told so
-
-## Commits and pull requests
-
-Git history is small and has no consistent message convention. Prefer the prefixes documented in agent Git instructions: `feat:`, `fix:`, `chore:`, or `docs:`. Keep changes focused. PR descriptions should explain behavior, reference relevant issues, report checks performed, and include screenshots for visible UI changes.
-
-## Configuration
-
-Use `.env.example` for local configuration; never commit `.env` or credentials. App data lives under `~/.anvil-composer/`. Database drop/reset commands delete local data. Keep the issue tracker agent-only and present one final task diff for user review. Plans have no issue-count limit.
+- App data lives in `~/.anvil-composer-dev/` for source runs and `~/.anvil-composer/` for packaged apps. Set `ANVIL_DATA_DIR` to an absolute temporary directory when you run the app, so you do not touch the user's projects. `npm run db:drop` and `npm run db:reset` delete that data.
+- In Vitest, relative imports of `agents/process-manager` and `agents/models` that start with `./agents/` or `../agents/` resolve to `tests/issue-tracker-doubles.ts`, so a test through those imports does not run the real module. See `vitest.config.mts`.
+- New test files run in the slower serial `integration` project unless you add them to `unitSuites` in `vitest.config.mts`.
+- Never commit `.env` or credentials. The repository is public.
