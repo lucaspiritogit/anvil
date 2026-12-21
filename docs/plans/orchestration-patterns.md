@@ -369,7 +369,7 @@ As built, differences from the outline below:
 - Worker turns run under the execution key `<taskId>:<workerId>` and emit
   `worker-exit`, `worker-session`, `worker-usage` and `worker-context`, so
   the plain task lifecycle never sees them. Workers need a server-protocol
-  agent (ACP, Codex, Claude).
+  agent (Codex, Claude).
 - The parallel session cap applies per crew
   (`workflow.maxParallelSessions`, default 4), not per workspace.
 - Only the `single` pattern runs; it exists to prove the machinery end to
@@ -406,12 +406,12 @@ As built, differences from the outline below:
 
 As built:
 - Verifiers do not use the executors' `readOnly` mode: Claude's drops every
-  MCP server, so the verdict tool would be missing, and ACP's cancels every
-  permission. Instead, when the builder finishes, the engine commits the work
-  with `finalizeBranch`, and each verifier gets its own disposable detached
-  checkout of that commit (`addInspectionWorktree`). Verifiers can run tests
-  there without touching the builder's worktree. The checkout is removed when
-  the round ends or the crew finishes.
+  MCP server, so the verdict tool would be missing. Instead, when the builder
+  finishes, the engine commits the work with `finalizeBranch`, and each
+  verifier gets its own disposable detached checkout of that commit
+  (`addInspectionWorktree`). Verifiers can run tests there without touching
+  the builder's worktree. The checkout is removed when the round ends or the
+  crew finishes.
 - The verifier prompt carries Anvil-added facts (the commit under review, the
   base commit with a `git diff` hint, the project check command, and the
   round) in a section separate from the user's and orchestrator's words.
