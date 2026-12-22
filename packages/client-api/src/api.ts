@@ -1,4 +1,4 @@
-import type { FactoryCreation, FactoryDocument, FactoryDraft, FactoryInspection, FactoryLibrary, FactoryVersion } from '@anvil/protocol/factories'
+import type { FactoryCreation, FactoryDocument, FactoryDraft, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
 import { createHttpClient, createMachineRouter, createRpcInvoker, type MachinesHost } from '@anvil/client-runtime'
@@ -450,7 +450,10 @@ export function createAnvilApi(url: string, host: ClientHost) {
       create: (input: FactoryCreation): Promise<FactoryDocument> => invoke('factories:create', input),
       select: (workspaceId: string, source: FactoryVersion): Promise<void> => invoke('factories:select', { workspaceId, ...source }),
       preview: (draft: FactoryDraft): Promise<FactoryInspection> => invoke('factories:preview', draft),
-      save: (draft: FactoryDraft): Promise<FactoryDocument> => invoke('factories:save', draft)
+      save: (draft: FactoryDraft): Promise<FactoryDocument> => invoke('factories:save', draft),
+      generate: (input: FactoryGeneration): Promise<FactoryProposal> => invoke('factories:generate', input),
+      inspect: (files: FactoryFiles): Promise<FactoryInspection> => invoke('factories:inspect', { files }),
+      install: (files: FactoryFiles): Promise<FactoryDocument> => invoke('factories:install', { files })
     },
     crews: {
       get: (taskId: string): Promise<CrewSnapshot> => invoke('crews:get', taskId),

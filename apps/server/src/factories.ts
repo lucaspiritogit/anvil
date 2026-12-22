@@ -2,8 +2,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { validateWorkspaceFolderName } from '@anvil/app-data'
-import type { FactoryDocument, FactoryDraft, FactoryFiles, FactoryLibrary, FactoryVersion } from '@anvil/protocol/factories'
+import type { FactoryDocument, FactoryDraft, FactoryFiles, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
 import { parseDocument } from 'yaml'
+import { draftFactory } from './agents/factory-draft'
+import type { AgentProcessManager } from './agents/process-manager'
+import type { WorkspaceExecutionContext } from './agents/workspace-execution'
 import { inspectFactory } from './factory-inspection'
 import type { HandlerRegistry } from './handler-registry'
 
@@ -138,9 +141,14 @@ function list(root: string, selection: string): FactoryLibrary {
   return { root, active, items }
 }
 
-function create(root: string, name: string, source?: FactoryVersion): FactoryDocument {
+function folderName(name: string): string {
   const id = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
   if (!id) throw Error('Include a letter or number in the factory name')
+  return id
+}
+
+function create(root: string, name: string, source?: FactoryVersion): FactoryDocument {
+  const id = folderName(name)
   let files: FactoryFiles
   if (source) {
     const original = get(root, source.id, source.revision)
@@ -164,9 +172,7 @@ function create(root: string, name: string, source?: FactoryVersion): FactoryDoc
   return get(root, id)
 }
 
-function edit(root: string, { id, revision, edits }: FactoryDraft, save: boolean) {
-  const item = readVersion(root, id, revision)
-  const files = { ...item.files, ...edits }
+function checkFiles(files: FactoryFiles): Set<string> {
   const paths = new Set<string>()
   let size = 0
   for (const [path, contents] of Object.entries(files)) {
@@ -178,6 +184,26 @@ function edit(root: string, { id, revision, edits }: FactoryDraft, save: boolean
     size += Buffer.byteLength(contents)
   }
   if (size > limit) throw Error('Factory exceeds the 4 MB limit')
+  return paths
+}
+
+function inspect(files: FactoryFiles) {
+  checkFiles(files)
+  return inspectFactory(files)
+}
+
+function installFiles(root: string, files: FactoryFiles): FactoryDocument {
+  const { name, errors } = inspect(files)
+  if (errors.length || !name) throw Error(errors.join('\n') || 'Name this factory in factory.yaml')
+  const id = folderName(name)
+  install(root, id, files)
+  return get(root, id)
+}
+
+function edit(root: string, { id, revision, edits }: FactoryDraft, save: boolean) {
+  const item = readVersion(root, id, revision)
+  const files = { ...item.files, ...edits }
+  const paths = checkFiles(files)
   const folder = join(root, id)
   for (const path of Object.keys(edits)) {
     const parts = path.split('/')
@@ -198,7 +224,12 @@ function edit(root: string, { id, revision, edits }: FactoryDraft, save: boolean
   return get(root, id)
 }
 
-export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: string, workspaceDirectory: (id: string) => string): void {
+export interface FactoryGenerator {
+  agentProcesses: Pick<AgentProcessManager, 'generateText'>
+  workspace: (id: string) => WorkspaceExecutionContext
+}
+
+export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: string, workspaceDirectory: (id: string) => string, generator?: FactoryGenerator): void {
   const root = () => library(dataDirectory)
   const selection = (workspaceId: string): string => {
     const folder = workspaceDirectory(workspaceId)
@@ -217,6 +248,14 @@ export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: str
   })
   ipc.handle('factories:preview', input => edit(root(), input, false))
   ipc.handle('factories:save', input => edit(root(), input, true))
+  ipc.handle('factories:inspect', ({ files }) => inspect(files))
+  ipc.handle('factories:install', ({ files }) => installFiles(root(), files))
+  ipc.handle('factories:generate', async ({ workspaceId, ...input }): Promise<FactoryProposal> => {
+    if (!generator) throw Error('Factory generation is unavailable')
+    const taken = list(root(), selection(workspaceId)).items.flatMap(item => [item.id, item.name])
+    const files = await draftFactory(generator.agentProcesses, generator.workspace(workspaceId), input, taken, draft => inspect(draft).errors)
+    return { files, ...inspectFactory(files) }
+  })
 }
 
 export function sessionFactories(store: Pick<import('./store').Store, 'dataDirectory' | 'getWorkspaceDirectory'>, workspaceId: string, mode?: string): FactoryLibrary | undefined {
