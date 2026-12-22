@@ -2,7 +2,7 @@
 
 **An open source platform for building and shipping software with coding agents.**
 
-![Anvil demo showing the sidebar, a live task session with inline edits and a queued follow-up, hold-to-ship, and the analytics dashboard](./public/showcase/anvil-demo.gif)
+![Anvil demo showing the new task screen, a live task with inline edits and a queued follow-up, changes beside the output, hold-to-ship, a session with its tasks and timeline, and the analytics dashboard](./public/showcase/anvil-demo.gif)
 
 Run parallel tasks in Git worktrees, review changes, and ship from your own server.
 Use the desktop app or run a standalone server locally or through Tailscale HTTPS.

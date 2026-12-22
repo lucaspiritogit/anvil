@@ -1,7 +1,7 @@
 import { chromium, expect } from '@playwright/test'
 import { createServer } from 'vite'
-import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
@@ -10,7 +10,7 @@ const output = resolve(process.argv[2] || 'public/showcase')
 const frames = await mkdtemp(join(tmpdir(), 'anvil-demo-frames-'))
 const fps = 25
 const ffmpeg = process.env.ANVIL_DEMO_FFMPEG || 'ffmpeg'
-const durationSeconds = 22
+const durationSeconds = 25
 const targetFrames = fps * durationSeconds
 const errors = []
 let frame = 0
@@ -86,14 +86,6 @@ const demoEdit = (taskId) => ({
 `
 })
 await mkdir(output, { recursive: true })
-const wallpaperPath = process.env.ANVIL_DEMO_WALLPAPER || join(homedir(), '.anvil-composer/workspaces/Default/wallpaper/wallpaper3.jpeg')
-let wallpaper
-try {
-  wallpaper = `data:image/jpeg;base64,${(await readFile(wallpaperPath)).toString('base64')}`
-} catch {
-  // The demo also runs on a clean checkout without a personal wallpaper.
-  wallpaper = null
-}
 const server = await createServer({ configFile: resolve('tests/e2e/vite.config.mts'), server: { port: 4188 } })
 let browser
 try {
@@ -157,9 +149,10 @@ try {
     }, { taskId, patch })
   }
   async function seedTask(prompt, projectId, patch) {
-    await page.evaluate(async ({ prompt, projectId, patch }) => {
+    return page.evaluate(async ({ prompt, projectId, patch }) => {
       const task = await window.anvil.tasks.start({ workspaceId: 'default', projectId, prompt, agentId: 'codex', model: 'gpt-5' })
       window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...task, ...patch } }))
+      return task.id
     }, { prompt, projectId, patch })
   }
   const finished = (minutesAgo, patch) => ({
@@ -174,12 +167,6 @@ try {
   })
   await page.goto('http://127.0.0.1:4188/tests/e2e/fixture/?demo&platform=darwin')
   await page.getByRole('textbox', { name: 'Task prompt', exact: true }).waitFor()
-  await page.evaluate(async (wallpaper) => {
-    const initial = await window.anvil.settings.get()
-    const personal = { ...initial, overviewBackgroundMode: wallpaper ? 'image' : 'color', overviewWallpaperId: wallpaper ? 'demo.jpg' : null }
-    if (wallpaper) window.anvil.wallpapers.read = async () => wallpaper
-    window.settingsTest.apply(personal)
-  }, wallpaper)
   await page.evaluate((patch) => { window.anvil.tasks.diff = async () => ({ patch, commits: [{ sha: '8f3c2a1d9e4b7c60', subject: 'feat: show provider usage limits' }] }) }, demoPatch)
   await page.addStyleTag({ content: `
     body { padding: 24px; background: #08090b; overflow: hidden }
@@ -197,9 +184,10 @@ try {
     await window.anvil.accounts.connect({ workspaceId: 'default', agentId: 'codex', method: 'browser' })
     window.dispatchEvent(new CustomEvent('fixture:account-complete', { detail: { workspaceId: 'default', agentId: 'codex', success: true } }))
   })
-  await seedTask('Bump Vite to 7', 'project-1', finished(95, { deliveryStatus: 'approved', shippedCommit: 'a1b2c3d', pushedCommit: 'a1b2c3d', reviewedAt: Date.now() - 80 * 60_000, filesChanged: 2, additions: 4, deletions: 4 }))
-  await seedTask('Fix flaky login redirect test', 'project-1', finished(40, { deliveryStatus: 'reviewable', filesChanged: 1, additions: 12, deletions: 3 }))
-  await seedTask('Document the sync API', 'project-0', { status: 'running', deliveryStatus: 'working', startedAt: Date.now() - 3 * 60_000, workingStartedAt: Date.now() - 3 * 60_000 })
+  const sessionId = await seedTask('Plan the next release', 'project-0', finished(180, { kind: 'session', checkoutMode: 'local', branchName: 'main', deliveryStatus: 'unavailable', endedAt: Date.now() - 2 * 60_000, reviewedAt: Date.now() }))
+  await seedTask('Bump Vite to 7', 'project-0', finished(95, { parentTaskId: sessionId, endedAt: Date.now() - 48 * 60_000, deliveryStatus: 'approved', shippedCommit: 'a1b2c3d', pushedCommit: 'a1b2c3d', reviewedAt: Date.now() - 80 * 60_000, filesChanged: 2, additions: 4, deletions: 4 }))
+  await seedTask('Fix flaky login redirect test', 'project-0', finished(62, { parentTaskId: sessionId, endedAt: Date.now() - 14 * 60_000, deliveryStatus: 'reviewable', filesChanged: 1, additions: 12, deletions: 3 }))
+  await seedTask('Document the sync API', 'project-0', { parentTaskId: sessionId, status: 'running', deliveryStatus: 'working', startedAt: Date.now() - 26 * 60_000, workingStartedAt: Date.now() - 26 * 60_000 })
   await expect(page.getByRole('region', { name: 'Codex usage limits', exact: true })).toBeVisible()
   await page.waitForTimeout(400)
   await capture(1.1)
@@ -220,9 +208,9 @@ try {
   await emit(taskId, 'tool_result', 'Updated ProviderLimits.tsx')
   await updateTask(taskId, { inputTokens: 24_600, outputTokens: 940, totalTokens: 25_540, costUsd: 0.17 })
   await capture(0.35)
-  const editsToggle = page.getByRole('button', { name: 'edits', exact: true })
-  await capture(0.4, await centerOf(editsToggle))
-  await editsToggle.click()
+  const moreLines = page.getByRole('button', { name: /^Show \d+ more lines$/ })
+  await capture(0.4, await centerOf(moreLines))
+  await moreLines.click()
   await capture(1.1)
 
   const steer = page.getByRole('textbox', { name: 'Message to agent' })
@@ -262,6 +250,15 @@ try {
   await expect(shipped).toBeVisible()
   await updateTask(otherTaskId, { status: 'succeeded', deliveryStatus: 'reviewable', endedAt: Date.now(), workingStartedAt: undefined, workingTimeMs: 9_000, filesChanged: 1, additions: 8, deletions: 3 })
   await capture(1.2)
+
+  const session = page.getByRole('button', { name: 'Open session: Plan the next release', exact: true })
+  await emit(sessionId, 'message', 'The release is on track. I started three tasks and I’m watching them.\n\n- **Vite 7** is shipped.\n- **The flaky login test** is fixed and ready for your review.\n- **The sync API docs** are being written now.\n\nOnce you approve the login fix, I’ll draft the release notes.')
+  await capture(0.4, await centerOf(session))
+  await session.click()
+  await expect(page.getByRole('complementary', { name: 'Session overview' })).toBeVisible()
+  await expect(page.getByRole('log', { name: 'Task output' })).toContainText('draft the release notes')
+  await capture(2)
+  await page.screenshot({ path: join(output, 'demo-orchestrator-preview.png') })
 
   const analyticsButton = page.getByRole('button', { name: 'Analytics', exact: true })
   await capture(0.45, await centerOf(analyticsButton))
