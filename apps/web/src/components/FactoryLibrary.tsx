@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { FactoryDocument, FactoryFiles as Files, FactoryInspection, FactoryLibrary as Library } from '@anvil/protocol/factories'
+import type { FactoryDocument, FactoryFiles as Files, FactoryInspection, FactoryLibrary as Library, FactoryProposal } from '@anvil/protocol/factories'
+import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { Icon } from '../icons'
+import { useAgentModels, useModelLabel } from '../state/agent-models'
+import { useComposerPreferences } from '../state/composer-preferences'
 import { btn, cn, field, modal } from '../ui'
 import { useStore } from '../state/store'
 import { DeleteConfirmationDialog } from './DeleteConfirmationDialog'
@@ -56,6 +59,69 @@ function NameDialog({ operation, initial, submit, close }: {
   </dialog>
 }
 
+function FactoryPrompt({ workspaceId, disabled, onGenerated, onBusyChange }: {
+  workspaceId: string
+  disabled: boolean
+  onGenerated: (proposal: FactoryProposal) => void
+  onBusyChange: (busy: boolean) => void
+}) {
+  const agents = useStore(s => s.agents).filter(candidate => !agentCapabilities(candidate).localTasksOnly)
+  const { agentId: preferred, modelsByAgent } = useComposerPreferences()
+  const agent = agents.find(candidate => candidate.id === preferred) ?? agents[0]
+  const agentId = agent?.id ?? ''
+  const model = modelsByAgent[agentId]?.trim() || undefined
+  const lowEffort = useAgentModels(agentId)?.reasoningByModel?.[model ?? '']?.options.some(option => option.id === 'low')
+  const modelLabel = useModelLabel(agentId, model) || agent?.label
+  const [prompt, setPrompt] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const request = useRef(0)
+  useEffect(() => () => { request.current += 1 }, [])
+
+  function finish() {
+    request.current += 1
+    setBusy(false)
+    onBusyChange(false)
+  }
+
+  async function generate() {
+    if (busy || disabled || !agentId || !prompt.trim()) return
+    const current = ++request.current
+    setError('')
+    setBusy(true)
+    onBusyChange(true)
+    try {
+      const proposal = await window.anvil.factories.generate({
+        workspaceId, prompt: prompt.trim(), agentId, ...(model ? { model } : {}), ...(lowEffort ? { reasoningEffort: 'low' } : {})
+      })
+      if (current !== request.current) return
+      finish()
+      setPrompt('')
+      onGenerated(proposal)
+    } catch (cause) {
+      if (current !== request.current) return
+      finish()
+      setError((cause as Error).message)
+    }
+  }
+
+  return <form className="mb-3" onSubmit={event => { event.preventDefault(); void generate() }}>
+    <div className="flex items-center gap-2 rounded-ui-lg border border-line-strong bg-raised py-1 pl-3 pr-1 focus-within:border-accent">
+      <Icon icon="sparkles" size={15} className={cn('shrink-0 text-accent', busy && 'animate-pulse')} />
+      <input aria-label="Describe a factory to generate" maxLength={4000} value={prompt} readOnly={busy}
+        placeholder="Describe a factory, such as “fix the bug, then review it twice”"
+        className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint"
+        onChange={event => setPrompt(event.target.value)} />
+      {busy ? <button key="cancel" type="button" className={cn(btn.ghost, action, 'h-7 rounded-ui-md py-0')} onClick={finish}>Cancel</button> :
+        <button key="generate" className={cn(btn.primary, action, 'h-7 rounded-ui-md py-0')} disabled={disabled || !agentId || !prompt.trim()}>Generate</button>}
+    </div>
+    {busy ? <p role="status" className="mt-1.5 pl-3 text-[11px] text-dim">{modelLabel} is designing the factory…</p> :
+      disabled && prompt.trim() ? <p className="mt-1.5 pl-3 text-[11px] text-dim">Save or discard your changes to generate another factory.</p> :
+        prompt.trim() && modelLabel && <p className="mt-1.5 pl-3 text-[11px] text-dim">Uses {modelLabel}. You can check the factory before saving it.</p>}
+    {error && <p role="alert" className="mt-2 whitespace-pre-wrap break-words bg-danger-tint p-3 text-danger-text">{error}</p>}
+  </form>
+}
+
 export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const setFactoriesOpen = useStore(s => s.setFactoriesOpen)
@@ -72,10 +138,14 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [generation, setGeneration] = useState(0)
-  const dirty = Object.keys(edits).length > 0
-  const version = item && { id: item.id, revision: item.revision }
+  const [generating, setGenerating] = useState(false)
+  const [previousId, setPreviousId] = useState<string>()
+  const proposed = item?.id === ''
+  const edited = Object.keys(edits).length > 0
+  const dirty = proposed || edited
+  const version = item && !proposed ? { id: item.id, revision: item.revision } : undefined
   const files = { ...item?.files, ...edits }
-  const result = dirty ? preview : item
+  const result = edited ? preview : item
   const active = library?.items.find(i => i.id === library.active)
   function guard(action: () => void) {
     if (dirty) setDiscard(() => action)
@@ -133,17 +203,18 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
 
   useEffect(() => { load() }, [workspaceId])
   useEffect(() => {
-    if (!dirty || !item) return
+    if (!edited || !item) return
     let cancelled = false
     const timer = setTimeout(() => {
-      void api.preview({ id: item.id, revision: item.revision, edits }).then(next => {
+      const check = proposed ? api.inspect({ ...item.files, ...edits }) : api.preview({ id: item.id, revision: item.revision, edits })
+      void check.then(next => {
         if (!cancelled) setPreview(next)
       }).catch(cause => {
         if (!cancelled) setPreview({ errors: [cause.message] })
       })
     }, 300)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [item, edits, dirty, api])
+  }, [item, edits, edited, proposed, api])
 
   function change(path: string, text: string) {
     const next = { ...edits, [path]: text }
@@ -155,11 +226,27 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
   }
 
   function save() {
-    if (!dirty || !version) return
+    if (!dirty || !item || generating || !result || result.errors.length) return
     void run(async () => {
-      reset(await api.save({ ...version, edits }))
+      reset(version ? await api.save({ ...version, edits }) : await api.install(files))
       setLibrary(await api.list(workspaceId))
     })
+  }
+
+  function propose(proposal: FactoryProposal) {
+    if (item?.id) setPreviousId(item.id)
+    reset({ id: '', revision: '', ...proposal })
+    setLastPath('factory.yaml')
+    setSource(undefined)
+  }
+
+  function discardChanges() {
+    if (proposed) {
+      load(previousId)
+      return
+    }
+    reset(item)
+    if (item && source && !Object.hasOwn(item.files, source.path)) edit('factory.yaml')
   }
 
   async function create(name: string) {
@@ -170,6 +257,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
       if (Object.hasOwn(files, name)) throw Error('File already exists')
       const next = { ...edits, [name]: name.endsWith('/worker.md') ? '---\nworkerRole: custom\n---\n' : '' }
       if (version) await api.preview({ ...version, edits: next })
+      else await api.inspect({ ...item?.files, ...next })
       setEdits(next)
       setPreview(undefined)
       edit(name)
@@ -181,7 +269,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
     setLibrary(await api.list(workspaceId))
   }
 
-  const reload = () => guard(() => load(item?.id))
+  const reload = () => guard(() => load(proposed ? previousId : item?.id))
   return <dialog ref={dialogRef} aria-labelledby="factories-title"
     className="m-auto max-h-[calc(100dvh-48px)] w-[min(1024px,calc(100vw-64px))] max-w-none overflow-hidden rounded-ui-xl border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:max-h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
     onCancel={event => {
@@ -210,8 +298,9 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
         save()
       }
     }}>
-      <div className="mb-3 flex flex-wrap items-center gap-2" inert={busy}>
-        <MenuSelect label="Factory" value={item?.id ?? ''} placeholder="Choose factory" className="w-44 justify-between"
+      <FactoryPrompt key={workspaceId} workspaceId={workspaceId} disabled={busy || edited} onGenerated={propose} onBusyChange={setGenerating} />
+      <div className="mb-3 flex flex-wrap items-center gap-2" inert={busy || generating}>
+        <MenuSelect label="Factory" value={item?.id ?? ''} placeholder={proposed ? 'New · ' + (result?.name ?? item.name ?? 'Untitled') : 'Choose factory'} className="w-44 justify-between"
           options={library?.items.map(i => ({ value: i.id, label: i.name, icon: i.error ? 'triangle-alert' : 'layers',
             description: i.id + '/' + (i.id === library.active ? ' · Active' : '') + (i.error ? ' · Invalid' : '') })) ?? []}
           onChange={id => { if (id !== item?.id) guard(() => load(id)) }} />
@@ -226,7 +315,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
       </div>
       {library?.active && (!active || active.error) && <p className="mb-2 text-warn">Active factory {library.active} is {active ? 'invalid' : 'missing'}.</p>}
       {error && <p role="alert" className="mb-2 whitespace-pre-wrap break-words bg-danger-tint p-3 text-danger-text">{error}</p>}
-      {item ? <div className="overflow-hidden rounded-ui-xl border border-line bg-raised" inert={busy}>
+      {item ? <div className="overflow-hidden rounded-ui-xl border border-line bg-raised" inert={busy || generating}>
         <div className="flex min-h-10 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line px-2 py-1.5">
           {['Workflow', 'Files'].map((label, index) => {
             const current = Boolean(source) === Boolean(index)
@@ -238,15 +327,15 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
           })}
           <div className="ml-auto flex flex-wrap items-center gap-3 py-1">
             <span role="status" className="flex items-center gap-1.5 text-[11px] text-dim">
-              {dirty && <span className="text-warn">Unsaved</span>}
+              {dirty && <span className="text-warn">{proposed ? 'Preview · not saved' : 'Unsaved'}</span>}
               {!result ? 'Validating…' : result.errors.length ? <span className="text-danger-text">Invalid</span> : <><Icon icon="check" size={13} className="text-ok" />OFS 0.2.0</>}
             </span>
             {(source || dirty) && <>
-              <button className="text-dim enabled:hover:text-fg disabled:text-faint" disabled={!dirty} onClick={() => guard(() => {
-                reset(item)
-                if (source && !Object.hasOwn(item.files, source.path)) edit('factory.yaml')
-              })}>Discard</button>
-              <button className={btn.primary} disabled={!dirty || !!result?.errors.length} onClick={save}>Save files</button>
+              <button className="text-dim enabled:hover:text-fg disabled:text-faint" disabled={!dirty} onClick={() => {
+                if (proposed && !edited) discardChanges()
+                else guard(discardChanges)
+              }}>Discard</button>
+              <button className={btn.primary} disabled={!dirty || !result || !!result.errors.length} onClick={save}>{proposed ? 'Save factory' : 'Save files'}</button>
             </>}
           </div>
         </div>
@@ -260,14 +349,14 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
             className="max-h-24 min-w-0 flex-1 basis-72 resize-none rounded-ui-sm bg-canvas px-2 py-1.5 text-xs text-fg field-sizing-content focus-visible:outline-accent"
             onChange={event => change('factory.yaml', setFactoryDescription(files['factory.yaml'], event.currentTarget.value))} />
         </label>}
-        {!source && result?.blueprint && <FactoryStrategy key={'strategy-' + item.id} value={result.blueprint['x-anvil-strategy']} library={library}
+        {!source && result?.blueprint && <FactoryStrategy key={'strategy-' + (item.id || generation)} value={result.blueprint['x-anvil-strategy']} library={library}
           onChange={strategy => {
             change('factory.yaml', setModelStrategy(files['factory.yaml'], strategy))
             if (result.blueprint) setPreview({ ...result, blueprint: { ...result.blueprint, 'x-anvil-strategy': strategy } })
           }} />}
         {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
           <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
-        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id} blueprint={result.blueprint} files={files} edit={edit} change={change} defaultModel={result.defaultModel} workerModels={result.workerModels} />}
+        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id || generation} blueprint={result.blueprint} files={files} edit={edit} change={change} defaultModel={result.defaultModel} workerModels={result.workerModels} />}
       </div> : <p className="p-3 text-dim">{busy ? 'Loading factories…' : 'Create a factory or add an existing folder to the library.'}</p>}
       {library && <details className="mt-3 text-xs text-dim">
         <summary className="cursor-pointer hover:text-fg">Use an existing folder</summary>

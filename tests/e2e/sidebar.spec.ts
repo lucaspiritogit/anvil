@@ -121,6 +121,42 @@ test('Factories protects drafts and returns to the workspace on close', async ({
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+test('Factories generates a preview that is only saved on request', async ({ page }) => {
+  await page.goto(fixture)
+  await page.getByRole('button', { name: 'Factories', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Factories' })
+  const input = dialog.getByRole('textbox', { name: 'Describe a factory to generate' })
+  await expect(dialog.getByText('Build it.')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Generate' })).toBeDisabled()
+
+  await input.fill('fail')
+  await input.press('Enter')
+  await expect(dialog.getByRole('alert')).toContainText('did not return a valid factory')
+  await expect(input).toHaveValue('fail')
+
+  await input.fill('slow')
+  await input.press('Enter')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog.getByText('Build it.')).toBeVisible()
+
+  await input.fill('fix the bug, then review it')
+  await input.press('Enter')
+  await expect(dialog.getByText('Preview · not saved')).toBeVisible()
+  await expect(dialog.getByText('Find the cause.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Discard' }).click()
+  await expect(dialog.getByText('Build it.')).toBeVisible()
+
+  await input.fill('fix the bug, then review it')
+  await input.press('Enter')
+  await expect(dialog.getByText('Preview · not saved')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close factories' }).click()
+  const discard = page.getByRole('dialog', { name: 'Discard factory changes?' })
+  await discard.getByRole('button', { name: 'Cancel' }).click()
+  await dialog.getByRole('button', { name: 'Save factory' }).click()
+  await expect(dialog.getByText('Preview · not saved')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Set active' })).toBeEnabled()
+})
+
 test('the sidebar has a named New task row, quiet search and / focuses search without stealing typing', async ({ page }) => {
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')

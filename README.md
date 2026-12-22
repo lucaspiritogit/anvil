@@ -139,7 +139,9 @@ request, then implements and verifies the change. It asks you to approve a plan
 first when the change spans services or a shared contract.
 
 1. Open **Factories** from the sidebar and choose one. Select **New factory** or
-   **Duplicate** to make your own.
+   **Duplicate** to make your own, or describe the factory you want and select
+   **Generate**. Your current task model drafts it, and you can preview and edit the
+   draft before you select **Save factory**.
 2. Choose models in **Workflow** and edit prompts, stages, and workers in
    **Files**, then select **Save files**.
 3. In the task composer, open the **Single agent** menu and pick the factory. The

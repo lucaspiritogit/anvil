@@ -8,7 +8,7 @@ import { WorkspaceAccounts } from './agents/workspace-accounts'
 import { registerAccountHandlers } from './handlers/agent-accounts'
 import { invalidateWorkspaceModels, closeModelDiscovery, pauseWorkspaceModelDiscovery } from './agents/models'
 import { watchWorkspaceAuthChanges } from './agents/workspace-auth-changes'
-import { resolveTaskWorkspace, setWorkspaceCredentialEnvironment } from './agents/workspace-execution'
+import { resolveTaskWorkspace, resolveWorkspaceExecution, setWorkspaceCredentialEnvironment } from './agents/workspace-execution'
 import { WallpaperLibrary } from './wallpapers'
 import { join } from 'node:path'
 import { AgentProcessManager } from './agents/process-manager'
@@ -276,7 +276,9 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const execution = registerTaskExecution({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, journal }, finishTask)
   const crews = registerCrewEngine({ ...context, recordSystemEvent: taskEvents.recordSystemEvent, finishTask, journal })
   crewEngine = crews
-  registerFactoryHandlers(ipc, dataDirectory, (id) => store.getWorkspaceDirectory(id))
+  registerFactoryHandlers(ipc, dataDirectory, (id) => store.getWorkspaceDirectory(id), {
+    agentProcesses, workspace: (id) => resolveWorkspaceExecution(store, id)
+  })
   registerCrewHandlers(ipc, crews)
 
   const wallpaperLibraries = new Map<string, WallpaperLibrary>()

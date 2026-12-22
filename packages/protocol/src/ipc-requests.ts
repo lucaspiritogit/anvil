@@ -108,6 +108,9 @@ export interface IpcRequests {
   'factories:select': import('./factories').FactoryVersion & { workspaceId: string }
   'factories:preview': import('./factories').FactoryDraft
   'factories:save': import('./factories').FactoryDraft
+  'factories:generate': import('./factories').FactoryGeneration
+  'factories:inspect': { files: import('./factories').FactoryFiles }
+  'factories:install': { files: import('./factories').FactoryFiles }
   'crews:skills': undefined
   'tasks:steer': import('./factories').SessionRouting & { sourceTaskId?: string; runTarget?: { parentTaskId: string; stage: string; sessionId: string }; retryStage?: { stage: string; endedAt?: number }; gateOpenedAt?: number; gateDecision?: import('./factories').GateDecision; taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
   'tasks:queue:remove': { taskId: string; id: string }
