@@ -61,7 +61,7 @@ const failure = (error: unknown): string => error instanceof Error ? error.messa
 function Glyph({ glyph, tone, label }: { glyph: StatusGlyphName | 'backlog'; tone: string; label: string }): JSX.Element {
   return <span title={label} className={cn('inline-grid w-3 shrink-0 place-items-center leading-none', tone)}>
     {glyph === 'backlog'
-      ? <span aria-hidden="true" className="size-[9px] border border-dashed border-current" />
+      ? <span aria-hidden="true" className="size-[9px] rounded-full border border-dashed border-current" />
       : <StatusGlyph glyph={glyph} />}
     <span className="sr-only">{label}</span>
   </span>
@@ -80,7 +80,7 @@ function PriorityIcon({ priority }: { priority: BoardCardPriority | Issue['prior
   const label = PRIORITIES.find((entry) => entry.id === priority)?.label ?? priority
   if (priority === 'none') return null
   if (priority === 'urgent') {
-    return <span title={label} className="grid size-3.5 shrink-0 place-items-center bg-danger font-mono text-[10px] font-bold leading-none text-canvas">!<span className="sr-only">{label}</span></span>
+    return <span title={label} className="grid size-3.5 shrink-0 place-items-center rounded-ui-xs bg-danger font-mono text-[10px] font-bold leading-none text-canvas">!<span className="sr-only">{label}</span></span>
   }
   const level = { high: 3, medium: 2, low: 1 }[priority]
   return <span title={label} className="flex h-3 shrink-0 items-end gap-[2px]">
@@ -170,18 +170,18 @@ function BoardCardView({ itemKey, label, onOpen, onContextMenu, draggable, onDra
   action?: ReactNode
 }): JSX.Element {
   return <li data-board-item={itemKey} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}
-    className="group relative border border-line bg-raised transition-colors duration-100 hover:border-line-strong hover:bg-overlay">
-    <button type="button" aria-label={label} className={cn('absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+    className="group relative rounded-ui-xl border border-line bg-raised transition-colors duration-100 hover:border-line-strong hover:bg-overlay">
+    <button type="button" aria-label={label} className={cn('absolute inset-0 rounded-ui-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
       draggable && 'cursor-grab active:cursor-grabbing')}
       onClick={onOpen} onContextMenu={onContextMenu} />
-    <div className="pointer-events-none relative px-3 pt-2.5 pb-2">
-      <div className="flex h-4 min-w-0 items-center gap-2 font-mono text-[11px] text-faint">
+    <div className="pointer-events-none relative px-3.5 pt-3 pb-3">
+      <div className="flex h-4 min-w-0 items-center gap-2 text-[12px] text-dim">
         <span className="min-w-0 flex-1 truncate">{top}</span>
         {avatar}
       </div>
       <div className="mt-1.5 flex min-w-0 items-start gap-2">
         <span className="mt-[3px]">{glyph}</span>
-        <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-5 font-medium text-fg [overflow-wrap:anywhere]">{title}</span>
+        <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-5 font-medium text-fg [overflow-wrap:anywhere]">{title}</span>
       </div>
       {(chips || action) && <div className="mt-2 flex min-h-5 min-w-0 items-center gap-2 font-mono text-[11px] text-dim">
         {chips}
@@ -192,7 +192,7 @@ function BoardCardView({ itemKey, label, onOpen, onContextMenu, draggable, onDra
 }
 
 function Chip({ children, title }: { children: ReactNode; title?: string }): JSX.Element {
-  return <span title={title} className="inline-flex h-5 min-w-0 items-center gap-1 border border-line px-1.5 tabular-nums">{children}</span>
+  return <span title={title} className="inline-flex h-5 min-w-0 items-center gap-1 rounded-ui-sm bg-overlay px-1.5 tabular-nums">{children}</span>
 }
 
 export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
@@ -304,7 +304,7 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
         glyph={<Glyph {...COLUMN_GLYPH[card.status]} label={columnLabel(card.status)} />}
         chips={<PriorityIcon priority={card.priority} />}
         action={<button type="button" disabled={busy} aria-label={`Start card: ${card.title}`} title="Start with the composer's agent"
-          className={cn('inline-flex h-5 items-center gap-1 border border-line-strong px-1.5 text-dim transition-opacity hover:border-accent/60 hover:text-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-100',
+          className={cn('inline-flex h-5 items-center gap-1 rounded-ui-sm border border-line-strong px-1.5 text-dim transition-opacity hover:border-accent/60 hover:text-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-100',
             busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}
           onClick={() => void start(card)}>
           {busy ? <StatusGlyph glyph="running" /> : <Icon icon="play" size={10} aria-hidden="true" />}
@@ -354,13 +354,12 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
   }
 
   return <div className="flex h-full min-h-0 min-w-0 flex-col">
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-5">
-      <Icon icon="square-kanban" size={16} className="shrink-0 text-dim" aria-hidden="true" />
-      <h1 className="font-mono text-[15px] font-semibold tracking-[-0.01em]">Board</h1>
+    <header className="flex h-14 shrink-0 items-center gap-3 px-5">
+      <h1 className="text-[18px] font-semibold tracking-[-0.01em]">Board</h1>
       <span className="font-mono text-[11px] tabular-nums text-faint">{total}</span>
       {session && <button type="button" title="Show all tasks"
         aria-label={`Showing tasks started by ${taskName(session)}. Show all tasks.`}
-        className="flex h-[22px] min-w-0 items-center gap-1 border border-line-strong px-1.5 font-mono text-[11px] text-dim hover:border-accent/60 hover:text-fg focus-visible:outline focus-visible:outline-accent"
+        className="flex h-[22px] min-w-0 items-center gap-1 rounded-ui-sm border border-line-strong px-1.5 text-[12px] text-dim hover:border-accent/60 hover:text-fg focus-visible:outline focus-visible:outline-accent"
         onClick={() => showBoard()}>
         <span className="truncate">from {taskName(session)}</span>
         <Icon icon="x" size={11} className="shrink-0" aria-hidden="true" />
@@ -373,15 +372,15 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
       </button>
     </header>
     {error && <p role="alert" className="shrink-0 bg-danger/8 px-5 py-2 text-xs text-danger">Could not load board cards. {error}</p>}
-    <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto overscroll-contain p-3">
+    <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto overscroll-contain px-5 pb-4">
       {BOARD_COLUMNS.map((column) => {
         const items = columns[column.id]
         const shown = expanded.has(column.id) ? items : items.slice(0, COLUMN_LIMIT)
         const creatable = column.id === 'backlog' || column.id === 'todo'
         const accepts = dragging !== null && column.id !== dragging.column
         return <section key={column.id} aria-label={column.label}
-          className={cn('flex w-[296px] shrink-0 flex-col border transition-colors duration-100',
-            accepts && dropTarget === column.id ? 'border-accent/70 bg-ember-950/60' : cn('bg-canvas/70', accepts ? 'border-dashed border-line-strong' : 'border-transparent'))}
+          className={cn('flex w-[296px] shrink-0 flex-col rounded-ui-xl border transition-colors duration-100',
+            accepts && dropTarget === column.id ? 'border-accent/70 bg-ember-950/60' : cn(accepts ? 'border-dashed border-line-strong' : 'border-transparent'))}
           onDragOver={(event) => {
             if (!accepts) return
             event.preventDefault()
@@ -396,9 +395,9 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
             setDropTarget(null)
             if (item && accepts) void moveItem(item, column.id)
           }}>
-          <header className="flex h-9 shrink-0 items-center gap-2 pr-1 pl-2.5">
+          <header className="flex h-9 shrink-0 items-center gap-2 px-1">
             <Glyph {...COLUMN_GLYPH[column.id]} label={column.label} />
-            <h2 className="text-[13px] font-medium text-fg">{column.label}</h2>
+            <h2 className="text-[13.5px] font-semibold text-fg">{column.label}</h2>
             <span className="font-mono text-[11px] tabular-nums text-faint">{items.length}</span>
             {creatable && !session && <button type="button" aria-label={`New task in ${column.label}`} title={`New task in ${column.label}`}
               className="ml-auto grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
@@ -406,11 +405,12 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
               <Icon icon="plus" size={14} aria-hidden="true" />
             </button>}
           </header>
-          <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
+          <span aria-hidden="true" className={cn('dither-tail mx-1 mb-2.5 h-1 shrink-0 rounded-full [--tail:96px]', COLUMN_GLYPH[column.id].tone)} />
+          <ol className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-1 pb-1.5">
             {accepts && column.id === 'in-progress' && dragging.kind === 'card' && <li className="border border-dashed border-accent/60 p-2 text-center text-xs text-accent">Drop to start agent</li>}
             {shown.map((item) => renderItem(item, column.id))}
             {shown.length < items.length && <li>
-              <button type="button" className="h-8 w-full font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              <button type="button" className="h-8 w-full text-[12.5px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
                 onClick={() => setExpanded((current) => new Set(current).add(column.id))}>
                 Show {items.length - shown.length} more
               </button>

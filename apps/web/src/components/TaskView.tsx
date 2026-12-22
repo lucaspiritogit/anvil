@@ -21,6 +21,7 @@ import { useCrew } from '../hooks/use-crew'
 import { taskName } from '../task-name'
 import { useTaskIssues } from '../hooks/use-task-issues'
 import { ChatBrowser } from './MessageMarkdown'
+import { SessionOverview } from './SessionOverview'
 import { TaskOutput } from './TaskOutput'
 import { useComposerScreenshots } from '../state/composer-screenshots'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
@@ -121,7 +122,7 @@ function ResizeHandle({ containerRef, width, onResize }: {
     aria-orientation="vertical"
     aria-label="Resize changes pane"
     tabIndex={0}
-    className="w-1.5 shrink-0 cursor-col-resize bg-transparent hover:bg-accent/40 focus-visible:bg-accent/60 focus-visible:outline-none"
+    className="group/resize grid w-2 shrink-0 cursor-col-resize place-items-center focus-visible:outline-none"
     onPointerDown={(event) => {
       const container = containerRef.current
       if (!container) return
@@ -140,7 +141,9 @@ function ResizeHandle({ containerRef, width, onResize }: {
       if (event.key === 'ArrowLeft') onResize(clamp(current + 40))
       if (event.key === 'ArrowRight') onResize(clamp(current - 40))
     }}
-  />
+  >
+    <span aria-hidden="true" className="h-10 w-1 rounded-full bg-transparent group-hover/resize:bg-line-strong group-focus-visible/resize:bg-accent" />
+  </div>
 }
 
 function ArchivedSession({ taskId }: { taskId: string }): JSX.Element {
@@ -303,6 +306,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       comments={comments} draft={draft} onDraftChange={setDraft} deliveryLabels={DELIVERY_LABEL} />
   )
 
+  const showOverview = isSessionTask(task) && wide && !detailsOpen && !browser.shown
   const showComposer = !isTaskSettled(task)
   const floating = showComposer && !browser.shown && !task.parentTaskId
   const composerRef = useRef<HTMLDivElement>(null)
@@ -318,7 +322,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   }, [floating])
 
   return (
-    <div ref={rootRef} className="@container relative flex flex-col h-full min-w-0 min-h-0 overflow-hidden">
+    <div ref={rootRef} className="relative flex h-full min-w-0 min-h-0">
+      <div className="@container tile relative flex min-h-0 min-w-0 flex-1 flex-col">
       {pullRequestTaskId === task.id && (
         <OpenPullRequestModal key={task.id} task={task} onClose={() => setPullRequestTaskId(null)} />
       )}
@@ -358,7 +363,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       <div className="relative flex flex-1 min-h-0 min-w-0">
       <div className="flex flex-1 min-h-0 min-w-0 flex-col">
-      <div className="flex min-w-0 shrink-0 items-stretch gap-1 border-b border-line pl-2 pr-5 @max-[760px]:gap-0 @max-[760px]:px-2" role="tablist" aria-label="Task panels">
+      <div className="flex min-w-0 shrink-0 items-center gap-1 border-b border-line px-3 pb-2 @max-[760px]:gap-0 @max-[760px]:px-2" role="tablist" aria-label="Task panels">
         {panels.map((panel) => {
           const selected = visiblePanel === panel
           return (
@@ -369,12 +374,11 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
               aria-controls={`task-panel-${panel}`}
               aria-selected={selected}
               className={cn(
-                'relative flex min-w-0 items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium focus-visible:outline focus-visible:outline-accent @max-[760px]:flex-1 @max-[760px]:justify-center @max-[760px]:gap-1 @max-[760px]:px-1',
-                selected ? 'text-fg' : 'text-dim hover:text-fg'
+                'relative flex min-w-0 items-center gap-1.5 rounded-ui-md px-2.5 py-1.5 text-[13px] font-medium focus-visible:outline focus-visible:outline-accent @max-[760px]:flex-1 @max-[760px]:justify-center @max-[760px]:gap-1 @max-[760px]:px-1',
+                selected ? 'bg-hover text-fg' : 'text-dim hover:bg-raised hover:text-fg'
               )}
               onClick={() => setActivePanel(panel)}
             >
-              {selected && <span aria-hidden="true" className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" />}
               {panel === 'output' && 'Output'}
               {panel === 'issues' && 'Issues'}
               {panel === 'crew' && <>
@@ -455,20 +459,22 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       </div> : <ArchivedSession key={task.id} taskId={task.id} />}
       </div>
       </div>
+      {showOverview && <SessionOverview task={task} />}
+      {detailsOpen && !detailsDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeDetails} />}
+      {detailsOpen && <TaskDetails task={task} snapshot={snapshot} docked={detailsDocked} onClose={closeDetails}
+        onOpenChanges={showsDiff ? () => { if (!split) setActivePanel('changes'); if (!detailsDocked) closeDetails() } : undefined} />}
+      </div>
+      </div>
       {split && <>
         <ResizeHandle containerRef={rootRef} width={paneWidth} onResize={(width) => {
           setPaneWidth(width)
           writePreference(CHANGES_WIDTH_KEY, String(Math.round(width)))
         }} />
-        <aside aria-label="Changes pane" className="flex min-h-0 min-w-0 shrink-0 flex-col border-l border-line"
+        <aside aria-label="Changes pane" className="flex tile min-h-0 min-w-0 shrink-0 flex-col"
           style={{ width: paneWidth ? `${paneWidth}px` : '50%', maxWidth: 'calc(100% - 360px)', minWidth: 360 }}>
           {changesSection}
         </aside>
       </>}
-      {detailsOpen && !detailsDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeDetails} />}
-      {detailsOpen && <TaskDetails task={task} snapshot={snapshot} docked={detailsDocked} onClose={closeDetails}
-        onOpenChanges={showsDiff ? () => { if (!split) setActivePanel('changes'); if (!detailsDocked) closeDetails() } : undefined} />}
-      </div>
     </div>
   )
 })

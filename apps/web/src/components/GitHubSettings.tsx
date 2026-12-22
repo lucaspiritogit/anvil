@@ -39,8 +39,8 @@ export function GitHubSettings(): JSX.Element {
   return (
     <section className="mb-6 border border-line bg-raised" aria-label="GitHub integration">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-        <h3 className="font-mono text-[11px] font-medium tracking-[0.12em] text-dim uppercase">GitHub</h3>
-        <span className={cn('inline-flex h-5 items-center gap-1.5 px-2 font-mono text-[10px] tracking-[0.06em] uppercase', configured ? 'bg-ok-tint text-ok-text' : 'bg-overlay text-dim')}>
+        <h3 className="text-[13px] font-medium text-soft">GitHub</h3>
+        <span className={cn('inline-flex h-5 items-center gap-1.5 px-2 text-[12.5px]', configured ? 'bg-ok-tint text-ok-text' : 'bg-overlay text-dim')}>
           <span aria-hidden="true">{configured ? '✓' : '○'}</span>
           <span role="status">{label}</span>
         </span>

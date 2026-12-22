@@ -48,6 +48,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+function sessionTitle(prompt: string): string {
+  const line = prompt.split('\n', 1)[0].trim()
+  return (line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line) || 'New session'
+}
+
 export function TaskComposer(): JSX.Element {
   const projectId = useStore((state) => state.activeProjectId)
   const workspaceId = useStore((state) => state.activeWorkspaceId)
@@ -82,6 +87,9 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [switchingBranch, setSwitchingBranch] = useState(false)
+  const [kind, setKind] = useState<'task' | 'session'>('task')
+  const session = kind === 'session'
+  const openTask = useStore((state) => state.openTask)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
   const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
   const selection = crewDefaults.defaultWorkflow ?? 'single'
@@ -137,10 +145,12 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     prompt.setSelectionRange(prompt.value.length, prompt.value.length)
   }, [taskComposerFocusRequest])
 
-  const isolated = Boolean(projectId) && checkoutMode === 'worktree'
+  const runMode = projectId && !session ? checkoutMode : 'local'
+  const isolated = runMode === 'worktree'
   const localOnly = agentCapabilities(agent).localTasksOnly
+  const sessionUnavailable = session && localOnly
   const worktreeUnavailable = isolated && (localOnly || gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
-  const crewUnavailable = !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
+  const crewUnavailable = session ? 'Sessions start their own crews' : !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
   const pattern = crewUnavailable ? 'single' : prefixed?.pattern ?? crewPattern
@@ -149,7 +159,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
   const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
   const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
-  const mode = useComposerMode({ session: false, enabled: !machineId && !crew && !localOnly, disabled: busy })
+  const mode = useComposerMode({ session, enabled: !machineId && !crew && !localOnly, disabled: busy })
   const modelPickerShown = primary === builderSeat
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
@@ -182,7 +192,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     />
   )
   const submit = async (): Promise<void> => {
-    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || switchingBranch || worktreeUnavailable || submitting.current) return
+    if (useStore.getState().activeProjectId !== projectId || !hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || switchingBranch || worktreeUnavailable || sessionUnavailable || submitting.current) return
     submitting.current = true
     restorePromptFocus.current = document.activeElement === promptRef.current
     if (successTimer.current) clearTimeout(successTimer.current)
@@ -196,7 +206,8 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         projectId,
         ...(machineId ? { machineId } : {}),
         agentId: primary.agentId,
-        checkoutMode: projectId ? checkoutMode : 'local',
+        ...(session ? { kind: 'session' as const, runTitle: sessionTitle(requestPrompt) } : {}),
+        checkoutMode: runMode,
         ...(isolated && gitStatus?.isRepository !== false && startBase ? { startBase } : {}),
         prompt: withTerminalContext(requestPrompt, draft.terminal),
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
@@ -208,6 +219,10 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
       })
       mode.reset()
       draft.clearSubmitted()
+      if (session && task) {
+        void openTask(task.id)
+        return
+      }
       if (mounted.current) {
         attachments.reset()
         const project = useStore.getState().projects.find((entry) => entry.id === task?.projectId)?.name ?? 'no project'
@@ -239,12 +254,13 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
 
   return (
     <div>
-      <h1 className="mb-8 text-center text-3xl font-semibold tracking-tight text-fg max-[700px]:mb-5 max-[700px]:text-2xl">Let’s start building</h1>
+      <h1 className="mb-6 text-[34px] font-semibold leading-tight tracking-[-0.03em] text-fg max-[700px]:mb-5 max-[700px]:text-[26px]">What are we forging?</h1>
       {preferences.saveError && <p role="alert" className="text-danger">{preferences.saveError}. Change a task option to retry saving.</p>}
       <ProjectBranchSelector
         key={projectId ?? 'no-project'}
         projectId={projectId}
-        checkoutMode={projectId ? checkoutMode : 'local'}
+        checkoutMode={runMode}
+        session={session}
         onCheckoutModeChange={setCheckoutMode}
         startBase={startBase}
         disabled={busy}
@@ -252,12 +268,11 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
         onTransitioning={setSwitchingBranch}
         leading={<ComposerMachinePicker value={machineId} onChange={setMachineId} disabled={busy} />}
       />
-      <div className="corner-marks p-1.5">
       <form
         ref={composerRef}
         aria-label="Start a task"
         className={cn(
-          '@container/composer relative overflow-hidden border border-line-strong bg-raised focus-within:border-accent/60 transition-colors',
+          '@container/composer relative overflow-hidden rounded-[18px] border border-line-strong bg-raised shadow-2xl shadow-black/30 focus-within:border-accent/60 transition-colors',
           dragging && 'border-accent bg-accent/5',
           showSuccess && 'task-composer-success'
         )}
@@ -295,7 +310,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
             ref={promptRef}
             rows={4}
             className="block w-full resize-none bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed outline-none placeholder:text-faint max-[700px]:min-h-[clamp(10rem,28dvh,12rem)] max-[700px]:px-4"
-            placeholder="Describe what you want done, or ask a question"
+            placeholder={session ? 'What should this session work towards?' : 'Describe what you want done, or ask a question'}
             value={prompt}
             onChange={(event) => { setPrompt(event.target.value); mentions.syncSelection(); slash.syncSelection() }}
             onSelect={() => { mentions.syncSelection(); slash.syncSelection() }}
@@ -323,7 +338,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
           {attachments.attachments.length > 0 && (
             <ul aria-label="File attachments" className="flex flex-wrap gap-3 px-5 pb-3 max-[700px]:px-4">
               {attachments.attachments.map((item) => (
-                <li key={item.id} className="w-36 border border-line-strong bg-overlay p-2 text-xs">
+                <li key={item.id} className="w-36 rounded-ui-lg border border-line-strong bg-overlay p-2 text-xs">
                   {item.preview ? (
                     <img src={item.preview} alt={`Preview of ${item.filename}`} className="h-20 w-full object-contain" />
                   ) : item.status === 'ready' ? (
@@ -341,7 +356,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
             </ul>
           )}
           {attachments.attachmentError && <p role="alert" className="px-5 pb-3 text-xs text-danger max-[700px]:px-4">{attachments.attachmentError}</p>}
-          <div className="flex min-w-0 items-center gap-1 px-2.5 pb-2.5 pt-1 max-[700px]:px-2">
+          <div className="flex min-w-0 items-center gap-1 px-2.5 pb-2.5 pt-1 max-[700px]:px-2 @max-[480px]/composer:flex-wrap">
             <input
               ref={fileInputRef}
               type="file"
@@ -366,24 +381,34 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
             </button>
             {modelPickerShown && modelPicker}
             {!localOnly && mode.picker}
-            <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+            <div role="radiogroup" aria-label="Start as" className="ml-auto flex shrink-0 rounded-ui-lg bg-canvas p-0.5 @max-[480px]/composer:order-first @max-[480px]/composer:mb-1 @max-[480px]/composer:basis-full @max-[480px]/composer:*:flex-1">
+              {(['task', 'session'] as const).map((option) => (
+                <button key={option} type="button" role="radio" aria-checked={kind === option} disabled={busy}
+                  title={option === 'task' ? 'One change, on its own branch' : 'A long-lived chat that plans work and starts tasks for you'}
+                  onClick={() => { setKind(option); promptRef.current?.focus() }}
+                  className={cn('h-7 rounded-ui-md px-2.5 text-[12.5px] focus-visible:outline-2 focus-visible:outline-accent', kind === option ? 'bg-hover font-medium text-fg' : 'text-dim hover:text-fg')}>
+                  {option === 'task' ? 'Task' : 'Session'}
+                </button>
+              ))}
+            </div>
+            <div className="flex shrink-0 items-center gap-2 pl-1 @max-[480px]/composer:ml-auto">
               <button
                 type="submit"
                 aria-label={busy ? 'Starting…' : 'Send'}
                 title={busy ? 'Starting…' : 'Send'}
-                className="flex h-8 shrink-0 items-center gap-2 bg-accent px-2.5 text-[13px] font-semibold text-canvas transition-[filter,background-color] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-overlay disabled:text-faint @max-[420px]/composer:px-2"
-                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || busy || switchingBranch || worktreeUnavailable}
+                className="flex h-8 shrink-0 items-center gap-2 rounded-ui-lg bg-accent px-2.5 text-[13px] font-semibold text-canvas transition-[filter,background-color] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-overlay disabled:text-faint @max-[420px]/composer:px-2"
+                disabled={!hasTaskContent(prompt, [], attachments.ready) || attachments.pending || requiresModel || busy || switchingBranch || worktreeUnavailable || sessionUnavailable}
               >
                 <span aria-hidden="true" className="@max-[420px]/composer:hidden">Start</span>
-                <span aria-hidden="true" className="bg-canvas/20 px-1 font-mono text-[11px] font-medium">↵</span>
+                <span aria-hidden="true" className="rounded-ui-xs bg-canvas/20 px-1 font-mono text-[11px] font-medium">↵</span>
               </button>
             </div>
           </div>
         </fieldset>
-        {localOnly && <p className="px-5 pb-3 text-xs text-dim">{isolated ? 'Choose Local to use Antigravity CLI.' : 'Antigravity CLI uses your local permissions. Anvil tools and image input are unavailable.'}</p>}
+        {sessionUnavailable && <p className="px-5 pb-3 text-xs text-dim">Choose another agent to start a session. Antigravity CLI only runs tasks.</p>}
+        {localOnly && !session && <p className="px-5 pb-3 text-xs text-dim">{isolated ? 'Choose Local to use Antigravity CLI.' : 'Antigravity CLI uses your local permissions. Anvil tools and image input are unavailable.'}</p>}
         {error && <p role="alert" className="px-5 pb-4 text-xs text-danger max-[700px]:px-4">{error}</p>}
       </form>
-      </div>
       {stamps.length > 0 && <ul aria-hidden="true" data-testid="task-created-stamps" className="mt-2 flex flex-col gap-1 px-1">
         {stamps.map((stamp) => (
           <li key={stamp.id} className="task-created-stamp truncate font-mono text-[11px] text-dim">

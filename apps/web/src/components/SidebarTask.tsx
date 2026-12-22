@@ -15,6 +15,8 @@ import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { SidebarCardDither } from './SidebarCardDither'
+import { SessionSwatch } from './SessionArt'
+import { useTheme } from '../state/theme'
 import { describeModel } from '../model-options'
 import { TASK_STATUS, type TaskStatusKind } from './task-status'
 import { taskRelativeTime, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
@@ -42,7 +44,7 @@ export function StatusMarker({ status, kind, landing = false, label }: {
   const name = label ?? style.label
   return (
     <span role="img" aria-label={name} title={name} className="flex size-[18px] shrink-0 items-center justify-center">
-      <SidebarGlyph icon={kind === 'session' && status === 'idle' ? 'session' : status} size={16}
+      <SidebarGlyph icon={status} size={16}
         className={cn(landing ? 'text-ember-400' : style.text, status === 'running' && 'motion-safe:animate-breathe')} />
     </span>
   )
@@ -76,6 +78,7 @@ function RowShell({ task, noun, active, machineName, project, landing, className
   children: ReactNode
 }): JSX.Element {
   const openTask = useStore((state) => state.openTask)
+  const theme = useTheme((state) => state.theme)
   const archived = isTaskSettled(task)
   const toggleArchive = useStore((state) => archived ? state.unarchiveTask : state.settleTask)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
@@ -130,12 +133,12 @@ function RowShell({ task, noun, active, machineName, project, landing, className
     <article
       data-unseen={finishedUnseen && !active ? '' : undefined}
       className={cn(
-        'group relative overflow-hidden transition-colors duration-[120ms]',
-        active ? 'bg-ember-950 shadow-[inset_2px_0_0_var(--color-accent)]' : 'hover:bg-hover',
+        'group relative overflow-hidden rounded-ui-lg transition-colors duration-[120ms]',
+        active ? 'bg-ember-950 ring-1 ring-inset ring-ember-800' : 'hover:bg-hover',
         landing && 'sidebar-task-landed'
       )}
     >
-      {active && <SidebarCardDither />}
+      {active && <SidebarCardDither key={theme} />}
       {leading}
       <button
         aria-label={`Open ${noun}: ${taskName(task)}`}
@@ -150,14 +153,14 @@ function RowShell({ task, noun, active, machineName, project, landing, className
       >
         {children}
       </button>
-      <span className="absolute right-2 top-1 z-20 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+      <span className={cn('absolute right-1.5 top-1 z-20 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100 [@media(hover:none)]:opacity-100')}>
         {actions}
         {!archived && <button
           type="button"
           aria-label={`Inbox actions for ${taskName(task)}`}
           title="Inbox actions"
           aria-haspopup="menu"
-          className="grid size-6 place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:text-fg focus-visible:text-fg"
+          className="grid size-6 place-items-center rounded-ui-sm border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:text-fg focus-visible:text-fg"
           onClick={(event) => openTaskContextMenu(event, task.id)}
         >•••</button>}
         {eligible && (
@@ -165,7 +168,7 @@ function RowShell({ task, noun, active, machineName, project, landing, className
             aria-label={`${archived ? 'Unarchive' : 'Archive'} ${noun}: ${taskName(task)}`}
             title={archived ? `Unarchive ${noun}` : deadline === undefined ? `Archive ${noun}` : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
             className={cn(
-              'grid place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
+              'grid place-items-center rounded-ui-sm border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
               archived ? 'h-6 px-2 text-xs font-medium text-fg' : 'size-6'
             )}
             disabled={updating}
@@ -194,7 +197,7 @@ function RowTime({ task, now, active }: { task: Task; now: number; active: boole
       active ? 'text-soft' : 'text-dim',
       'group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0'
     )}>
-      {unseen && <span aria-hidden="true" className="size-1.5 shrink-0 bg-accent" />}
+      {unseen && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />}
       {wake && wake > now ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`}>◷ {new Date(wake).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span> : taskRelativeTime(task, now)}
     </span>
   )
@@ -298,14 +301,14 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
       project={project}
       landing={landing}
       onNavigate={onNavigate}
-      className="gap-0.5 py-2 pl-7 pr-3"
+      className="gap-0.5 py-2 pl-2 pr-2.5"
       leading={totalChildren > 0 && (
         <button
           type="button"
           aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} tasks in ${name}`}
           title={expanded ? 'Collapse tasks' : 'Expand tasks'}
-          className="absolute left-1.5 top-2 z-20 grid size-5 place-items-center text-faint hover:bg-overlay hover:text-fg focus-visible:outline focus-visible:outline-accent"
+          className="absolute bottom-1.5 right-1.5 z-20 grid size-5 rounded-ui-xs place-items-center text-dim hover:bg-overlay hover:text-fg focus-visible:outline focus-visible:outline-accent"
           onClick={() => onToggle(task.id)}
         >
           <SidebarGlyph icon="expand" size={13} className={cn('transition-transform duration-[120ms] motion-reduce:transition-none', expanded && 'rotate-90')} />
@@ -316,7 +319,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
           aria-label={(pin ? 'Unpin ' : 'Pin ') + name}
           title={pin ? 'Unpin session' : full ? 'Unpin a session first' : 'Pin session for keyboard access'}
           onClick={() => useSessionPins.getState().toggle(task, useStore.getState().tasks)}
-          className="h-6 border border-line-strong bg-overlay px-1.5 text-xs text-dim hover:text-fg disabled:text-faint">
+          className="h-6 rounded-ui-sm border border-line-strong bg-overlay px-1.5 text-xs text-dim hover:text-fg disabled:text-faint">
           {pin ? 'Unpin' : 'Pin'}
         </button>}
         {totalChildren > 0 && (
@@ -326,7 +329,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
             aria-label={scoped ? 'Show all tasks on the board' : `Show tasks started by ${name} on the board`}
             title={scoped ? 'Show all tasks on the board' : 'Show this session\'s tasks on the board'}
             className={cn(
-              'grid size-6 place-items-center border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent',
+              'grid size-6 place-items-center rounded-ui-sm border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent',
               scoped && 'border-accent/60 text-fg'
             )}
             onClick={() => onToggleScope(task.id)}
@@ -338,8 +341,14 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
     >
       <span className="flex w-full min-w-0 items-center gap-2">
         {pin > 0 && <span className="font-mono text-xs text-accent">#{pin}</span>}
-        <StatusMarker status={status} kind="session" landing={landing} label={`Session · ${TASK_STATUS[status].label}`} />
-        <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', active ? 'font-semibold text-fg' : 'font-medium text-fg')}>
+        <span role="img" aria-label={`Session · ${TASK_STATUS[status].label}`} title={`Session · ${TASK_STATUS[status].label}`}
+          className={cn('relative mt-0.5 -mb-5 shrink-0 self-start', landing && 'brightness-125')}>
+          <SessionSwatch id={task.id} size={28} />
+          {status !== 'idle' && <span aria-hidden="true" className="absolute -bottom-1 -right-1 grid size-3.5 place-items-center rounded-full bg-void">
+            <span className={cn('size-2 rounded-full bg-current', TASK_STATUS[status].text, status === 'running' && 'motion-safe:animate-breathe')} />
+          </span>}
+        </span>
+        <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', 'font-semibold text-fg')}>
           <SessionTitle task={task} />
         </span>
         {badge ? (
@@ -347,13 +356,13 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
             data-attention-badge
             title={badge.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
             aria-label={`${badge.length} ${badge.length === 1 ? 'task needs' : 'tasks need'} you`}
-            className={cn('flex h-4 shrink-0 items-center px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, 'group-hover:opacity-0 group-focus-within:opacity-0')}
+            className={cn('flex h-[18px] shrink-0 items-center rounded-ui-xs px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, 'group-hover:opacity-0 group-focus-within:opacity-0')}
           >
             {badge.length}
           </span>
         ) : <RowTime task={task} now={now} active={active} />}
       </span>
-      <span className={cn('flex w-full min-w-0 items-center gap-1.5 pl-[26px] text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
+      <span className={cn('flex w-full min-w-0 items-center gap-1.5 pl-9 pr-6 text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
         {sub}
       </span>
     </RowShell>

@@ -85,9 +85,9 @@ function WorkspaceNameDialog({ workspace, onClose, onCreated }: {
 }
 
 const avatarColors = [
-  'bg-sky-400/15 text-sky-300', 'bg-violet-400/15 text-violet-300',
-  'bg-amber-400/15 text-amber-300', 'bg-teal-400/15 text-teal-300',
-  'bg-rose-400/15 text-rose-300', 'bg-lime-400/15 text-lime-300'
+  'bg-sky-800 text-white', 'bg-violet-800 text-white',
+  'bg-amber-800 text-white', 'bg-teal-800 text-white',
+  'bg-rose-800 text-white', 'bg-lime-800 text-white'
 ]
 
 function WorkspaceAvatar({ workspace, large = false }: { workspace: Workspace; large?: boolean }): JSX.Element {
@@ -154,7 +154,7 @@ export function WorkspacePicker(): JSX.Element {
   const closeDialog = (): void => { flushSync(() => { setEditing(null); setDeleting(null) }); restoreFocus() }
   const item = 'flex items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-35'
 
-  return <div role="group" aria-label="Workspaces" className="relative shrink-0 border-t border-line bg-void p-2"
+  return <div role="group" aria-label="Workspaces" className="relative shrink-0 p-2"
     onBlur={(event) => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
     }}>
@@ -168,7 +168,7 @@ export function WorkspacePicker(): JSX.Element {
       }}>
       {selected && <WorkspaceAvatar workspace={selected} large />}
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] leading-4 text-dim">Workspace</span>
+        <span className="block text-[11.5px] leading-4 text-dim">Workspace</span>
         <span className="block truncate text-[13px] font-semibold">{selected?.name}</span>
       </span>
       <SidebarGlyph icon={open ? 'down' : 'up'} size={16} className="shrink-0 text-dim" />

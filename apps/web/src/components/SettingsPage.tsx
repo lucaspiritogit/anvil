@@ -176,12 +176,12 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
 
   return (
     <section aria-labelledby="desktop-server-target" className="mb-6 border border-line bg-raised">
-      <h3 id="desktop-server-target" className="border-b border-line px-4 py-2.5 font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim">Connect to remote server</h3>
+      <h3 id="desktop-server-target" className="border-b border-line px-4 py-2.5 text-[13px] font-medium text-soft">Connect to remote server</h3>
       <div className="px-4 pt-3.5">
       <p className="mb-4 text-xs text-dim">Choose the server used by this Electron client. Applying a change verifies the server, and saves the choice for future launches. Anvil switches over without reloading the window.</p>
 
       <div className="mb-1 border border-line-strong bg-canvas p-3 text-xs">
-        <span className="block font-mono text-[10px] tracking-[0.12em] text-dim uppercase">Active client target</span>
+        <span className="block text-[12.5px] text-dim">Active client target</span>
         {connection
           ? <><strong className="mt-1 block">{connection.target.mode === 'local' ? 'Built-in local server' : 'Remote server'}</strong><code className="mt-1 block break-all text-dim">{connection.url}</code></>
           : <span role="status" className="mt-1 block text-dim">Loading desktop server target…</span>}
@@ -373,7 +373,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
       <DesktopServerConnectionSettings />
       <section aria-labelledby="server-access-settings" className="mb-6 border border-line bg-raised">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-        <h3 id="server-access-settings" className="font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim">Remote access</h3>
+        <h3 id="server-access-settings" className="text-[13px] font-medium text-soft">Remote access</h3>
         <span className={cn('font-mono text-xs', pending ? 'text-run' : status?.tailscaleCheck?.result === 'verified' ? 'text-ok' : status?.tailscaleHttps ? 'text-warn' : 'text-dim')}>
           {pending ? 'Configuring' : !status ? 'Loading' : !status.tailscaleHttps ? 'Sharing off' : status.tailscaleCheck?.result === 'verified' ? 'Verified' : 'Unverified'}
         </span>
@@ -632,7 +632,7 @@ export function SettingsPage(): JSX.Element {
       }}>
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-raised px-4">
         <Icon icon="settings" size={16} className="text-accent" />
-        <h1 className="font-mono text-sm font-semibold">Settings</h1>
+        <h1 className="text-sm font-semibold">Settings</h1>
         <kbd aria-hidden="true" className="ml-auto border border-line-strong px-1.5 font-mono text-[10px] text-dim">esc</kbd>
         <button type="button" aria-label="Back to workspace" title="Close settings" onClick={() => setSettingsOpen(false)}
           className="grid size-7 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
@@ -654,13 +654,13 @@ export function SettingsPage(): JSX.Element {
       <main ref={contentRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-6 max-[600px]:p-4" aria-labelledby="settings-section-title">
         <div className="mx-auto max-w-[760px]">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <p className="min-w-0 break-words font-mono text-[11px] tracking-[0.12em] text-dim uppercase" aria-label="Settings workspace">Workspace: <span className="text-fg normal-case tracking-normal">{workspaceName}</span></p>
+            <p className="min-w-0 break-words text-[12.5px] text-dim" aria-label="Settings workspace">Workspace: <span className="text-fg normal-case tracking-normal">{workspaceName}</span></p>
             <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1.5 px-2 font-mono text-[11px]', statusTone)}>
               <span aria-hidden="true">{failed.length > 0 ? '✕' : saving ? '⠿' : saved ? '✓' : '·'}</span>
               <span role="status">{saving ? 'Saving settings…' : saved ? 'Saved' : 'Changes save automatically.'}</span>
             </span>
           </div>
-          <h2 id="settings-section-title" className="font-mono text-[22px] font-semibold tracking-[-0.02em]">{currentSection.label}</h2>
+          <h2 id="settings-section-title" className="text-[22px] font-semibold tracking-[-0.02em]">{currentSection.label}</h2>
           <p className="mb-6 mt-2 text-sm leading-normal text-dim">{currentSection.description}</p>
           {(projectRemovalError || failed.length > 0) && <div aria-live="polite" className="mb-6 min-w-0 space-y-2 break-words border border-danger/40 bg-danger-tint px-4 py-3 text-xs">
             {projectRemovalError && <p role="alert" className="text-danger-text">{projectRemovalError}</p>}
@@ -859,7 +859,7 @@ export function SettingsPage(): JSX.Element {
                 </div>
               </SettingsPanel>
               <section className="mb-6 border border-line bg-raised" aria-labelledby="diff-themes-heading">
-                <h3 id="diff-themes-heading" className="border-b border-line px-4 py-2.5 font-mono text-[11px] font-medium tracking-[0.12em] text-dim uppercase">Diff themes</h3>
+                <h3 id="diff-themes-heading" className="border-b border-line px-4 py-2.5 text-[13px] font-medium text-soft">Diff themes</h3>
                 <div className="px-4 py-3.5">
                   <p className="mb-4 text-xs leading-normal text-dim">Choose the Shiki theme used to highlight code changes. The dark theme applies when the system is dark and the light theme when it is light.</p>
                   <div className="grid gap-x-4 min-[560px]:grid-cols-2">

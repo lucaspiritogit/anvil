@@ -305,7 +305,7 @@ function ChoicePickerDialog({ anchorRef, label, choices, selectedId, status, onC
             className="p-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
             <Icon icon="chevron-left" size={16} aria-hidden="true" />
           </button>
-          <h2 className="font-mono text-[13px] font-semibold">{label}</h2>
+          <h2 className="text-[13px] font-semibold">{label}</h2>
         </header>
         <div ref={listRef} role="group" aria-label={label} className="min-h-0 flex-1 overflow-y-auto py-1.5"
           onKeyDown={(event) => {

@@ -50,11 +50,11 @@ export function TaskIssues({ taskId, title, active }: { taskId: string; title: s
     {!loading && !snapshot && !error && <p className="text-sm text-dim">No execution metadata is available for this task.</p>}
     {snapshot && <>
       <section aria-label="Parent issue">
-        <h2 className="mb-2 font-mono text-[11px] font-medium tracking-[0.12em] text-dim uppercase">Parent issue</h2>
+        <h2 className="mb-2 text-[13px] font-medium text-soft">Parent issue</h2>
         {card({ ...snapshot.parent, title })}
       </section>
       <section aria-label="Child issues" className="mt-6 border-l border-line pl-4">
-        <h2 className="mb-2 font-mono text-[11px] font-medium tracking-[0.12em] text-dim uppercase">Child issues · {snapshot.children.length}</h2>
+        <h2 className="mb-2 text-[13px] font-medium text-soft">Child issues · {snapshot.children.length}</h2>
         {snapshot.children.length === 0 ? <p className="text-sm text-dim">No child issues yet.</p> :
           <ol className="space-y-2">{snapshot.children.map((issue, index) => <li key={issue.id}>{card(issue, { index, status: issue.status })}</li>)}</ol>}
       </section>

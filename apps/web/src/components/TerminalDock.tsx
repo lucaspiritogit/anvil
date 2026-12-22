@@ -157,19 +157,20 @@ export function TerminalDock({ projectId, projectName, task, open, onCollapse, o
     <>
       <section ref={dockRef} aria-label="Project terminal" hidden={!open}
         style={{ height }}
-        className={cn('relative z-10 flex min-h-0 shrink-0 flex-col border-t border-line-strong bg-void',
+        data-theme="dark"
+        className={cn('relative z-10 mt-2 flex min-h-0 shrink-0 flex-col rounded-ui-xl border border-line bg-canvas text-fg max-[700px]:mt-0 max-[700px]:rounded-none',
           'max-[700px]:absolute max-[700px]:inset-0 max-[700px]:!h-auto max-[700px]:border-t-0 max-[700px]:shadow-[0_0_0_1px_var(--color-line-strong)]',
           dragging && 'select-none')}>
         <div role="separator" aria-orientation="horizontal" aria-label="Resize terminal" title="Drag to resize · double-click to reset"
-          className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize hover:bg-accent/30 max-[700px]:hidden"
+          className="absolute inset-x-0 -top-2 z-10 h-2 cursor-row-resize hover:bg-accent/30 max-[700px]:hidden"
           onPointerDown={startResize}
           onDoubleClick={() => { setRatio(DEFAULT_RATIO); storeRatio(DEFAULT_RATIO) }} />
-        <div className="flex h-8 shrink-0 items-stretch border-b border-line bg-canvas font-mono text-[11px]">
-          <div role="tablist" aria-label="Terminal sessions" className="flex min-w-0 items-stretch overflow-x-auto">
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-1.5 text-[12px]">
+          <div role="tablist" aria-label="Terminal sessions" className="flex min-w-0 items-center gap-1 overflow-x-auto">
             {tabs.map((tab) => {
               const selected = tab.id === active.id
               const exit = exits[tab.id]
-              return <div key={tab.id} className={cn('group flex shrink-0 items-center border-r border-line', selected ? 'bg-void text-fg shadow-[inset_0_2px_0_var(--color-accent)]' : 'text-dim hover:bg-hover hover:text-fg')}>
+              return <div key={tab.id} className={cn('group flex h-7 shrink-0 items-center rounded-ui-md', selected ? 'bg-hover text-fg' : 'text-dim hover:bg-hover hover:text-fg')}>
                 <button type="button" role="tab" aria-selected={selected} onClick={() => setActiveId(tab.id)}
                   title={tab.taskId ? 'Opens in the task worktree' : projectId ? 'Opens at the project root' : 'Opens in the home folder'}
                   className="flex h-full max-w-56 items-center gap-1.5 pl-3 pr-1.5 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent">
@@ -186,7 +187,7 @@ export function TerminalDock({ projectId, projectName, task, open, onCollapse, o
             })}
           </div>
           <button type="button" aria-label="New terminal session" title="New session in the current folder" onClick={addSession}
-            className="grid w-8 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent">+</button>
+            className="grid size-7 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent">+</button>
           <span className="ml-auto flex shrink-0 items-center gap-2 pr-1 text-faint">
             <span className="max-[700px]:hidden">⌃`</span>
             <button type="button" aria-label="Close project terminal" title="Collapse the terminal (sessions keep running)" onClick={onCollapse}

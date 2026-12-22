@@ -115,7 +115,7 @@ export function AskCard({ group, drafts, onDraft, onSend }: {
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgb(255_106_31/.55)_.7px,transparent_.9px)] bg-[length:4px_4px] [mask-image:linear-gradient(90deg,transparent_55%,#000)]" />
       <div className="relative px-3.5 py-3">
         <div className="flex items-baseline gap-2.5">
-          <h3 className="font-mono text-[11px] uppercase tracking-[0.1em] text-ember-300">{name} asks</h3>
+          <h3 className="text-[12.5px] text-ember-300">{name} asks</h3>
           <span className="font-mono text-[11px] text-soft">{plural(group.items.length, 'question')} · {answered} answered</span>
         </div>
         <ol className="mt-2 flex flex-col">
@@ -129,7 +129,7 @@ export function AskCard({ group, drafts, onDraft, onSend }: {
                   {item.body && <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-[13px] text-soft">{item.body}</p>}
                   {done
                     ? <p className="mt-1 flex gap-2 font-mono text-[13px] text-fg"><span aria-hidden="true" className="text-ember-400">›</span><span className="min-w-0 whitespace-pre-wrap break-words">{item.reply}</span>
-                      {item.custom && item.options?.length ? <span className="h-fit shrink-0 bg-hover px-1 text-[11px] uppercase tracking-[0.08em] text-soft">custom</span> : null}</p>
+                      {item.custom && item.options?.length ? <span className="h-fit shrink-0 bg-hover px-1 text-[11px] text-soft">custom</span> : null}</p>
                     : <Options item={item} number={index + 1} draft={drafts[item.id] ?? EMPTY} onChange={(draft) => onDraft(item.id, draft)} />}
                 </div>
               </li>
@@ -141,7 +141,7 @@ export function AskCard({ group, drafts, onDraft, onSend }: {
             {paused ? `${name} is paused until all questions are answered` : 'Answers are sent together'}
           </span>
           <button type="button" disabled={!ready || busy} onClick={send}
-            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap border border-accent bg-accent px-3 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-canvas enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-line-strong disabled:bg-canvas disabled:text-dim">
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap border border-accent bg-accent px-3 text-[12.5px] font-semibold text-canvas enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-line-strong disabled:bg-canvas disabled:text-dim">
             {busy ? 'Sending…' : `Send ${plural(open.length, 'answer')}`}
           </button>
         </div>

@@ -199,7 +199,7 @@ function logEntries(snapshot: CrewSnapshot, onOpen: (workerId: string) => void):
         key: item.id, at: item.resolvedAt ?? item.createdAt, mark: '›', markTone: 'text-ember-400', who: 'you', you: true,
         body: <>
           <span className="whitespace-pre-wrap break-words">{item.reply}</span>
-          {item.custom && item.options?.length ? <span className="ml-2 bg-hover px-1 text-[11px] uppercase tracking-[0.08em] text-soft">custom</span> : null}
+          {item.custom && item.options?.length ? <span className="ml-2 bg-hover px-1 text-[11px] text-soft">custom</span> : null}
           <span className="block break-words text-dim">Answered {worker ? <WorkerLink worker={worker} onOpen={onOpen} /> : 'an agent'}: {item.title}</span>
         </>
       })
@@ -281,12 +281,12 @@ function IssueRow({ issue, selected, selectable, onSelect, onResolve, onOpenChan
           className="peer size-4 cursor-pointer appearance-none border border-line-strong checked:border-accent checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed" />
         <svg aria-hidden="true" viewBox="0 0 24 24" className="pointer-events-none absolute hidden size-3 fill-none stroke-canvas stroke-[3.5] peer-checked:block" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg></>}
       </span>
-      <span title={severity.title} className={cn('inline-grid h-5 min-w-6 place-items-center px-[5px] font-mono text-[11px] font-bold uppercase tracking-[0.06em]', severity.tone)}>{severity.label}</span>
+      <span title={severity.title} className={cn('inline-grid h-5 min-w-6 place-items-center px-[5px] text-[12.5px] font-bold', severity.tone)}>{severity.label}</span>
       <div className="min-w-0">
         <label htmlFor={id} className={cn('block break-words text-sm font-medium leading-5', open ? 'whitespace-pre-wrap' : 'line-clamp-2', off && 'text-soft')}>{issue.body}</label>
         <p className="mt-1 break-all font-mono text-[11px] leading-4 text-dim">
-          {issue.state === 'sent' && <span className="mr-2 bg-run-tint px-1 uppercase tracking-[0.08em] text-run-text">Sent to builder</span>}
-          {issue.state === 'dismissed' && <span className="mr-2 bg-hover px-1 uppercase tracking-[0.08em] text-soft">Dismissed</span>}
+          {issue.state === 'sent' && <span className="mr-2 bg-run-tint px-1 text-run-text">Sent to builder</span>}
+          {issue.state === 'dismissed' && <span className="mr-2 bg-hover px-1 text-soft">Dismissed</span>}
           {issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''} · ` : ''}{issue.sources.join(' + ').toLowerCase()}
         </p>
         {action.error && <p role="alert" className="mt-1 text-xs text-danger">{action.error}</p>}
@@ -508,7 +508,7 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
         <header className="relative -mx-5 flex flex-wrap items-center gap-3 border-b border-line bg-raised px-5 py-4">
           <div aria-hidden="true" className={cn('pointer-events-none absolute inset-0 opacity-50 [mask-image:linear-gradient(100deg,transparent_40%,#000)]', DOT_EMBER)} />
           <div className="relative min-w-0 flex-[1_1_320px]">
-            <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] uppercase tracking-wider text-dim">
+            <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-dim">
               <span className={cn('px-1.5 py-0.5 font-semibold', status.tone)}>{status.label}</span>
               {meta}
             </div>
@@ -534,7 +534,7 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
           {!['Routing', 'Errand'].includes(crew.stage) && <ol aria-label="Workflow" className="relative flex w-full gap-1">
             {steps.map((step) => <li key={step.id} title={step.title + ' · ' + step.detail}
               aria-current={step.state === 'running' || step.state === 'needs' ? 'step' : undefined}
-              className={cn('min-w-0 flex-1 truncate border-t-2 pt-1.5 font-mono text-[11px] uppercase tracking-wider',
+              className={cn('min-w-0 flex-1 truncate border-t-2 pt-1.5 text-[12.5px]',
                 step.state === 'done' ? 'border-ok text-soft' : step.state === 'upcoming' ? 'border-line-strong text-dim'
                   : step.state === 'stopped' ? 'border-danger text-danger' : 'border-accent text-accent')}>
               {step.label}<span className="sr-only"> {step.state}</span>
@@ -574,7 +574,7 @@ export function CrewPanel({ task, presentation, snapshot, error, active, onOpenC
                 <div className="flex border border-line-strong">
                   {(['all', 'blocking', 'minor'] as const).map((value) => (
                     <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
-                      className={cn('h-[22px] px-2 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&+&]:border-l [&+&]:border-line-strong',
+                      className={cn('h-[22px] px-2 text-[12.5px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&+&]:border-l [&+&]:border-line-strong',
                         filter === value ? 'bg-fg text-canvas' : 'text-dim hover:text-fg')}>
                       {value === 'all' ? 'All' : value === 'blocking' ? 'Blocking' : 'Minor'} <span className="font-normal opacity-70">{filterCount(value)}</span>
                     </button>

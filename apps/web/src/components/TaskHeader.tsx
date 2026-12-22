@@ -12,6 +12,7 @@ import { AgentIcon } from './AgentIcon'
 import { CopyableText } from './CopyableText'
 import { SessionUsage } from './RunBudget'
 import { SessionMemory } from './SessionMemory'
+import { SessionCover, SessionSwatch } from './SessionArt'
 import { SessionTitle } from './SessionTitle'
 import { StatusGlyph } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -174,11 +175,14 @@ export function TaskHeader({ task, projectName, workspaceName, status, actions, 
   details?: TaskDetailsToggle
 }): JSX.Element {
   return (
-    <header className="shrink-0 px-5 pt-3 pb-2.5 @max-[760px]:px-4 @max-[760px]:pt-2">
+    <header className="shrink-0">
+      {task.kind === 'session' && <SessionCover id={task.id} className="h-16 [@media(max-height:760px)]:hidden" />}
+      <div className="px-5 pt-3 pb-2.5 @max-[760px]:px-4 @max-[760px]:pt-2">
       <Breadcrumb task={task} projectName={projectName} workspaceName={workspaceName} />
       <div className="mt-1 flex min-w-0 items-center gap-3 @max-[480px]:gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-3 @max-[480px]:gap-2">
-          <h1 className="min-w-[min(11ch,40%)] shrink truncate font-mono text-[16px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}>
+          {task.kind === 'session' && <SessionSwatch id={task.id} size={24} className="@max-[480px]:hidden" />}
+          <h1 className="min-w-[min(11ch,40%)] shrink truncate text-[17px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}>
             <SessionTitle key={task.id} task={task} />
           </h1>
           <span aria-label="Task status" className="flex min-w-[34px] flex-[1_1_auto] items-center gap-2 whitespace-nowrap text-[12.5px]">
@@ -197,6 +201,7 @@ export function TaskHeader({ task, projectName, workspaceName, status, actions, 
       {task.kind !== 'session' && !task.factoryRun && !task.parentTaskId && <div className="mt-2">
         <TaskMeta task={task} />
       </div>}
+      </div>
     </header>
   )
 }

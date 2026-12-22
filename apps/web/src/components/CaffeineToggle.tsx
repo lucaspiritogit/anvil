@@ -3,7 +3,7 @@ import { Icon } from '../icons'
 import { cn } from '../ui'
 import { useStore } from '../state/store'
 
-export const statusIconButton = 'relative grid size-7 shrink-0 place-items-center rounded-[10px] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent'
+export const statusIconButton = 'relative grid size-8 shrink-0 place-items-center rounded-[10px] hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent'
 
 export function CaffeineToggle(): JSX.Element {
   const settings = useStore((state) => state.settings)
@@ -15,15 +15,15 @@ export function CaffeineToggle(): JSX.Element {
     <div className="relative shrink-0">
       <label
         title={caffeineMode ? 'Caffeine mode is on: the computer and display stay awake while tasks are running' : 'Caffeine mode: keep the computer and display awake while tasks are running'}
-        className={cn('relative grid size-7 cursor-pointer place-items-center rounded-[10px] hover:bg-hover hover:text-fg',
+        className={cn('relative grid size-8 cursor-pointer place-items-center rounded-[10px] hover:bg-hover hover:text-fg',
           'has-[:focus-visible]:outline has-[:focus-visible]:outline-accent has-[:disabled]:cursor-not-allowed', caffeineMode && 'text-accent')}
       >
         <input type="checkbox" aria-label="Caffeine mode" className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
           checked={caffeineMode} disabled={!settings} onChange={(event) => void setCaffeineMode(event.target.checked)} />
-        <Icon icon="coffee" size={14} aria-hidden="true" />
+        <Icon icon="coffee" size={15} aria-hidden="true" />
       </label>
       {failed && (
-        <p role="alert" className="absolute right-0 bottom-full z-20 mb-2 w-56 font-sans border border-danger/40 bg-danger-tint px-3 py-2 text-[11px] text-danger-text shadow-[0_0_0_1px_var(--color-void)]">
+        <p role="alert" className="absolute right-0 top-full z-20 mt-2 w-56 font-sans border border-danger/40 bg-danger-tint px-3 py-2 text-[11px] text-danger-text shadow-[0_0_0_1px_var(--color-void)]">
           Could not save Caffeine mode. <button type="button" className="text-ember-400 hover:text-ember-300" onClick={() => void setCaffeineMode(caffeineSave.value)}>Retry</button>
         </p>
       )}

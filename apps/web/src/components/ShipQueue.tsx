@@ -100,7 +100,7 @@ export function ShipQueue(): JSX.Element {
   return <div className="@container flex h-full min-h-0 min-w-0 flex-col">
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-5 pt-4 pb-3">
       <div className="min-w-0">
-        <h1 className="font-mono text-[15px] font-semibold tracking-[-0.01em]">Ready to ship</h1>
+        <h1 className="text-[15px] font-semibold tracking-[-0.01em]">Ready to ship</h1>
         <p className="mt-1 text-xs text-dim">
           {queue.length
             ? `${queue.length} task${queue.length === 1 ? '' : 's'} finished with changes. ${batch.length} eligible for a dependency-ordered push.`

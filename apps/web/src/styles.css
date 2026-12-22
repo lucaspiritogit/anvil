@@ -6,15 +6,15 @@
  * here and nowhere else.
  */
 @theme {
-  --color-void: #08090b;
-  --color-canvas: #0c0d10;
-  --color-raised: #121418;
-  --color-overlay: #181b20;
-  --color-hover: #1f2329;
-  --color-line: #252a31;
-  --color-line-strong: #353b45;
+  --color-void: #090a0d;
+  --color-canvas: #0f1115;
+  --color-raised: #15181d;
+  --color-overlay: #1b1f25;
+  --color-hover: #22262e;
+  --color-line: #23272f;
+  --color-line-strong: #343a45;
   --color-fg: #e6e8eb;
-  --color-soft: #c9cdd3;
+  --color-soft: #c0c5cd;
   --color-dim: #9aa1ac;
   --color-faint: #626974;
 
@@ -60,6 +60,7 @@
   --radius-ui-sm: 6px;
   --radius-ui-md: 8px;
   --radius-ui-lg: 10px;
+  --radius-ui-xl: 14px;
 
   --font-sans: 'Geist Variable', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', 'Cascadia Mono', Consolas, monospace;
@@ -131,6 +132,94 @@
 }
 
 @layer base {
+  [data-theme='dark'] {
+    --color-void: #090a0d;
+    --color-canvas: #0f1115;
+    --color-raised: #15181d;
+    --color-overlay: #1b1f25;
+    --color-hover: #22262e;
+    --color-line: #23272f;
+    --color-line-strong: #343a45;
+    --color-fg: #e6e8eb;
+    --color-soft: #c0c5cd;
+    --color-dim: #9aa1ac;
+    --color-faint: #626974;
+    --color-ember-300: #ffb287;
+    --color-ember-400: #ff8a4c;
+    --color-ember-500: #ff6a1f;
+    --color-ember-800: #5a2810;
+    --color-ember-950: #24130b;
+    --color-accent: var(--color-ember-500);
+    --color-run: #6ea8ff;
+    --color-ok: #5fd38a;
+    --color-warn: #f2c14e;
+    --color-danger: #ff5f5f;
+    --color-review: #b794f6;
+    --color-idle: #7a818c;
+    --color-violet: var(--color-review);
+    --color-cyan: #7dcfa0;
+    --color-run-tint: #121c2e;
+    --color-ok-tint: #13241a;
+    --color-warn-tint: #2a2312;
+    --color-danger-tint: #2a1415;
+    --color-review-tint: #221b2f;
+    --color-run-text: #8dbbff;
+    --color-ok-text: #7fe0a3;
+    --color-warn-text: #f5cf72;
+    --color-danger-text: #ff8a8a;
+    --color-review-text: #c9aef8;
+    --color-background: var(--color-canvas);
+    --color-card: var(--color-raised);
+    --color-border: var(--color-line);
+    --color-foreground: var(--color-fg);
+    --color-muted-foreground: var(--color-dim);
+    --color-popover: var(--color-overlay);
+    --color-popover-foreground: var(--color-fg);
+    --color-accent-edge: var(--color-ember-800);
+    --diff-tint: 55%;
+    --float-shadow: rgb(0 0 0 / 0.55);
+    color-scheme: dark;
+  }
+
+  [data-theme='light'] {
+    --color-void: #ecedf0;
+    --color-canvas: #ffffff;
+    --color-raised: #f5f6f8;
+    --color-overlay: #eef0f3;
+    --color-hover: #e4e6ea;
+    --color-line: #d9dce1;
+    --color-line-strong: #c1c6ce;
+    --color-fg: #16181c;
+    --color-soft: #41464f;
+    --color-dim: #5a606b;
+    --color-faint: #747a85;
+    --color-ember-300: #9c3808;
+    --color-ember-400: #b8430a;
+    --color-ember-500: #cc490b;
+    --color-ember-800: #f2b797;
+    --color-ember-950: #fdece2;
+    --color-run: #1c5fc4;
+    --color-ok: #167240;
+    --color-warn: #855800;
+    --color-danger: #b62c2c;
+    --color-review: #6a43c0;
+    --color-idle: #6b717c;
+    --color-cyan: #0f6e60;
+    --color-run-tint: #e5eefc;
+    --color-ok-tint: #e2f3e8;
+    --color-warn-tint: #faf0d9;
+    --color-danger-tint: #fce8e8;
+    --color-review-tint: #eee8fb;
+    --color-run-text: #1c5fc4;
+    --color-ok-text: #167240;
+    --color-warn-text: #855800;
+    --color-danger-text: #b62c2c;
+    --color-review-text: #6a43c0;
+    --diff-tint: 24%;
+    --float-shadow: rgb(20 24 32 / 0.16);
+    color-scheme: light;
+  }
+
   html,
   body,
   #root {
@@ -139,7 +228,7 @@
 
   body {
     overflow: hidden;
-    background: var(--color-canvas);
+    background: var(--color-void);
     color: var(--color-fg);
     font-family: var(--font-sans);
     font-size: 14px;
@@ -153,6 +242,22 @@
   /* Preflight leaves buttons at the browser default; every button here is one. */
   button:not(:disabled) {
     cursor: pointer;
+  }
+
+  .border,
+  button,
+  input,
+  select,
+  textarea {
+    border-radius: var(--radius-ui-md);
+  }
+
+  button:is(.border-t, .border-b, .border-l, .border-r, .border-x, .border-y) {
+    border-radius: 0;
+  }
+
+  dialog {
+    border-radius: var(--radius-ui-xl);
   }
 
   ::-webkit-scrollbar {
@@ -177,6 +282,34 @@
 
 @utility no-drag {
   -webkit-app-region: no-drag;
+}
+
+@utility tile {
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-ui-xl);
+  background-color: var(--color-canvas);
+
+  @media (width < 700px) {
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+}
+
+@utility dither-tail {
+  background-color: transparent;
+  background-image:
+    linear-gradient(to right, currentColor calc(100% - var(--tail, 24px)), transparent 0),
+    conic-gradient(currentColor 25%, transparent 0);
+  background-position: 0 0, right top;
+  background-size: 100% 100%, 4px 4px;
+}
+
+@utility dot-rule {
+  height: 8px;
+  background-image: radial-gradient(var(--color-faint) 0.7px, transparent 0.9px);
+  background-size: 4px 4px;
+  opacity: 0.6;
 }
 
 @layer components {
@@ -216,7 +349,7 @@
   }
 
   .step-chip {
-    box-shadow: inset 2px 0 0 var(--step-color);
+    border: 1px solid var(--color-line);
   }
 
   .composer-option-tooltip {
@@ -444,38 +577,6 @@
 
   .row-selected {
     background-color: var(--color-ember-950);
-    box-shadow: inset 2px 0 0 var(--color-accent);
-  }
-
-  .corner-marks {
-    background-image:
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent)),
-      linear-gradient(var(--color-accent), var(--color-accent));
-    background-position:
-      left top,
-      left top,
-      right top,
-      right top,
-      left bottom,
-      left bottom,
-      right bottom,
-      right bottom;
-    background-repeat: no-repeat;
-    background-size:
-      1px 10px,
-      10px 1px,
-      1px 10px,
-      10px 1px,
-      1px 10px,
-      10px 1px,
-      1px 10px,
-      10px 1px;
   }
 
   .diff-file-flash {

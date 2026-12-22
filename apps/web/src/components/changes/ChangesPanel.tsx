@@ -6,6 +6,7 @@ import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import type { DeliveryStatus, Task, TaskComment, TaskDiff } from '@anvil/protocol/types'
 import { hasPartialTaskDiff } from '@anvil/protocol/task-checkout'
 import { Icon } from '../../icons'
+import { useTheme } from '../../state/theme'
 import { useStore } from '../../state/store'
 import { btn, cn, field } from '../../ui'
 import { MessageMarkdown } from '../MessageMarkdown'
@@ -37,15 +38,15 @@ interface PatchFilesProps {
   onRemove: (id: string) => void
 }
 
-const NOTE_CARD = 'px-3 py-2.5 my-1.5 rounded-r-ui-md bg-raised border-l-2'
+const NOTE_CARD = 'px-3 py-2.5 my-1.5 rounded-ui-lg bg-raised border'
 
 export const DIFF_SURFACE_CSS = `:host {
-  color-scheme: dark;
-  --diffs-dark-bg: var(--color-canvas, #0c0d10);
+  --diffs-dark-bg: var(--color-canvas, #0f1115);
+  --diffs-light-bg: var(--color-canvas, #ffffff);
   --diffs-addition-color-override: var(--color-ok, #5fd38a);
   --diffs-deletion-color-override: var(--color-danger, #ff5f5f);
-  --diffs-bg-addition-override: color-mix(in srgb, var(--color-ok, #5fd38a) 55%, var(--color-canvas, #0c0d10));
-  --diffs-bg-deletion-override: color-mix(in srgb, var(--color-danger, #ff5f5f) 55%, var(--color-canvas, #0c0d10));
+  --diffs-bg-addition-override: color-mix(in srgb, var(--color-ok, #5fd38a) var(--diff-tint, 55%), var(--color-canvas, #0f1115));
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--color-danger, #ff5f5f) var(--diff-tint, 55%), var(--color-canvas, #0f1115));
   --diffs-fg-number-override: var(--color-faint, #626974);
   --diffs-bg-separator-override: var(--color-raised, #121418);
   --diffs-bg-buffer-override: var(--color-raised, #121418);
@@ -93,9 +94,10 @@ const PatchFiles = lazy(async () => {
     onRemove: (id: string) => void
   }): JSX.Element {
     const name = file.name
+    const appTheme = useTheme((state) => state.theme)
     const options = useMemo(() => ({
       theme: themes,
-      themeType: 'dark' as const,
+      themeType: appTheme,
       unsafeCSS: DIFF_SURFACE_CSS,
       diffStyle: 'unified' as const,
       overflow: 'wrap' as const,
@@ -109,7 +111,7 @@ const PatchFiles = lazy(async () => {
           lineNumber: range.end
         })
       }
-    }), [name, onSelectLine, themes])
+    }), [name, onSelectLine, themes, appTheme])
     const selectedLines = useMemo(() => draft
       ? { start: draft.lineNumber, end: draft.lineNumber, side: draft.side }
       : null, [draft])

@@ -4,7 +4,7 @@ import { useStore } from '../state/store'
 import { renderWallpaper } from './wallpaper-effects'
 import { loadWallpaper } from '../state/wallpaper-cache'
 import { DEFAULT_OVERVIEW_COLOR } from '@anvil/protocol/appearance'
-import { AsciiField } from './AsciiField'
+import { ForgeArt } from './ForgeArt'
 
 function WallpaperLayer({ image, color }: { image: HTMLImageElement; color: string }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -42,9 +42,6 @@ function WallpaperLayer({ image, color }: { image: HTMLImageElement; color: stri
 }
 
 function OverviewBackgroundImpl(): JSX.Element | null {
-  // The full-shell layer only exists for the project overview. Keeping this a
-  // single boolean means unrelated store updates (task streams, sidebar
-  // collapse, resizes) do not reconcile the wallpaper.
   const visible = useStore((s) => {
     const view = s.view
     if (view.kind === 'home') return true
@@ -80,17 +77,17 @@ function OverviewBackgroundImpl(): JSX.Element | null {
 
   if (!visible) return null
 
-  const showAscii = !image && (wallpaperMode !== 'image' || !wallpaperId || failed)
+  const showForge = !image && (wallpaperMode !== 'image' || !wallpaperId || failed)
 
   return (
     <div
       aria-hidden
       data-testid="overview-background"
-      className="pointer-events-none absolute inset-0 -z-10"
+      className="pointer-events-none absolute inset-0 overflow-hidden"
       style={{ backgroundColor: color }}
     >
       {image && <WallpaperLayer image={image} color={color} />}
-      {showAscii && <AsciiField />}
+      {showForge && <ForgeArt />}
     </div>
   )
 }

@@ -110,9 +110,10 @@ test('terminal opens as a full-width bottom dock that keeps the composer visible
   await expect(panel.locator('canvas')).toBeVisible()
   const box = (await panel.boundingBox())!
   const main = (await page.locator('main').first().boundingBox())!
-  const statusBar = (await page.getByRole('contentinfo', { name: 'Status bar' }).boundingBox())!
-  expect(Math.round(box.y + box.height)).toBe(Math.round(statusBar.y))
-  expect(Math.round(statusBar.y + statusBar.height)).toBe(720)
+  const tools = (await page.getByRole('toolbar', { name: 'Workspace tools' }).boundingBox())!
+  expect(tools.y + tools.height).toBeLessThanOrEqual(main.y)
+  expect(box.y).toBeGreaterThanOrEqual(main.y + main.height)
+  expect(Math.round(box.y + box.height)).toBe(712)
   expect(box.width).toBeGreaterThanOrEqual(main.width)
   expect(box.height).toBeGreaterThanOrEqual(120)
   expect(box.height).toBeLessThanOrEqual(720 * 0.7)
@@ -120,8 +121,8 @@ test('terminal opens as a full-width bottom dock that keeps the composer visible
   await expect(page.getByRole('textbox', { name: 'Task prompt' })).toBeInViewport()
   await page.getByRole('button', { name: 'Close project terminal' }).click()
   await expect(page.getByRole('button', { name: 'Open project terminal' })).toHaveAttribute('title', /1 session/)
-  await expect(page.getByRole('contentinfo', { name: 'Status bar' }).getByTestId('terminal-session-badge')).toHaveText('1')
-  await expect(page.getByRole('contentinfo', { name: 'Status bar' })).not.toContainText(/terminal|session|awake/)
+  await expect(page.getByRole('toolbar', { name: 'Workspace tools' }).getByTestId('terminal-session-badge')).toHaveText('1')
+  await expect(page.getByRole('toolbar', { name: 'Workspace tools' })).not.toContainText(/terminal|session|awake/)
   await page.getByRole('button', { name: 'Open project terminal' }).click()
   await expect(panel).toBeVisible()
   await page.getByRole('button', { name: 'Hide project terminal' }).click()
@@ -130,24 +131,24 @@ test('terminal opens as a full-width bottom dock that keeps the composer visible
   await expect(panel).toBeVisible()
 })
 
-test('the status bar stays visible with icon-only controls on the overview and a selected session', async ({ page }) => {
+test('the workspace tools stay visible with icon-only controls on the overview and a selected session', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 })
   await page.goto('/tests/e2e/fixture/?sessions')
-  const statusBar = page.getByRole('contentinfo', { name: 'Status bar' })
+  const tools = page.getByRole('toolbar', { name: 'Workspace tools' })
   const expectIconOnly = async () => {
-    await expect(statusBar).toBeInViewport()
-    await expect(statusBar).toHaveText('')
-    for (const control of await statusBar.locator('button, label').all()) {
+    await expect(tools).toBeInViewport()
+    await expect(tools).toHaveText('')
+    for (const control of await tools.locator('button, label').all()) {
       await expect(control).toHaveAttribute('title', /\S/)
     }
-    await expect(statusBar.getByRole('button', { name: 'Open project terminal' })).toBeVisible()
-    await expect(statusBar.getByRole('checkbox', { name: 'Caffeine mode' })).toBeAttached()
+    await expect(tools.getByRole('button', { name: 'Open project terminal' })).toBeVisible()
+    await expect(tools.getByRole('checkbox', { name: 'Caffeine mode' })).toBeAttached()
   }
   await expectIconOnly()
   await page.getByRole('button', { name: 'Open session: Roadmap and triage', exact: true }).click()
   await expect(page.getByRole('main')).toContainText('Roadmap and triage')
   await expectIconOnly()
-  await statusBar.getByRole('button', { name: 'Open project terminal' }).click()
+  await tools.getByRole('button', { name: 'Open project terminal' }).click()
   await expect(page.getByRole('region', { name: 'Project terminal', exact: true })).toBeVisible()
-  await expect(statusBar.getByRole('button', { name: 'Hide project terminal' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(tools.getByRole('button', { name: 'Hide project terminal' })).toHaveAttribute('aria-pressed', 'true')
 })

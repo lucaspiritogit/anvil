@@ -19,7 +19,7 @@ import { formatCost, formatDurationMs, formatTokens } from '../format'
 import { describeModel, humanizeModelName } from '../model-options'
 import { useStore } from '../state/store'
 import { cn } from '../ui'
-import { AsciiMeter, ASCII_METER_TONE, asciiBar } from './AsciiMeter'
+import { AsciiMeter, ASCII_METER_TONE } from './AsciiMeter'
 import { ProviderIcon } from './ProviderIcon'
 import { inputMix } from './task-details'
 
@@ -83,17 +83,17 @@ export function Panel({
   return (
     <section
       aria-labelledby={headingId}
-      className={cn('corner-marks flex min-w-0 flex-col border border-line bg-card/90 backdrop-blur-[2px]', className)}
+      className={cn('flex min-w-0 flex-col rounded-ui-xl border border-line bg-card', className)}
     >
-      <header className="flex items-center gap-3 border-b border-dashed border-line px-4 py-2.5">
-        <h2 id={headingId} className="shrink-0 text-[11px] font-medium tracking-[0.18em] text-muted-foreground uppercase">
-          <span className="text-foreground/40">{'//'}</span> {title}
+      <header className="flex items-center gap-3 px-4 pt-3.5">
+        <h2 id={headingId} className="shrink-0 text-[13.5px] font-semibold text-fg">
+          {title}
         </h2>
         <span
           aria-hidden="true"
-          className="h-px min-w-0 flex-1 bg-[repeating-linear-gradient(to_right,var(--color-line)_0_2px,transparent_2px_5px)]"
+          className="dot-rule min-w-0 flex-1"
         />
-        {aside ? <div className="shrink-0 text-[11px] text-muted-foreground">{aside}</div> : null}
+        {aside ? <div className="shrink-0 text-[12px] text-muted-foreground">{aside}</div> : null}
       </header>
       <div className={cn('flex min-w-0 flex-1 flex-col p-4', bodyClassName)}>{children}</div>
     </section>
@@ -105,35 +105,30 @@ export function KpiCard({
   value,
   valueIcon,
   detail,
-  index,
   className
 }: {
   label: string
   value: string
   valueIcon?: ReactNode
   detail: string
-  index: number
   className?: string
 }): JSX.Element {
   return (
     <article
       className={cn(
-        'corner-marks relative flex min-w-0 flex-col justify-between gap-4 overflow-hidden border border-line bg-card/90 p-4 transition-colors hover:border-foreground/40',
+        'relative flex min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-ui-xl border border-line bg-card p-4',
         className
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[11px] tracking-[0.18em] text-muted-foreground uppercase">{label}</p>
-        <span className="text-[10px] text-muted-foreground/60 tabular-nums select-none">
-          [{String(index).padStart(2, '0')}]
-        </span>
+        <p className="text-[12.5px] text-soft">{label}</p>
       </div>
       <div className="relative">
         <div className="relative flex min-w-0 items-center gap-2.5">
           <p className="min-w-0 truncate text-[26px] leading-none font-semibold tracking-tight tabular-nums">{value}</p>
           {valueIcon}
         </div>
-        <p className="relative mt-2 truncate text-[11px] text-muted-foreground">{detail}</p>
+        <p className="relative mt-2 truncate text-[12px] text-muted-foreground">{detail}</p>
       </div>
     </article>
   )
@@ -253,8 +248,10 @@ function RankedList({ entries, empty, modelNames = false }: {
               {count(entry.taskCount)}t · {formatTokens(entry.totalTokens)}{entry.reportedCostUsd > 0 && ` · ${formatCost(entry.reportedCostUsd)}`}
             </span>
           </div>
-          <div className="flex items-center gap-2 pl-7 text-[10px] leading-none text-accent" aria-hidden="true">
-            <span className="truncate tracking-[-0.05em]">{asciiBar(maximum ? entry.taskCount / maximum : 0, 22)}</span>
+          <div className="flex items-center gap-2 pl-7 font-mono text-[11px] leading-none text-accent" aria-hidden="true">
+            <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-line">
+              <span className="dither-tail block h-full" style={{ width: percent(maximum ? entry.taskCount / maximum : 0) }} />
+            </span>
             <span className="text-dim">{percent(maximum ? entry.taskCount / maximum : 0)}</span>
           </div>
         </li>
@@ -271,7 +268,7 @@ function TokenTotals({ analytics }: { analytics: WorkspaceAnalytics }): JSX.Elem
       <AsciiMeter label="Uncached input" value={formatTokens(fresh)} ratio={total ? fresh / total : 0} />
       <AsciiMeter label="Cached input" value={formatTokens(analytics.tokens.cached)} ratio={total ? analytics.tokens.cached / total : 0} tone="green" />
       <AsciiMeter label="Output" value={formatTokens(output)} ratio={total ? output / total : 0} tone="purple" />
-      {cacheShare !== null && <div className="border-t border-dashed border-line pt-3 text-xs text-dim">
+      {cacheShare !== null && <div className="border-t border-line pt-3 text-xs text-dim">
         <div className="flex justify-between"><span>Cache share of input</span><strong className="text-fg">{percent(cacheShare)}</strong></div>
         <p className="mt-1">Includes cache writes when reported together by the provider.</p>
       </div>}
@@ -298,23 +295,23 @@ function RangePicker({ period, onChange }: { period: AnalyticsPeriod; onChange: 
         >
           ← Prev
         </button>
-        <label className="text-[10px] tracking-[0.12em] text-dim uppercase">
+        <label className="text-[10px] text-dim">
           Start date
           <input
             type="date"
             value={period.start}
             onChange={(event) => event.target.value && onChange({ ...period, start: event.target.value })}
-            className="mt-1 block h-8 min-w-0 border border-line bg-canvas px-2 text-xs tracking-normal text-fg outline-none [color-scheme:dark] focus:border-accent"
+            className="mt-1 block h-8 min-w-0 border border-line bg-canvas px-2 text-xs tracking-normal text-fg outline-none focus:border-accent"
           />
         </label>
         <span className="pb-2 text-dim">···</span>
-        <label className="text-[10px] tracking-[0.12em] text-dim uppercase">
+        <label className="text-[10px] text-dim">
           End date
           <input
             type="date"
             value={period.end}
             onChange={(event) => event.target.value && onChange({ ...period, end: event.target.value })}
-            className="mt-1 block h-8 min-w-0 border border-line bg-canvas px-2 text-xs tracking-normal text-fg outline-none [color-scheme:dark] focus:border-accent"
+            className="mt-1 block h-8 min-w-0 border border-line bg-canvas px-2 text-xs tracking-normal text-fg outline-none focus:border-accent"
           />
         </label>
         <button
@@ -335,10 +332,10 @@ function RangePicker({ period, onChange }: { period: AnalyticsPeriod; onChange: 
             aria-pressed={activePreset === id}
             onClick={() => onChange(analyticsPresetPeriod(id))}
             className={cn(
-              'h-6 border px-2 text-[10px] tracking-[0.08em] uppercase transition-colors',
+              'h-7 rounded-ui-md px-2.5 text-[12px] transition-colors',
               activePreset === id
-                ? 'border-accent bg-accent text-canvas'
-                : 'border-line bg-canvas/70 text-dim hover:border-fg/40 hover:text-fg'
+                ? 'bg-hover font-medium text-fg'
+                : 'text-dim hover:bg-raised hover:text-fg'
             )}
           >
             {label}
@@ -371,22 +368,21 @@ function AnalyticsContent({ analytics }: { analytics: WorkspaceAnalytics }): JSX
   return (
     <>
       {analytics.cost.unreportedTaskCount > 0 ? (
-        <div role="note" className="corner-marks border border-warn/35 bg-warn/8 px-4 py-3 text-xs text-dim">
+        <div role="note" className="rounded-ui-xl border border-warn/35 bg-warn/8 px-4 py-3 text-xs text-dim">
           USD totals include reported costs only. {count(analytics.cost.unreportedTaskCount)} {analytics.cost.unreportedTaskCount === 1 ? 'task has' : 'tasks have'} no cost data.
         </div>
       ) : null}
       <dl aria-label="Analytics summary" className="grid grid-cols-5 gap-3 max-[1180px]:grid-cols-3 max-[760px]:grid-cols-2 max-[440px]:grid-cols-1">
-        <KpiCard index={1} label="Tokens used" value={formatTokens(analytics.tokens.total)} detail={`${count(analytics.tokens.total)} total tokens`} />
-        <KpiCard index={2} label="Reported USD" value={costValue} detail={costDetail} />
-        <KpiCard index={3} label="Favorite model" value={favoriteModel ? humanizeModelName(favoriteModel.label) : '—'} detail={favoriteModel ? `${count(favoriteModel.taskCount)} tasks` : 'No model activity'} />
+        <KpiCard label="Tokens used" value={formatTokens(analytics.tokens.total)} detail={`${count(analytics.tokens.total)} total tokens`} />
+        <KpiCard label="Reported USD" value={costValue} detail={costDetail} />
+        <KpiCard label="Favorite model" value={favoriteModel ? humanizeModelName(favoriteModel.label) : '—'} detail={favoriteModel ? `${count(favoriteModel.taskCount)} tasks` : 'No model activity'} />
         <KpiCard
-          index={4}
           label="Favorite provider"
           value={favoriteProvider?.label ?? '—'}
           valueIcon={favoriteProvider ? <ProviderIcon company={rankingCompany(favoriteProvider, false)} size={25} /> : undefined}
           detail={favoriteProvider ? `${count(favoriteProvider.taskCount)} tasks` : 'No provider activity'}
         />
-        <KpiCard index={5} label="Completed tasks" value={count(analytics.tasks.completed)} detail={`${count(analytics.tasks.total)} total · ${percent(analytics.tasks.successRate)} success`} className="max-[1180px]:col-span-2 max-[760px]:col-span-1" />
+        <KpiCard label="Completed tasks" value={count(analytics.tasks.completed)} detail={`${count(analytics.tasks.total)} total · ${percent(analytics.tasks.successRate)} success`} className="max-[1180px]:col-span-2 max-[760px]:col-span-1" />
       </dl>
 
       <div className="grid grid-cols-12 gap-3 max-[940px]:grid-cols-1">
@@ -403,14 +399,14 @@ function AnalyticsContent({ analytics }: { analytics: WorkspaceAnalytics }): JSX
 
         <Panel title="Tasks per day" aside={`${count(analytics.tasks.total)} total`} className="col-span-6 max-[940px]:col-span-1" bodyClassName="pb-3">
           <TasksPerDay daily={analytics.daily} />
-          <div className="mt-2 grid grid-cols-2 gap-4 border-t border-dashed border-line pt-3 text-xs">
+          <div className="mt-2 grid grid-cols-2 gap-4 border-t border-line pt-3 text-xs">
             <div><span className="text-dim">Avg tokens/task</span><strong className="mt-1 block font-medium">{formatTokens(analytics.tokens.total / analytics.tasks.total)}</strong></div>
             <div><span className="text-dim">Avg working time</span><strong className="mt-1 block font-medium">{formatDurationMs(analytics.timing.averageWorkingTimeMs)}</strong></div>
           </div>
         </Panel>
         <Panel title="Additions vs deletions" aside={`${count(analytics.codeChanges.filesChanged)} files`} className="col-span-6 max-[940px]:col-span-1" bodyClassName="pb-3">
           <CodeChangesChart daily={analytics.daily} />
-          <div className="mt-2 flex gap-5 border-t border-dashed border-line pt-3 text-xs">
+          <div className="mt-2 flex gap-5 border-t border-line pt-3 text-xs">
             <span className="text-ok">+{count(analytics.codeChanges.additions)} additions</span>
             <span className="text-danger">−{count(analytics.codeChanges.deletions)} deletions</span>
             <span className="ml-auto text-dim">{formatDurationMs(analytics.timing.workingTimeMs)} worked</span>
@@ -465,16 +461,16 @@ export function AnalyticsPage(): JSX.Element {
   }, [invalidRange, period, retry, workspaceId])
 
   return (
-    <div className="analytics-grid h-full overflow-y-auto px-8 py-7 font-mono max-[900px]:px-5 max-[700px]:px-3 max-[700px]:py-3">
+    <div className="h-full overflow-y-auto px-8 py-7 max-[900px]:px-5 max-[700px]:px-3 max-[700px]:py-3">
       <div className="mx-auto flex w-full max-w-360 flex-col gap-4">
-        <header className="flex items-start justify-between gap-8 border-b border-dashed border-line pb-4 max-[840px]:flex-col max-[840px]:gap-4">
+        <header className="flex items-start justify-between gap-8 pb-2 max-[840px]:flex-col max-[840px]:gap-4">
           <div className="min-w-0">
             <h1 className="text-xl font-semibold tracking-[-0.03em]">Analytics</h1>
             <a
               href={DITHER_KIT_URL}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-flex items-center gap-1.5 border-b border-dotted border-accent/50 pb-0.5 text-[10px] tracking-[0.12em] text-dim uppercase transition-colors hover:border-accent hover:text-accent focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="mt-2 inline-flex items-center gap-1.5 border-b border-dotted border-accent/50 pb-0.5 text-[12px] text-dim transition-colors hover:border-accent hover:text-accent focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <span aria-hidden="true" className="text-accent">◆</span>
               Charts by Dither Kit
@@ -485,15 +481,15 @@ export function AnalyticsPage(): JSX.Element {
         </header>
 
         {invalidRange ? (
-          <div role="alert" className="corner-marks border border-danger/50 bg-danger/8 px-4 py-5 text-sm text-danger">
+          <div role="alert" className="rounded-ui-xl border border-danger/50 bg-danger/8 px-4 py-5 text-sm text-danger">
             Start date must not be after end date. Adjust either date or choose a preset.
           </div>
         ) : loading ? (
-          <div role="status" className="corner-marks grid min-h-64 place-items-center border border-line bg-raised/90 text-sm text-dim">
+          <div role="status" className="rounded-ui-xl grid min-h-64 place-items-center border border-line bg-raised/90 text-sm text-dim">
             Reading analytics from SQLite…
           </div>
         ) : error ? (
-          <div role="alert" className="corner-marks border border-danger/40 bg-danger/8 p-4 text-sm">
+          <div role="alert" className="rounded-ui-xl border border-danger/40 bg-danger/8 p-4 text-sm">
             <p>Analytics could not be loaded. {error}</p>
             <button type="button" className="mt-3 border border-line px-3 py-1.5 text-xs text-accent hover:bg-hover focus-visible:outline focus-visible:outline-accent" onClick={() => setRetry((value) => value + 1)}>Retry</button>
           </div>

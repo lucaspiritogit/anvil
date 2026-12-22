@@ -643,7 +643,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   }, [])
 
   const reviewPlan = (run: Task, eventId = 'plan-' + run.id) => <div key={run.id + ':' + run.endedAt}
-    className="group relative my-2 min-w-0 rounded-r-ui-md border-l-2 border-accent bg-raised px-4 py-3">
+    className="group relative my-2 min-w-0 rounded-ui-xl border border-accent/40 bg-raised px-4 py-3">
     <div className="mb-2 flex flex-wrap items-center gap-x-2 pr-6 text-xs text-dim">
       <span className="font-medium text-warn-text">Approval required</span>
       <span>{run.id === task.id ? run.factoryRun?.name : taskName(run)}</span>
@@ -666,10 +666,10 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
       {visible && <div className="flex flex-1 min-h-0 min-w-0 flex-col">
         <div role="toolbar" aria-label="Output filters" className="shrink-0 border-b border-line">
           <div className="flex min-w-0 items-center gap-3 px-5 py-2">
-            <div role="group" aria-label="Output mode" className="flex shrink-0 overflow-hidden rounded-ui-md border border-line-strong">
+            <div role="group" aria-label="Output mode" className="flex shrink-0 rounded-ui-lg bg-raised p-0.5">
               {OUTPUT_MODES.map(({ value, label, icon }) => (
                 <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}
-                  className={cn('flex items-center gap-1.5 px-2.5 py-1 text-[12.5px] leading-[18px]', mode === value ? 'bg-hover text-fg shadow-[inset_0_-2px_var(--color-accent)]' : 'text-dim hover:text-fg')}>
+                  className={cn('flex items-center gap-1.5 rounded-ui-md px-2.5 py-1 text-[12.5px] leading-[18px]', mode === value ? 'bg-hover font-medium text-fg' : 'text-dim hover:text-fg')}>
                   <Icon icon={icon} size={14} aria-hidden="true" className="max-[520px]:hidden" />
                   {label}
                 </button>
@@ -900,15 +900,16 @@ function TurnHead({ worker, label, steps, live, partial, files, duration }: {
   ].filter(Boolean).join(' · ')
   return (
     <div className="flex h-6 min-w-0 items-center gap-3 font-mono text-[11px] text-dim">
-      <span className="flex shrink-0 items-center gap-1.5 font-semibold uppercase tracking-[.12em] text-soft">
-        <CrewWorkerLogo worker={worker} size={13} />
+      <span className="flex shrink-0 items-center gap-1.5 font-sans text-[12.5px] font-semibold text-soft">
+        <CrewWorkerLogo worker={worker} size={14} />
         {label}
       </span>
       {steps.length > 0 && <span role="img" aria-label={`${summary}: ${steps.map((step) => step.failed ? `${STEP_STYLE[step.kind].label} failed` : STEP_STYLE[step.kind].label).join(', ')}`}
-        className="flex min-w-0 items-center gap-0.5 overflow-hidden">
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
         {hidden > 0 && <span aria-hidden="true" className="mr-1 shrink-0">+{hidden}</span>}
         {shown.map((step, index) => <i key={index} aria-hidden="true"
-          className={cn('h-3 w-1 shrink-0 [background:var(--step-color)]', live && step.pending && index === shown.length - 1 && 'motion-safe:animate-blink')}
+          className={cn('h-3.5 min-w-1 max-w-7 flex-1 rounded-[3px] [color:var(--step-color)]',
+            live && step.pending && index === shown.length - 1 ? 'dither-tail [--tail:100%] motion-safe:animate-breathe' : 'bg-current')}
           style={stepColor(step.kind, step.failed)} />)}
       </span>}
       <span className="ml-auto shrink-0 truncate">{summary}</span>
@@ -1023,7 +1024,7 @@ const LINE_CLAMP: Record<number, string> = {
 
 const OUTPUT_PREVIEW_LINES = 4
 const STEP_INDENT = 'ml-[calc(7ch+10px)]'
-const STEP_BLOCK = 'mt-2 mb-0.5 overflow-clip rounded-ui-sm bg-raised font-mono text-xs leading-5 step-chip'
+const STEP_BLOCK = 'mt-2 mb-0.5 overflow-clip rounded-ui-lg bg-raised font-mono text-xs leading-5 step-chip'
 const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3.5 text-left font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
 const ROW_FOCUS = 'outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
@@ -1494,7 +1495,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
             : <div hidden>{headLines(event.text, lines, lines * PREVIEW_CHARS_PER_LINE)}</div>}
         </>
           : category === 'message' && !uncommitted ? result
-            ? <section aria-label="Result" className="relative rounded-r-ui-md border-l-2 border-accent bg-raised py-3 pl-4 pr-8">
+            ? <section aria-label="Result" className="relative rounded-ui-xl border border-accent/40 bg-raised py-3 pl-4 pr-8">
               <div className="mb-1.5 flex items-center gap-2 text-[12px] text-dim">
                 <Icon icon="p-assistant" size={14} aria-hidden="true" className="text-accent" />
                 <span>Result</span>
@@ -1513,7 +1514,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
             </div>
           : <div className="flex min-w-0 items-start gap-2.5 pr-7">
             <span className={cn(STEP_LABEL, category === 'error' ? 'text-danger-text' : '[color:var(--step-color)]')}>{STEP_STYLE[kind].label}</span>
-            <div className={cn('min-w-0 flex-1 pt-0.5', toolResult && 'rounded-ui-sm bg-raised px-3 py-0.5 step-chip')}>
+            <div className={cn('min-w-0 flex-1 pt-0.5', toolResult && 'rounded-ui-lg bg-raised px-3 py-0.5 step-chip')}>
               <ClampedText text={event.text} lines={lines} expanded={expanded}
                 className={cn('font-mono text-xs leading-5', kind === 'note' ? 'text-warn' : category === 'error' ? 'text-danger-text' : toolResult || kind === 'shell' ? 'text-soft' : 'text-dim')}
                 markdown={markdown} cwd={cwd} showMoreLink={markdown} onToggle={toggle} onTruncated={onTruncated} />
