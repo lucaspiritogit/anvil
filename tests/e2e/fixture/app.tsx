@@ -601,7 +601,23 @@ window.anvil = {
       id, name: 'Builder', revision: '1', errors: [], files: { 'factory.yaml': 'name: Builder' },
       blueprint: { worker: 'builder', start: { to: 'work' }, stages: { work: { worker: 'builder', prompt: 'Build it.', to: 'end' } } }
     }),
-    create: unavailableFactory, select: unavailableFactory, preview: async () => ({ errors: [] }), save: unavailableFactory
+    create: unavailableFactory, select: unavailableFactory, preview: async () => ({ errors: [] }), save: unavailableFactory,
+    generate: async ({ prompt }) => {
+      if (prompt.includes('fail')) throw new Error('Codex did not return a valid factory.')
+      await new Promise(resolve => setTimeout(resolve, prompt.includes('slow') ? 60_000 : 300))
+      return {
+        name: 'Double review', description: 'Use for bug fixes that need two reviews.', errors: [],
+        files: { 'factory.yaml': 'name: Double review\n', 'workers/lead/worker.md': '---\nworkerRole: foreman\n---\nTriage.\n', 'workers/fixer/worker.md': '---\nworkerRole: implement\n---\nFix it.\n' },
+        blueprint: { worker: 'lead', start: { to: 'triage' }, stages: {
+          triage: { worker: 'lead', prompt: 'Find the cause.', to: 'fix' },
+          fix: { worker: 'fixer', prompt: 'Fix the cause.', to: 'review' },
+          review: { worker: 'lead', prompt: 'Review the fix.', to: [{ stage: 'end', when: 'Correct.', 'x-anvil-label': 'Pass' }, { stage: 'fix', when: 'Broken.', 'x-anvil-label': 'Rework' }] }
+        } }
+      }
+    },
+    inspect: async files => ({ errors: files['factory.yaml'].includes('Double review') ? [] : ['Missing name'] }),
+    install: async files => ({ id: 'double-review', name: 'Double review', revision: '1', errors: [], files,
+      blueprint: { worker: 'lead', start: { to: 'triage' }, stages: { triage: { worker: 'lead', prompt: 'Find the cause.', to: 'end' } } } })
   },
   terminals: {
     create: async (input) => {
