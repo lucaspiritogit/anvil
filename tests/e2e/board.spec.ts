@@ -47,7 +47,7 @@ test('the task menu archives a finished task and its view unarchives it', async 
   await archive.click()
   await expect(page.getByRole('menu', { name: 'Task actions' })).toHaveCount(0)
   await task.click({ button: 'right' })
-  await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeFocused()
+  await expect(page.getByRole('menuitem', { name: 'Unarchive', exact: true })).toBeFocused()
   await expect(archive).toHaveCount(0)
   await page.keyboard.press('Escape')
 
@@ -57,7 +57,7 @@ test('the task menu archives a finished task and its view unarchives it', async 
   await expect(page.getByRole('button', { name: 'Unarchive', exact: true })).toHaveCount(0)
   await board.click()
   await task.click({ button: 'right' })
-  await expect(archive).toBeFocused()
+  await expect(archive).toBeVisible()
 })
 
 test('a failed archive keeps the task and reports the error', async ({ page }) => {

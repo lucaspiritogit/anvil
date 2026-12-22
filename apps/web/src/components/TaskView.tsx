@@ -7,7 +7,7 @@ import { Icon } from '../icons'
 import { useStore, type TaskPanel } from '../state/store'
 import { btn, cn, toolbar, deliveryTone, ISSUE_STATUS } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
-import { ActiveSessionRuns } from './SessionRunCard'
+import { SessionRunsButton } from './SessionRunCard'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { TaskHeader } from './TaskHeader'
@@ -92,6 +92,19 @@ function useMediaQuery(query: string): boolean {
     return () => media.removeEventListener('change', update)
   }, [query])
   return matches
+}
+
+function useEscape(active: boolean, close: () => void): void {
+  useEffect(() => {
+    if (!active) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"], dialog[open]')) return
+      event.preventDefault()
+      close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, close])
 }
 
 function useWideLayout(ref: RefObject<HTMLElement | null>): boolean {
@@ -256,16 +269,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const toggleDetails = useCallback(() => setDetailsOpen((open) => !open), [])
   const closeDetails = useCallback(() => setDetailsOpen(false), [])
   useEffect(() => setDetailsOpen(false), [task.id])
-  useEffect(() => {
-    if (!detailsOpen) return
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"], dialog[open]')) return
-      event.preventDefault()
-      setDetailsOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [detailsOpen])
+  useEscape(detailsOpen, closeDetails)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const wide = useWideLayout(rootRef)
@@ -306,7 +310,12 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       comments={comments} draft={draft} onDraftChange={setDraft} deliveryLabels={DELIVERY_LABEL} />
   )
 
-  const showOverview = isSessionTask(task) && wide && !detailsOpen && !browser.shown
+  const session = isSessionTask(task)
+  const showOverview = session && wide && !detailsOpen && !browser.shown
+  const [overviewOpen, setOverviewOpen] = useState(false)
+  const overlayOverview = session && !showOverview && overviewOpen
+  const closeOverview = useCallback(() => setOverviewOpen(false), [])
+  useEscape(overlayOverview, closeOverview)
   const showComposer = !isTaskSettled(task)
   const floating = showComposer && !browser.shown && !task.parentTaskId
   const composerRef = useRef<HTMLDivElement>(null)
@@ -406,6 +415,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           {split ? 'Hide changes' : 'Changes beside output'}
         </button>}
         <div className={cn('flex items-center gap-1.5 self-center', !(wide && showsDiff) && 'ml-auto')}>
+          {session && !showOverview && <SessionRunsButton sessionId={task.id} open={overviewOpen} onToggle={() => setOverviewOpen((open) => !open)} />}
           <ConversationBranch task={task} />
           <TaskPorts taskId={task.id}
             onOpenBrowser={window.anvil.browser.navigate ? (url) => {
@@ -436,7 +446,6 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       {showComposer ? <div ref={composerRef} className={cn('pointer-events-none z-20',
         floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}>
-        {isSessionTask(task) && <ActiveSessionRuns key={task.id} sessionId={task.id} />}
         <TaskSteeringComposer
           key={`composer-${task.id}`}
           task={task}
@@ -460,6 +469,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       </div>
       </div>
       {showOverview && <SessionOverview task={task} />}
+      {overlayOverview && <>
+        <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeOverview} />
+        <SessionOverview task={task} onClose={closeOverview} />
+      </>}
       {detailsOpen && !detailsDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeDetails} />}
       {detailsOpen && <TaskDetails task={task} snapshot={snapshot} docked={detailsDocked} onClose={closeDetails}
         onOpenChanges={showsDiff ? () => { if (!split) setActivePanel('changes'); if (!detailsDocked) closeDetails() } : undefined} />}

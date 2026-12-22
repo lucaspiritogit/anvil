@@ -25,6 +25,7 @@ import { btn, cn, field } from '../ui'
 import { DEFAULT_KEYBINDINGS, formatAccelerator, SHORTCUTS } from '@anvil/protocol/keybindings'
 import type { Keybindings, ShortcutDefinition } from '@anvil/protocol/keybindings'
 import { DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
+import { ThemeSettings } from './ThemeSettings'
 import { DEFAULT_DIFF_THEMES, DIFF_THEME_NAMES, type DiffThemes } from '@anvil/protocol/diff-themes'
 import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
@@ -836,6 +837,7 @@ export function SettingsPage(): JSX.Element {
                 persist({ crewDefaults: next })
               }} />}
             {section === 'display' && <>
+              <ThemeSettings />
               <SettingsPanel title="Text">
                 <SettingRow title="Font size" description="Scales text and controls across Anvil automatically.">
                   <label className="block min-w-[160px]">
@@ -861,7 +863,7 @@ export function SettingsPage(): JSX.Element {
               <section className="mb-6 border border-line bg-raised" aria-labelledby="diff-themes-heading">
                 <h3 id="diff-themes-heading" className="border-b border-line px-4 py-2.5 text-[13px] font-medium text-soft">Diff themes</h3>
                 <div className="px-4 py-3.5">
-                  <p className="mb-4 text-xs leading-normal text-dim">Choose the Shiki theme used to highlight code changes. The dark theme applies when the system is dark and the light theme when it is light.</p>
+                  <p className="mb-4 text-xs leading-normal text-dim">Choose the Shiki theme used to highlight code changes. Each one applies when Anvil uses that theme.</p>
                   <div className="grid gap-x-4 min-[560px]:grid-cols-2">
                     <label className={field.wrap}>
                       <span className={field.label}>Dark diff theme</span>

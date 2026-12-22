@@ -1,5 +1,5 @@
 import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
 import { describeModel } from '../model-options'
 import { formatDuration } from '../format'
@@ -88,17 +88,17 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
       <Icon icon="chevron-right" size={13} aria-hidden="true" />
     </button>
   }
-  return <article aria-label={title} className={cn('overflow-hidden text-xs', pinned ? 'border-t border-line' : 'my-2 rounded-ui-md border border-line bg-raised')}>
+  return <article aria-label={title} className={cn('overflow-hidden rounded-ui-lg border border-line bg-raised text-xs', !pinned && 'my-2')}>
     <div className="flex flex-wrap items-center gap-1 pr-2">
       <button type="button" className="min-w-[min(100%,17rem)] flex-1 px-3 py-2 text-left hover:bg-hover focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
         onClick={() => void openTask(task.id)} title={title}>
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className={cn('flex min-w-0 items-center gap-x-2 gap-y-0.5', !pinned && 'flex-wrap')}>
           <span className={cn('inline-flex shrink-0 items-center gap-1.5', style.text)}>
             <StatusGlyph glyph={task.status === 'cancelled' ? 'cancelled' : style.glyph} />{label}
           </span>
           <span className="min-w-0 flex-1 basis-16 truncate font-medium text-fg">{title}</span>
           <span className="ml-auto flex shrink-0 items-center gap-1 text-soft">
-            Open task<Icon icon="chevron-right" size={13} aria-hidden="true" />
+            {!pinned && 'Open task'}<Icon icon="chevron-right" size={13} aria-hidden="true" />
           </span>
         </span>
         {(pinned || factory) && <span className="mt-0.5 block truncate text-dim">{[factory && factorySelectionLabel(factory), factory?.stage === 'end' ? undefined : factory?.stage, project, task.status === 'running' && (task.model ? describeModel(task.model, task.agentId).name : task.agentLabel)].filter(Boolean).join(' · ')}</span>}
@@ -143,26 +143,20 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
   </article>
 }
 
+export function SessionRunsButton({ sessionId, open, onToggle }: { sessionId: string; open: boolean; onToggle: () => void }) {
+  const tasks = useStore(state => state.tasks)
+  const runs = activeSessionRuns(sessionId, tasks)
+  const waiting = runs.filter(run => run.factoryRun?.waitingFor).length
+  return <button type="button" aria-expanded={open} aria-label={'Session overview · ' + runs.length + ' active' + (waiting ? ', ' + waiting + ' waiting for you' : '')}
+    title="Show runs, tasks and memory" onClick={onToggle}
+    className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded-ui-md px-2 text-[12.5px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', waiting ? 'text-warn-text' : 'text-soft')}>
+    <Icon icon="layers" size={15} aria-hidden="true" />
+    {waiting ? waiting + ' waiting' : runs.length ? runs.length + ' active' : 'Overview'}
+  </button>
+}
+
 export function ActiveSessionRuns({ sessionId }: { sessionId: string }) {
   const tasks = useStore(state => state.tasks)
-  const [expanded, setExpanded] = useState(true)
-  const listId = useId()
   const runs = activeSessionRuns(sessionId, tasks)
-  if (!runs.length) return null
-  const waiting = runs.filter(run => run.factoryRun?.waitingFor).length
-  const reviewable = runs.filter(run => run.deliveryStatus === 'reviewable').length
-  return <div className="px-5 pb-1.5 @max-[760px]:px-2.5">
-    <section aria-label="Active runs" className="pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border border-line-strong bg-raised">
-      <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}
-        className="flex w-full flex-wrap items-center gap-x-3 px-3 py-2 text-xs hover:bg-hover focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent">
-        <span className="font-medium text-fg">{runs.length} active {runs.length === 1 ? 'run' : 'runs'}</span>
-        {waiting > 0 && <span className="text-warn-text">{waiting} waiting for you</span>}
-        {reviewable > 0 && <span className="text-review-text">{reviewable} ready for review</span>}
-        <Icon icon="chevron-down" size={14} aria-hidden="true" className={cn('ml-auto text-soft', expanded && 'rotate-180')} />
-      </button>
-      <div id={listId} hidden={!expanded} className="max-h-[min(30vh,20rem)] overflow-y-auto">
-        {runs.map(task => <SessionRunCard key={task.id} task={task} pinned />)}
-      </div>
-    </section>
-  </div>
+  return <div className="flex flex-col gap-2">{runs.map(task => <SessionRunCard key={task.id} task={task} pinned />)}</div>
 }

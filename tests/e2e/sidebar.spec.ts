@@ -7,7 +7,7 @@ test('task triage supports snoozing and restoring a review', async ({ page }) =>
   await page.goto(fixture + '?sessions')
   const row = page.getByRole('button', { name: 'Open task: Review sidebar changes' })
   await row.hover()
-  await page.getByRole('button', { name: 'Inbox actions for Review sidebar changes' }).click()
+  await page.getByRole('button', { name: 'Actions for Review sidebar changes' }).click()
   await page.getByRole('menuitem', { name: 'Snooze for 1 hour' }).click()
   await page.getByRole('tab', { name: 'Snoozed 1' }).click()
   await row.click({ button: 'right' })
@@ -192,8 +192,22 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
   await expect(standalone.getByRole('img', { name: /^Standalone task · / }).first()).toBeVisible()
   await expect(roadmap.getByRole('img', { name: /^Session · / })).toBeVisible()
 
-  await roadmap.hover()
-  await expect(roadmap.getByRole('button', { name: 'Archive session: Roadmap and triage' })).toHaveAttribute('title', 'Archive session')
+  const row = roadmap.getByRole('button', { name: 'Open session: Roadmap and triage' })
+  const actions = roadmap.getByRole('button', { name: 'Actions for Roadmap and triage' })
+  const title = row.getByText('Roadmap and triage', { exact: true })
+  await row.hover()
+  await expect(actions).toHaveCSS('opacity', '1')
+  const titleBox = (await title.boundingBox())!
+  const actionsBox = (await actions.boundingBox())!
+  const listBox = (await roadmap.boundingBox())!
+  expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(actionsBox.x)
+  expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(listBox.x + listBox.width)
+  await actions.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Pin session' })).toBeFocused()
+  await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(actions).toBeFocused()
 
   await roadmap.getByRole('button', { name: 'Collapse tasks in Roadmap and triage' }).click()
   await expect(children).toHaveCount(0)
@@ -202,14 +216,15 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
   await expect(children).toBeVisible()
   await expect(roadmap.locator('[data-attention-badge]')).toHaveCount(0)
 
-  const scope = roadmap.getByRole('button', { name: 'Show tasks started by Roadmap and triage on the board' })
-  await expect(scope).toHaveAttribute('aria-pressed', 'false')
-  await scope.click()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show its tasks on the board' }).click()
   const chip = page.getByRole('button', { name: 'Showing tasks started by Roadmap and triage. Show all tasks.' })
   await expect(chip).toHaveText('from Roadmap and triage')
   for (const title of ['Polish task cards', 'Review sidebar changes', 'Build streaming support']) await expect(boardTask(title)).toBeVisible()
   await expect(boardTask('Layout test task')).toHaveCount(0)
-  await expect(roadmap.getByRole('button', { name: 'Show all tasks on the board' })).toHaveAttribute('aria-pressed', 'true')
+  await row.click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Show all tasks on the board' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await chip.click()
   await expect(chip).toHaveCount(0)
 
@@ -251,8 +266,8 @@ test('the Sessions create button starts a session in the current checkout and op
 
 test('sidebar shortcuts return from child changes to pinned sessions', async ({ page }) => {
   await page.goto(fixture + '?sessions')
-  const pin = page.getByRole('button', { name: 'Pin Roadmap and triage' })
-  await pin.click()
+  await page.getByRole('button', { name: 'Open session: Roadmap and triage' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Pin session' }).click()
   await page.getByRole('button', { name: 'Open task: Review sidebar changes' }).click()
   await page.keyboard.press('Control+d')
   await expect(page.locator('#task-tab-changes')).toHaveAttribute('aria-selected', 'true')

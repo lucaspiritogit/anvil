@@ -38,9 +38,6 @@ export function FactoryModelPicker({ label, value, inherited, onChange }: {
       className="text-xs text-dim hover:text-fg" onClick={() => onChange()}>Reset</button>}
     {open && <ModelPickerDialog anchorRef={trigger} agents={agents} agentId={model?.agentId ?? ''}
       selectedModels={model ? { [model.agentId]: model.model } : {}}
-      onClose={() => setOpen(false)} onSelect={(agentId, model) => {
-        setOpen(false)
-        onChange({ agentId, model })
-      }} />}
+      onClose={() => setOpen(false)} onSelect={(agentId, model) => onChange({ agentId, model })} />}
   </div>
 }

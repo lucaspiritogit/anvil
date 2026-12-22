@@ -214,10 +214,8 @@ export function CommandPalette({ open, onClose, onOpenTerminal }: CommandPalette
           agents={agents}
           selectedModels={preferences.modelsByAgent}
           onClose={() => setNestedPicker(null)}
-          onSelect={(providerId, selectedModel) => {
-            preferences.setSelection(providerId, selectedModel)
-            setNestedPicker(null)
-          }}
+          onSelect={preferences.setSelection}
+          effort={{ value: reasoningEffort, options: reasoningOptions, onChange: preferences.setReasoningEffort }}
         />
       )}
       {open && nestedPicker === 'thinking' && (

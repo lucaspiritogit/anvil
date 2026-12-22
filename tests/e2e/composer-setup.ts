@@ -35,6 +35,8 @@ export async function chooseProvider(trigger: import('@playwright/test').Locator
     const saved = models.locator('button[aria-pressed="true"]')
     await (await saved.count() ? saved : models.getByRole('button').first()).click()
   }
+  await dialog.page().keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
 }
 
 export async function chooseBranch(trigger: import('@playwright/test').Locator, name: string): Promise<void> {

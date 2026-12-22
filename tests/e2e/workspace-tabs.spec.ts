@@ -24,12 +24,17 @@ test('opened work stays in tabs across reloads and closing a tab moves to its ne
 })
 
 test('the theme choice is kept after a reload', async ({ page }) => {
+  const chooseTheme = async (name: string): Promise<void> => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Display', exact: true }).click()
+    await page.getByRole('radio', { name }).click()
+  }
   await page.goto(fixture)
-  await page.getByRole('button', { name: 'Use light theme' }).click()
+  await chooseTheme('Light')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-  await page.getByRole('button', { name: 'Use dark theme' }).click()
+  await chooseTheme('Dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 })
 
@@ -58,4 +63,15 @@ test('a session shows its tasks and memory beside the chat', async ({ page }) =>
   await page.keyboard.press('Escape')
   await overview.getByRole('button', { name: 'Go to Review sidebar changes' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Review sidebar changes' })).toBeVisible()
+})
+
+test('the model picker stays open to set reasoning and closes on an outside click', async ({ page }) => {
+  await page.goto(fixture)
+  await page.getByRole('button', { name: 'Choose a model' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Choose model', exact: true })
+  await dialog.getByRole('group', { name: 'Models', exact: true }).getByRole('button').first().click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('slider')).toBeVisible()
+  await page.mouse.click(1200, 690)
+  await expect(dialog).toHaveCount(0)
 })

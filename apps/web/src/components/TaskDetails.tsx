@@ -67,8 +67,8 @@ function PlanItem({ issue, current }: { issue: Issue; current: boolean }): JSX.E
   const glyph = issue.status === 'complete' ? 'done' : issue.status === 'blocked' ? 'failed' : issue.status === 'working' ? 'running' : 'queued'
   return (
     <li className={cn('flex items-start gap-2 py-1 text-[13px] leading-snug', issue.status === 'complete' ? 'text-dim' : current ? 'text-fg' : 'text-soft')}>
-      <span className={cn('mt-px w-3.5 shrink-0 text-center', ISSUE_STATUS[issue.status].tone)} title={ISSUE_STATUS[issue.status].label}>
-        <StatusGlyph glyph={glyph} className="text-[12px]" />
+      <span className={cn('mt-px w-4 shrink-0', ISSUE_STATUS[issue.status].tone)} title={ISSUE_STATUS[issue.status].label}>
+        <StatusGlyph glyph={glyph} size={15} />
       </span>
       <span className="min-w-0 break-words">{issue.title}</span>
     </li>
