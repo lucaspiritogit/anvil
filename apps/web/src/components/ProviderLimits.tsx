@@ -2,20 +2,14 @@ import type { JSX } from 'react'
 import { ProviderIcon } from './ProviderIcon'
 import { cn } from '../ui'
 
-const METER_CELLS = 8
-
 function meterTone(remainingPercent: number): string {
-  if (remainingPercent <= 10) return 'bg-danger'
-  if (remainingPercent <= 25) return 'bg-warn'
-  return 'bg-accent'
-}
-
-function filledCells(remainingPercent: number): number {
-  return Math.round(Math.max(0, Math.min(100, remainingPercent)) / 100 * METER_CELLS)
+  if (remainingPercent <= 10) return 'text-danger'
+  if (remainingPercent <= 25) return 'text-warn'
+  return 'text-accent'
 }
 
 function LimitMeter({ label, remainingPercent }: { label: string; remainingPercent: number }): JSX.Element {
-  const filled = filledCells(remainingPercent)
+  const filled = Math.max(0, Math.min(100, remainingPercent))
   return (
     <span
       role="meter"
@@ -23,10 +17,9 @@ function LimitMeter({ label, remainingPercent }: { label: string; remainingPerce
       aria-valuemax={100}
       aria-valuenow={Math.round(remainingPercent)}
       aria-label={label}
-      className="grid h-2.5 w-12 shrink-0 gap-px"
-      style={{ gridTemplateColumns: `repeat(${METER_CELLS}, minmax(0, 1fr))` }}
+      className="h-2 w-14 shrink-0 overflow-hidden rounded-full bg-line"
     >
-      {Array.from({ length: METER_CELLS }, (_, cell) => <span key={cell} aria-hidden="true" className={cell < filled ? meterTone(remainingPercent) : 'bg-line'} />)}
+      <span aria-hidden="true" className={cn('dither-tail block h-full [--tail:12px]', meterTone(remainingPercent))} style={{ width: `${filled}%` }} />
     </span>
   )
 }
@@ -63,9 +56,9 @@ export function ProviderLimits({ providers, className }: {
     <div
       aria-label="Usage"
       role="group"
-      className={cn('mx-auto flex w-full max-w-[1040px] items-start gap-x-6 border-t border-dashed border-line-strong py-2 font-mono text-[11px] leading-4 text-dim animate-fade-in', className)}
+      className={cn('mx-auto flex w-full max-w-[1040px] items-start gap-x-6 rounded-ui-xl bg-canvas/80 px-4 py-2.5 text-[12px] leading-4 text-dim animate-fade-in', className)}
     >
-      <span className="shrink-0 tracking-[0.12em] text-faint uppercase max-[480px]:hidden">Usage</span>
+      <span className="shrink-0 font-medium text-soft max-[480px]:hidden">Usage</span>
       <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-x-4 gap-y-1">
         {providers.map((provider) => (
           <section key={provider.id} aria-label={provider.ariaLabel} className="contents">
@@ -84,13 +77,13 @@ export function ProviderLimits({ providers, className }: {
                   {row.limits.map((limit) => (
                     <span key={limit.label} title={limit.remainingPercent === null ? undefined : `${limit.label}: ${limit.value}`} className="flex items-center gap-1.5 whitespace-nowrap">
                       <span className="sr-only">{limit.label}: {limit.value}</span>
-                      <span aria-hidden="true" className="w-10 text-faint">{limit.shortLabel}</span>
+                      <span aria-hidden="true" className="w-10 text-dim">{limit.shortLabel}</span>
                       {limit.remainingPercent === null
                         ? <span aria-hidden="true" className="w-[162px] text-faint max-[1180px]:w-[120px]">n/a</span>
                         : <>
                           <LimitMeter label={limit.label} remainingPercent={limit.remainingPercent} />
                           <span className="w-[66px] tabular-nums text-fg">{Math.round(limit.remainingPercent)}% left</span>
-                          <span aria-hidden="true" className="w-9 text-faint max-[1180px]:hidden">{limit.reset}</span>
+                          <span aria-hidden="true" className="w-9 text-dim max-[1180px]:hidden">{limit.reset}</span>
                         </>}
                     </span>
                   ))}

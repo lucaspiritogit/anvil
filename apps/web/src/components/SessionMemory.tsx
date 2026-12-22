@@ -5,7 +5,7 @@ import type { Task } from '@anvil/protocol/types'
 import { Icon } from '../icons'
 import { btn, cn, field, modal, toolbar } from '../ui'
 
-function MemoryDialog({ task, close }: { task: Task; close: () => void }) {
+export function MemoryDialog({ task, close }: { task: Task; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState<{ previousNotes: string; entries: MemoryEntry[] }>()
   const [saving, setSaving] = useState(false)

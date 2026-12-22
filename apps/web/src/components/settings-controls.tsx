@@ -13,7 +13,7 @@ export function SettingsPanel({ title, aside, tone, className, children }: {
   return (
     <section aria-labelledby={id} className={cn('mb-6 border', tone === 'danger' ? 'border-danger/40 bg-danger-tint/50' : 'border-line bg-raised', className)}>
       <div className={cn('flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-4 py-2.5', tone === 'danger' ? 'border-danger/25' : 'border-line')}>
-        <h3 id={id} className={cn('font-mono text-[11px] font-medium tracking-[0.12em] uppercase', tone === 'danger' ? 'text-danger-text' : 'text-dim')}>{title}</h3>
+        <h3 id={id} className={cn('text-[12.5px] font-medium', tone === 'danger' ? 'text-danger-text' : 'text-dim')}>{title}</h3>
         {aside && <div className="min-w-0 text-[11px] text-faint">{aside}</div>}
       </div>
       <div className="divide-y divide-line">{children}</div>

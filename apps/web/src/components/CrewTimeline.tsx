@@ -21,11 +21,11 @@ export const WORKER_TONE: Record<CrewWorkerStatus, string> = {
 export const WORKER_WORD: Record<CrewWorkerStatus, string> = {
   queued: 'queued', running: 'working', succeeded: 'done', failed: 'failed', cancelled: 'stopped', blocked: 'blocked'
 }
-export const CAP = 'font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-dim'
-export const TAG = 'shrink-0 px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.08em]'
+export const CAP = 'text-[12.5px] font-medium text-dim'
+export const TAG = 'shrink-0 px-1.5 py-0.5 text-[12.5px]'
 export const CARD = 'border border-line bg-raised'
 export const SMALL = cn(btn.ghost, 'bg-transparent px-2.5 py-1 text-xs')
-export const BLK = 'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border px-3 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed'
+export const BLK = 'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border px-3 text-[12.5px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed'
 export const BLK_DEFAULT = cn(BLK, 'border-line-strong bg-canvas text-fg enabled:hover:bg-hover disabled:text-dim')
 export const BLK_PRIMARY = cn(BLK, 'border-accent bg-accent text-canvas enabled:hover:brightness-110 disabled:border-line-strong disabled:bg-canvas disabled:text-dim')
 export const BLK_GHOST = cn(BLK, 'border-transparent bg-transparent text-dim enabled:hover:bg-hover enabled:hover:text-fg disabled:text-faint')
@@ -35,7 +35,7 @@ const DOT_LINE = { background: 'radial-gradient(var(--color-line-strong) .7px, t
 export function SectionHead({ title, count, children }: { title: string; count?: number; children?: ReactNode }): JSX.Element {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2.5">
-      <h3 className="flex items-baseline gap-2.5 font-mono text-[11px] font-semibold uppercase leading-4 tracking-[0.14em] text-soft">
+      <h3 className="flex items-baseline gap-2.5 text-[12.5px] font-semibold leading-4 text-soft">
         {title}{count !== undefined && <span className="font-normal text-dim">{count}</span>}
       </h3>
       <span aria-hidden="true" className="h-2 min-w-6 flex-1" style={DOT_LINE} />

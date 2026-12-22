@@ -104,7 +104,7 @@ export function CrewWorkflowEditor({ pattern, workflow, agents, fallback, onChan
         const label = CREW_ROLE_LABEL[role]
         return (
           <div key={role} className="grid min-w-0 gap-1.5">
-            {seats.length > 0 && <span title={ROLE_HINT[role]} className="mb-1 font-mono text-[11px] uppercase tracking-wider text-soft">
+            {seats.length > 0 && <span title={ROLE_HINT[role]} className="mb-1 text-[12.5px] text-soft">
               {label}{seats.length > 1 ? `s (${seats.length})` : ''}
             </span>}
             {seats.map((seat, index) => (

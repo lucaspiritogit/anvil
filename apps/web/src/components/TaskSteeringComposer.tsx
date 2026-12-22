@@ -367,7 +367,7 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
       }}
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
-      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border bg-raised/95 shadow-[0_12px_32px_rgb(0_0_0/0.55)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
+      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border bg-raised/95 shadow-[0_12px_32px_var(--float-shadow)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
         {parent && <button type="button" onClick={() => void openTask(parent.id)}
           className="flex w-full items-center gap-2 border-b border-line px-3.5 py-2 text-xs text-dim hover:bg-hover focus-visible:outline-accent">
           <span className="shrink-0 font-medium text-ember-400">To main session</span>

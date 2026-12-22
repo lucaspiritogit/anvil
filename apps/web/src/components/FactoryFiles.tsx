@@ -18,7 +18,7 @@ const theme = EditorView.theme({
   '.cm-activeLine': { backgroundColor: 'var(--color-overlay)' },
   '.cm-gutters': { color: 'var(--color-faint)', backgroundColor: 'var(--color-canvas)', border: 'none' },
   '.cm-lineNumbers .cm-gutterElement': { minWidth: '36px' }
-}, { dark: true })
+})
 
 const syntax = HighlightStyle.define([
   { tag: [tags.propertyName, tags.definition(tags.propertyName), tags.attributeName], color: 'var(--color-ember-300)' },

@@ -111,16 +111,17 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
           const gated = Object.keys(node?.gates ?? {}).length > 0
           return <button type="button" key={id} disabled={i === last} aria-pressed={current === id} title={node ? [name(id), node.worker, modelName].filter(Boolean).join(' · ') : name(id)}
             onClick={() => select(id)} style={{ top: mid, left: x(i) }}
-            className={cn('absolute -translate-x-1/2 -translate-y-1/2 border focus-visible:outline-accent',
+            className={cn('absolute -translate-x-1/2 -translate-y-1/2 overflow-hidden border focus-visible:outline-accent',
               current === id ? 'border-accent bg-ember-950' : 'border-line-strong bg-raised enabled:hover:border-dim',
-              node ? 'h-[62px] w-[124px] px-2.5 text-left' : 'h-7 w-[42px] text-center font-mono text-[11px] text-dim')}>
+              node ? 'h-[68px] w-[128px] rounded-ui-lg px-2.5 pt-1.5 text-left' : 'h-7 w-[46px] rounded-full text-center text-[12px] text-dim')}>
             {node ? <>
+              <span aria-hidden="true" className={cn('dither-tail absolute inset-x-0 top-0 h-1.5 [--tail:84px]', current === id ? 'text-accent' : gated ? 'text-warn' : 'text-run')} />
               <span className="flex items-center justify-between gap-1 text-[13px] font-semibold">
                 <span className="truncate">{name(id)}</span>
                 {gated && <span aria-label="Human gate" className="text-warn"><Icon icon="user" size={14} /></span>}
               </span>
               <span className="flex items-center gap-1.5 text-xs text-dim"><Icon icon="bot" size={13} className="shrink-0" /><span className="truncate">{title(node.worker)}</span></span>
-              {modelName && <span className="block truncate text-[10px] text-ember-400">{modelName}</span>}
+              {modelName && <span className="block truncate text-[11px] text-ember-400">{modelName}</span>}
             </> : name(id)}
           </button>
         })}

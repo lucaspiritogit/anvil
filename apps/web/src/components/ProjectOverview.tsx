@@ -3,6 +3,8 @@ import { useEffect } from 'react'
 import { useStore } from '../state/store'
 import { TaskComposer } from './TaskComposer'
 import { WorkspaceUsageLimits } from './WorkspaceUsageLimits'
+import { OverviewBackground } from './OverviewBackground'
+import { RecentSessions } from './RecentSessions'
 import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
 import { cn } from '../ui'
 import type { Project } from '@anvil/protocol/types'
@@ -11,7 +13,7 @@ interface Props {
   project?: Project
 }
 
-const SPREAD = 'w-full max-w-[1040px] mx-auto'
+const SPREAD = 'w-full max-w-[840px] mx-auto'
 
 function GitAlert({ project }: { project: Project }): JSX.Element | null {
   const status = useStore((s) => s.gitStatusByProject[project.id])
@@ -38,12 +40,12 @@ function GitAlert({ project }: { project: Project }): JSX.Element | null {
       className={cn(
         'flex gap-4 items-center justify-between px-[18px] py-3.5 mb-6',
         'max-[700px]:mb-4 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-3 max-[700px]:px-4',
-        'text-warn-text bg-warn-tint border border-warn/35'
+        'rounded-ui-xl text-warn-text bg-warn-tint border border-warn/35'
       )}
       role="status"
     >
       <div className="flex flex-col gap-[3px]">
-        <strong className="font-mono text-[13px] font-semibold"><span aria-hidden="true">▲ </span>This project is not using Git</strong>
+        <strong className="text-[13px] font-semibold"><span aria-hidden="true">▲ </span>This project is not using Git</strong>
         <span className="text-xs text-dim">{detail}</span>
         {error && <span className="text-xs text-danger">{error}</span>}
       </div>
@@ -63,7 +65,8 @@ function GitAlert({ project }: { project: Project }): JSX.Element | null {
 export function ProjectOverview({ project }: Props): JSX.Element {
   const browser = useBrowserPane(`new-task:${project?.id ?? 'none'}`)
   return (
-    <div className="relative flex h-full min-h-0 min-w-0">
+    <div data-theme="dark" className="relative isolate flex h-full min-h-0 min-w-0 bg-canvas text-fg">
+      <OverviewBackground />
       <div
         data-testid="project-overview"
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
@@ -76,8 +79,9 @@ export function ProjectOverview({ project }: Props): JSX.Element {
             <div className={cn(SPREAD, 'flex-none max-[700px]:py-2')}>
               {project && <GitAlert project={project} />}
               <TaskComposer key={project?.id ?? 'no-project'} />
+              <RecentSessions />
             </div>
-            <div className="flex min-w-0 flex-[1_1_0] items-end max-[700px]:pt-2">
+            <div className="flex min-w-0 flex-[1_1_0] items-end pb-4 pt-4">
               <div aria-hidden="true" className="h-10 w-0 flex-none max-[700px]:hidden" />
               <WorkspaceUsageLimits className="min-w-0 flex-1" />
             </div>

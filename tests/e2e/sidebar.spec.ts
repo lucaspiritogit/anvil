@@ -121,14 +121,13 @@ test('Factories protects drafts and returns to the workspace on close', async ({
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('the sidebar has an icon-only + button, quiet search and / focuses search without stealing typing', async ({ page }) => {
+test('the sidebar has a named New task row, quiet search and / focuses search without stealing typing', async ({ page }) => {
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')
   const search = sidebar.getByRole('searchbox', { name: 'Search tasks' })
   const sessionsNav = sidebar.getByRole('navigation', { name: 'Sessions and tasks' })
   const newTask = sidebar.getByRole('button', { name: 'New task', exact: true })
-  await expect(newTask).toHaveText('+')
-  await expect(newTask.locator('[aria-hidden="true"]')).toBeVisible()
+  await expect(newTask).toContainText('New task')
   await expect(newTask).toHaveAttribute('title', 'New task')
   await expect(sessionsNav.getByRole('button', { name: 'New session' })).toBeVisible()
   await expect(sessionsNav.getByText('Long-lived chats that start tasks for you.')).toBeVisible()
@@ -154,13 +153,11 @@ test('the sidebar has an icon-only + button, quiet search and / focuses search w
   await expect(page.getByRole('textbox', { name: 'Task prompt' })).toBeFocused()
 })
 
-test('the footer shows Board, Analytics and Settings as icon-only buttons', async ({ page }) => {
+test('the sidebar names Board, Analytics and Settings', async ({ page }) => {
   await page.goto(fixture)
   const sidebar = page.locator('aside[aria-label="Task sidebar"]')
-  for (const [name, glyph] of Object.entries({ Board: '#', Analytics: '∑', Settings: '⚙' })) {
-    const button = sidebar.getByRole('button', { name, exact: true })
-    await expect(button).toHaveText(glyph)
-    await expect(button.locator('[aria-hidden="true"]')).toBeVisible()
+  for (const name of ['Board', 'Analytics', 'Settings']) {
+    await expect(sidebar.getByRole('button', { name, exact: true })).toHaveText(name)
   }
   await sidebar.getByRole('button', { name: 'Board', exact: true }).click()
   await expect(sidebar.getByRole('button', { name: 'Board', exact: true })).toHaveAttribute('aria-current', 'page')

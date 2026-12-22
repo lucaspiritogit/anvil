@@ -183,7 +183,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
 
   const reload = () => guard(() => load(item?.id))
   return <dialog ref={dialogRef} aria-labelledby="factories-title"
-    className="m-auto max-h-[calc(100dvh-48px)] w-[min(1024px,calc(100vw-64px))] max-w-none overflow-hidden border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:max-h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
+    className="m-auto max-h-[calc(100dvh-48px)] w-[min(1024px,calc(100vw-64px))] max-w-none overflow-hidden rounded-ui-xl border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:max-h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
     onCancel={event => {
       if (event.target !== event.currentTarget) return
       event.preventDefault()
@@ -194,17 +194,17 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
       const bounds = event.currentTarget.getBoundingClientRect()
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) close()
     }}>
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-raised px-4">
-      <Icon icon="layers" size={16} className="shrink-0 text-accent" />
-      <h1 id="factories-title" className="font-mono text-sm font-semibold">Factories</h1>
-      <span className="ml-auto truncate font-mono text-[11px] text-dim">{workspaceName} · {library?.active ? 'Active factory: ' + (active?.name ?? library.active) : 'No active factory'}</span>
-      <kbd aria-hidden="true" className="border border-line-strong px-1.5 font-mono text-[10px] text-dim max-[600px]:hidden">esc</kbd>
+    <header className="flex h-14 shrink-0 items-center gap-3 px-5">
+      <Icon icon="waypoints" size={18} className="shrink-0 text-accent" />
+      <h1 id="factories-title" className="text-[17px] font-semibold tracking-[-0.01em]">Factories</h1>
+      <span className="ml-auto truncate text-[12.5px] text-dim">{workspaceName} · {library?.active ? 'Active factory: ' + (active?.name ?? library.active) : 'No active factory'}</span>
+      <kbd aria-hidden="true" className="rounded-ui-xs border border-line-strong px-1.5 font-mono text-[10px] text-dim max-[600px]:hidden">esc</kbd>
       <button type="button" aria-label="Close factories" onClick={close}
         className="grid size-7 shrink-0 place-items-center text-dim hover:bg-hover hover:text-fg focus-visible:outline-accent">
         <Icon icon="x" size={16} />
       </button>
     </header>
-    <section aria-label="Factory library" className="min-h-0 overflow-y-auto overscroll-contain p-5 text-xs max-[600px]:p-3" onKeyDown={event => {
+    <section aria-label="Factory library" className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-5 text-xs max-[600px]:px-3" onKeyDown={event => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         save()
@@ -226,12 +226,12 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
       </div>
       {library?.active && (!active || active.error) && <p className="mb-2 text-warn">Active factory {library.active} is {active ? 'invalid' : 'missing'}.</p>}
       {error && <p role="alert" className="mb-2 whitespace-pre-wrap break-words bg-danger-tint p-3 text-danger-text">{error}</p>}
-      {item ? <div className="border border-line bg-raised" inert={busy}>
-        <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-3">
+      {item ? <div className="overflow-hidden rounded-ui-xl border border-line bg-raised" inert={busy}>
+        <div className="flex min-h-10 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line px-2 py-1.5">
           {['Workflow', 'Files'].map((label, index) => {
             const current = Boolean(source) === Boolean(index)
-            return <button key={label} aria-pressed={current} className={cn(action, 'h-10 border-b-2 focus-visible:outline-accent',
-              current ? 'border-accent text-fg' : 'border-transparent text-dim hover:text-fg')}
+            return <button key={label} aria-pressed={current} className={cn(action, 'h-7 rounded-ui-md px-2.5 focus-visible:outline-accent',
+              current ? 'bg-hover text-fg' : 'text-dim hover:bg-overlay hover:text-fg')}
               onClick={() => { if (!current) setSource(index ? { path: Object.hasOwn(files, lastPath) ? lastPath : 'factory.yaml' } : undefined) }}>
               <Icon icon={index ? 'folder' : 'waypoints'} size={14} />{label}
             </button>

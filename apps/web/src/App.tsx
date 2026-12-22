@@ -1,9 +1,8 @@
 import { TerminalDock, type TerminalDockSummary } from './components/TerminalDock'
-import { StatusBar } from './components/StatusBar'
+import { WorkspaceBar } from './components/WorkspaceBar'
 import type { JSX } from 'react'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppSkeleton } from './components/AppSkeleton'
-import { OverviewBackground } from './components/OverviewBackground'
 import { Sidebar } from './components/Sidebar'
 import { Workspace } from './components/Workspace'
 import { DEFAULT_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
@@ -320,13 +319,12 @@ export function App(): JSX.Element {
     <>
       <div
         className={cn(
-          'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
+          'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden bg-void transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
           sidebarCollapsed
             ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
             : 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1'
         )}
       >
-        <OverviewBackground />
         {mobileNavigation && mobileNavigationOpen && (
           <button
             type="button"
@@ -345,16 +343,16 @@ export function App(): JSX.Element {
           />
         </div>
         <div ref={workspaceRef} tabIndex={-1} aria-hidden={mobileNavigation && mobileNavigationOpen || undefined}
-          className={'relative flex min-w-0 min-h-0 flex-col outline-none'}
+          className={cn('relative flex min-w-0 min-h-0 flex-col pr-2 pb-2 outline-none max-[700px]:p-0', sidebarCollapsed && 'pl-2')}
           inert={switching || (mobileNavigation && mobileNavigationOpen)}>
-          <div className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} mobileNavigation={mobileNavigation}
-            mobileNavigationOpen={mobileNavigationOpen} navigationButtonRef={mobileNavigationButtonRef} onToggleNavigation={toggleNavigation} /></div>
+          <WorkspaceBar mobileNavigation={mobileNavigation} navigationOpen={mobileNavigation && mobileNavigationOpen}
+            navigationHidden={mobileNavigation || sidebarCollapsed} navigationButtonRef={mobileNavigationButtonRef} onToggleNavigation={toggleNavigation}
+            terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />
+          <div className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} /></div>
           {terminalCreated && <TerminalDock key={`${workspaceId}:${projectId ?? ''}`} projectId={projectId ?? undefined}
             projectName={projectId ? activeProject?.name ?? 'project' : '~'} task={terminalTask} open={terminalOpen}
             onCollapse={() => setTerminalOpen(false)} onSummary={setTerminalSummary}
             onCloseAll={() => { setTerminalOpen(false); setTerminalCreated(false) }} />}
-          <StatusBar projectName={projectId ? activeProject?.name ?? 'project' : 'no project'}
-            terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />
           {taskMenu && <TaskContextMenu key={`${taskMenu.taskId}:${taskMenu.x}:${taskMenu.y}`} />}
         </div>
         {(settingsOpen || factoriesOpen) && <div className="contents" inert={switching}>

@@ -64,15 +64,15 @@ const toolbarButton =
 
 export const toolbar = {
   icon: `${toolbarButton} w-6`,
-  action: `${toolbarButton} px-2 text-[11px] font-medium`,
-  toggle: `${toolbarButton} px-2 font-mono text-[11px]`
+  action: `${toolbarButton} px-2 text-[12px] font-medium`,
+  toggle: `${toolbarButton} px-2 text-[12px]`
 }
 
 export const btn = {
   primary:
-    'px-3.5 py-[7px] font-semibold whitespace-nowrap bg-accent text-canvas transition-[filter,background-color] duration-[120ms] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-overlay disabled:text-faint disabled:cursor-not-allowed',
-  ghost: 'px-3 py-[7px] border border-line-strong bg-overlay text-fg transition-colors duration-[120ms] enabled:hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:text-faint disabled:cursor-not-allowed',
-  danger: 'px-3 py-[5px] border border-danger/35 bg-danger-tint text-danger-text transition-colors duration-[120ms] enabled:hover:border-danger/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 disabled:cursor-not-allowed',
+    'rounded-ui-lg px-3.5 py-[7px] font-semibold whitespace-nowrap bg-accent text-canvas transition-[filter,background-color] duration-[120ms] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-overlay disabled:text-faint disabled:cursor-not-allowed',
+  ghost: 'rounded-ui-lg px-3 py-[7px] border border-line-strong bg-overlay text-fg transition-colors duration-[120ms] enabled:hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:text-faint disabled:cursor-not-allowed',
+  danger: 'rounded-ui-lg px-3 py-[5px] border border-danger/35 bg-danger-tint text-danger-text transition-colors duration-[120ms] enabled:hover:border-danger/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 disabled:cursor-not-allowed',
   icon: 'size-[22px] text-[15px] leading-none text-dim hover:text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent',
   text: 'text-xs text-ember-400 hover:text-ember-300'
 }
@@ -87,23 +87,23 @@ const CONTROL =
 
 export const field = {
   wrap: 'block mb-3',
-  label: 'block mb-[6px] font-mono text-[11px] font-medium tracking-[0.12em] uppercase text-dim',
+  label: 'block mb-[6px] text-[13px] font-medium text-soft',
   hint: 'block mt-1.5 text-xs text-dim',
   control: CONTROL,
-  sized: `${CONTROL} px-2.5 py-2`,
+  sized: `${CONTROL} px-3 py-2`,
   textarea: `${CONTROL} px-2.5 py-2 resize-y font-mono text-[13px]`
 }
 
 export const modal = {
   backdrop: 'fixed inset-0 z-[100] grid place-items-center bg-void/75',
   /** Width is the caller's, so the three sizes never overlap. */
-  panel: 'max-h-[88vh] p-5 overflow-y-auto bg-overlay border border-line-strong',
+  panel: 'rounded-ui-xl max-h-[88vh] p-5 overflow-y-auto bg-overlay border border-line-strong',
   width: {
     narrow: 'w-[min(440px,92vw)]',
     normal: 'w-[min(560px,92vw)]',
     wide: 'w-[min(720px,94vw)]'
   },
-  title: 'mb-4 font-mono text-base font-semibold tracking-[-0.01em]',
+  title: 'mb-4 text-base font-semibold tracking-[-0.01em]',
   copy: 'mb-3.5 text-[13px] leading-normal text-dim',
   actions: 'flex gap-2.5 items-center justify-between mt-[18px]',
   section: 'pt-1.5 mt-1.5 border-t border-line',
