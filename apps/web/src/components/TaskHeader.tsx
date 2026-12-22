@@ -61,7 +61,7 @@ export function TaskStatusPill({ task }: { task: Task }): JSX.Element {
   return (
     <span title={style.label} className={cn('inline-flex h-[22px] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium', style.tint, style.text)}>
       {kind === 'running'
-        ? <StatusGlyph glyph="running" className="shrink-0 text-[12px]" />
+        ? <StatusGlyph glyph="running" size={13} />
         : <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', style.bg)} />}
       <span className="min-w-0 truncate">{style.label}</span>
     </span>

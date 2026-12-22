@@ -1,22 +1,24 @@
-import type { JSX, MouseEvent } from 'react'
+import type { JSX, MouseEvent, ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canSettleTask } from '@anvil/protocol/task-settlement'
+import { canSettleTask, isTaskSettled, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen, taskActivityAt } from '@anvil/protocol/task-review'
-import { Icon } from '../icons'
+import { Icon, type IconName } from '../icons'
+import { activePins, useSessionPins } from '../state/session-pins'
 import { useStore } from '../state/store'
 import { useToasts } from '../state/toasts'
 import { taskName } from '../task-name'
 import { btn, cn, modal } from '../ui'
 
-export function openTaskContextMenu(event: MouseEvent<HTMLElement>, taskId: string): void {
+export function openTaskContextMenu(event: MouseEvent<HTMLElement>, taskId: string, onNavigate?: () => void): void {
   event.preventDefault()
   event.stopPropagation()
   event.currentTarget.focus()
   const bounds = event.currentTarget.getBoundingClientRect()
   useStore.getState().setTaskMenu({
     taskId,
-    x: event.clientX || bounds.left,
-    y: event.clientY || bounds.bottom
+    x: event.type === 'click' ? bounds.left : event.clientX || bounds.left,
+    y: event.type === 'click' ? bounds.bottom + 4 : event.clientY || bounds.bottom,
+    onNavigate
   })
 }
 
@@ -26,6 +28,11 @@ export function TaskContextMenu(): JSX.Element | null {
   const setTaskMenu = useStore((state) => state.setTaskMenu)
   const deleteTask = useStore((state) => state.deleteTask)
   const settleTask = useStore((state) => state.settleTask)
+  const unarchiveTask = useStore((state) => state.unarchiveTask)
+  const showBoard = useStore((state) => state.showBoard)
+  const tasks = useStore((state) => state.tasks)
+  const scoped = useStore((state) => state.view.kind === 'board' && state.view.sessionId === menu?.taskId)
+  const savedPins = useSessionPins((state) => state.byWorkspace[task?.workspaceId ?? ''])
   const seenAt = useStore((state) => state.taskSeenAt[menu?.taskId ?? ''])
   const [custom, setCustom] = useState(false)
   const previousFocus = useRef(document.activeElement)
@@ -48,7 +55,7 @@ export function TaskContextMenu(): JSX.Element | null {
     const bounds = element.getBoundingClientRect()
     element.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - bounds.width - 8))}px`
     element.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - bounds.height - 8))}px`
-    element.querySelector('button')?.focus()
+    element.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus()
   }, [menu, confirming, custom])
 
   useEffect(() => {
@@ -67,7 +74,7 @@ export function TaskContextMenu(): JSX.Element | null {
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
-        const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+        const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])]
         const index = items.indexOf(document.activeElement as HTMLElement)
         items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
       }
@@ -105,7 +112,6 @@ export function TaskContextMenu(): JSX.Element | null {
   }
   const unread = isTaskFinishedUnseen(task, seenAt)
   const snoozed = (task.triage?.snoozedUntil ?? 0) > Date.now()
-  const item = 'block w-full px-3 py-1.5 text-left text-soft hover:bg-hover focus:bg-hover focus:outline-none'
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)
   tomorrow.setHours(9, 0, 0, 0)
@@ -131,10 +137,22 @@ export function TaskContextMenu(): JSX.Element | null {
     </dialog>
   )
 
+  const archived = isTaskSettled(task)
+  const deadline = settlementDeadline(task)
+  const session = task.kind === 'session'
+  const pins = activePins(savedPins ?? [], tasks)
+  const pinned = pins.includes(task.id)
+  const hasChildren = session && tasks.some((item) => item.parentTaskId === task.id)
+  const navigate = (action: () => void): void => {
+    setTaskMenu(null)
+    action()
+    menu.onNavigate?.()
+  }
   const archive = (): void => {
     setTaskMenu(null)
-    settleTask(task.id).catch((cause: unknown) => {
-      useToasts.getState().show({ id: `archive-${task.id}`, title: `Could not archive ${taskName(task)}`, body: cause instanceof Error ? cause.message : String(cause) })
+    const change = archived ? unarchiveTask : settleTask
+    change(task.id).catch((cause: unknown) => {
+      useToasts.getState().show({ id: `archive-${task.id}`, title: `Could not ${archived ? 'unarchive' : 'archive'} ${taskName(task)}`, body: cause instanceof Error ? cause.message : String(cause) })
     })
   }
 
@@ -188,37 +206,57 @@ export function TaskContextMenu(): JSX.Element | null {
       className="fixed z-[110] max-h-[calc(100dvh-16px)] min-w-36 overflow-y-auto rounded-ui-md p-1 text-[13px] bg-overlay border border-line-strong shadow-md"
       style={{ left: menu.x, top: menu.y }}
     >
-      {task.settledAt === undefined && <div className="mb-1 border-b border-line pb-1">
-        {task.deliveryStatus === 'reviewable' && <button role="menuitem" className={item} onClick={() => {
-          setTaskMenu(null)
+      {session && task.settledAt === undefined && <MenuGroup>
+        <MenuItem icon={pinned ? 'pin-off' : 'pin'} disabled={!pinned && pins.length === 9}
+          title={!pinned && pins.length === 9 ? 'Unpin a session first' : undefined}
+          onClick={() => {
+            setTaskMenu(null)
+            useSessionPins.getState().toggle(task, tasks)
+          }}>{pinned ? 'Unpin session' : 'Pin session'}</MenuItem>
+        {hasChildren && <MenuItem icon="square-kanban" onClick={() => navigate(() => showBoard(scoped ? undefined : task.id))}>
+          {scoped ? 'Show all tasks on the board' : 'Show its tasks on the board'}
+        </MenuItem>}
+      </MenuGroup>}
+      {task.settledAt === undefined && <MenuGroup>
+        {task.deliveryStatus === 'reviewable' && <MenuItem icon="file-diff" onClick={() => navigate(() => {
           const { view, openTask } = useStore.getState()
           if (view.kind === 'task' && view.taskId === task.id) document.getElementById('task-tab-changes')?.click()
           else void openTask(task.id, 'changes')
-        }}>Review changes</button>}
+        })}>Review changes</MenuItem>}
         {(task.status === 'succeeded' || task.status === 'failed') &&
-          <button role="menuitem" className={item} onClick={() => triage({ read: unread })}>{unread ? 'Mark as read' : 'Mark as unread'}</button>}
-        {snoozed ? <button role="menuitem" className={item} onClick={() => triage({ snoozedUntil: 0 })}>Unsnooze</button> : <>
-          <button role="menuitem" className={item} onClick={() => triage({ snoozedUntil: Date.now() + 3600000 })}>Snooze for 1 hour</button>
-          <button role="menuitem" className={item} onClick={() => triage({ snoozedUntil: tomorrow.getTime() })}>Snooze until tomorrow at 9</button>
-          <button role="menuitem" className={item} onClick={() => setCustom(true)}>Snooze until…</button>
+          <MenuItem icon={unread ? 'mail-open' : 'mail'} onClick={() => triage({ read: unread })}>{unread ? 'Mark as read' : 'Mark as unread'}</MenuItem>}
+        {snoozed ? <MenuItem icon="alarm-clock-off" onClick={() => triage({ snoozedUntil: 0 })}>Unsnooze</MenuItem> : <>
+          <MenuItem icon="alarm-clock" onClick={() => triage({ snoozedUntil: Date.now() + 3600000 })}>Snooze for 1 hour</MenuItem>
+          <MenuItem onClick={() => triage({ snoozedUntil: tomorrow.getTime() })}>Snooze until tomorrow at 9</MenuItem>
+          <MenuItem onClick={() => setCustom(true)}>Snooze until…</MenuItem>
         </>}
-      </div>}
-      {canSettleTask(task) && <button
-        role="menuitem"
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-soft hover:bg-hover focus:bg-hover focus:outline-none"
-        onClick={archive}
-      >
-        <Icon icon="archive" size={16} className="shrink-0" aria-hidden="true" />
-        Archive
-      </button>}
-      <button
-        role="menuitem"
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-danger hover:bg-hover focus:bg-hover focus:outline-none"
-        onClick={() => setConfirming(true)}
-      >
-        <Icon icon="trash" size={16} className="shrink-0" aria-hidden="true" />
-        Delete
-      </button>
+      </MenuGroup>}
+      {(archived || canSettleTask(task)) && <MenuItem icon={archived ? 'archive-restore' : 'archive'} onClick={archive}
+        title={!archived && deadline !== undefined ? `Archives automatically ${new Date(deadline).toLocaleString()}` : undefined}>
+        {archived ? 'Unarchive' : 'Archive'}
+      </MenuItem>}
+      <MenuItem icon="trash" danger onClick={() => setConfirming(true)}>Delete</MenuItem>
     </div>
+  )
+}
+
+function MenuGroup({ children }: { children: ReactNode }): JSX.Element {
+  return <div role="group" className="mb-1 border-b border-line pb-1">{children}</div>
+}
+
+function MenuItem({ icon, danger, disabled, title, onClick, children }: {
+  icon?: IconName
+  danger?: boolean
+  disabled?: boolean
+  title?: string
+  onClick: () => void
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <button type="button" role="menuitem" title={title} disabled={disabled} onClick={onClick}
+      className={cn('flex w-full items-center gap-2.5 rounded-ui-sm px-2.5 py-1.5 text-left hover:bg-hover focus:bg-hover focus:outline-none disabled:opacity-45', danger ? 'text-danger' : 'text-soft hover:text-fg focus:text-fg')}>
+      <span className="grid size-4 shrink-0 place-items-center">{icon && <Icon icon={icon} size={15} aria-hidden="true" />}</span>
+      {children}
+    </button>
   )
 }

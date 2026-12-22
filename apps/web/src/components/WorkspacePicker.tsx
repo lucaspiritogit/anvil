@@ -208,7 +208,7 @@ export function WorkspacePicker(): JSX.Element {
                 onClick={() => { if (current) { setOpen(false); restoreFocus() } else void choose(workspace.id) }}>
                 <WorkspaceAvatar workspace={workspace} />
                 <span className="flex-1 truncate">{workspace.name}</span>
-                {current && <SidebarGlyph icon="done" size={15} className="shrink-0 text-accent" />}
+                {current && <SidebarGlyph icon="check" size={15} className="shrink-0 text-accent" />}
               </button>
               <button type="button" className={cn(item, 'mr-1 size-7 justify-center text-dim hover:text-fg')}
                 aria-label={`Actions for ${workspace.name}`} aria-expanded={expanded}

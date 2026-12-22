@@ -55,14 +55,12 @@ function SidebarItem({ id, index, reviewedAt, children }: {
   return <li ref={row} data-task-id={id}>{children}</li>
 }
 
-export function SidebarTreeList({ tree, narrowing, onNewSession, collapsed, onToggleSession, scope, onToggleScope, snapshots, now, view, onNavigate }: {
+export function SidebarTreeList({ tree, narrowing, onNewSession, collapsed, onToggleSession, snapshots, now, view, onNavigate }: {
   tree: SidebarTree
   narrowing: boolean
   onNewSession?: () => void
   collapsed: ReadonlySet<string>
   onToggleSession: (sessionId: string) => void
-  scope: string | null
-  onToggleScope: (sessionId: string) => void
   snapshots: ReadonlyMap<string, TaskIssueSnapshot | null>
   now: number
   view: CenterView
@@ -93,14 +91,11 @@ export function SidebarTreeList({ tree, narrowing, onNewSession, collapsed, onTo
                 <SidebarSessionRow
                   group={group}
                   pin={ids.indexOf(group.session.id) + 1}
-                  full={ids.length === 9}
                   machineName={machineName(group.session.machineId)}
                   now={now}
                   active={activeId === group.session.id}
                   expanded={expanded}
                   onToggle={onToggleSession}
-                  scoped={scope === group.session.id}
-                  onToggleScope={onToggleScope}
                   onNavigate={onNavigate}
                 />
                 {expanded && group.children.length > 0 && (

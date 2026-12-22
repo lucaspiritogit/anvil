@@ -12,10 +12,9 @@ function apply(theme: Theme): void {
   document.documentElement.dataset.theme = theme
 }
 
-export const useTheme = create<{ theme: Theme; toggle: () => void }>((set, get) => ({
+export const useTheme = create<{ theme: Theme; setTheme: (theme: Theme) => void }>((set) => ({
   theme: storedTheme(),
-  toggle: () => {
-    const theme = get().theme === 'dark' ? 'light' : 'dark'
+  setTheme: (theme) => {
     try { window.localStorage.setItem(STORAGE_KEY, theme) } catch {}
     apply(theme)
     set({ theme })

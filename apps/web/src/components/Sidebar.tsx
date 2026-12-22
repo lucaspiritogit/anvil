@@ -2,7 +2,6 @@ import type { JSX, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SidebarGlyph } from './SidebarGlyph'
 import { useStore } from '../state/store'
-import { useTheme } from '../state/theme'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
@@ -114,8 +113,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const openNewSession = useStore((state) => state.openNewSession)
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useStore((state) => state.toggleSidebar)
-  const theme = useTheme((state) => state.theme)
-  const toggleTheme = useTheme((state) => state.toggle)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<SidebarFilter>('all')
   const [collapsed, setCollapsed] = useState(readCollapsed)
@@ -143,14 +140,11 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
     return next
   }), [])
   const reviewCount = useMemo(() => tasks.filter(isShipQueueTask).length, [tasks])
-  const scope = view.kind === 'board' ? view.sessionId ?? null : null
   const navigate = (show: () => void): void => {
     show()
     if (mobileNavigation) onNavigate()
   }
-  const toggleScope = (taskId: string): void => navigate(() => showBoard(scope === taskId ? undefined : taskId))
   const sidebarHidden = mobileNavigation ? !mobileNavigationOpen : sidebarCollapsed
-  const themeLabel = theme === 'dark' ? 'Use light theme' : 'Use dark theme'
 
   return (
     <aside
@@ -179,13 +173,9 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
             {reviewCount}
           </button>
         )}
-        <button type="button" className={cn(ICON_BUTTON, 'no-drag', reviewCount > 0 ? 'ml-1' : 'ml-auto')}
-          aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
-          <SidebarGlyph icon={theme === 'dark' ? 'light' : 'dark'} size={16} />
-        </button>
         <button
           ref={mobileNavigation ? mobileNavigationCloseRef : undefined}
-          className={cn(ICON_BUTTON, 'no-drag')}
+          className={cn(ICON_BUTTON, 'no-drag', reviewCount > 0 ? 'ml-1' : 'ml-auto')}
           aria-label={mobileNavigation ? 'Close navigation' : 'Collapse sidebar'}
           title={mobileNavigation ? 'Close navigation' : 'Collapse sidebar'}
           aria-controls="task-sidebar"
@@ -227,8 +217,6 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           narrowing={Boolean(query) || filter !== 'all'}
           collapsed={collapsed}
           onToggleSession={toggleSession}
-          scope={scope}
-          onToggleScope={toggleScope}
           snapshots={snapshots}
           now={now}
           view={view}

@@ -3,18 +3,17 @@ import { memo, useEffect, useState } from 'react'
 import { SidebarGlyph } from './SidebarGlyph'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
-import { canSettleTask, isTaskSettled, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
 import { sessionAsksQuestion } from '@anvil/protocol/task-sessions'
 import { useStore } from '../state/store'
 import { cancelTaskIntent, intendToOpenTask } from '../state/task-prefetch'
 import { taskName } from '../task-name'
-import { useSessionPins } from '../state/session-pins'
 import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { SidebarCardDither } from './SidebarCardDither'
+import { StatusGlyph } from './StatusGlyph'
 import { SessionSwatch } from './SessionArt'
 import { useTheme } from '../state/theme'
 import { describeModel } from '../model-options'
@@ -45,7 +44,7 @@ export function StatusMarker({ status, kind, landing = false, label }: {
   return (
     <span role="img" aria-label={name} title={name} className="flex size-[18px] shrink-0 items-center justify-center">
       <SidebarGlyph icon={status} size={16}
-        className={cn(landing ? 'text-ember-400' : style.text, status === 'running' && 'motion-safe:animate-breathe')} />
+        className={cn(landing ? 'text-ember-400' : style.text, status === 'running' && 'motion-safe:animate-spin')} />
     </span>
   )
 }
@@ -64,7 +63,7 @@ function useLanding(taskId: string): boolean {
   return landing
 }
 
-function RowShell({ task, noun, active, machineName, project, landing, className, leading, actions, onNavigate, children }: {
+function RowShell({ task, noun, active, machineName, project, landing, className, leading, onNavigate, children }: {
   task: Task
   noun: 'session' | 'task'
   active: boolean
@@ -73,38 +72,20 @@ function RowShell({ task, noun, active, machineName, project, landing, className
   landing: boolean
   className: string
   leading?: ReactNode
-  actions?: ReactNode
   onNavigate?: () => void
   children: ReactNode
 }): JSX.Element {
   const openTask = useStore((state) => state.openTask)
   const theme = useTheme((state) => state.theme)
-  const archived = isTaskSettled(task)
-  const toggleArchive = useStore((state) => archived ? state.unarchiveTask : state.settleTask)
+  const menuOpen = useStore((state) => state.taskMenu?.taskId === task.id)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
   const markTaskSeen = useStore((state) => state.markTaskSeen)
   const finishedUnseen = isTaskFinishedUnseen(task, seenAt)
-  const [updating, setUpdating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const eligible = archived || canSettleTask(task)
-  const deadline = settlementDeadline(task)
 
   useEffect(() => {
     if (active && finishedUnseen && task.triage?.seenAt !== 0) markTaskSeen(task.id)
   }, [active, finishedUnseen, markTaskSeen, task.id, task.triage?.seenAt])
-
-  const changeArchiveStatus = async (): Promise<void> => {
-    if (updating) return
-    setUpdating(true)
-    setError(null)
-    try {
-      await toggleArchive(task.id)
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setUpdating(false)
-    }
-  }
 
   const model = task.model ? `${task.agentLabel} · ${describeModel(task.model, task.agentId).name}` : task.agentLabel
   const title = [
@@ -148,36 +129,27 @@ function RowShell({ task, noun, active, machineName, project, landing, className
         onPointerEnter={active ? undefined : () => intendToOpenTask(task.id)}
         onPointerLeave={cancelTaskIntent}
         onFocus={active ? undefined : () => intendToOpenTask(task.id)}
-        onContextMenu={(event) => openTaskContextMenu(event, task.id)}
+        onContextMenu={(event) => openTaskContextMenu(event, task.id, onNavigate)}
         title={title}
       >
         {children}
       </button>
-      <span className={cn('absolute right-1.5 top-1 z-20 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100 [@media(hover:none)]:opacity-100')}>
-        {actions}
-        {!archived && <button
-          type="button"
-          aria-label={`Inbox actions for ${taskName(task)}`}
-          title="Inbox actions"
-          aria-haspopup="menu"
-          className="grid size-6 place-items-center rounded-ui-sm border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:text-fg focus-visible:text-fg"
-          onClick={(event) => openTaskContextMenu(event, task.id)}
-        >•••</button>}
-        {eligible && (
-          <button
-            aria-label={`${archived ? 'Unarchive' : 'Archive'} ${noun}: ${taskName(task)}`}
-            title={archived ? `Unarchive ${noun}` : deadline === undefined ? `Archive ${noun}` : `Archive now. Archives automatically ${new Date(deadline).toLocaleString()}.`}
-            className={cn(
-              'grid place-items-center rounded-ui-sm border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent disabled:opacity-50',
-              archived ? 'h-6 px-2 text-xs font-medium text-fg' : 'size-6'
-            )}
-            disabled={updating}
-            onClick={() => void changeArchiveStatus()}
-          >
-            {archived ? 'Unarchive' : <SidebarGlyph icon="archive" size={14} />}
-          </button>
+      <button
+        type="button"
+        aria-label={`Actions for ${taskName(task)}`}
+        title="Actions"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        data-row-actions
+        className={cn(
+          'absolute right-1.5 z-20 grid size-6 place-items-center rounded-ui-sm text-dim transition-opacity hover:bg-overlay hover:text-fg focus-visible:opacity-100 focus-visible:outline focus-visible:outline-accent group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+          noun === 'session' ? 'top-1.5' : 'top-1',
+          menuOpen ? 'bg-overlay text-fg opacity-100' : 'opacity-0'
         )}
-      </span>
+        onClick={(event) => openTaskContextMenu(event, task.id, onNavigate)}
+      >
+        <SidebarGlyph icon="more" size={16} />
+      </button>
       {error && (
         <p role="alert" className="relative z-10 border-t border-danger/30 bg-danger-tint/70 px-3 py-1.5 text-xs text-danger-text">
           {error}
@@ -193,7 +165,7 @@ function RowTime({ task, now, active }: { task: Task; now: number; active: boole
   const wake = task.triage?.snoozedUntil
   return (
     <span className={cn(
-      'flex shrink-0 items-center gap-1.5 font-mono text-[12px] leading-5 tabular-nums transition-opacity',
+      'flex min-w-6 shrink-0 items-center justify-end gap-1.5 font-mono text-[12px] leading-5 tabular-nums transition-opacity',
       active ? 'text-soft' : 'text-dim',
       'group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0'
     )}>
@@ -259,17 +231,14 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
   )
 })
 
-export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, group, machineName, now, active, expanded, onToggle, scoped, onToggleScope, onNavigate }: {
+export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, machineName, now, active, expanded, onToggle, onNavigate }: {
   pin: number
-  full: boolean
   group: SidebarTreeSession
   machineName: string
   now: number
   active: boolean
   expanded: boolean
   onToggle: (sessionId: string) => void
-  scoped: boolean
-  onToggleScope: (sessionId: string) => void
   onNavigate?: () => void
 }): JSX.Element {
   const { session: task, project, status, totalChildren, runningChildren, attention } = group
@@ -314,38 +283,14 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
           <SidebarGlyph icon="expand" size={13} className={cn('transition-transform duration-[120ms] motion-reduce:transition-none', expanded && 'rotate-90')} />
         </button>
       )}
-      actions={<>
-        {task.settledAt === undefined && <button type="button" disabled={!pin && full}
-          aria-label={(pin ? 'Unpin ' : 'Pin ') + name}
-          title={pin ? 'Unpin session' : full ? 'Unpin a session first' : 'Pin session for keyboard access'}
-          onClick={() => useSessionPins.getState().toggle(task, useStore.getState().tasks)}
-          className="h-6 rounded-ui-sm border border-line-strong bg-overlay px-1.5 text-xs text-dim hover:text-fg disabled:text-faint">
-          {pin ? 'Unpin' : 'Pin'}
-        </button>}
-        {totalChildren > 0 && (
-          <button
-            type="button"
-            aria-pressed={scoped}
-            aria-label={scoped ? 'Show all tasks on the board' : `Show tasks started by ${name} on the board`}
-            title={scoped ? 'Show all tasks on the board' : 'Show this session\'s tasks on the board'}
-            className={cn(
-              'grid size-6 place-items-center rounded-ui-sm border border-line-strong bg-overlay text-dim hover:border-accent/60 hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-accent',
-              scoped && 'border-accent/60 text-fg'
-            )}
-            onClick={() => onToggleScope(task.id)}
-          >
-            <SidebarGlyph icon="board" size={14} />
-          </button>
-        )}
-      </>}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
         {pin > 0 && <span className="font-mono text-xs text-accent">#{pin}</span>}
         <span role="img" aria-label={`Session · ${TASK_STATUS[status].label}`} title={`Session · ${TASK_STATUS[status].label}`}
           className={cn('relative mt-0.5 -mb-5 shrink-0 self-start', landing && 'brightness-125')}>
           <SessionSwatch id={task.id} size={28} />
-          {status !== 'idle' && <span aria-hidden="true" className="absolute -bottom-1 -right-1 grid size-3.5 place-items-center rounded-full bg-void">
-            <span className={cn('size-2 rounded-full bg-current', TASK_STATUS[status].text, status === 'running' && 'motion-safe:animate-breathe')} />
+          {status !== 'idle' && <span aria-hidden="true" className={cn('absolute -bottom-1.5 -right-1.5 grid size-[18px] place-items-center rounded-full bg-void', TASK_STATUS[status].text)}>
+            <StatusGlyph glyph={TASK_STATUS[status].glyph} size={15} />
           </span>}
         </span>
         <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', 'font-semibold text-fg')}>
@@ -356,7 +301,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, full, gr
             data-attention-badge
             title={badge.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
             aria-label={`${badge.length} ${badge.length === 1 ? 'task needs' : 'tasks need'} you`}
-            className={cn('flex h-[18px] shrink-0 items-center rounded-ui-xs px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, 'group-hover:opacity-0 group-focus-within:opacity-0')}
+            className={cn('flex h-[18px] min-w-6 shrink-0 items-center justify-center rounded-ui-xs px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, 'group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0')}
           >
             {badge.length}
           </span>

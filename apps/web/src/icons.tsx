@@ -1,10 +1,26 @@
 import type { JSX, SVGProps } from 'react'
 import anvil from './icons/anvil.svg?raw'
 import archive from './icons/archive.svg?raw'
+import pin from './icons/pin.svg?raw'
+import pinOff from './icons/pin-off.svg?raw'
+import archiveRestore from './icons/archive-restore.svg?raw'
+import mail from './icons/mail.svg?raw'
+import mailOpen from './icons/mail-open.svg?raw'
+import alarmClock from './icons/alarm-clock.svg?raw'
+import alarmClockOff from './icons/alarm-clock-off.svg?raw'
+import fileDiff from './icons/file-diff.svg?raw'
 import arrowBigUp from './icons/arrow-big-up.svg?raw'
 import arrowLeftToLine from './icons/arrow-left-to-line.svg?raw'
 import arrowRightToLine from './icons/arrow-right-to-line.svg?raw'
 import ban from './icons/ban.svg?raw'
+import sun from './icons/sun.svg?raw'
+import moon from './icons/moon.svg?raw'
+import circleCheck from './icons/circle-check.svg?raw'
+import circleX from './icons/circle-x.svg?raw'
+import circleAlert from './icons/circle-alert.svg?raw'
+import circleDashed from './icons/circle-dashed.svg?raw'
+import circleDot from './icons/circle-dot.svg?raw'
+import loaderCircle from './icons/loader-circle.svg?raw'
 import bellRing from './icons/bell-ring.svg?raw'
 import bot from './icons/bot.svg?raw'
 import users from './icons/users.svg?raw'
@@ -159,10 +175,26 @@ const prototypeArtwork = {
 const artwork = {
   anvil: body(anvil),
   archive: body(archive),
+  'pin': body(pin),
+  'pin-off': body(pinOff),
+  'archive-restore': body(archiveRestore),
+  'mail': body(mail),
+  'mail-open': body(mailOpen),
+  'alarm-clock': body(alarmClock),
+  'alarm-clock-off': body(alarmClockOff),
+  'file-diff': body(fileDiff),
   'arrow-big-up': body(arrowBigUp),
   'arrow-left-to-line': body(arrowLeftToLine),
   'arrow-right-to-line': body(arrowRightToLine),
   ban: body(ban),
+  sun: body(sun),
+  moon: body(moon),
+  'circle-check': body(circleCheck),
+  'circle-x': body(circleX),
+  'circle-alert': body(circleAlert),
+  'circle-dashed': body(circleDashed),
+  'circle-dot': body(circleDot),
+  'loader-circle': body(loaderCircle),
   'bell-ring': body(bellRing),
   bot: body(bot),
   users: body(users),

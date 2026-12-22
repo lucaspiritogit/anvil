@@ -154,7 +154,7 @@ interface AnvilState {
   setSettingsSection: (section: SettingsSectionId) => void
   setSettingsProject: (id: string) => void
   sidebarCollapsed: boolean
-  taskMenu: { taskId: string; x: number; y: number } | null
+  taskMenu: { taskId: string; x: number; y: number; onNavigate?: () => void } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
   settleTask: (taskId: string) => Promise<void>

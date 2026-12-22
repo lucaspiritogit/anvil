@@ -768,7 +768,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={outputRef} role="log" aria-label="Task output" aria-busy={!!history?.loading} tabIndex={0}
             style={{ paddingBottom: bottomInset + 16 }}
-            className="relative flex-1 min-h-0 min-w-0 px-5 overflow-y-auto overscroll-contain [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            className="relative flex-1 min-h-0 min-w-0 px-2.5 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges] [overflow-anchor:none] text-[13px] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onScroll={(event) => {
               const output = event.currentTarget
               if (visible && settlingEntry.current && output.scrollTop < entryTop.current - FOLLOW_THRESHOLD) {
@@ -786,13 +786,15 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
               if (history?.followingLatest === true && atBottom(metrics)) anchor.current = null
               else captureAnchor()
             }}>
-            <div ref={headRef} className={cn('-mx-5 flex flex-col gap-2 bg-canvas px-5 pt-3 pb-2', !conversation && 'border-b border-line')}>
+            <div ref={headRef} className={cn('-mx-2.5 bg-canvas px-2.5 pt-3 pb-2', !conversation && 'border-b border-line')}>
+              <div className={cn('flex flex-col gap-2', mode !== 'raw' && READING_COLUMN)}>
               {task.prompt && (!task.parentTaskId || embedded || mode === 'raw') && <PromptBlock text={task.prompt} ts={task.startedAt} conversation={conversation} />}
               {!conversation && <TurnHead worker={turnWorker ?? { agentId: task.agentId, model: task.model }} label={turnWorker?.label ?? task.agentLabel}
                 steps={turn.steps} live={live && !!history?.followingLatest} partial={!!history?.hasOlder} files={turn.files}
                 duration={Math.max(0, (task.endedAt ?? turn.last) - task.startedAt)} />}
+              </div>
             </div>
-            <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+            <div className={cn('relative', mode !== 'raw' && READING_COLUMN)} style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const entry = item.index > 0 && item.index <= items.length ? items[item.index - 1] : null
                 const row = entry?.type === 'row' ? entry.row : null
@@ -802,7 +804,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                 const result = row?.kind === 'tool' ? row.result : undefined
                 const mediaGroup = row ? media.groups.get(result?.id ?? rowId(row)) : undefined
                 return <div key={item.key} ref={virtualizer.measureElement} data-index={item.index}
-                  className={cn('absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pt-1.5' : item.index === items.length + 1 && 'pt-2')} style={{ transform: `translateY(${item.start - headHeight}px)` }}>
+                  className={cn('group/row absolute left-0 top-0 w-full flow-root', item.index === 0 ? 'pt-1.5' : item.index === items.length + 1 && 'pt-2')} style={{ transform: `translateY(${item.start - headHeight}px)` }}>
                   {item.index === 0 ? <>
                     {!history?.loaded && !history?.error && <div role="status" aria-label="Loading output" className="space-y-2.5 py-6">
                       {[72, 88, 54, 80, 63].map((width) => (
@@ -819,7 +821,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                   </> : item.index === items.length + 1 ? <>
                     {planIndex < 0 && approvals.map(run => reviewPlan(run))}
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
-                    {conversation && history?.followingLatest !== false && running && <div role="status" className="flex items-center gap-2 py-2 text-xs text-dim"><StreamCursor className="text-run" />Working…</div>}
+                    {conversation && history?.followingLatest !== false && running && <div role="status" className="flex items-center gap-2 px-3.5 py-2 text-xs text-dim"><StreamCursor className="text-run" />Working…</div>}
                     {!conversation && history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
                       steps={turn.steps.length} partial={!!history?.hasOlder} plan={plan} className="mb-2" />}
                   </> : conversation && row?.kind === 'event' ? <div data-event-id={row.event.id} className="group relative my-2">
@@ -828,11 +830,11 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                         {row.event.sourceTaskId && <SourceTaskLink taskId={row.event.sourceTaskId} />}
                         <PromptBlock text={row.event.text} ts={row.event.ts} conversation />
                       </>
-                      : <div className="py-2 pr-8 font-sans text-[14.5px] leading-[23px] text-fg [overflow-wrap:anywhere]">
+                      : <div className="px-3.5 pt-2 font-sans text-[15px] leading-[25px] text-fg [overflow-wrap:anywhere] [&>*+*]:mt-3.5">
                         <MessageMarkdown text={row.event.text} cwd={task.cwd} />
                         <CopyButton copied={copiedId === row.event.id} onCopy={() => copyEvent(row.event.id, row.event.text)} />
                       </div>}
-                    {mediaGroup && <MediaGroupView group={mediaGroup} animate={mediaFresh(mediaGroup)} onOpen={openMedia} className="mt-2" />}
+                    {mediaGroup && <MediaGroupView group={mediaGroup} animate={mediaFresh(mediaGroup)} onOpen={openMedia} className="mt-4 px-3.5" />}
                   </div> : entry?.type === 'fold' ? <FoldRow fold={entry} railStart={railStart} railEnd={railEnd} onToggle={toggleFold} />
                   : row && (use
                     ? <ToolRow use={use} result={result} permission={row.permission} railStart={railStart} railEnd={railEnd} cwd={task.cwd} live={live} onOpenChanges={onOpenChanges}
@@ -854,7 +856,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                       highlight={highlightId === row.event.id}
                       media={mediaGroup} mediaAnimate={mediaFresh(mediaGroup)} onOpenMedia={openMedia} />)}
                   {row?.kind === 'event' && row.event.category === 'message' && row.event.sequence !== undefined &&
-                    <div className="pl-8"><ConversationBranch task={task} sequence={row.event.sequence} /></div>}
+                    <div className={cn('transition-opacity [@media(hover:hover)]:opacity-0 group-hover/row:opacity-100 focus-within:opacity-100', conversation ? 'pl-1.5' : 'pl-7')}><ConversationBranch task={task} sequence={row.event.sequence} /></div>}
                   {runs?.get(item.index)?.map(run => <SessionRunCard key={run.id} task={run} />)}
                 </div>
               })}
@@ -1023,6 +1025,7 @@ const LINE_CLAMP: Record<number, string> = {
 }
 
 const OUTPUT_PREVIEW_LINES = 4
+const READING_COLUMN = 'mx-auto w-full max-w-[832px]'
 const STEP_INDENT = 'ml-[calc(7ch+10px)]'
 const STEP_BLOCK = 'mt-2 mb-0.5 overflow-clip rounded-ui-lg bg-raised font-mono text-xs leading-5 step-chip'
 const STEP_TOGGLE = "flex h-[26px] w-full items-center gap-2 border-t border-line px-3.5 text-left font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-accent"
@@ -1502,7 +1505,7 @@ const EventRow = memo(function EventRow({ event, expanded, cwd, copied, animate,
                 <StepTimeLabel ts={event.ts} />
               </div>
               <ClampedText text={event.text} lines={lines} expanded={expanded}
-                className="font-sans text-[14.5px] leading-[23px] text-fg [&_code]:rounded-ui-xs [&_code]:bg-overlay [&_code]:text-ember-300"
+                className="font-sans text-[15px] leading-[25px] text-fg [&>*+*]:mt-3 [&_code]:rounded-ui-xs [&_code]:bg-overlay [&_code]:text-ember-300"
                 markdown cwd={cwd} showMoreLink onToggle={toggle} onTruncated={onTruncated} />
               <CopyButton copied={copied} onCopy={() => onCopy(event.id, event.text)} />
             </section>

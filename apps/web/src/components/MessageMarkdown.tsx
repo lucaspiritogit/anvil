@@ -266,11 +266,11 @@ function splitBreaks(text: string, key: string): ReactNode[] {
 }
 
 const HEADING_CLASS: Record<number, string> = {
-  1: 'text-[15px] font-semibold',
-  2: 'text-[14px] font-semibold',
-  3: 'text-[13px] font-semibold',
-  4: 'text-[13px] font-medium',
-  5: 'text-[12px] font-medium uppercase tracking-wide',
+  1: 'text-[17px] font-semibold',
+  2: 'text-[16px] font-semibold',
+  3: 'text-[15px] font-semibold',
+  4: 'text-[14px] font-medium',
+  5: 'text-[12px] font-medium',
   6: 'text-[12px] font-medium text-dim'
 }
 
@@ -285,7 +285,7 @@ function renderBlocks(blocks: Block[], keyPrefix: string, cwd?: string): ReactNo
       case 'heading':
         return <div key={key} role="heading" aria-level={block.level} className={cn('text-fg', HEADING_CLASS[block.level])}>{renderInline(block.text, key, cwd)}</div>
       case 'code':
-        return <pre key={key} className="overflow-x-auto border border-line bg-raised px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-soft whitespace-pre">
+        return <pre key={key} className="overflow-x-auto rounded-ui-lg border border-line bg-raised px-3.5 py-2.5 font-mono text-[12.5px] leading-5 text-soft whitespace-pre">
           <code data-language={block.language || undefined}>{block.text}</code>
         </pre>
       case 'quote':
@@ -293,13 +293,13 @@ function renderBlocks(blocks: Block[], keyPrefix: string, cwd?: string): ReactNo
       case 'list': {
         const Tag = block.ordered ? 'ol' : 'ul'
         return <Tag key={key} start={block.ordered && block.start !== 1 ? block.start : undefined}
-          className={cn('space-y-0.5 pl-5', block.ordered ? 'list-decimal marker:text-dim' : 'list-disc marker:text-faint')}>
+          className={cn('space-y-1.5 pl-5', block.ordered ? 'list-decimal marker:text-dim' : 'list-disc marker:text-faint')}>
           {block.items.map((item, itemIndex) => <li key={`${key}-${itemIndex}`} className="space-y-1 pl-0.5">{renderBlocks(item, `${key}-${itemIndex}`, cwd)}</li>)}
         </Tag>
       }
       case 'table':
         return <div key={key} className="overflow-x-auto">
-          <table className="border-collapse text-[12px]">
+          <table className="border-collapse text-[13px]">
             <thead>
               <tr>{block.header.map((cell, cellIndex) => <th key={cellIndex} className={cn('border border-line bg-raised px-2 py-1 font-semibold text-fg', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(cell, `${key}-h${cellIndex}`, cwd)}</th>)}</tr>
             </thead>

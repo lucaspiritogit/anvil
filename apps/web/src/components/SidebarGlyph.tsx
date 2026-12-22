@@ -1,17 +1,15 @@
 import { Icon, type IconName } from '../icons'
 import { cn } from '../ui'
 
-const characters = {
-  snoozed: '◷',
-  running: '▶',
-  'needs-input': '!',
-  review: '◆',
-  done: '✓',
-  failed: '×',
-  idle: '○'
-}
-
 const icons = {
+  snoozed: 'clock',
+  running: 'loader-circle',
+  'needs-input': 'circle-alert',
+  review: 'circle-dot',
+  done: 'circle-check',
+  failed: 'circle-x',
+  idle: 'circle-dashed',
+  check: 'check',
   factories: 'waypoints',
   board: 'square-kanban',
   analytics: 'chart-no-axes-combined',
@@ -20,27 +18,19 @@ const icons = {
   expand: 'chevron-right',
   down: 'chevron-down',
   up: 'chevron-up',
-  archive: 'archive',
+  more: 'ellipsis',
   plus: 'plus',
   close: 'x',
   search: 'search',
-  compose: 'pencil',
-  light: 'monitor',
-  dark: 'moon-star'
+  compose: 'pencil'
 } satisfies Record<string, IconName>
 
-export type SidebarGlyphName = keyof typeof characters | keyof typeof icons
+export type SidebarGlyphName = keyof typeof icons
 
 export function SidebarGlyph({ icon, size = 16, className }: {
   icon: SidebarGlyphName
   size?: number
   className?: string
 }) {
-  if (icon in icons) return <Icon icon={icons[icon as keyof typeof icons]} size={size} aria-hidden="true" className={cn('shrink-0', className)} />
-  return (
-    <span aria-hidden="true" style={{ fontSize: size, width: size, height: size }}
-      className={cn('inline-grid shrink-0 select-none place-items-center font-mono font-semibold leading-none', className)}>
-      {characters[icon as keyof typeof characters]}
-    </span>
-  )
+  return <Icon icon={icons[icon]} size={size} aria-hidden="true" className={cn('shrink-0', className)} />
 }

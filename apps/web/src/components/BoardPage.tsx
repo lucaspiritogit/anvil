@@ -59,9 +59,9 @@ const PRIORITIES: { id: BoardCardPriority; label: string }[] = [
 const failure = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 function Glyph({ glyph, tone, label }: { glyph: StatusGlyphName | 'backlog'; tone: string; label: string }): JSX.Element {
-  return <span title={label} className={cn('inline-grid w-3 shrink-0 place-items-center leading-none', tone)}>
+  return <span title={label} className={cn('inline-grid w-4 shrink-0 place-items-center leading-none', tone)}>
     {glyph === 'backlog'
-      ? <span aria-hidden="true" className="size-[9px] rounded-full border border-dashed border-current" />
+      ? <span aria-hidden="true" className="size-3 rounded-full border border-dashed border-current" />
       : <StatusGlyph glyph={glyph} />}
     <span className="sr-only">{label}</span>
   </span>
@@ -180,7 +180,7 @@ function BoardCardView({ itemKey, label, onOpen, onContextMenu, draggable, onDra
         {avatar}
       </div>
       <div className="mt-1.5 flex min-w-0 items-start gap-2">
-        <span className="mt-[3px]">{glyph}</span>
+        <span className="mt-0.5">{glyph}</span>
         <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-5 font-medium text-fg [overflow-wrap:anywhere]">{title}</span>
       </div>
       {(chips || action) && <div className="mt-2 flex min-h-5 min-w-0 items-center gap-2 font-mono text-[11px] text-dim">
@@ -307,7 +307,7 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
           className={cn('inline-flex h-5 items-center gap-1 rounded-ui-sm border border-line-strong px-1.5 text-dim transition-opacity hover:border-accent/60 hover:text-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-100',
             busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}
           onClick={() => void start(card)}>
-          {busy ? <StatusGlyph glyph="running" /> : <Icon icon="play" size={10} aria-hidden="true" />}
+          {busy ? <StatusGlyph glyph="running" size={12} /> : <Icon icon="play" size={10} aria-hidden="true" />}
           {busy ? 'Starting' : 'Start'}
         </button>}
       />

@@ -77,11 +77,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
           selectedModels={selectedModels}
           effort={effort}
           onClose={() => setOpen(false)}
-          onSelect={(providerId, model) => {
-            onChange(providerId, model)
-            setOpen(false)
-          }}
-          onPick={onChange}
+          onSelect={onChange}
         />
       )}
     </>
@@ -95,11 +91,10 @@ export interface ModelPickerDialogProps {
   selectedModels: Record<string, string>
   onClose: () => void
   onSelect: (agentId: string, model: string) => void
-  onPick?: (agentId: string, model: string) => void
   effort?: ModelEffortChoice
 }
 
-export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, onClose, onSelect, onPick, effort }: ModelPickerDialogProps): JSX.Element {
+export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, onClose, onSelect, effort }: ModelPickerDialogProps): JSX.Element {
   const [providerId, setProviderId] = useState(agentId || agents.find((agent) => agent.id === 'codex')?.id || agents[0]?.id || '')
   const providerListRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -120,7 +115,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const options = useMemo(() => catalogueModelOptions(catalogue, providerId, value), [providerId, catalogue, value])
   const selectModel = (model: string): void => onSelect(providerId, model)
   const selectLevel = (model: string, level: string): void => {
-    (onPick ?? onSelect)(providerId, model)
+    onSelect(providerId, model)
     effort?.onChange(providerId, model, level)
   }
 

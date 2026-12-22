@@ -53,7 +53,7 @@ function TaskMarker({ task }: { task: Task }): JSX.Element {
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
   if (isSessionTask(task)) return <SessionSwatch id={task.id} size={14} />
   const style = TASK_STATUS[taskStatusKind(task, seenAt)]
-  return <StatusGlyph glyph={style.glyph} className={cn('shrink-0 text-[12px]', style.text)} />
+  return <StatusGlyph glyph={style.glyph} className={style.text} />
 }
 
 export function WorkspaceTabs(): JSX.Element {
