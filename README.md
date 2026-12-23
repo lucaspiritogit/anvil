@@ -202,6 +202,28 @@ and users in your tailnet policy.
 See [SECURITY.md](SECURITY.md) for agent permissions and
 network exposure details.
 
+### Android app
+
+`apps/android` is a native client for the same server. Use it to follow tasks,
+reply to agents, answer approval requests, start tasks, review diffs and ship.
+Settings, the factory editor, the board, analytics and terminals stay in the
+desktop and browser clients.
+
+There is no published APK yet. Build and install it from source with JDK 17 or
+later, the Android SDK (platform 37.2) and a phone with USB debugging on Android 8
+or later:
+
+```sh
+cd apps/android
+./gradlew assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Connect Tailscale on the phone, enable **Tailscale HTTPS** in Anvil, then enter
+that HTTPS address in the app. The app refuses plain HTTP except for
+`127.0.0.1`. The active workspace belongs to the server, so switching it on the
+phone also switches it on your other clients.
+
 ### Connecting a subscription account on a remote server
 
 Anvil supports connecting your subscription using a one-time device code. If device-code login is unavailable or you prefer browser sign-in, use an encrypted SSH tunnel to forward the OAuth callback to your server.

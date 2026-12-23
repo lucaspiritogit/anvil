@@ -1,0 +1,174 @@
+[
+  {
+    "name": "snapshot",
+    "channel": "workspaces:snapshot",
+    "value": {
+      "workspaces": [
+        { "id": "default", "name": "Default", "createdAt": 1765000000000 },
+        { "id": "6f9619ff-8b86-4d01-b42d-00cf4fc964ff", "name": "Client work", "createdAt": 1765000000001 }
+      ],
+      "workspace": { "id": "default", "name": "Default", "createdAt": 1765000000000 },
+      "preferences": {
+        "composer": {
+          "agentId": "codex",
+          "modelsByAgent": { "codex": "gpt-5" },
+          "reasoningByAgentModel": { "[\"codex\",\"gpt-5\"]": "high" }
+        },
+        "lastProjectId": "project-1"
+      },
+      "projects": [
+        {
+          "id": "project-1",
+          "name": "anvil",
+          "path": "/home/dev/anvil",
+          "createdAt": 1765000000000,
+          "monthlyTokenLimit": null,
+          "monthlyCostLimitUsd": null,
+          "finishOnPush": false,
+          "shipPushes": false,
+          "shipBranch": "develop",
+          "gitPlatform": "github"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "task-minimal",
+          "workspaceId": "default",
+          "agentId": "codex",
+          "agentLabel": "Codex",
+          "prompt": "Say hello",
+          "title": "Say hello",
+          "cwd": "/home/dev/anvil",
+          "status": "running",
+          "startedAt": 1765000000000,
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "cachedTokens": 0,
+          "totalTokens": 0,
+          "costUsd": null,
+          "deliveryStatus": "preparing",
+          "filesChanged": 0,
+          "additions": 0,
+          "deletions": 0
+        }
+      ],
+      "taskResultNotices": []
+    }
+  },
+  {
+    "name": "output page",
+    "channel": "tasks:events-page",
+    "value": {
+      "events": [
+        {
+          "id": "event-1",
+          "taskId": "task-minimal",
+          "sequence": 1,
+          "ts": 1765000000000,
+          "stream": "stdout",
+          "kind": "output",
+          "category": "message",
+          "text": "Hello"
+        },
+        {
+          "id": "event-2",
+          "taskId": "task-minimal",
+          "sequence": 2,
+          "ts": 1765000000100,
+          "stream": "stdout",
+          "kind": "output",
+          "category": "tool_use",
+          "text": "Edit",
+          "title": "Edit",
+          "edits": [{ "path": "a.ts", "additions": 1, "deletions": 0, "hunks": "@@ -1 +1 @@\n+x" }],
+          "media": [{ "id": "aa", "mimeType": "image/png", "bytes": 10, "source": "browser_screenshot" }]
+        }
+      ],
+      "oldestCursor": { "taskId": "task-minimal", "sequence": 1 },
+      "newestCursor": { "taskId": "task-minimal", "sequence": 2 },
+      "hasOlder": true,
+      "hasNewer": false
+    }
+  },
+  {
+    "name": "empty output page",
+    "channel": "tasks:events-page",
+    "value": { "events": [], "oldestCursor": null, "newestCursor": null, "hasOlder": false, "hasNewer": false }
+  },
+  {
+    "name": "agents",
+    "channel": "agents:list",
+    "value": [
+      { "id": "codex", "label": "Codex", "description": "", "command": "codex", "args": [], "executionProtocol": "codex-app-server" },
+      { "id": "antigravity", "label": "Antigravity", "description": "", "command": "agy", "args": [], "executionProtocol": "antigravity-cli" }
+    ]
+  },
+  {
+    "name": "models",
+    "channel": "agents:models",
+    "value": {
+      "agentId": "codex",
+      "models": ["gpt-5", "gpt-5-mini"],
+      "displayByModel": { "gpt-5": { "name": "GPT-5" } },
+      "reasoningByModel": {
+        "gpt-5": { "options": [{ "id": "low", "level": "low" }, { "id": "high", "level": "high" }], "default": "low" },
+        "gpt-5-mini": { "options": [{ "id": "low", "level": "low" }, { "id": "medium", "level": "medium" }], "default": "medium" }
+      }
+    }
+  },
+  {
+    "name": "git status",
+    "channel": "projects:git-status",
+    "value": { "isRepository": true, "repoRoot": "/home/dev/anvil", "gitAvailable": true, "pathExists": true }
+  },
+  {
+    "name": "not a repository",
+    "channel": "projects:git-status",
+    "value": { "isRepository": false, "repoRoot": null, "gitAvailable": true, "pathExists": true }
+  },
+  {
+    "name": "branches",
+    "channel": "projects:branches",
+    "value": {
+      "currentBranch": "topic",
+      "branches": [{ "name": "topic", "checkedOut": true }],
+      "worktreeBases": [{ "name": "origin/main", "ref": "refs/remotes/origin/main", "remote": true }],
+      "defaultWorktreeBase": { "name": "origin/main", "ref": "refs/remotes/origin/main", "remote": true },
+      "defaultBranch": "main"
+    }
+  },
+  {
+    "name": "started task",
+    "channel": "tasks:start",
+    "value": {
+      "id": "task-new",
+      "workspaceId": "default",
+      "projectId": "project-1",
+      "checkoutMode": "worktree",
+      "agentId": "codex",
+      "agentLabel": "Codex",
+      "prompt": "Add retries",
+      "title": "Add retries",
+      "cwd": "/home/dev/anvil",
+      "status": "running",
+      "startedAt": 1765000000000,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 0,
+      "costUsd": null,
+      "deliveryStatus": "preparing",
+      "filesChanged": 0,
+      "additions": 0,
+      "deletions": 0
+    }
+  },
+  {
+    "name": "diff",
+    "channel": "tasks:diff",
+    "value": {
+      "patch": "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n",
+      "commits": [{ "sha": "2222222222222222222222222222222222222222", "subject": "feat: add retries" }]
+    }
+  }
+]

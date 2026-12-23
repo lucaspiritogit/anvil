@@ -1,0 +1,72 @@
+[
+  { "name": "snapshot", "channel": "workspaces:snapshot" },
+  { "name": "select workspace", "channel": "workspaces:select", "input": "default" },
+  { "name": "latest output", "channel": "tasks:events-page", "input": { "taskId": "task-1", "limit": 500 } },
+  {
+    "name": "older output",
+    "channel": "tasks:events-page",
+    "input": { "taskId": "task-1", "limit": 500, "before": { "taskId": "task-1", "sequence": 40 } }
+  },
+  {
+    "name": "newer output",
+    "channel": "tasks:events-page",
+    "input": { "taskId": "task-1", "limit": 500, "after": { "taskId": "task-1", "sequence": 90 } }
+  },
+  { "name": "mark seen", "channel": "tasks:triage", "input": { "taskId": "task-1", "read": true, "activityAt": 1765000060000 } },
+  { "name": "steer", "channel": "tasks:steer", "input": { "taskId": "task-1", "message": "Use HTTPS", "mode": "steer" } },
+  { "name": "queue", "channel": "tasks:steer", "input": { "taskId": "task-1", "message": "Then add docs", "mode": "queue" } },
+  {
+    "name": "approve gate",
+    "channel": "tasks:steer",
+    "input": { "taskId": "task-gate", "message": "Approve", "gateOpenedAt": 1765000060000, "gateDecision": "approve" }
+  },
+  {
+    "name": "revise gate",
+    "channel": "tasks:steer",
+    "input": { "taskId": "task-gate", "message": "Retry five times", "gateOpenedAt": 1765000060000, "gateDecision": "revise" }
+  },
+  {
+    "name": "stop at gate",
+    "channel": "tasks:steer",
+    "input": { "taskId": "task-gate", "message": "Stop", "gateOpenedAt": 1765000060000, "gateDecision": "stop" }
+  },
+  {
+    "name": "answer question",
+    "channel": "tasks:steer",
+    "input": { "taskId": "task-gate", "message": "The staging bucket", "gateOpenedAt": 1765000060000 }
+  },
+  { "name": "cancel", "channel": "tasks:cancel", "input": "task-1" },
+  { "name": "agents", "channel": "agents:list" },
+  { "name": "models", "channel": "agents:models", "input": { "agentId": "codex", "workspaceId": "default" } },
+  { "name": "git status", "channel": "projects:git-status", "input": "project-1" },
+  { "name": "branches", "channel": "projects:branches", "input": "project-1" },
+  {
+    "name": "start in a worktree",
+    "channel": "tasks:start",
+    "input": {
+      "workspaceId": "default",
+      "projectId": "project-1",
+      "agentId": "codex",
+      "prompt": "Add retries",
+      "model": "gpt-5",
+      "checkoutMode": "worktree",
+      "reasoningEffort": "high",
+      "startBase": "refs/remotes/origin/main"
+    }
+  },
+  {
+    "name": "start in the checkout",
+    "channel": "tasks:start",
+    "input": {
+      "workspaceId": "default",
+      "projectId": "project-1",
+      "agentId": "antigravity",
+      "prompt": "Add retries",
+      "model": "gemini",
+      "checkoutMode": "local"
+    }
+  },
+  { "name": "diff", "channel": "tasks:diff", "input": "task-1" },
+  { "name": "ship and push", "channel": "tasks:ship", "input": { "taskId": "task-1", "push": true } },
+  { "name": "ship without pushing", "channel": "tasks:ship", "input": { "taskId": "task-1", "push": false } }
+]

@@ -1,0 +1,75 @@
+[
+  {
+    "channel": "task:updated",
+    "payload": {
+      "id": "task-gate",
+      "workspaceId": "default",
+      "projectId": "project-1",
+      "parentTaskId": "session-1",
+      "kind": "task",
+      "checkoutMode": "worktree",
+      "agentId": "claude",
+      "agentLabel": "Claude",
+      "model": "claude-opus-5-6",
+      "reasoningEffort": "high",
+      "prompt": "Add retries",
+      "title": "Add retries to the uploader",
+      "cwd": "/home/dev/anvil",
+      "status": "pending",
+      "startedAt": 1765000000000,
+      "endedAt": 1765000060000,
+      "exitCode": 0,
+      "inputTokens": 1200,
+      "outputTokens": 340,
+      "cachedTokens": 900,
+      "totalTokens": 1540,
+      "costUsd": 0.042,
+      "deliveryStatus": "working",
+      "branchName": "anvil/add-retries",
+      "baseBranch": "main",
+      "baseCommit": "1111111111111111111111111111111111111111",
+      "headCommit": "2222222222222222222222222222222222222222",
+      "filesChanged": 3,
+      "additions": 40,
+      "deletions": 6,
+      "sessionId": "agent-session-1",
+      "promptQueue": [{ "id": "queued-1", "message": "Also update the docs", "queuedAt": 1765000050000 }],
+      "triage": { "seenAt": 1764999999999 },
+      "factoryRun": {
+        "id": "builder",
+        "revision": "r1",
+        "name": "Builder",
+        "stage": "plan",
+        "worker": "planner",
+        "waitingFor": "Retry uploads three times with backoff.",
+        "gateKind": "approval"
+      }
+    }
+  },
+  { "channel": "task:deleted", "payload": "task-gate" },
+  { "channel": "workspaces:changed", "payload": [{ "id": "default", "name": "Renamed", "createdAt": 1765000000000 }] },
+  {
+    "channel": "workspaces:preferences:changed",
+    "payload": {
+      "workspaceId": "default",
+      "preferences": {
+        "composer": { "agentId": "claude", "modelsByAgent": {}, "reasoningByAgentModel": {} },
+        "lastProjectId": null
+      }
+    }
+  },
+  {
+    "channel": "task:event",
+    "payload": {
+      "id": "event-3",
+      "taskId": "task-minimal",
+      "sequence": 3,
+      "ts": 1765000000200,
+      "stream": "stdout",
+      "kind": "output",
+      "category": "message",
+      "text": "Still here"
+    }
+  },
+  { "channel": "task:rewound", "payload": { "taskId": "task-minimal" } }
+]
