@@ -12,9 +12,14 @@ export function useMachines(): DesktopMachine[] {
   return machines
 }
 
+function browserServer(): string | null {
+  const { hostname, origin } = window.location
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) ? null : origin
+}
+
 function useHomeServer(): string | null | undefined {
   const connection = window.anvil.serverConnection
-  const [home, setHome] = useState<string | null | undefined>(connection ? undefined : null)
+  const [home, setHome] = useState<string | null | undefined>(() => connection ? undefined : browserServer())
   useEffect(() => {
     if (!connection) return
     let active = true

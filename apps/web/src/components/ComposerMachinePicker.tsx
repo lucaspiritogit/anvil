@@ -34,13 +34,11 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
   disabled?: boolean
   separator?: boolean
   className?: string
-}): JSX.Element | null {
+}): JSX.Element {
   const api = window.anvil.machines
   const { machines, home, homeLabel } = useMachineNames()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-
-  if (!api) return null
 
   const selected = machines.find((machine) => machine.id === value)
   const label = selected?.label ?? homeLabel
@@ -72,7 +70,7 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
         home={home}
         homeLabel={homeLabel}
         value={selected?.id ?? null}
-        add={api.add}
+        add={api?.add}
         onChange={onChange}
         onClose={() => setOpen(false)}
       />}
@@ -86,7 +84,7 @@ function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add,
   home: string | null
   homeLabel: string
   value: string | null
-  add: (url: string) => Promise<DesktopMachine[]>
+  add?: (url: string) => Promise<DesktopMachine[]>
   onChange: (machineId: string | null) => void
   onClose: () => void
 }): JSX.Element {
@@ -104,7 +102,7 @@ function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add,
   }
 
   const submit = async (): Promise<void> => {
-    if (pending) return
+    if (pending || !add) return
     let normalized: string
     try {
       normalized = serverAddress(url.trim())
@@ -160,7 +158,9 @@ function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add,
           {machines.map((machine) => row(machine.id, value === machine.id, machine.local ? 'pc-case' : 'server', machine.label, machine.local ? 'This computer' : 'Remote server', machine.id))}
         </ul>
         <div className="border-t border-line p-2">
-          {adding ? (
+          {!add ? (
+            <p className="px-1.5 py-1 text-xs text-faint">To run sessions on other servers, use the Anvil desktop app.</p>
+          ) : adding ? (
             <div role="group" aria-label="Add remote server" className="flex items-center gap-1.5">
               <input
                 ref={urlRef}

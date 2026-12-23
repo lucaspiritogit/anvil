@@ -3,11 +3,29 @@ import { chooseProvider } from './composer-setup'
 
 const fixture = '/tests/e2e/fixture/'
 
-test('the composer machine picker is hidden outside the desktop app', async ({ page }) => {
+test('the composer machine picker shows this computer in a browser on the server', async ({ page }) => {
   await page.goto(fixture)
-  await expect(page.getByRole('form', { name: 'Start a task' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Project', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Machine', exact: true })).toHaveCount(0)
+  const trigger = page.getByRole('button', { name: 'Machine', exact: true })
+  await expect(trigger).toHaveText('Studio')
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'Choose machine' })
+  await expect(dialog.getByRole('list', { name: 'Machines' }).getByRole('button')).toHaveText([/Studio.*This computer/])
+  await expect(dialog.getByRole('button', { name: 'Add remote server' })).toHaveCount(0)
+})
+
+test('the composer machine picker names the server in a browser on another computer', async ({ page, baseURL }) => {
+  await page.route('http://debian.example.ts.net/**', async (route) => {
+    const url = new URL(route.request().url())
+    await route.fulfill({ response: await route.fetch({ url: `${baseURL}${url.pathname}${url.search}` }) })
+  })
+  await page.goto(`http://debian.example.ts.net${fixture}`)
+  const trigger = page.getByRole('button', { name: 'Machine', exact: true })
+  await expect(trigger).toHaveText('Studio')
+  await expect(trigger).toHaveAccessibleDescription('Home server Studio')
+  await trigger.click()
+  const machines = page.getByRole('dialog', { name: 'Choose machine' }).getByRole('list', { name: 'Machines' })
+  await expect(machines.getByRole('button')).toHaveText([/Studio.*Home server this window uses/])
+  await expect(machines.getByRole('button')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('the composer machine picker picks where the next session runs without switching servers', async ({ page }) => {

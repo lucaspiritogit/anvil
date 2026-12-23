@@ -1,6 +1,5 @@
 import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useMachineNames } from '../hooks/use-machine-names'
 import { Icon } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { useComposerPreferences } from '../state/composer-preferences'
@@ -36,7 +35,6 @@ function SessionSetup({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [machineId, setMachineId] = useComposerMachine()
-  const { homeLabel } = useMachineNames()
   const preferences = useComposerPreferences()
   const agentId = agents.find(agent => agent.id === preferences.agentId)?.id ?? agents[0]?.id ?? ''
   const model = preferences.modelsByAgent[agentId] ?? ''
@@ -103,9 +101,7 @@ function SessionSetup({ onClose }: { onClose: () => void }) {
           <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" />
         </button>
         <span>Machine</span>
-        {window.anvil.machines
-          ? <ComposerMachinePicker value={machineId} onChange={setMachineId} separator={false} disabled={busy} className="h-8 rounded-ui-md text-fg" />
-          : <div className="flex h-8 min-w-0 items-center gap-2 px-2" title="Connected server"><Icon icon="pc-case" size={15} /><span className="truncate">{homeLabel}</span></div>}
+        <ComposerMachinePicker value={machineId} onChange={setMachineId} separator={false} disabled={busy} className="h-8 rounded-ui-md text-fg" />
         <span>Model</span>
         <div className="flex min-w-0">
           <ComposerModelPicker agents={agents} agentId={agentId} selectedModels={preferences.modelsByAgent} value={model}
