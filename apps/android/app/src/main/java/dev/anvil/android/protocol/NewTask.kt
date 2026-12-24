@@ -13,7 +13,9 @@ data class Agent(val id: String, val label: String, val executionProtocol: Strin
 data class ModelDisplay(val name: String? = null)
 
 @Serializable
-data class ReasoningOption(val id: String)
+data class ReasoningOption(val id: String, val level: String? = null) {
+    val label: String get() = level ?: id
+}
 
 @Serializable
 data class ModelReasoning(val options: List<ReasoningOption> = emptyList(), val default: String? = null)
@@ -56,9 +58,18 @@ data class NewTask(
 fun savedModel(preferences: ComposerPreferences, agentId: String): String =
     preferences.modelsByAgent[agentId]?.trim().orEmpty()
 
-fun reasoningEffort(preferences: ComposerPreferences, catalogue: ModelCatalogue?, agentId: String, model: String): String? {
-    val capabilities = catalogue?.takeIf { it.error == null }?.reasoningByModel?.get(model) ?: return null
-    val ids = capabilities.options.map { it.id }
+fun reasoningOptions(catalogue: ModelCatalogue?, model: String): List<ReasoningOption> =
+    catalogue?.takeIf { it.error == null }?.reasoningByModel?.get(model)?.options.orEmpty()
+
+fun reasoningEffort(
+    preferences: ComposerPreferences,
+    catalogue: ModelCatalogue?,
+    agentId: String,
+    model: String,
+    chosen: String? = null,
+): String? {
+    val ids = reasoningOptions(catalogue, model).map { it.id }
     val saved = preferences.reasoningByAgentModel[JsonArray(listOf(JsonPrimitive(agentId), JsonPrimitive(model))).toString()]
-    return saved?.takeIf { it in ids } ?: capabilities.default?.takeIf { it in ids } ?: ids.firstOrNull()
+    val default = catalogue?.reasoningByModel?.get(model)?.default
+    return listOf(chosen, saved, default).firstOrNull { it in ids } ?: ids.firstOrNull()
 }

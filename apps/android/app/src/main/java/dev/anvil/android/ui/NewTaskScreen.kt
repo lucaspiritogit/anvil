@@ -43,6 +43,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.anvil.android.R
 import dev.anvil.android.protocol.Agent
 import dev.anvil.android.protocol.ModelCatalogue
+import dev.anvil.android.protocol.reasoningEffort
+import dev.anvil.android.protocol.reasoningOptions
 import dev.anvil.android.protocol.savedModel
 import dev.anvil.android.state.Connection
 import dev.anvil.android.state.Session
@@ -72,6 +74,9 @@ fun NewTaskScreen(session: Session, onBack: () -> Unit, onStarted: (String) -> U
     val agent = agents.find { it.id == chosenAgent } ?: agents.firstOrNull()
     val models = catalogue?.takeIf { it.agentId == agent?.id }
     val model = agent?.let { chosenModel ?: savedModel(composer, it.id).ifEmpty { models?.models?.firstOrNull().orEmpty() } }.orEmpty()
+    var chosenEffort by rememberSaveable(state.workspace?.id, agent?.id, model) { mutableStateOf<String?>(null) }
+    val efforts = reasoningOptions(models, model)
+    val effort = agent?.let { reasoningEffort(composer, models, it.id, model, chosenEffort) }
 
     LaunchedEffect(online, attempt) {
         if (!online) return@LaunchedEffect
@@ -130,6 +135,15 @@ fun NewTaskScreen(session: Session, onBack: () -> Unit, onStarted: (String) -> U
                     enabled = !busy,
                     note = models?.error,
                 ) { chosenModel = it }
+                if (efforts.isNotEmpty()) Picker(
+                    label = "Thinking",
+                    value = efforts.find { it.id == effort }?.label.orEmpty(),
+                    options = efforts.map { it.id to it.label },
+                    enabled = !busy,
+                ) {
+                    chosenModel = model
+                    chosenEffort = it
+                }
                 Text(
                     if (agent?.localOnly == true) "${agent.label} works directly in the project checkout on your computer, not in a separate worktree."
                     else "The task runs in its own worktree, so your checkout stays untouched.",
@@ -144,7 +158,7 @@ fun NewTaskScreen(session: Session, onBack: () -> Unit, onStarted: (String) -> U
                     error = null
                     scope.launch {
                         try {
-                            onStarted(store.startTask(project.id, agent, model, models, prompt.trim()).id)
+                            onStarted(store.startTask(project.id, agent, model, effort, prompt.trim()).id)
                         } catch (cause: CancellationException) {
                             throw cause
                         } catch (cause: Exception) {

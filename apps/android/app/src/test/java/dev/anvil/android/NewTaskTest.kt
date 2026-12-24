@@ -4,6 +4,7 @@ import dev.anvil.android.protocol.AnvilJson
 import dev.anvil.android.protocol.ComposerPreferences
 import dev.anvil.android.protocol.ModelCatalogue
 import dev.anvil.android.protocol.reasoningEffort
+import dev.anvil.android.protocol.reasoningOptions
 import dev.anvil.android.protocol.savedModel
 import dev.anvil.android.state.AnvilStore
 import dev.anvil.android.state.ProjectUnavailableException
@@ -46,7 +47,8 @@ class NewTaskTest {
     fun `starts from the same base, model and effort as the desktop app`() = runTest {
         val store = store()
         val codex = store.agents().first()
-        val task = store.startTask("project-1", codex, "gpt-5", store.models(codex.id), "Add retries")
+        val effort = reasoningEffort(store.state.value.preferences.composer, store.models(codex.id), codex.id, "gpt-5")
+        val task = store.startTask("project-1", codex, "gpt-5", effort, "Add retries")
         assertTrue(task.id in store.state.value.tasks)
         assertEquals(Contract.request("start in a worktree")["input"], api.requests.last().input)
     }
@@ -65,6 +67,23 @@ class NewTaskTest {
         gitStatus = "not a repository"
         assertThrows(ProjectUnavailableException::class.java) { runBlocking { store.startTask("project-1", codex, "gpt-5", null, "Hi") } }
         assertEquals(0, api.requests.count { it.channel == "tasks:start" })
+    }
+
+    @Test
+    fun `prefers the effort chosen on the phone while the model offers it`() {
+        val saved = ComposerPreferences("codex", reasoningByAgentModel = mapOf("[\"codex\",\"gpt-5\"]" to "high"))
+        assertEquals("low", reasoningEffort(saved, catalogue, "codex", "gpt-5", chosen = "low"))
+        assertEquals("high", reasoningEffort(saved, catalogue, "codex", "gpt-5", chosen = "medium"))
+        assertEquals("medium", reasoningEffort(saved, catalogue, "codex", "gpt-5-mini", chosen = "high"))
+    }
+
+    @Test
+    fun `lists the efforts of the selected model`() {
+        assertEquals(listOf("low", "high"), reasoningOptions(catalogue, "gpt-5").map { it.label })
+        assertEquals(listOf("low", "medium"), reasoningOptions(catalogue, "gpt-5-mini").map { it.label })
+        assertTrue(reasoningOptions(catalogue, "unknown").isEmpty())
+        assertTrue(reasoningOptions(catalogue.copy(error = "offline"), "gpt-5").isEmpty())
+        assertTrue(reasoningOptions(null, "gpt-5").isEmpty())
     }
 
     @Test

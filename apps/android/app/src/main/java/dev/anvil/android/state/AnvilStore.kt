@@ -23,7 +23,6 @@ import dev.anvil.android.protocol.WorkspacePreferences
 import dev.anvil.android.protocol.WorkspacePreferencesChange
 import dev.anvil.android.protocol.WorkspaceSnapshot
 import dev.anvil.android.protocol.openGate
-import dev.anvil.android.protocol.reasoningEffort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -242,7 +241,7 @@ class AnvilStore(
     suspend fun models(agentId: String): ModelCatalogue =
         decode(api.invoke(Rpc.models(agentId, state.value.workspace?.id ?: throw NoWorkspaceException())))
 
-    suspend fun startTask(projectId: String, agent: Agent, model: String, catalogue: ModelCatalogue?, prompt: String): Task {
+    suspend fun startTask(projectId: String, agent: Agent, model: String, reasoningEffort: String?, prompt: String): Task {
         val current = state.value
         val workspace = current.workspace ?: throw NoWorkspaceException()
         val task = decode<Task>(
@@ -254,7 +253,7 @@ class AnvilStore(
                         agentId = agent.id,
                         prompt = prompt,
                         model = model,
-                        reasoningEffort = reasoningEffort(current.preferences.composer, catalogue, agent.id, model),
+                        reasoningEffort = reasoningEffort,
                         checkoutMode = if (agent.localOnly) "local" else "worktree",
                         startBase = if (agent.localOnly) null else worktreeBase(projectId),
                     ),
