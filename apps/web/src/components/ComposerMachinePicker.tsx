@@ -1,4 +1,5 @@
 import { useMachines, useMachineNames } from '../hooks/use-machine-names'
+import { useUnreachableMachines } from '../hooks/use-unreachable-machines'
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import { serverAddress } from '@anvil/protocol/server-address'
@@ -37,13 +38,16 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
 }): JSX.Element {
   const api = window.anvil.machines
   const { machines, home, homeLabel } = useMachineNames()
+  const { homeUnreachable, isUnreachable } = useUnreachableMachines(machines, home)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
 
   const selected = machines.find((machine) => machine.id === value)
   const label = selected?.label ?? homeLabel
-  const description = selected ? (selected.local ? 'This computer' : `Remote server ${label}`) : home ? `Home server ${label}` : 'This computer'
-  const title = `New sessions run on ${label}`
+  const offline = selected ? isUnreachable(selected.id) : homeUnreachable
+  const location = selected ? (selected.local ? 'This computer' : `Remote server ${label}`) : home ? `Home server ${label}` : 'This computer'
+  const description = offline ? `${location}, not reachable` : location
+  const title = offline ? `${label} is not reachable` : `New sessions run on ${label}`
 
   return (
     <>
@@ -55,11 +59,11 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
         aria-haspopup="dialog"
         aria-expanded={open}
         title={title}
-        className={cn('inline-flex min-w-0 max-w-56 items-center gap-1.5 px-2 py-1.5 font-mono text-[13px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-45', className)}
+        className={cn('inline-flex min-w-0 max-w-56 items-center gap-1.5 px-2 py-1.5 font-mono text-[13px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-45', className, offline && 'text-faint')}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        <Icon icon="pc-case" size={15} className={cn('shrink-0', (selected ? !selected.local : home) && 'text-accent')} aria-hidden="true" />
+        <Icon icon="pc-case" size={15} className={cn('shrink-0', !offline && (selected ? !selected.local : home) && 'text-accent')} aria-hidden="true" />
         <span className="truncate">{label}</span>
         <Icon icon="chevron-down" size={12} className="shrink-0" aria-hidden="true" />
       </button>
@@ -69,6 +73,8 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
         machines={machines}
         home={home}
         homeLabel={homeLabel}
+        homeUnreachable={homeUnreachable}
+        isUnreachable={isUnreachable}
         value={selected?.id ?? null}
         add={api?.add}
         onChange={onChange}
@@ -78,11 +84,13 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
   )
 }
 
-function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add, onChange, onClose }: {
+function MachinePickerDialog({ anchorRef, machines, home, homeLabel, homeUnreachable, isUnreachable, value, add, onChange, onClose }: {
   anchorRef: RefObject<HTMLButtonElement | null>
   machines: DesktopMachine[]
   home: string | null
   homeLabel: string
+  homeUnreachable: boolean
+  isUnreachable: (id: string) => boolean
   value: string | null
   add?: (url: string) => Promise<DesktopMachine[]>
   onChange: (machineId: string | null) => void
@@ -123,23 +131,23 @@ function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add,
     }
   }
 
-  const row = (key: string, selected: boolean, icon: 'pc-case' | 'server', title: string, detail: string, machineId: string | null): JSX.Element => (
+  const row = (key: string, selected: boolean, icon: 'pc-case' | 'server', title: string, detail: string, machineId: string | null, offline = false): JSX.Element => (
     <li key={key}>
       <button
         type="button"
         aria-pressed={selected}
-        disabled={pending}
-        className={cn('flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:cursor-wait', selected && 'row-selected')}
+        disabled={pending || offline}
+        className={cn('flex w-full items-center gap-3 px-3 py-2 text-left enabled:hover:bg-hover focus-visible:bg-hover focus-visible:outline-none', offline ? 'cursor-not-allowed' : 'disabled:cursor-wait', selected && 'row-selected')}
         onClick={() => choose(machineId)}
       >
-        <span className={cn('grid size-7 shrink-0 place-items-center border', selected ? 'border-accent text-accent' : 'border-line-strong text-dim')}>
+        <span className={cn('grid size-7 shrink-0 place-items-center border', offline ? 'border-line text-faint' : selected ? 'border-accent text-accent' : 'border-line-strong text-dim')}>
           <Icon icon={icon} size={15} aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-fg">{title}</span>
-          <span className="block truncate font-mono text-[11px] text-dim">{detail}</span>
+          <span className={cn('block truncate text-[13px]', offline ? 'text-faint' : 'text-fg')}>{title}</span>
+          <span className={cn('block truncate font-mono text-[11px]', offline ? 'text-faint' : 'text-dim')}>{offline ? `${detail} · Not reachable` : detail}</span>
         </span>
-        {selected && <Icon icon="check" size={14} className="shrink-0 text-accent" aria-hidden="true" />}
+        {selected && <Icon icon="check" size={14} className={cn('shrink-0', offline ? 'text-faint' : 'text-accent')} aria-hidden="true" />}
       </button>
     </li>
   )
@@ -153,9 +161,9 @@ function MachinePickerDialog({ anchorRef, machines, home, homeLabel, value, add,
         </header>
         <ul aria-label="Machines" className="min-h-0 flex-1 overflow-y-auto py-1">
           {home
-            ? row('home', value === null, 'server', homeLabel, 'Home server this window uses', null)
+            ? row('home', value === null, 'server', homeLabel, 'Home server this window uses', null, homeUnreachable)
             : row('local', value === null, 'pc-case', homeLabel, 'This computer', null)}
-          {machines.map((machine) => row(machine.id, value === machine.id, machine.local ? 'pc-case' : 'server', machine.label, machine.local ? 'This computer' : 'Remote server', machine.id))}
+          {machines.map((machine) => row(machine.id, value === machine.id, machine.local ? 'pc-case' : 'server', machine.label, machine.local ? 'This computer' : 'Remote server', machine.id, isUnreachable(machine.id)))}
         </ul>
         <div className="border-t border-line p-2">
           {!add ? (

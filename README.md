@@ -193,6 +193,10 @@ is only the initial fallback when no desktop choice has been saved. Choosing
 **Built-in local server** is also saved and intentionally overrides
 `ANVIL_SERVER_URL` until the desktop preference file is removed.
 
+Every remote server you add stays under **Saved servers** in the same section,
+where you can connect to it again or remove it. Servers that Anvil cannot reach
+are gray there and in the machine picker.
+
 Enable **Tailscale HTTPS** to access the desktop server from another network.
 Install and connect Tailscale on both devices, then open the HTTPS address shown
 by Anvil. Tailscale controls access without an Anvil password. Anyone who can

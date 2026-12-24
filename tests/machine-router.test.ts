@@ -215,3 +215,18 @@ test('machine updates win over a late initial list and disposal releases the hos
   expect(listener).toHaveBeenCalledOnce()
   expect(off).toHaveBeenCalledOnce()
 })
+
+test('a machine is reachable only when an Anvil server answers its health check', async () => {
+  const { api } = await apiWithMachines()
+  const health = vi.fn(async (_url: string) => Response.json({ service: 'anvil', ok: true }))
+  vi.stubGlobal('fetch', health)
+  expect(await api.machines?.reachable(OTHER_ID)).toBe(true)
+  expect(await api.machines?.reachable()).toBe(true)
+  expect(health.mock.calls.map(([url]) => url)).toEqual([`anvil://app/machines/${OTHER_ID}/health`, 'anvil://app/health'])
+  health.mockResolvedValueOnce(Response.json({ error: 'Could not reach the Anvil server' }, { status: 502 }))
+  expect(await api.machines?.reachable(OTHER_ID)).toBe(false)
+  health.mockResolvedValueOnce(Response.json({ service: 'other', ok: true }))
+  expect(await api.machines?.reachable(OTHER_ID)).toBe(false)
+  health.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  expect(await api.machines?.reachable(OTHER_ID)).toBe(false)
+})

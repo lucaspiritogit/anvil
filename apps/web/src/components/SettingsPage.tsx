@@ -34,6 +34,7 @@ import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
 import { DEFAULT_CREW_DEFAULTS, type CrewDefaults } from '@anvil/protocol/crews'
 import { WorkflowLibrary } from './WorkflowLibrary'
 import { TailscaleEndpoint } from './TailscaleEndpoint'
+import { SavedServers } from './SavedServers'
 
 const DiffThemePreview = lazy(async () => ({
   default: (await import('./DiffThemePreview')).DiffThemePreview
@@ -128,6 +129,7 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
   const [pending, setPending] = useState(false)
   const [requestError, setRequestError] = useState('')
   const [reconnecting, setReconnecting] = useState(false)
+  const [fromSaved, setFromSaved] = useState(false)
   const requestInFlight = useRef(false)
 
   useEffect(() => {
@@ -146,8 +148,9 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
 
   if (!serverConnection) return null
 
-  const apply = async (target: ServerTarget): Promise<void> => {
+  const apply = async (target: ServerTarget, saved = false): Promise<void> => {
     if (requestInFlight.current) return
+    setFromSaved(saved)
     let normalized = target
     if (target.mode === 'remote') {
       try {
@@ -175,7 +178,16 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
     }
   }
 
+  const feedback = (
+    <>
+      {pending && <p role="status" className="mt-3 text-xs text-dim">Verifying the server before reconnecting…</p>}
+      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Anvil is now using it.</p>}
+      {requestError && <p role="alert" className="mt-3 text-xs text-danger">{requestError}</p>}
+    </>
+  )
+
   return (
+    <>
     <section aria-labelledby="desktop-server-target" className="mb-6 border border-line bg-raised">
       <h3 id="desktop-server-target" className="border-b border-line px-4 py-2.5 text-[13px] font-medium text-soft">Connect to remote server</h3>
       <div className="px-4 pt-3.5">
@@ -237,11 +249,17 @@ function DesktopServerConnectionSettings(): JSX.Element | null {
         </button>
       )}
 
-      {pending && <p role="status" className="mt-3 text-xs text-dim">Verifying the server before reconnecting…</p>}
-      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Anvil is now using it.</p>}
-      {requestError && <p role="alert" className="mt-3 text-xs text-danger">{requestError}</p>}
+      {!fromSaved && feedback}
       </div>
     </section>
+    <SavedServers
+      homeUrl={connection?.target.mode === 'remote' ? connection.target.url : null}
+      disabled={!connection || pending}
+      onConnect={(url) => { void apply({ mode: 'remote', url }, true) }}
+    >
+      {fromSaved && feedback}
+    </SavedServers>
+    </>
   )
 }
 

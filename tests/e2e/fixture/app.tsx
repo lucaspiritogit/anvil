@@ -355,6 +355,7 @@ declare global {
       failNext: boolean
       holdNext: boolean
       reconnects: number
+      unreachable: string[]
       release: () => void
       machineStarts: Array<{ machineId: string; workspaceId: string; prompt: string }>
     }
@@ -480,6 +481,7 @@ window.desktopServerTest = {
   failNext: false,
   holdNext: false,
   reconnects: 0,
+  unreachable: JSON.parse(localStorage.getItem('fixture:desktop-unreachable') ?? '[]'),
   machineStarts: [],
   release: () => {
     if (!releaseDesktopServer) throw new Error('No desktop server request is pending')
@@ -700,6 +702,10 @@ window.anvil = {
         localStorage.setItem('fixture:desktop-remotes', JSON.stringify(desktopRemotes))
         for (const listener of machineListeners) listener(fixtureMachines())
         return fixtureMachines()
+      },
+      reachable: async (id?: string) => {
+        const url = id ? fixtureMachines().find((machine) => machine.id === id)?.url : desktopServerState.url
+        return url !== undefined && !window.desktopServerTest.unreachable.includes(url)
       },
       onChanged: (handler: (machines: DesktopMachine[]) => void) => {
         machineListeners.add(handler)

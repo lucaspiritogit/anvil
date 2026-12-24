@@ -23,6 +23,16 @@ export function createRpcInvoker(url: string) {
   }
 }
 
+export async function serverReachable(url: string, timeout = 5_000): Promise<boolean> {
+  try {
+    const response = await fetch(`${url}/health`, { cache: 'no-store', signal: AbortSignal.timeout(timeout) })
+    const health = await response.json() as { service?: unknown; ok?: unknown } | null
+    return response.ok && health?.service === 'anvil' && health.ok === true
+  } catch {
+    return false
+  }
+}
+
 export function createHttpClient(url: string, onReady: () => void, onFailure: (message: string) => void, onBuildChanged: () => void = () => {}) {
   const terminalRequests = new Map<string, TerminalRequest[]>()
   const connection = createConnection(url, onReady, onFailure, onBuildChanged)

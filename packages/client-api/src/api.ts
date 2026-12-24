@@ -1,7 +1,7 @@
 import type { FactoryCreation, FactoryDocument, FactoryDraft, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
-import { createHttpClient, createMachineRouter, createRpcInvoker, type MachinesHost } from '@anvil/client-runtime'
+import { createHttpClient, createMachineRouter, createRpcInvoker, serverReachable, type MachinesHost } from '@anvil/client-runtime'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
 import type { WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
@@ -298,6 +298,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       list: (): DesktopMachine[] => router.machines(),
       add: async (value: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.add(value)),
       remove: async (id: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.remove(id)),
+      reachable: (id?: string): Promise<boolean> => serverReachable(id ? `${url}/machines/${id}` : url),
       onChanged: (handler: (machines: DesktopMachine[]) => void): (() => void) => router.onMachinesChanged(handler)
     } } : {}),
     ...(host.desktopUpdates ? { desktopUpdates: host.desktopUpdates } : {}),

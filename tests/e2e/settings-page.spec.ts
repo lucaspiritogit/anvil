@@ -147,6 +147,51 @@ test('Electron Connections validates, reconnects, restores, and resets its serve
   await expect(page.getByText('http://127.0.0.1:4780', { exact: true })).toBeVisible()
 })
 
+test('Electron Connections lists saved servers and grays out the ones it cannot reach', async ({ page }) => {
+  await page.clock.install()
+  await page.addInitScript(() => {
+    if (localStorage.getItem('fixture:desktop-remotes')) return
+    localStorage.setItem('fixture:desktop-remotes', JSON.stringify(['https://builder.example', 'http://offline.example']))
+    localStorage.setItem('fixture:desktop-unreachable', JSON.stringify(['http://offline.example']))
+  })
+  await page.goto(`${fixture}?electron`)
+  await page.getByRole('button', { name: 'Machine', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Choose machine' })
+  await expect(picker.getByRole('button', { name: /Not reachable/ })).toBeDisabled()
+  await expect(picker.getByRole('button', { name: /Remote server$/ })).toBeEnabled()
+  await page.keyboard.press('Escape')
+
+  const openConnections = async (): Promise<void> => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Connections', exact: true }).click()
+  }
+  await openConnections()
+  const servers = page.getByRole('list', { name: 'Saved servers' }).getByRole('listitem')
+  const builder = servers.filter({ hasText: 'https://builder.example' })
+  const offline = servers.filter({ hasText: 'http://offline.example' })
+  await expect(servers).toHaveCount(2)
+  await expect(offline).toContainText('Not reachable')
+  await expect(builder).not.toContainText('Not reachable')
+
+  await page.evaluate(() => { window.desktopServerTest.unreachable = [] })
+  await page.clock.runFor(15_000)
+  await expect(offline).not.toContainText('Not reachable')
+
+  await page.evaluate(() => { window.desktopServerTest.failNext = true })
+  await builder.getByRole('button', { name: 'Connect to https://builder.example' }).click()
+  await expect(page.getByRole('region', { name: 'Saved servers' }).getByRole('alert')).toHaveText('Remote server unavailable for testing')
+  await builder.getByRole('button', { name: 'Connect to https://builder.example' }).click()
+  await expect(builder).toContainText('In use')
+  await expect(builder.getByRole('button')).toHaveCount(0)
+
+  await offline.getByRole('button', { name: 'Remove http://offline.example' }).click()
+  await expect(servers).toHaveCount(1)
+  await page.reload()
+  await openConnections()
+  await expect(servers).toHaveCount(1)
+  await expect(builder).toContainText('In use')
+})
+
 test('Connections reflects a failed rebind and recovers on retry', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
