@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import { CaffeineToggle, statusIconButton } from './CaffeineToggle'
@@ -19,7 +20,7 @@ export function StatusBar({ terminalOpen, terminal, onToggleTerminal }: {
       <button type="button" aria-label={terminalOpen ? 'Hide project terminal' : 'Open project terminal'} aria-pressed={terminalOpen}
         title={terminalTitle} onClick={onToggleTerminal} data-terminal-sessions={terminal?.sessions}
         className={cn(statusIconButton, terminalOpen && 'bg-hover text-fg')}>
-        <Icon icon="terminal" size={15} aria-hidden="true" />
+        <Icon icon={FEATURE_ICON.terminal} size={15} aria-hidden="true" />
         {terminal && terminal.sessions > 0 && (
           <span aria-hidden="true" data-testid="terminal-session-badge"
             className={cn('absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-[5px] px-0.5 font-mono text-[10px] leading-none',

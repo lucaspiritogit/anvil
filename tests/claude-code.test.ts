@@ -151,6 +151,45 @@ test('keeps the turn running until background subagents and shell jobs finish', 
   expect(result.output).toContain('Background shell done')
 })
 
+test('reports the background job that holds an answered turn open and ends the turn on request', async () => {
+  const f = await fixture('background-server')
+  const waiting: string[][] = []
+  let held!: () => void
+  const answered = new Promise<void>((resolve) => { held = resolve })
+  const execution = f.client.execute(f.input, (event) => {
+    if (event.type !== 'waiting') return
+    waiting.push(event.jobs)
+    if (event.jobs.length) held()
+  })
+  expect(f.client.finishWaiting('task')).toBe(false)
+  await answered
+  const server = (await f.entries()).find((entry) => entry.childPid)!.childPid!
+  expect(() => process.kill(server, 0)).not.toThrow()
+  expect(f.client.finishWaiting('other-task')).toBe(false)
+  expect(f.client.finishWaiting('task')).toBe(true)
+  const result = await execution
+  expect(result.status, result.error).toBe('succeeded')
+  expect(result.output).toBe('Preview is up')
+  expect(waiting).toEqual([['npx vite'], []])
+  await vi.waitFor(() => expect(() => process.kill(server, 0)).toThrow())
+  expect(f.client.finishWaiting('task')).toBe(false)
+})
+
+test('stops reporting a wait once the agent receives another message', async () => {
+  const f = await fixture('background-server')
+  const waiting: string[][] = []
+  let sessionId = ''
+  const execution = f.client.execute(f.input, (event) => {
+    if (event.type === 'session') sessionId = event.sessionId
+    if (event.type === 'waiting') waiting.push(event.jobs)
+  })
+  await vi.waitFor(() => expect(waiting).toEqual([['npx vite']]))
+  await f.client.steer({ taskId: 'task', sessionId, message: 'Is this done?' })
+  await vi.waitFor(() => expect(waiting).toEqual([['npx vite'], [], ['npx vite']]))
+  expect(f.client.finishWaiting('task')).toBe(true)
+  expect((await execution).status).toBe('succeeded')
+})
+
 test('steers a running turn and keeps it open until the steered message is answered', async () => {
   const f = await fixture('steer')
   await expect(f.client.steer({ taskId: 'task', sessionId: 'none', message: 'Early' })).rejects.toThrow(/no active Claude turn/)

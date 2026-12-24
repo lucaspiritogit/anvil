@@ -490,6 +490,10 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     }
   )
 
+  ipc.handle('tasks:finish-waiting', (taskId: string): void => {
+    if (!agentProcesses.finishWaiting(taskId)) throw new Error('This task is no longer waiting for a background job.')
+    recordSystemEvent(taskId, 'Background job stopped by user.')
+  })
   ipc.handle('tasks:cancel', (taskId: string) => {
     if (crews?.isCrewTask(taskId)) return crews.cancel(taskId)
     const operation = taskOperationKind(store, taskId)

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import type { PortForward } from '@anvil/protocol/ports'
 import { confirmPublish, openPortOnThisComputer, TAILSCALE_HINT, usePortForwards } from '../state/ports'
 import { cn, toolbar } from '../ui'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 
 function message(error: unknown): string {
@@ -56,7 +57,7 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
       <span className="font-mono text-xs text-fg">{forward.port}</span>
       {localPort !== undefined && localPort !== forward.port && <span className="font-mono text-[11px] text-dim">→ localhost:{localPort}</span>}
       {forward.label && <span className="min-w-0 truncate text-xs text-dim" title={forward.label}>{forward.label}</span>}
-      <span className="ml-auto font-mono text-[10px] uppercase text-faint">{forward.createdBy}</span>
+      <span className="ml-auto font-mono text-[10px] uppercase text-faint">{forward.preview ? 'preview' : forward.createdBy}</span>
     </div>
     {forward.privateUrl && <p className="truncate font-mono text-[11px] text-soft" title={forward.privateUrl}>{forward.privateUrl}</p>}
     <div className="flex flex-wrap gap-1.5">
@@ -70,7 +71,8 @@ function PortRow({ forward, taskId, onOpenBrowser, onError }: {
         : <button type="button" className={toolbar.action} disabled={busy}
           onClick={() => void publish()}>Create private URL</button>}
       <button type="button" className={toolbar.action} disabled={busy}
-        onClick={() => void run(() => window.anvil.ports.stop(forward.port, taskId))}>Stop</button>
+        title={forward.preview ? 'Stop the preview server and its port' : 'Stop forwarding this port. The server keeps running.'}
+        onClick={() => void run(() => window.anvil.ports.stop(forward.port, taskId))}>{forward.preview ? 'Stop preview' : 'Stop'}</button>
     </div>
     {forward.privateUrl && <p className="text-[11px] text-faint">Anyone on your tailnet can open this.</p>}
     {!forward.privateUrl && forward.privateUrlError && <p className="text-[11px] text-dim">{forward.privateUrlError}</p>}
@@ -157,7 +159,7 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
       title="Ports forwarded from the Anvil server"
       onClick={() => setOpen((value) => !value)}
     >
-      <Icon icon="plug" size={14} aria-hidden="true" />
+      <Icon icon={FEATURE_ICON.ports} size={14} aria-hidden="true" />
       Ports
       {taskPorts.length > 0 && <span className="tabular-nums text-accent">{taskPorts.length}</span>}
     </button>
@@ -172,7 +174,7 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
         ? <ul className="flex flex-col">
           {taskPorts.map((forward) => <PortRow key={forward.port} forward={forward} taskId={taskId} onOpenBrowser={openBrowser} onError={setError} />)}
         </ul>
-        : <p className="text-xs text-dim">No ports forwarded yet. The agent forwards servers it starts, or add a port below.</p>}
+        : <p className="text-xs text-dim">No ports forwarded yet. Previews the agent starts appear here, or add a port below.</p>}
       <form className="flex gap-1.5" onSubmit={(event) => void add(event)}>
         <input
           aria-label="Port to forward"

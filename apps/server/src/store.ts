@@ -274,6 +274,7 @@ function withoutDerived(task: Task): Task {
   delete persistedTask.pullRequest
   delete persistedTask.reasoningEffort
   delete persistedTask.lastMessage
+  delete persistedTask.backgroundJobs
   return persistedTask
 }
 
@@ -399,6 +400,7 @@ export class Store {
   private activityDepth = 0
   private closed = false
   private readonly activityListeners = new Set<() => void>()
+  private readonly backgroundJobs = new Map<string, string[]>()
   private readonly workspaceOpenedListeners = new Set<(workspaceId: string) => void>()
   private readonly taskResultNoticeListeners = new Set<(change: TaskResultNoticeChange) => void>()
   private readonly pendingTaskResultNoticeChanges: TaskResultNoticeChange[] = []
@@ -407,6 +409,17 @@ export class Store {
   subscribeActivity(listener: () => void): () => void {
     this.activityListeners.add(listener)
     return () => { this.activityListeners.delete(listener) }
+  }
+
+  /** Live turn state, so it stays in memory and ends with this process. */
+  setBackgroundJobs(taskId: string, jobs: string[]): void {
+    if (jobs.length) this.backgroundJobs.set(taskId, jobs)
+    else this.backgroundJobs.delete(taskId)
+  }
+
+  private withBackgroundJobs(task: Task): Task {
+    const backgroundJobs = this.backgroundJobs.get(task.id)
+    return backgroundJobs ? { ...task, backgroundJobs } : task
   }
 
   /** Also publish after transient execution guards clear without a database write. */
@@ -1013,11 +1026,12 @@ export class Store {
       const unpricedTokens = unpriced.get(row.id)
       if (task.costUsd !== null && unpricedTokens) task.unpricedTokens = unpricedTokens
       const execution = withExecutionSettings(task, executions.get(row.id))
-      return withLastMessage(withCurrentPullRequest(execution, pullRequests.get(row.id)), summaries.get(row.id))
+      return this.withBackgroundJobs(withLastMessage(withCurrentPullRequest(execution, pullRequests.get(row.id)), summaries.get(row.id)))
     })
   }
 
   private withSessionMessage(db: AnvilDatabase, task: Task): Task {
+    task = this.withBackgroundJobs(task)
     if (task.costUsd !== null && task.totalTokens) {
       const unpricedTokens = unpricedUsage(db, task.id)[0]?.tokens
       if (unpricedTokens) task = { ...task, unpricedTokens }

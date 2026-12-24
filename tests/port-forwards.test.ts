@@ -4,7 +4,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createAnvilHttpServer } from '../apps/server/src/http'
 import { MAX_PORT_FORWARDS, PortForwardManager } from '../apps/server/src/port-forwards'
 import { PortTunnels } from '../apps/desktop/src/main/port-tunnels'
-import { portToolArguments, portToolResult } from '../apps/server/src/port-tools/server'
+import { portToolArguments, portToolResult, previewToolArguments } from '../apps/server/src/port-tools/server'
 
 async function echoServer(): Promise<{ server: Server; port: number }> {
   const server = createServer((socket) => socket.pipe(socket))
@@ -99,10 +99,15 @@ test('stops serving a port that was removed while its private URL was being publ
   expect(ports.list()).toEqual([])
 })
 
-test('parses and describes the expose_port tool', () => {
+test('parses and describes the port tools', () => {
   expect(portToolArguments({ port: 5173, label: ' Vite ' })).toEqual({ port: 5173, label: 'Vite' })
   expect(() => portToolArguments({ port: 0 })).toThrow('port must be')
   expect(() => portToolArguments({ port: 80, extra: true })).toThrow('Unsupported argument')
+  expect(previewToolArguments({ command: ' npx vite ', port: 5173 })).toEqual({ command: 'npx vite', port: 5173 })
+  expect(() => previewToolArguments({ command: ' ', port: 5173 })).toThrow('command must be')
+  expect(() => previewToolArguments({ command: 'npx vite', port: 5173, cwd: '/' })).toThrow('Unsupported argument')
+  expect(portToolResult({ port: 5173, createdBy: 'agent' }).note).toContain('use start_preview')
+  expect(portToolResult({ port: 5173, createdBy: 'agent', preview: true }).note).toContain('after your turn ends')
   expect(portToolResult({ port: 5173, createdBy: 'agent', privateUrl: 'https://box.tail1.ts.net:5173' })).toMatchObject({
     localUrl: 'http://localhost:5173', privateUrl: 'https://box.tail1.ts.net:5173', note: expect.stringContaining('box.tail1.ts.net')
   })

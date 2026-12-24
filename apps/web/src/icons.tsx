@@ -72,6 +72,29 @@ import plug from './icons/plug.svg?raw'
 import info from './icons/info.svg?raw'
 import triangleAlert from './icons/triangle-alert.svg?raw'
 import user from './icons/user.svg?raw'
+import factory from './icons/factory.svg?raw'
+import gitPullRequest from './icons/git-pull-request.svg?raw'
+import cpu from './icons/cpu.svg?raw'
+import palette from './icons/palette.svg?raw'
+import slidersHorizontal from './icons/sliders-horizontal.svg?raw'
+import wandSparkles from './icons/wand-sparkles.svg?raw'
+import userRound from './icons/user-round.svg?raw'
+import clipboardCheck from './icons/clipboard-check.svg?raw'
+import columns3 from './icons/columns-3.svg?raw'
+import trophy from './icons/trophy.svg?raw'
+import messagesSquare from './icons/messages-square.svg?raw'
+import network from './icons/network.svg?raw'
+import gauge from './icons/gauge.svg?raw'
+import folderTree from './icons/folder-tree.svg?raw'
+import laptop from './icons/laptop.svg?raw'
+import globe from './icons/globe.svg?raw'
+import layoutTemplate from './icons/layout-template.svg?raw'
+import squarePen from './icons/square-pen.svg?raw'
+import split from './icons/split.svg?raw'
+import workflow from './icons/workflow.svg?raw'
+import hand from './icons/hand.svg?raw'
+import images from './icons/images.svg?raw'
+import notebookText from './icons/notebook-text.svg?raw'
 import pChev from './icons/prototype/chev.svg?raw'
 import pShell from './icons/prototype/shell.svg?raw'
 import pThought from './icons/prototype/thought.svg?raw'
@@ -257,6 +280,29 @@ const artwork = {
   info: body(info),
   'triangle-alert': body(triangleAlert),
   user: body(user),
+  factory: body(factory),
+  'git-pull-request': body(gitPullRequest),
+  cpu: body(cpu),
+  palette: body(palette),
+  'sliders-horizontal': body(slidersHorizontal),
+  'wand-sparkles': body(wandSparkles),
+  'user-round': body(userRound),
+  'clipboard-check': body(clipboardCheck),
+  'columns-3': body(columns3),
+  trophy: body(trophy),
+  'messages-square': body(messagesSquare),
+  network: body(network),
+  gauge: body(gauge),
+  'folder-tree': body(folderTree),
+  laptop: body(laptop),
+  globe: body(globe),
+  'layout-template': body(layoutTemplate),
+  'square-pen': body(squarePen),
+  split: body(split),
+  workflow: body(workflow),
+  hand: body(hand),
+  images: body(images),
+  'notebook-text': body(notebookText),
   clock: '<circle stroke="currentColor" cx="12" cy="12" r="9"/><path stroke="currentColor" d="M12 7v5l3 2"/>',
   ellipsis: '<circle fill="currentColor" cx="5" cy="12" r="1.5"/><circle fill="currentColor" cx="12" cy="12" r="1.5"/><circle fill="currentColor" cx="19" cy="12" r="1.5"/>',
   ...prototypeArtwork

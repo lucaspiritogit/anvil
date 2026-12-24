@@ -4,7 +4,8 @@ import {
   type CrewDefaults, type CrewPatternChoice, type CrewPreset, type CrewSeat, type CrewWorkflow
 } from '@anvil/protocol/crews'
 import type { AgentDefinition } from '@anvil/protocol/types'
-import { Icon, type IconName } from '../icons'
+import { CREW_PATTERN_ICON, FEATURE_ICON } from '../feature-icons'
+import { Icon } from '../icons'
 import { btn, cn, field } from '../ui'
 import { CrewLimits, CrewWorkflowEditor } from './CrewWorkflowEditor'
 import { CrewSkills } from './CrewSkills'
@@ -16,12 +17,8 @@ const descriptions: Record<CrewPatternChoice, string> = {
   auto: 'Let Anvil choose', single: 'One builder', 'builder-verifier': 'Build, then check',
   lanes: 'Split work in parallel', 'best-of-n': 'Compare attempts', council: 'Vote on a plan', 'super-team': 'Plan, build, verify and review'
 }
-const icons: Record<CrewPatternChoice, IconName> = {
-  auto: 'sparkles', single: 'bot', 'builder-verifier': 'shield-check', lanes: 'git-branch',
-  'best-of-n': 'layers', council: 'users', 'super-team': 'waypoints'
-}
 function WorkflowMark({ pattern }: { pattern: CrewPatternChoice }): JSX.Element {
-  return <Icon icon={icons[pattern]} size={16} className="shrink-0 text-accent" />
+  return <Icon icon={CREW_PATTERN_ICON[pattern]} size={16} className="shrink-0 text-accent" />
 }
 
 function WorkflowList({ defaults, selected, onPick }: {
@@ -128,7 +125,7 @@ export function WorkflowLibrary({ defaults, agents, fallback, onChange, onFactor
       }} />
     </section>
     <button type="button" onClick={onFactories} className="flex items-center gap-2 text-xs text-dim hover:text-fg focus-visible:outline-accent">
-      <Icon icon="layers" size={14} /> Manage Open Factory blueprints in Factories <Icon icon="chevron-right" size={13} />
+      <Icon icon={FEATURE_ICON.blueprint} size={14} /> Manage Open Factory blueprints in Factories <Icon icon="chevron-right" size={13} />
     </button>
     <section className="divide-y divide-line border border-line bg-raised">
       <details className="p-4" ref={roleDefaults}>

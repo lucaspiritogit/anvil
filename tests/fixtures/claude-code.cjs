@@ -141,6 +141,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }, 150)
     return
   }
+  if (scenario === 'background-server') {
+    const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    record({ childPid: server.pid })
+    write({ type: 'system', subtype: 'task_started', task_id: 'server', task_type: 'local_bash', description: 'npx  vite', session_id: sessionId })
+    write({ type: 'assistant', session_id: sessionId, message: { id: `answer-${userTurns.push(message.uuid)}`, content: [{ type: 'text', text: 'Preview is up' }] } })
+    write({ type: 'result', subtype: 'success', is_error: false, result: 'Preview is up', session_id: sessionId, modelUsage: usage(5) })
+    return
+  }
   if (scenario === 'quota' || scenario === 'transient') {
     write({ type: 'result', subtype: 'error_during_execution', is_error: true,
       terminal_reason: scenario === 'quota' ? 'blocking_limit' : 'api_error', api_error_status: 429,

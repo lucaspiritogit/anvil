@@ -2,6 +2,7 @@ import type { DragEvent, JSX, MouseEvent, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BoardCard, BoardCardPriority, BoardCardStatus } from '@anvil/protocol/board'
 import type { Issue, Project, Task } from '@anvil/protocol/types'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { IS_MAC } from '../keys'
 import { useStore } from '../state/store'
@@ -334,7 +335,7 @@ export function BoardPage({ sessionId }: { sessionId?: string }): JSX.Element {
         chips={(issues?.length || task.filesChanged > 0 || pullRequest) ? <>
           {issues?.length ? <Chip title={`${done} of ${issues.length} sub-issues done`}><Icon icon="table-of-contents" size={11} aria-hidden="true" />{done}/{issues.length}</Chip> : null}
           {task.filesChanged > 0 && <Chip title={`${task.filesChanged} files changed`}><span className="text-ok">+{task.additions}</span><span className="text-danger">−{task.deletions}</span></Chip>}
-          {pullRequest && <Chip title={`${pullRequest.url}\n${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`}><Icon icon="git-branch" size={11} aria-hidden="true" />#{pullRequest.number}</Chip>}
+          {pullRequest && <Chip title={`${pullRequest.url}\n${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`}><Icon icon="p-pr" size={11} aria-hidden="true" />#{pullRequest.number}</Chip>}
         </> : undefined}
       />
     }
@@ -595,13 +596,13 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
             </select>
           </Property>
           <Property editable label="Priority">
-            {priority === 'none' ? <Icon icon="chart-no-axes-combined" size={14} /> : <PriorityIcon priority={priority} />}
+            {priority === 'none' ? <Icon icon="minus" size={14} /> : <PriorityIcon priority={priority} />}
             <select aria-label="Priority" value={priority} onChange={(event) => setPriority(event.target.value as BoardCardPriority)} className={propertySelect}>
               {PRIORITIES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
             </select>
           </Property>
           <Property editable label="Project">
-            <Icon icon="folder" size={12} className="text-dim" aria-hidden="true" />
+            <Icon icon={FEATURE_ICON.project} size={12} className="text-dim" aria-hidden="true" />
             <select aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} className={propertySelect}>
               <option value="">No project</option>
               {projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
@@ -682,7 +683,7 @@ function BoardWorkDialog({ item, column, project, onMove, onClose, onOutput }: {
           </section>}
           {issue?.validation && <p className="mt-4 whitespace-pre-wrap text-sm text-soft">{issue.validation}</p>}
           <Activity events={issue ? [
-            [task.startedAt, 'Parent task started', <Icon icon="layers" size={13} />],
+            [task.startedAt, 'Parent task started', <Icon icon="play" size={13} />],
             [issue.startedAt, 'Issue started', <Icon icon="play" size={11} />],
             [issue.completedAt, 'Issue completed', <Icon icon="check" size={14} className="text-ok" />]
           ] : [
@@ -702,10 +703,10 @@ function BoardWorkDialog({ item, column, project, onMove, onClose, onOutput }: {
           </Property>
           <Property label="Status"><Glyph {...status} />{status.label}</Property>
           {issue && <Property label="Priority"><PriorityIcon priority={issue.priority} /><span className="capitalize">{issue.priority}</span></Property>}
-          <Property label="Project"><Icon icon="folder" size={14} />{project?.name ?? 'No project'}</Property>
+          <Property label="Project"><Icon icon={FEATURE_ICON.project} size={14} />{project?.name ?? 'No project'}</Property>
           <Property label="Agent"><AgentIcon agentId={task.agentId} label={task.agentLabel} size={14} />{task.agentLabel}</Property>
-          {task.model && <Property label="Model"><Icon icon="brain" size={14} />{task.model}</Property>}
-          {task.branchName && <Property label="Branch"><Icon icon="git-branch" size={14} /><span className="font-mono text-xs">{task.branchName}</span></Property>}
+          {task.model && <Property label="Model"><Icon icon={FEATURE_ICON.model} size={14} />{task.model}</Property>}
+          {task.branchName && <Property label="Branch"><Icon icon={FEATURE_ICON.branch} size={14} /><span className="font-mono text-xs">{task.branchName}</span></Property>}
           {!!issue?.labels.length && <Property label="Labels"><div className="flex flex-wrap gap-1">{issue.labels.map((label) => <Chip key={label}>{label}</Chip>)}</div></Property>}
         </Properties>
       </div>

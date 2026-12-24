@@ -55,12 +55,12 @@ test('tracks serialized tool schemas and fixed agent instructions in UTF-8 bytes
       "crew": 8020,
       "issue": 5333,
       "local": 209,
-      "port": 553,
+      "port": 1374,
       "project": 1934,
       "session": 4239,
       "sessionLead": 2092,
       "ship": 427,
-      "tools": 1086,
+      "tools": 1151,
     }
   `)
 })

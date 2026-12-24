@@ -1,5 +1,6 @@
 import type { JSX, RefObject } from 'react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { cn, field } from '../ui'
@@ -64,7 +65,7 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
         className={cn('flex h-[30px] min-w-0 max-w-full items-center gap-2 overflow-hidden px-2 font-mono text-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint', ghost ? 'text-fg' : 'border border-line-strong bg-overlay')}
       >
         {agent && selected.name ? <AgentIcon agentId={agentId} label={agent.label} size={16} />
-          : <Icon icon="brain-circuit" size={16} className="shrink-0 text-dim" aria-hidden="true" />}
+          : <Icon icon={FEATURE_ICON.model} size={16} className="shrink-0 text-dim" aria-hidden="true" />}
         <span className="truncate">{selected.name || fallback}</span>
         {selected.name && effortLabel && <span data-effort className="shrink-0 text-dim">· {effortLabel}</span>}
         <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" aria-hidden="true" />

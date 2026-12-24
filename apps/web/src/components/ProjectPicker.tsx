@@ -1,6 +1,7 @@
 import type { FormEvent, JSX, RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { Project, ProjectFolderListing } from '@anvil/protocol/types'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { ChoicePickerDialog } from './ChoicePickerDialog'
 import { PickerDialog } from './PickerDialog'
@@ -158,7 +159,7 @@ function AddProjectDialog({ anchorRef, onImport, onAddFolder, onClone, onBack, o
               Add from disk
             </button>
             <button type="button" disabled={submitting} className="flex w-full items-center gap-3 px-3 py-3 text-left text-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-45" onClick={() => { setMode('clone'); setError(null) }}>
-              <Icon icon="git-branch" size={16} />
+              <Icon icon={FEATURE_ICON.cloneRepository} size={16} />
               Clone from git
             </button>
             {progress && <p role="status" className="px-3 py-2 text-xs text-dim">{progress}</p>}

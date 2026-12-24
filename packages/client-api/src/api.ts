@@ -489,6 +489,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       steerQueued: (input: IpcRequests['tasks:queue:steer']): Promise<void> => invoke('tasks:queue:steer', input),
       compact: (taskId: string): Promise<void> => invoke('tasks:compact', taskId),
       cancel: (taskId: string): Promise<boolean> => invoke('tasks:cancel', taskId),
+      finishWaiting: (taskId: string): Promise<void> => invoke('tasks:finish-waiting', taskId),
       delete: (taskId: string): Promise<void> => invoke('tasks:delete', taskId),
       triage: (input: IpcRequests['tasks:triage']): Promise<Task> => invoke('tasks:triage', input),
       handoff: (taskId: string): Promise<import('@anvil/protocol/types').TaskHandoff | null> => invoke('tasks:handoff', taskId),

@@ -118,7 +118,7 @@ export function MediaLightbox({ items, currentKey, onChange, onClose }: {
         </p>
         {previous && <button type="button" aria-pressed={compare} title="Compare with the previous screenshot from this tool"
           className={cn(CONTROL, 'w-auto gap-1.5 px-2.5', compare && 'border-accent text-fg')} onClick={() => setComparing((value) => !value)}>
-          <Icon icon="layers" size={14} aria-hidden="true" /><span>Compare with previous</span>
+          <Icon icon="images" size={14} aria-hidden="true" /><span>Compare with previous</span>
         </button>}
         <MediaActionBar item={item} variant="lightbox" onClose={onClose} />
         <button type="button" aria-label="Close viewer" className={CONTROL} onClick={onClose}>

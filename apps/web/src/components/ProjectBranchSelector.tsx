@@ -1,6 +1,7 @@
 import type { JSX, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectBranches, TaskCheckoutMode } from '@anvil/protocol/types'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
 import { ChoicePickerDialog } from './ChoicePickerDialog'
@@ -235,7 +236,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
           disabled={controlsDisabled}
           onClick={() => setOpen('project')}
         >
-          <Icon icon="folder" size={15} className="shrink-0" aria-hidden="true" />
+          <Icon icon={FEATURE_ICON.project} size={15} className="shrink-0" aria-hidden="true" />
           <span data-testid="composer-project-name" className="max-w-56 truncate font-semibold text-fg">{project?.name ?? 'No project'}</span>
           <Icon icon="chevron-down" size={12} className="shrink-0" aria-hidden="true" />
         </button>
@@ -252,7 +253,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
           disabled={controlsDisabled || session}
           onClick={() => setOpen('location')}
         >
-          <Icon icon={worktree ? 'layers' : 'monitor'} size={15} className="shrink-0" aria-hidden="true" />
+          <Icon icon={worktree ? FEATURE_ICON.worktree : FEATURE_ICON.localCheckout} size={15} className="shrink-0" aria-hidden="true" />
           <span className="truncate">{locationLabel}</span>
           <Icon icon="chevron-down" size={12} className="shrink-0" aria-hidden="true" />
         </button>
@@ -275,7 +276,7 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
             setOpen('branch')
           }}
         >
-          <Icon icon="git-branch" size={14} className="shrink-0" aria-hidden="true" />
+          <Icon icon={FEATURE_ICON.branch} size={14} className="shrink-0" aria-hidden="true" />
           <span className="max-w-64 truncate">{branchLabel}</span>
           <Icon icon="chevron-down" size={12} className="shrink-0" aria-hidden="true" />
         </button>}
@@ -299,8 +300,8 @@ export function ProjectBranchSelector({ projectId, checkoutMode, startBase, disa
         noun="locations"
         value={checkoutMode}
         choices={[
-          { id: 'local', label: 'Local checkout', icon: <Icon icon="monitor" size={14} aria-hidden="true" /> },
-          { id: 'worktree', label: 'Isolated worktree', icon: <Icon icon="layers" size={14} aria-hidden="true" /> }
+          { id: 'local', label: 'Local checkout', icon: <Icon icon={FEATURE_ICON.localCheckout} size={14} aria-hidden="true" /> },
+          { id: 'worktree', label: 'Isolated worktree', icon: <Icon icon={FEATURE_ICON.worktree} size={14} aria-hidden="true" /> }
         ]}
         onClose={() => setOpen(null)}
         onSelect={(id) => { setOpen(null); onCheckoutModeChange(id as TaskCheckoutMode) }}

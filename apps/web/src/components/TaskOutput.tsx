@@ -10,7 +10,7 @@ import { CrewWorkerLogo } from './CrewWorkerChip'
 import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
 import { Icon, type IconName } from '../icons'
-import { StreamCursor, TaskActivity } from './TaskActivity'
+import { activityLabel, FinishWaitingButton, StreamCursor, TaskActivity } from './TaskActivity'
 import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFollow, jumpLabel, pauseFollow, resumeFollow } from './output-follow'
 import { factoryMessage } from '@anvil/protocol/factories'
 import { SessionRunCard } from './SessionRunCard'
@@ -821,7 +821,11 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                   </> : item.index === items.length + 1 ? <>
                     {planIndex < 0 && approvals.map(run => reviewPlan(run))}
                     {filtering && visibleCount === 0 && (events?.length ?? 0) > 0 && <p className={PLACEHOLDER}>No events match the current filters.</p>}
-                    {conversation && history?.followingLatest !== false && running && <div role="status" className="flex items-center gap-2 px-3.5 py-2 text-xs text-dim"><StreamCursor className="text-run" />Working…</div>}
+                    {conversation && history?.followingLatest !== false && running && <div className="flex flex-wrap items-center gap-x-3 px-3.5 py-2 text-xs text-dim">
+                      <div role="status" className="flex min-w-0 items-center gap-2"><StreamCursor className="text-run" />
+                        <span className="truncate">{task.backgroundJobs?.length ? activityLabel(task) : 'Working…'}</span></div>
+                      <FinishWaitingButton task={task} />
+                    </div>}
                     {!conversation && history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
                       steps={turn.steps.length} partial={!!history?.hasOlder} plan={plan} className="mb-2" />}
                   </> : conversation && row?.kind === 'event' ? <div data-event-id={row.event.id} className="group relative my-2">

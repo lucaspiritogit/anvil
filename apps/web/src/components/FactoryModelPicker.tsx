@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import type { FactoryModel } from '@anvil/protocol/factories'
 import { describeModel } from '../model-options'
 import { useStore } from '../state/store'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { AgentIcon } from './AgentIcon'
 import { ModelPickerDialog } from './ComposerModelPicker'
@@ -29,7 +30,7 @@ export function FactoryModelPicker({ label, value, inherited, onChange }: {
       title={model ? agent?.label + ' · ' + model.model : 'Uses the model selected when the run starts'}
       className="flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay px-2 text-xs hover:bg-hover focus-visible:outline-accent"
       onClick={() => setOpen(true)}>
-      {agent ? <AgentIcon agentId={agent.id} label={agent.label} size={14} /> : <Icon icon="brain-circuit" size={14} />}
+      {agent ? <AgentIcon agentId={agent.id} label={agent.label} size={14} /> : <Icon icon={FEATURE_ICON.model} size={14} />}
       <span className="truncate">{name}</span>
       {!value && inherited && <span className="text-dim">Inherited</span>}
       <Icon icon="chevron-down" size={12} />

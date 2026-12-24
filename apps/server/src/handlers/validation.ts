@@ -363,6 +363,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:queue:steer': object({ taskId: id, id }),
   'tasks:compact': id,
   'tasks:cancel': id,
+  'tasks:finish-waiting': id,
   'tasks:delete': id,
   'tasks:triage': object({ taskId: id, read: optional(boolean), snoozedUntil: optional(number(0, 8640000000000000)), activityAt: number(0) }),
   'tasks:handoff': id,

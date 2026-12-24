@@ -3,6 +3,7 @@ import { strategyModel, factoryRoutes, type FactoryBlueprint, type FactoryFiles,
 import { FactoryModelPicker } from './FactoryModelPicker'
 import { setStageTier, setStageModel, setWorkerModel } from './factory-models'
 import { describeModel } from '../model-options'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { btn, cn } from '../ui'
 
@@ -118,9 +119,9 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
               <span aria-hidden="true" className={cn('dither-tail absolute inset-x-0 top-0 h-1.5 [--tail:84px]', current === id ? 'text-accent' : gated ? 'text-warn' : 'text-run')} />
               <span className="flex items-center justify-between gap-1 text-[13px] font-semibold">
                 <span className="truncate">{name(id)}</span>
-                {gated && <span aria-label="Human gate" className="text-warn"><Icon icon="user" size={14} /></span>}
+                {gated && <span aria-label="Human gate" className="text-warn"><Icon icon={FEATURE_ICON.humanGate} size={14} /></span>}
               </span>
-              <span className="flex items-center gap-1.5 text-xs text-dim"><Icon icon="bot" size={13} className="shrink-0" /><span className="truncate">{title(node.worker)}</span></span>
+              <span className="flex items-center gap-1.5 text-xs text-dim"><Icon icon={FEATURE_ICON.worker} size={13} className="shrink-0" /><span className="truncate">{title(node.worker)}</span></span>
               {modelName && <span className="block truncate text-[11px] text-ember-400">{modelName}</span>}
             </> : name(id)}
           </button>
@@ -128,7 +129,7 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
       </div>
     </div>
     <div className="flex items-center gap-2 border-b border-line bg-canvas px-3 pb-2 text-[11px] text-dim">
-      {hasGates && <><Icon icon="user" className="text-warn" size={13} /> Human gate</>}
+      {hasGates && <><Icon icon={FEATURE_ICON.humanGate} className="text-warn" size={13} /> Human gate</>}
       <div className="ml-auto flex items-center gap-1 font-mono">
         <button className={cn(btn.icon, 'grid place-items-center')} aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom(Math.max(0.5, zoom - 0.125))}><Icon icon="minus" size={14} /></button>
         <button title="Reset zoom" className="w-10 hover:text-fg" onClick={() => setZoom(undefined)}>{Math.round(zoom * 100)}%</button>
@@ -142,7 +143,7 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
           {stage && <button className={link} onClick={() => typeof prompt === 'object' ? edit(prompt.file) : editYaml()}><Icon icon="pencil" size={13} />Edit prompt</button>}
         </div>
         {stage && <button className="flex items-center gap-1.5 text-xs text-dim hover:text-fg" onClick={() => edit('workers/' + stage.worker + '/worker.md')}>
-          <Icon icon="bot" size={14} />{title(stage.worker)}<Icon icon="file-text" size={12} />
+          <Icon icon={FEATURE_ICON.worker} size={14} />{title(stage.worker)}<Icon icon="file-text" size={12} />
         </button>}
         <div className="space-y-2 rounded-ui-md border border-line bg-canvas p-2.5">
           {stage && blueprint['x-anvil-strategy']?.profile === 'balanced' && <label className="flex justify-between text-xs">Balanced tier
@@ -166,7 +167,7 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
       </div>
       <div className="p-4">
         <div className="flex items-center justify-between gap-1">
-          <h3 className="flex items-center gap-2 font-semibold"><Icon icon="git-branch" size={14} />Exit routes</h3>
+          <h3 className="flex items-center gap-2 font-semibold"><Icon icon={FEATURE_ICON.factoryRoutes} size={14} />Exit routes</h3>
           <button className={link} onClick={editYaml}><Icon icon="pencil" size={13} />Edit YAML</button>
         </div>
         <ol className="mt-1 divide-y divide-line">

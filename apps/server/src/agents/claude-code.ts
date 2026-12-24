@@ -30,6 +30,7 @@ interface ClaudeExecution {
   sessionId?: string
   connection?: ClaudeCodeTransport
   steer?(message: string): Promise<void>
+  finishWaiting?(): boolean
   cancel(): void
   completion: Promise<void>
 }
@@ -63,16 +64,30 @@ function requireNativeAccount(initialized: ClaudeObject, usage: ClaudeObject): v
 const AWAITED_TASK_TYPES = new Set(['local_agent', 'local_workflow', 'local_bash'])
 const FINISHED_TASK_STATUSES = new Set(['completed', 'failed', 'stopped', 'killed', 'cancelled', 'error'])
 
-function trackBackgroundTask(tasks: Set<string>, message: ClaudeObject): void {
+interface BackgroundTask {
+  type: string
+  label: string
+}
+
+function trackBackgroundTask(tasks: Map<string, BackgroundTask>, message: ClaudeObject): void {
   if (typeof message.task_id !== 'string') return
   if (message.subtype === 'task_started') {
-    if (typeof message.task_type === 'string' && AWAITED_TASK_TYPES.has(message.task_type)) tasks.add(message.task_id)
+    if (typeof message.task_type === 'string' && AWAITED_TASK_TYPES.has(message.task_type)) {
+      const description = typeof message.description === 'string' ? message.description.replace(/\s+/g, ' ').trim() : ''
+      tasks.set(message.task_id, { type: message.task_type, label: description.slice(0, 120) || 'Shell command' })
+    }
   } else if (message.subtype === 'task_notification') {
     tasks.delete(message.task_id)
   } else if (message.subtype === 'task_updated') {
     const patch = message.patch && typeof message.patch === 'object' ? message.patch as ClaudeObject : {}
     if (typeof patch.status === 'string' && FINISHED_TASK_STATUSES.has(patch.status)) tasks.delete(message.task_id)
   }
+}
+
+/** Subagents still do the task's work, so only shell jobs count as waiting. */
+function waitingJobs(tasks: Map<string, BackgroundTask>): string[] {
+  const jobs = [...tasks.values()]
+  return jobs.every((job) => job.type === 'local_bash') ? jobs.map((job) => job.label) : []
 }
 
 function terminalRetry(result: ClaudeObject, message: string): TaskResult['retry'] {
@@ -152,6 +167,10 @@ export class ClaudeCodeClient implements AgentExecutor {
     await execution.steer(input.message)
   }
 
+  finishWaiting(taskId: string): boolean {
+    return [...this.executions].find((entry) => entry.taskId === taskId)?.finishWaiting?.() ?? false
+  }
+
   compact(input: TaskInput, onEvent: (event: TaskEvent) => void): Promise<TaskResult> {
     if (!input.resumeSessionId) throw new Error('Compaction requires a saved Claude session')
     return this.execute({ ...input, compactOnly: true, images: undefined, resumeFallbackPrompt: undefined }, onEvent)
@@ -212,7 +231,9 @@ export class ClaudeCodeClient implements AgentExecutor {
       let resolveResult!: (result: ClaudeObject) => void
       let rejectInterrupted!: (error: Error) => void
       let startupFailure: string | undefined
-      const backgroundTasks = new Set<string>()
+      const backgroundTasks = new Map<string, BackgroundTask>()
+      let answered = false
+      let reportedJobs: string[] = []
       const steered = new Map<string, boolean>()
       let settleTimer: ReturnType<typeof setTimeout> | undefined
       let settled = false
@@ -222,10 +243,18 @@ export class ClaudeCodeClient implements AgentExecutor {
         if (settleTimer) clearTimeout(settleTimer)
         settleTimer = undefined
       }
+      const reportWaiting = (): void => {
+        const jobs = answered && !settled ? waitingJobs(backgroundTasks) : []
+        if (JSON.stringify(jobs) === JSON.stringify(reportedJobs)) return
+        reportedJobs = jobs
+        onEvent({ type: 'waiting', taskId: input.taskId, jobs })
+      }
       const finishTurn = (message: ClaudeObject): void => {
         clearSettle()
         settled = true
         execution.steer = undefined
+        execution.finishWaiting = undefined
+        reportWaiting()
         resolveResult(message)
       }
       const awaitSteered = (message: ClaudeObject): void => {
@@ -275,7 +304,10 @@ export class ClaudeCodeClient implements AgentExecutor {
                 steered.delete(message.command_uuid)
               }
             }
-            if (settleTimer && (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'system' && message.subtype === 'init')) clearSettle()
+            if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'system' && message.subtype === 'init') {
+              clearSettle()
+              answered = false
+            }
             const priorTurn = message.type === 'result' && message.subtype === 'success' && message.is_error !== true &&
               (!dispatched || lifecycle && promptState !== 'started' && promptState !== 'completed')
             if (message.type === 'result' && !settled && !priorTurn) {
@@ -287,8 +319,9 @@ export class ClaudeCodeClient implements AgentExecutor {
               else if (backgroundTasks.size === 0) {
                 if (steered.size === 0) finishTurn(message)
                 else awaitSteered(message)
-              }
+              } else answered = true
             }
+            reportWaiting()
             if (typeof message.session_id === 'string' && message.session_id && message.session_id !== sessionId) {
               sessionId = message.session_id
               execution.sessionId = sessionId
@@ -321,11 +354,19 @@ export class ClaudeCodeClient implements AgentExecutor {
         input.beforeDispatch?.()
         dispatched = true
         const active = connection
+        execution.finishWaiting = () => {
+          if (settled || !terminal || !reportedJobs.length) return false
+          finishTurn(terminal)
+          return true
+        }
         if (!input.compactOnly && !input.readOnly) {
           execution.steer = async (text) => {
             if (settled || signal.aborted) throw new Error('The Claude turn is finishing. Wait and try again.')
             const uuid = randomUUID()
             steered.set(uuid, false)
+            const waiting = answered
+            answered = false
+            reportWaiting()
             if (settleTimer && terminal) awaitSteered(terminal)
             try {
               await request(active.send({ type: 'user', uuid, session_id: sessionId ?? '',
@@ -333,6 +374,8 @@ export class ClaudeCodeClient implements AgentExecutor {
                 message: { role: 'user', content: [{ type: 'text', text: /^\s*\//.test(text) ? `User request:\n\n${text}` : text }] } }))
             } catch (failure) {
               steered.delete(uuid)
+              answered = waiting
+              reportWaiting()
               throw failure
             }
           }
@@ -382,8 +425,10 @@ export class ClaudeCodeClient implements AgentExecutor {
       } finally {
         signal.removeEventListener('abort', cancel)
         execution.steer = undefined
+        execution.finishWaiting = undefined
         settled = true
         clearSettle()
+        reportWaiting()
         try {
           await connection?.close()
         } catch (failure) {

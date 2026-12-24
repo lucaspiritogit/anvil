@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FactoryLibrary, SessionRouting } from '@anvil/protocol/factories'
+import { FEATURE_ICON } from '../feature-icons'
 import { useStore } from '../state/store'
 import { MenuSelect, type MenuSelectOption } from './MenuSelect'
 
@@ -66,7 +67,7 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
       options.push({
         value: `factory:${item.id}`,
         label: item.name,
-        icon: 'p-tool',
+        icon: FEATURE_ICON.blueprint,
         description: factoryOptionDescription(item, active === item),
         disabled: Boolean(item.error)
       })

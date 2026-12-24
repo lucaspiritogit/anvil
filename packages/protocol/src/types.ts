@@ -636,6 +636,8 @@ export interface Task {
   contextSize?: number | null
   contextCompactionError?: string | null
   contextCompacting?: boolean
+  /** Names of the background jobs that hold the turn open after the agent answered. */
+  backgroundJobs?: string[]
   /** Agent session to resume, so review follow-ups keep the original context. */
   sessionId?: string
   sessionNotes?: string

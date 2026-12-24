@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BROWSER_VIEWPORTS, BROWSER_ZOOM_LEVELS, browserAddress, type BrowserNavigationAction, type BrowserObservationState } from '@anvil/protocol/browser-observation'
 import { useStore } from '../state/store'
 import { cn, toolbar } from '../ui'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 
 const BROWSER_HEADER_HEIGHT = 64
@@ -450,7 +451,7 @@ export function BrowserToggle({ shown, open, onToggle, className }: { shown: boo
     <button type="button" className={cn(toolbar.toggle, className)}
       aria-pressed={shown} title={shown ? 'Hide the browser' : 'Show the browser'}
       onClick={onToggle}>
-      <Icon icon="monitor" size={14} aria-hidden="true" />
+      <Icon icon={FEATURE_ICON.browser} size={14} aria-hidden="true" />
       Browser
       {open && <span aria-hidden className="size-1.5 rounded-full bg-accent" />}
     </button>

@@ -19,20 +19,52 @@ export interface PortToolResult {
 
 export type PortExposer = (taskId: string, port: number, label?: string) => Promise<PortForward>
 
+export interface PreviewRequest {
+  command: string
+  port: number
+  label?: string
+}
+
+export type PreviewStarter = (owner: { taskId: string; cwd: string; isCurrent(): boolean }, request: PreviewRequest) => Promise<PortForward>
+
+export interface PortToolAccess {
+  /** Directory previews run in. Omitted when the turn may not start processes. */
+  previewCwd?: string
+}
+
 interface Owner {
   taskId: string
   active: boolean
   turn: number
+  previewCwd?: string
 }
 
-export const PORT_TOOLS: Tool[] = [{
-  name: 'expose_port',
-  description: 'Make a server you started on this machine reachable from the user\'s computer. Call it after the server is listening, then give the user the returned URLs instead of a bare localhost address.',
+const PORT_SCHEMA = { type: 'integer', minimum: 1, maximum: 65535, description: 'TCP port the server listens on.' }
+const LABEL_SCHEMA = { type: 'string', maxLength: 80, description: 'Short name for what runs on the port, such as "Vite dev server".' }
+
+export const START_PREVIEW_TOOL: Tool = {
+  name: 'start_preview',
+  description: 'Run a dev or preview server for the user. Anvil owns the process, so it keeps running after your turn ends and never holds the turn open. Returns once the port is listening. Calling it again on the same port restarts it. The user stops it from the Ports menu.',
   inputSchema: {
     type: 'object',
     properties: {
-      port: { type: 'integer', minimum: 1, maximum: 65535, description: 'TCP port the server listens on.' },
-      label: { type: 'string', maxLength: 80, description: 'Short name for what runs on the port, such as "Vite dev server".' }
+      command: { type: 'string', maxLength: 2000, description: 'Shell command that runs the server in the foreground from your working directory, such as "npx vite --port 5173 --strictPort".' },
+      port: PORT_SCHEMA,
+      label: LABEL_SCHEMA
+    },
+    required: ['command', 'port'],
+    additionalProperties: false
+  }
+}
+
+export const PORT_TOOLS: Tool[] = [START_PREVIEW_TOOL, {
+  name: 'expose_port',
+  description: 'Make a server that is already listening on this machine reachable from the user\'s computer, then give the user the returned URLs. To start a server for the user, use start_preview instead.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      port: PORT_SCHEMA,
+      label: LABEL_SCHEMA
     },
     required: ['port'],
     additionalProperties: false
@@ -51,9 +83,20 @@ export function portToolArguments(input: unknown): { port: number; label?: strin
   return { port, ...(label?.trim() ? { label: label.trim() } : {}) }
 }
 
+export function previewToolArguments(input: unknown): PreviewRequest {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected an object')
+  const { command, ...rest } = input as Record<string, unknown>
+  if (typeof command !== 'string' || !command.trim() || command.length > 2000 || command.includes('\0')) {
+    throw new Error('command must be a shell command of at most 2000 characters')
+  }
+  return { command: command.trim(), ...portToolArguments(rest) }
+}
+
 export function portToolResult(forward: PortForward): PortToolResult {
   const localUrl = `http://localhost:${forward.port}`
-  const keepRunning = 'Keep the server process running in a terminal session; the URLs stop working when it exits.'
+  const keepRunning = forward.preview
+    ? 'Anvil keeps this preview running after your turn ends, so you can finish now.'
+    : 'Anvil does not own this server. If you started it for the user, stop it and use start_preview, because a background server you own keeps the task from reaching review.'
   const desktop = `The user can open ${localUrl} from the Anvil desktop app, which tunnels it when Anvil runs on another machine.`
   const note = forward.privateUrl
     ? `${keepRunning} ${desktop} Anyone on the user's tailnet can also open ${forward.privateUrl}. Dev servers that check the Host header (for example Vite server.allowedHosts) must allow the ${new URL(forward.privateUrl).hostname} host.`
@@ -77,7 +120,7 @@ export class PortToolServer {
     return address && typeof address === 'object' ? address.port : undefined
   }
 
-  constructor(private readonly expose: PortExposer) {}
+  constructor(private readonly expose: PortExposer, private readonly startPreview?: PreviewStarter) {}
 
   private start(): Promise<string> {
     if (this.closed) return Promise.reject(new Error('Port tools are closed'))
@@ -111,10 +154,18 @@ export class PortToolServer {
       if (!owner?.active) return context.body(null, 403)
       const turn = owner.turn
       const protocol = new Server({ name: 'anvil_ports', version: '1.0.0' }, { capabilities: { tools: {} } })
-      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: PORT_TOOLS }))
+      protocol.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: this.startPreview && owner.previewCwd ? PORT_TOOLS : PORT_TOOLS.filter((tool) => tool !== START_PREVIEW_TOOL)
+      }))
       protocol.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        const isCurrent = (): boolean => !this.closed && owner.active && owner.turn === turn && this.owners.get(authorization) === owner
         try {
-          if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) throw new Error('Agent turn has ended')
+          if (!isCurrent()) throw new Error('Agent turn has ended')
+          if (params.name === START_PREVIEW_TOOL.name) {
+            if (!this.startPreview || !owner.previewCwd) throw new Error('Previews are unavailable in this turn')
+            const forward = await this.startPreview({ taskId: owner.taskId, cwd: owner.previewCwd, isCurrent }, previewToolArguments(params.arguments ?? {}))
+            return { content: [{ type: 'text', text: JSON.stringify(portToolResult(forward)) }] }
+          }
           if (params.name !== 'expose_port') throw new Error('Unknown port tool')
           const { port, label } = portToolArguments(params.arguments ?? {})
           const forward = await this.expose(owner.taskId, port, label)
@@ -145,7 +196,7 @@ export class PortToolServer {
     })
   }
 
-  async open(taskId: string): Promise<PortToolConnection> {
+  async open(taskId: string, access: PortToolAccess = {}): Promise<PortToolConnection> {
     const url = await this.start()
     if (this.closed) throw new Error('Port tools are closed')
     let entry = [...this.owners.entries()].find(([, owner]) => owner.taskId === taskId && !owner.active)
@@ -155,6 +206,7 @@ export class PortToolServer {
     }
     const [authorization, owner] = entry
     owner.active = true
+    owner.previewCwd = access.previewCwd
     owner.turn++
     let released = false
     return {

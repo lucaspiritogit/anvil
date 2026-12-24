@@ -37,6 +37,8 @@ export interface TaskToolConnection {
 export interface TaskToolSelection {
   issueTracker: boolean
   workerId?: string
+  cwd?: string
+  readOnly?: boolean
 }
 
 export function executionKey(taskId: string, workerId?: string): string {
@@ -104,6 +106,11 @@ export interface SessionInfo {
   taskId: string
   workerId?: string
   sessionId: string
+}
+
+export interface WaitingInfo {
+  taskId: string
+  jobs: string[]
 }
 
 export interface WorkerContextInfo {
@@ -193,6 +200,8 @@ export class AgentProcessManager extends EventEmitter {
   private sessions = new Map<string, string>()
   private serverExecutions = new Map<string, AbortController>()
   private steeringExecutors = new Map<string, AgentExecutor>()
+  private readonly waitingTurns = new Map<string, { jobs: string[]; client: AgentExecutor }>()
+  private readonly waitingTasks = new Map<string, string[]>()
   private completions = new Set<Promise<void>>()
   private shutdown?: Promise<void>
 
@@ -322,12 +331,31 @@ export class AgentProcessManager extends EventEmitter {
     await client.steer({ ...steering, taskId: key })
   }
 
+  /** Ends every turn of the task that only waits for background jobs. */
+  finishWaiting(taskId: string): boolean {
+    if (!this.waitingTasks.has(taskId)) return false
+    return this.runningKeys(taskId).map((key) => this.waitingTurns.get(key)?.client.finishWaiting?.(key) ?? false).some(Boolean)
+  }
+
+  private runningKeys(taskId: string): string[] {
+    return [...this.executionOwners].filter(([key, owner]) => owner.taskId === taskId && this.keyRunning(key)).map(([key]) => key)
+  }
+
+  private updateWaiting(taskId: string): void {
+    const turns = this.runningKeys(taskId).map((key) => this.waitingTurns.get(key)?.jobs)
+    const jobs = turns.every((entry) => entry !== undefined) ? turns.flatMap((entry) => entry ?? []) : []
+    if (JSON.stringify(jobs) === JSON.stringify(this.waitingTasks.get(taskId) ?? [])) return
+    if (jobs.length) this.waitingTasks.set(taskId, jobs)
+    else this.waitingTasks.delete(taskId)
+    this.emit('waiting', { taskId, jobs } satisfies WaitingInfo)
+  }
+
   /** Resolves only after the transport accepts a resumed turn. */
   startResumed(opts: StartOptions): Promise<void> {
     return new Promise((resolve, reject) => this.start({ ...opts, onStarted: resolve, onStartFailed: reject }))
   }
 
-  private emitExecutorEvent(event: ExecutorEvent, issueId?: string, owner?: ExecutionOwner): void {
+  private emitExecutorEvent(event: Exclude<ExecutorEvent, { type: 'waiting' }>, issueId?: string, owner?: ExecutionOwner): void {
     const workerId = owner?.workerId
     if (workerId) {
       const taskId = owner.taskId
@@ -378,7 +406,7 @@ export class AgentProcessManager extends EventEmitter {
       } }, (event) => {
         if (dispatched && event.type === 'context') updatedOccupancy = true
         if (event.type === 'output' && event.event.text === CONTEXT_COMPACTED) marker = true
-        this.emitExecutorEvent(event, input.issueId)
+        if (event.type !== 'waiting') this.emitExecutorEvent(event, input.issueId)
       })
       if (result.status !== 'succeeded') throw new Error(result.error ?? 'Context compaction was cancelled or timed out')
       if (!updatedOccupancy) this.emit('context', { taskId: input.taskId, contextUsed: null, contextSize: null })
@@ -434,6 +462,7 @@ export class AgentProcessManager extends EventEmitter {
     this.executionWorkspaces.set(key, opts.workspace.workspaceId)
     this.executionOwners.set(key, owner)
     this.serverExecutions.set(key, controller)
+    this.updateWaiting(opts.taskId)
     if (agentCapabilities(opts.agent).steering && client.steer) this.steeringExecutors.set(key, client)
     let started = false
     const onStarted = () => {
@@ -448,6 +477,8 @@ export class AgentProcessManager extends EventEmitter {
       this.serverExecutions.delete(key)
       this.executionWorkspaces.delete(key)
       this.executionOwners.delete(key)
+      this.waitingTurns.delete(key)
+      this.updateWaiting(opts.taskId)
       return this.cancelled.delete(key)
     }
     const exitEvent = workerId ? 'worker-exit' : 'exit'
@@ -456,7 +487,9 @@ export class AgentProcessManager extends EventEmitter {
       if (nativeOnly && (opts.issueTracker !== false || opts.readOnly || workerId)) {
         throw new Error('Antigravity CLI supports local text tasks only. Choose a provider with Anvil tools for this run.')
       }
-      const taskTools = nativeOnly ? undefined : await this.openTaskTools?.(opts.taskId, { issueTracker: opts.issueTracker !== false, ...(workerId ? { workerId } : {}) })
+      const taskTools = nativeOnly ? undefined : await this.openTaskTools?.(opts.taskId, {
+        issueTracker: opts.issueTracker !== false, cwd: opts.cwd, ...(opts.readOnly ? { readOnly: true } : {}), ...(workerId ? { workerId } : {})
+      })
       try {
         controller.signal.throwIfAborted()
         if (!workerId && opts.autoCompact && opts.resumeSessionId && agentCapabilities(opts.agent).compaction && client.compact) {
@@ -475,7 +508,7 @@ export class AgentProcessManager extends EventEmitter {
         const instructions = [
           ...(taskTools && !input.readOnly ? [UI_SCREENSHOT_INSTRUCTION] : []),
           ...(toolNames.has('anvil_browser') ? [BROWSER_TOOL_INSTRUCTION] : []),
-          ...(toolNames.has('anvil_ports') ? [PORT_TOOL_INSTRUCTION] : []),
+          ...(toolNames.has('anvil_ports') && !input.readOnly ? [PORT_TOOL_INSTRUCTION] : []),
           ...(toolNames.has('anvil_projects') ? [PROJECT_TOOL_INSTRUCTION] : []),
           ...(toolNames.has('anvil_projects') && taskTools?.session ? [SESSION_INSTRUCTION] : [])
         ]
@@ -492,7 +525,15 @@ export class AgentProcessManager extends EventEmitter {
           ...(input.resumeFallbackPrompt ? { resumeFallbackPrompt: withInstructions(input.resumeFallbackPrompt) } : {}),
           ...(saveMedia ? { saveMedia } : {})
         },
-          (event) => this.emitExecutorEvent(messageImages && event.type === 'output' ? { ...event, event: messageImages.attach(event.event) } : event, issueId, owner))
+          (event) => {
+            if (event.type === 'waiting') {
+              if (event.jobs.length) this.waitingTurns.set(key, { jobs: event.jobs, client })
+              else this.waitingTurns.delete(key)
+              this.updateWaiting(opts.taskId)
+              return
+            }
+            this.emitExecutorEvent(messageImages && event.type === 'output' ? { ...event, event: messageImages.attach(event.event) } : event, issueId, owner)
+          })
       } finally {
         await taskTools?.close()
       }

@@ -1,5 +1,6 @@
 import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { useComposerPreferences } from '../state/composer-preferences'
@@ -82,7 +83,7 @@ function SessionSetup({ onClose }: { onClose: () => void }) {
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose()
     }}>
     <header className="flex items-center gap-2 border-b border-line px-5 py-4">
-      <Icon icon="p-session" size={19} className="text-ember-400" />
+      <Icon icon={FEATURE_ICON.newSession} size={19} className="text-ember-400" />
       <h2 id="new-session-title" className="font-semibold">New session</h2>
       <button aria-label="Close" className="ml-auto text-dim hover:text-fg" disabled={busy} onClick={onClose}><Icon icon="x" size={17} /></button>
     </header>
@@ -96,7 +97,7 @@ function SessionSetup({ onClose }: { onClose: () => void }) {
         <span>Project</span>
         <button type="button" ref={projectRef} aria-label="Project" aria-haspopup="dialog" aria-expanded={projectOpen}
           className="flex h-8 min-w-0 items-center gap-2 rounded-ui-md px-2 hover:bg-hover" onClick={() => setProjectOpen(true)}>
-          <Icon icon="folder-git-2" size={15} className="shrink-0" />
+          <Icon icon={FEATURE_ICON.project} size={15} className="shrink-0" />
           <span className="truncate">{project?.name ?? 'No project'}</span>
           <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" />
         </button>

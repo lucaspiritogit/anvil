@@ -5,6 +5,8 @@ export interface PortForward {
   taskId?: string
   label?: string
   createdBy: PortForwardCreator
+  /** Anvil runs the server itself, so stopping the forward also stops the process. */
+  preview?: boolean
   privateUrl?: string
   privateUrlError?: string
 }

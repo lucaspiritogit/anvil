@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FactoryDocument, FactoryFiles as Files, FactoryInspection, FactoryLibrary as Library, FactoryProposal } from '@anvil/protocol/factories'
 import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { useAgentModels, useModelLabel } from '../state/agent-models'
 import { useComposerPreferences } from '../state/composer-preferences'
@@ -107,7 +108,7 @@ function FactoryPrompt({ workspaceId, disabled, onGenerated, onBusyChange }: {
 
   return <form className="mb-3" onSubmit={event => { event.preventDefault(); void generate() }}>
     <div className="flex items-center gap-2 rounded-ui-lg border border-line-strong bg-raised py-1 pl-3 pr-1 focus-within:border-accent">
-      <Icon icon="sparkles" size={15} className={cn('shrink-0 text-accent', busy && 'animate-pulse')} />
+      <Icon icon={FEATURE_ICON.generate} size={15} className={cn('shrink-0 text-accent', busy && 'animate-pulse')} />
       <input aria-label="Describe a factory to generate" maxLength={4000} value={prompt} readOnly={busy}
         placeholder="Describe a factory, such as “fix the bug, then review it twice”"
         className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint"
@@ -283,7 +284,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) close()
     }}>
     <header className="flex h-14 shrink-0 items-center gap-3 px-5">
-      <Icon icon="waypoints" size={18} className="shrink-0 text-accent" />
+      <Icon icon={FEATURE_ICON.factories} size={18} className="shrink-0 text-accent" />
       <h1 id="factories-title" className="text-[17px] font-semibold tracking-[-0.01em]">Factories</h1>
       <span className="ml-auto truncate text-[12.5px] text-dim">{workspaceName} · {library?.active ? 'Active factory: ' + (active?.name ?? library.active) : 'No active factory'}</span>
       <kbd aria-hidden="true" className="rounded-ui-xs border border-line-strong px-1.5 font-mono text-[10px] text-dim max-[600px]:hidden">esc</kbd>
@@ -301,7 +302,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
       <FactoryPrompt key={workspaceId} workspaceId={workspaceId} disabled={busy || edited} onGenerated={propose} onBusyChange={setGenerating} />
       <div className="mb-3 flex flex-wrap items-center gap-2" inert={busy || generating}>
         <MenuSelect label="Factory" value={item?.id ?? ''} placeholder={proposed ? 'New · ' + (result?.name ?? item.name ?? 'Untitled') : 'Choose factory'} className="w-44 justify-between"
-          options={library?.items.map(i => ({ value: i.id, label: i.name, icon: i.error ? 'triangle-alert' : 'layers',
+          options={library?.items.map(i => ({ value: i.id, label: i.name, icon: i.error ? 'triangle-alert' : FEATURE_ICON.blueprint,
             description: i.id + '/' + (i.id === library.active ? ' · Active' : '') + (i.error ? ' · Invalid' : '') })) ?? []}
           onChange={id => { if (id !== item?.id) guard(() => load(id)) }} />
         {item && item.id === library?.active ? <span className={cn(action, 'text-ok-text')}><Icon icon="check" size={14} />Active</span> :
@@ -322,7 +323,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
             return <button key={label} aria-pressed={current} className={cn(action, 'h-7 rounded-ui-md px-2.5 focus-visible:outline-accent',
               current ? 'bg-hover text-fg' : 'text-dim hover:bg-overlay hover:text-fg')}
               onClick={() => { if (!current) setSource(index ? { path: Object.hasOwn(files, lastPath) ? lastPath : 'factory.yaml' } : undefined) }}>
-              <Icon icon={index ? 'folder' : 'waypoints'} size={14} />{label}
+              <Icon icon={index ? 'folder' : FEATURE_ICON.factoryWorkflow} size={14} />{label}
             </button>
           })}
           <div className="ml-auto flex flex-wrap items-center gap-3 py-1">

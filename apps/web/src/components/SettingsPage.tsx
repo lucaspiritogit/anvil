@@ -1,6 +1,7 @@
 import { WorkspaceAgentAccounts } from './WorkspaceAgentAccounts'
 import { version } from '../../package.json'
 import type { JSX } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { SETTINGS_SECTIONS } from '../settings-sections'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -650,7 +651,7 @@ export function SettingsPage(): JSX.Element {
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) setSettingsOpen(false)
       }}>
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-raised px-4">
-        <Icon icon="settings" size={16} className="text-accent" />
+        <Icon icon={FEATURE_ICON.settings} size={16} className="text-accent" />
         <h1 className="text-sm font-semibold">Settings</h1>
         <kbd aria-hidden="true" className="ml-auto border border-line-strong px-1.5 font-mono text-[10px] text-dim">esc</kbd>
         <button type="button" aria-label="Back to workspace" title="Close settings" onClick={() => setSettingsOpen(false)}

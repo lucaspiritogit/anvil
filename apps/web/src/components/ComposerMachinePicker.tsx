@@ -3,6 +3,7 @@ import { useUnreachableMachines } from '../hooks/use-unreachable-machines'
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import { serverAddress } from '@anvil/protocol/server-address'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import { PickerDialog } from './PickerDialog'
@@ -63,7 +64,7 @@ export function ComposerMachinePicker({ value, onChange, disabled = false, separ
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        <Icon icon="pc-case" size={15} className={cn('shrink-0', !offline && (selected ? !selected.local : home) && 'text-accent')} aria-hidden="true" />
+        <Icon icon={FEATURE_ICON.machine} size={15} className={cn('shrink-0', !offline && (selected ? !selected.local : home) && 'text-accent')} aria-hidden="true" />
         <span className="truncate">{label}</span>
         <Icon icon="chevron-down" size={12} className="shrink-0" aria-hidden="true" />
       </button>

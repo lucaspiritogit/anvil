@@ -224,7 +224,7 @@ test('enables task tools for server turns and releases them after success, failu
         expect(message).toContain('browser_snapshot before acting')
         expect(message).toContain('browser_open')
         expect(message).toContain('browser_screenshot')
-        expect(message).toContain('leave the page open and the server running')
+        expect(message).toContain('leave the page open with the preview running')
       }
     }
   }
@@ -321,6 +321,43 @@ test('routes live steering to running Claude turns and rejects it once the turn 
   expect(exit.code).toBe(0)
   expect(events.some((event) => event.text.includes('Steered Prefer small commits'))).toBe(true)
   await expect(manager.steer({ taskId: 'claude-steer', sessionId, message: 'Too late' })).rejects.toThrow(/no active agent turn/)
+})
+
+test('a task waits only while every running session waits, and ending the wait finishes them', async () => {
+  const finishers = new Map<string, () => void>()
+  const report = new Map<string, (jobs: string[]) => void>()
+  const manager = new AgentProcessManager({
+    execute: async (input, onEvent) => {
+      input.onStarted?.()
+      report.set(input.taskId, (jobs) => onEvent({ type: 'waiting', taskId: input.taskId, jobs }))
+      await new Promise<void>((resolve) => { finishers.set(input.taskId, resolve) })
+      return { taskId: input.taskId, status: 'succeeded', output: '', changedFiles: [] }
+    },
+    finishWaiting: (key) => { finishers.get(key)?.(); return true }
+  })
+  onTestCleanup(async () => {
+    for (const finish of finishers.values()) finish()
+    await manager.close()
+    manager.removeAllListeners()
+  })
+  const agent: AgentDefinition = { id: 'claude', label: 'Claude', description: '', command: 'claude', args: [], executionProtocol: 'claude-code', supportsSteering: true }
+  const waits: string[][] = []
+  manager.on('waiting', ({ jobs }: { jobs: string[] }) => { waits.push(jobs) })
+  const start = (workerId: string) => manager.start({ workspace: testWorkspace(), taskId: 'crew', workerId, agent, prompt: workerId, cwd: process.cwd() })
+  start('one')
+  start('two')
+  await vi.waitFor(() => expect(report.size).toBe(2))
+  report.get('crew:one')!(['npx vite'])
+  expect(waits).toEqual([])
+  expect(manager.finishWaiting('crew')).toBe(false)
+  report.get('crew:two')!(['./deploy.sh'])
+  expect(waits).toEqual([['npx vite', './deploy.sh']])
+  const exits: string[] = []
+  manager.on('worker-exit', (info: ExitInfo) => { exits.push(info.workerId!) })
+  expect(manager.finishWaiting('crew')).toBe(true)
+  await vi.waitFor(() => expect(exits.sort()).toEqual(['one', 'two']))
+  expect(waits.at(-1)).toEqual([])
+  expect(manager.finishWaiting('crew')).toBe(false)
 })
 
 test('runs crew worker sessions side by side inside one task', async () => {

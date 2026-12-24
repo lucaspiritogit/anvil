@@ -1,3 +1,4 @@
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon, type IconName } from '../icons'
 import { cn } from '../ui'
 
@@ -10,10 +11,10 @@ const icons = {
   failed: 'circle-x',
   idle: 'circle-dashed',
   check: 'check',
-  factories: 'waypoints',
-  board: 'square-kanban',
-  analytics: 'chart-no-axes-combined',
-  settings: 'settings',
+  factories: FEATURE_ICON.factories,
+  board: FEATURE_ICON.board,
+  analytics: FEATURE_ICON.analytics,
+  settings: FEATURE_ICON.settings,
   collapse: 'arrow-left-to-line',
   expand: 'chevron-right',
   down: 'chevron-down',
@@ -22,7 +23,7 @@ const icons = {
   plus: 'plus',
   close: 'x',
   search: 'search',
-  compose: 'pencil'
+  compose: FEATURE_ICON.newTask
 } satisfies Record<string, IconName>
 
 export type SidebarGlyphName = keyof typeof icons

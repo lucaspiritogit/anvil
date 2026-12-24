@@ -29,6 +29,7 @@ const unitSuites = [
   'tests/app-shutdown.test.ts',
   'tests/changes-review-state.test.ts',
   'tests/desktop-updates.test.ts',
+  'tests/feature-icons.test.ts',
   'tests/github-pull-requests.test.ts',
   'tests/image-headers.test.ts',
   'tests/message-images.test.ts',

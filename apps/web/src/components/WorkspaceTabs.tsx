@@ -2,6 +2,7 @@ import type { JSX, ReactNode } from 'react'
 import { useEffect, useRef } from 'react'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import type { Task } from '@anvil/protocol/types'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon, type IconName } from '../icons'
 import { tabAfterClosing, useOpenTabs } from '../state/open-tabs'
 import { useStore, type CenterView } from '../state/store'
@@ -14,9 +15,9 @@ import { TASK_STATUS, taskStatusKind } from './task-status'
 const NO_TABS: readonly string[] = []
 
 const PAGES: Partial<Record<CenterView['kind'], { label: string; icon: IconName }>> = {
-  board: { label: 'Board', icon: 'square-kanban' },
-  analytics: { label: 'Analytics', icon: 'chart-no-axes-combined' },
-  'ship-queue': { label: 'Ready to ship', icon: 'upload' }
+  board: { label: 'Board', icon: FEATURE_ICON.board },
+  analytics: { label: 'Analytics', icon: FEATURE_ICON.analytics },
+  'ship-queue': { label: 'Ready to ship', icon: FEATURE_ICON.shipQueue }
 }
 
 function Tab({ active, label, title, marker, onOpen, onClose }: {

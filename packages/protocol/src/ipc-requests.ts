@@ -118,6 +118,7 @@ export interface IpcRequests {
   'tasks:queue:steer': { taskId: string; id: string }
   'tasks:compact': string
   'tasks:cancel': string
+  'tasks:finish-waiting': string
   'tasks:delete': string
   'tasks:triage': { taskId: string; read?: boolean; snoozedUntil?: number; activityAt: number }
   'tasks:handoff': string

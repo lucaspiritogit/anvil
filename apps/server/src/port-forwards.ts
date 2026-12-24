@@ -12,6 +12,7 @@ interface ForwardEntry {
   token: string
   target: LoopbackAddress
   sockets: Set<Socket>
+  stopPreview?: () => Promise<void>
 }
 
 export interface PortForwardOptions {
@@ -47,6 +48,7 @@ interface ExposeInput {
   label?: string
   createdBy: PortForwardCreator
   publish?: boolean
+  stopPreview?: () => Promise<void>
 }
 
 export class PortForwardManager {
@@ -77,13 +79,28 @@ export class PortForwardManager {
     return { ...forward, token: entry.token }
   }
 
+  requireForwardable(portValue: number): number {
+    const port = validPort(portValue)
+    if (this.closed) throw new Error('Anvil server is closing.')
+    if ((this.options.reservedPorts?.() ?? []).includes(port)) throw new Error(`Port ${port} belongs to Anvil and cannot be forwarded.`)
+    if (!this.entries.has(port) && this.entries.size >= MAX_PORT_FORWARDS) throw new Error(`Anvil forwards at most ${MAX_PORT_FORWARDS} ports. Stop one first.`)
+    return port
+  }
+
   async expose(portValue: number, input: ExposeInput): Promise<PortForwardGrant> {
     const port = validPort(portValue)
     if (this.closed) throw new Error('Anvil server is closing.')
     if ((this.options.reservedPorts?.() ?? []).includes(port)) throw new Error(`Port ${port} belongs to Anvil and cannot be forwarded.`)
+    if (input.stopPreview) await this.dropStaleForward(port, input)
     const existing = this.entries.get(port)
     if (existing) {
       let changed = false
+      if (input.stopPreview) {
+        existing.stopPreview = input.stopPreview
+        existing.forward.preview = true
+        if (input.label) existing.forward.label = input.label
+        changed = true
+      }
       if (input.label && !existing.forward.label) {
         existing.forward.label = input.label
         changed = true
@@ -103,7 +120,7 @@ export class PortForwardManager {
     const inFlight = this.pending.get(port)
     if (inFlight) {
       const grant = await inFlight
-      return this.shouldPublish(input) && !grant.privateUrl ? this.expose(port, input) : grant
+      return input.stopPreview || this.shouldPublish(input) && !grant.privateUrl ? this.expose(port, input) : grant
     }
     if (this.entries.size >= MAX_PORT_FORWARDS) throw new Error(`Anvil forwards at most ${MAX_PORT_FORWARDS} ports. Stop one first.`)
     const created = this.create(port, input).finally(() => { this.pending.delete(port) })
@@ -111,19 +128,26 @@ export class PortForwardManager {
     return created
   }
 
+  private async listeningAddress(port: number): Promise<LoopbackAddress | undefined> {
+    const probe = this.options.probe ?? ((candidate: number, host: LoopbackAddress) => probePort(candidate, host))
+    for (const host of ['127.0.0.1', '::1'] as const) if (await probe(port, host)) return host
+    return undefined
+  }
+
+  private async dropStaleForward(port: number, input: ExposeInput): Promise<void> {
+    const target = await this.listeningAddress(port)
+    const existing = this.entries.get(port)
+    if (!existing) return
+    const owner = existing.forward.taskId
+    if (existing.target !== target || (owner !== undefined && owner !== input.taskId)) await this.remove(port)
+  }
+
   private shouldPublish(input: ExposeInput): boolean {
     return input.createdBy === 'user' && input.publish === true
   }
 
   private async create(port: number, input: ExposeInput): Promise<PortForwardGrant> {
-    const probe = this.options.probe ?? ((candidate: number, host: LoopbackAddress) => probePort(candidate, host))
-    let target: LoopbackAddress | undefined
-    for (const host of ['127.0.0.1', '::1'] as const) {
-      if (await probe(port, host)) {
-        target = host
-        break
-      }
-    }
+    const target = await this.listeningAddress(port)
     if (!target) throw new Error(`Nothing is listening on port ${port} on the server.`)
     if (this.closed) throw new Error('Anvil server is closing.')
     if (this.entries.size >= MAX_PORT_FORWARDS) throw new Error(`Anvil forwards at most ${MAX_PORT_FORWARDS} ports. Stop one first.`)
@@ -132,11 +156,13 @@ export class PortForwardManager {
         port,
         createdBy: input.createdBy,
         ...(input.taskId ? { taskId: input.taskId } : {}),
-        ...(input.label ? { label: input.label } : {})
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.stopPreview ? { preview: true } : {})
       },
       token: randomBytes(32).toString('hex'),
       target,
-      sockets: new Set()
+      sockets: new Set(),
+      ...(input.stopPreview ? { stopPreview: input.stopPreview } : {})
     }
     this.entries.set(port, entry)
     if (this.shouldPublish(input)) await this.publish(entry)
@@ -200,6 +226,9 @@ export class PortForwardManager {
     this.entries.delete(port)
     for (const socket of entry.sockets) socket.destroy()
     entry.sockets.clear()
+    await entry.stopPreview?.().catch((error: unknown) => {
+      console.warn(`Could not stop the preview on port ${port}:`, error)
+    })
     await this.options.tailscale?.unexposePort?.(port).catch((error: unknown) => {
       console.warn(`Could not stop Tailscale serving port ${port}:`, error)
     })

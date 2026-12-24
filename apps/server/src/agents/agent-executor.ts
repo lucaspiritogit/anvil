@@ -47,6 +47,8 @@ export type TaskEvent =
   | { type: 'session'; taskId: string; sessionId: string }
   | { type: 'context'; taskId: string; contextUsed: number | null; contextSize: number | null }
   | { type: 'usage'; taskId: string; usage: TaskUsage }
+  /** The agent answered and only these background jobs hold the turn open. Empty once it resumes. */
+  | { type: 'waiting'; taskId: string; jobs: string[] }
 
 export interface TaskResult {
   taskId: string
@@ -83,6 +85,8 @@ export interface AgentExecutor {
   compact?(input: TaskInput, onEvent: (event: TaskEvent) => void): Promise<TaskResult>
   /** Injects input into an active turn. Omitted for agents without live steering. */
   steer?(input: TaskSteeringInput): Promise<void>
+  /** Ends a turn that has answered and only waits for background jobs, stopping those jobs. */
+  finishWaiting?(taskId: string): boolean
   /** Permanently stops this executor and waits for its server and tools to exit. */
   close?(): Promise<void>
 }

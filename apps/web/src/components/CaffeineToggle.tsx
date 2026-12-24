@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { cn } from '../ui'
 import { useStore } from '../state/store'
@@ -20,7 +21,7 @@ export function CaffeineToggle(): JSX.Element {
       >
         <input type="checkbox" aria-label="Caffeine mode" className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
           checked={caffeineMode} disabled={!settings} onChange={(event) => void setCaffeineMode(event.target.checked)} />
-        <Icon icon="coffee" size={15} aria-hidden="true" />
+        <Icon icon={FEATURE_ICON.caffeine} size={15} aria-hidden="true" />
       </label>
       {failed && (
         <p role="alert" className="absolute right-0 top-full z-20 mt-2 w-56 font-sans border border-danger/40 bg-danger-tint px-3 py-2 text-[11px] text-danger-text shadow-[0_0_0_1px_var(--color-void)]">

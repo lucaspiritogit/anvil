@@ -54,6 +54,19 @@ test('activity streams a dither cursor while waiting and follows thinking, tool 
   await expect(output.getByText('The changes are ready for review.', { exact: true })).toBeVisible()
 })
 
+test('an answered task names the background job it waits for and can move on to review', async ({ page }, testInfo) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1&emptyOutput=1')
+  const activity = page.getByRole('status', { name: 'Agent activity' })
+  await emitOutput(page, { id: 'message', category: 'message', text: 'The page is ready.' })
+  await expect(page.getByRole('button', { name: 'Stop job and review' })).toHaveCount(0)
+  await updateTask(page, { backgroundJobs: ['npx vite --port 5173'] })
+  await expect(activity).toContainText('Waiting for background job: npx vite --port 5173')
+  await page.screenshot({ path: testInfo.outputPath('waiting-for-job.png') })
+  await page.getByRole('button', { name: 'Stop job and review' }).click()
+  await expect(activity).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Stop job and review' })).toHaveCount(0)
+})
+
 test('branch preparation overrides old activity, and failed or cancelled tasks stop animating', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1&emptyOutput=1')
   const activity = page.getByRole('status', { name: 'Agent activity' })

@@ -6,7 +6,7 @@ import { isSessionTask } from '@anvil/protocol/task-sessions'
 
 const TOOLS = 'Use anvil_issue_tracker tools.'
 export const UI_SCREENSHOT_INSTRUCTION = 'Only when you make a user-visible UI change, attach screenshots showing the finished change before ending your turn. For local captures, save screenshots outside the repository and include them in the final reply as Markdown images with absolute file paths. If capture is unavailable, briefly explain why.'
-export const BROWSER_TOOL_INSTRUCTION = 'Use anvil_browser when the user asks to see, preview, or interact with the UI. The browser is shared and persists between turns, so call browser_snapshot before acting. For user-visible UI changes with a local web preview, use browser_open to show the updated app even without a preview request. Navigate to the changed state, call browser_screenshot to attach it to the task, and leave the page open and the server running for the user to interact with.'
+export const BROWSER_TOOL_INSTRUCTION = 'Use anvil_browser when the user asks to see, preview, or interact with the UI. The browser is shared and persists between turns, so call browser_snapshot before acting. For user-visible UI changes with a local web preview, use browser_open to show the updated app even without a preview request. Navigate to the changed state, call browser_screenshot to attach it to the task, and leave the page open with the preview running for the user to interact with.'
 export const PROJECT_TOOL_INSTRUCTION = 'When the user asks for a new project or for work in another project, use anvil_create_project or anvil_start_task so the project appears in Anvil; a folder you only create yourself does not.'
 export const SESSION_INSTRUCTION = [
   'You are the continuing lead for this Anvil session. Answer questions here. In Chat mode, do not edit files, start tasks or steer workers.',
@@ -19,7 +19,7 @@ export const SESSION_INSTRUCTION = [
   'Anvil keeps the conversation and sends task updates. Use anvil_get_task_report if needed. For lasting context, anvil_write_notes can append only the complete latest user message verbatim. Skip transient questions, approvals, secrets and ambiguous replies.',
   'Use the language of the latest user request for replies and routing reasons unless the user specifies otherwise. Briefly explain what started, changed or needs attention. Omit internal IDs, tool names, routing details and process narration unless requested.'
 ].join(' ')
-export const PORT_TOOL_INSTRUCTION = 'After starting a server the user should see, call expose_port and give the user the returned URLs instead of a bare localhost address.'
+export const PORT_TOOL_INSTRUCTION = 'To run a dev or preview server for the user, call start_preview and give the user the returned URLs. Never leave a server running as your own background job: it keeps the task from reaching review.'
 
 const FINISH_ISSUE = 'Commit finished work and end your turn; Anvil completes the issue. Call anvil_block_issue if unfinished.'
 

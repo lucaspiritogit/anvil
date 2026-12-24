@@ -7,7 +7,7 @@ import type { BatchIssue, Issue } from '@anvil/protocol/anvil-issue-tracker'
 import { openTaskTracker as openIssueTracker } from './task-state'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import type { TaskToolConnection } from '../apps/server/src/agents/process-manager'
+import type { TaskToolConnection, TaskToolSelection } from '../apps/server/src/agents/process-manager'
 
 export const testHome = process.env.ANVIL_TEST_HOME ?? realpathSync(mkdtempSync(join(tmpdir(), 'anvil-issue-tracker-test-')))
 export const handlers = new Map<string, (...args: any[]) => any>()
@@ -34,7 +34,7 @@ export const closeModelDiscovery = async () => {}
 const agentInstances = new Set<AgentProcessManager>()
 export class AgentProcessManager extends EventEmitter {
   constructor(private readonly databasePath?: string, _executor?: unknown, _workspace?: unknown,
-    private readonly openTaskTools?: (taskId: string) => Promise<TaskToolConnection>) {
+    private readonly openTaskTools?: (taskId: string, selection?: TaskToolSelection) => Promise<TaskToolConnection>) {
     super()
     if (process.env.ANVIL_TEST_HOME) agentInstances.add(this)
   }
@@ -44,10 +44,10 @@ export class AgentProcessManager extends EventEmitter {
   }
   starts: any[] = []
   /** Simulate a tool call from the dispatched agent using its real IPC wiring. */
-  async callTool(taskId: string, name: string, args: Record<string, unknown> = {}) {
+  async callTool(taskId: string, name: string, args: Record<string, unknown> = {}, source: { server?: string; selection?: TaskToolSelection } = {}) {
     if (!this.active.has(taskId) || !this.openTaskTools) throw new Error('No active task tool connection')
-    const connection = await this.openTaskTools(taskId)
-    const server = connection.mcpServers.find((candidate) => candidate.name === 'anvil_issue_tracker')
+    const connection = await this.openTaskTools(taskId, source.selection)
+    const server = connection.mcpServers.find((candidate) => candidate.name === (source.server ?? 'anvil_issue_tracker'))
     if (!server) throw new Error('No issue tool connection')
     const client = new Client({ name: 'task-agent-test', version: '1' })
     try {
@@ -67,6 +67,17 @@ export class AgentProcessManager extends EventEmitter {
   isRunning(id: string, workerId?: string): boolean { return this.active.has(workerId ? `${id}:${workerId}` : id) }
   runningWorkers(taskId: string): string[] {
     return [...this.active].filter((key) => key.startsWith(`${taskId}:`)).map((key) => key.slice(taskId.length + 1))
+  }
+  waiting = new Set<string>()
+  wait(taskId: string, jobs: string[]): void {
+    if (jobs.length) this.waiting.add(taskId)
+    else this.waiting.delete(taskId)
+    this.emit('waiting', { taskId, jobs })
+  }
+  finishWaiting(taskId: string): boolean {
+    if (!this.waiting.has(taskId)) return false
+    this.wait(taskId, [])
+    return true
   }
   isTaskActive(taskId: string): boolean { return this.isRunning(taskId) || this.runningWorkers(taskId).length > 0 }
   start(options: any): void {

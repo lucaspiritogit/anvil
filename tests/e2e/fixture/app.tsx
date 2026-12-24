@@ -1380,6 +1380,9 @@ window.anvil = {
       update({ ...tasks.find((task) => task.id === taskId)!, status: 'cancelled' })
       return true
     },
+    finishWaiting: async (taskId) => {
+      update({ ...tasks.find((task) => task.id === taskId)!, status: 'succeeded', deliveryStatus: 'reviewable', endedAt: Date.now(), backgroundJobs: undefined })
+    },
     updateBudget: async ({ taskId, budget }) => {
       const task = tasks.find(item => item.id === taskId)!
       return update({ ...task, budget })

@@ -1,6 +1,7 @@
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import fuzzysort from 'fuzzysort'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon, type IconName } from '../icons'
 import { useAgentModels } from '../state/agent-models'
 import { useComposerPreferences } from '../state/composer-preferences'
@@ -72,20 +73,20 @@ export function CommandPalette({ open, onClose, onOpenTerminal }: CommandPalette
   const caffeinePending = caffeineSave?.status === 'pending'
 
   const commands: Command[] = [
-    { id: 'new-task', icon: 'pencil', label: 'New task', onClick: () => { close(); focusTaskComposer() } },
-    { id: 'new-session', icon: 'p-session', label: 'New session', onClick: () => { close(); useStore.getState().openNewSession() } },
-    { id: 'change-model', ref: modelRef, icon: 'brain-circuit', label: 'Change model',
+    { id: 'new-task', icon: FEATURE_ICON.newTask, label: 'New task', onClick: () => { close(); focusTaskComposer() } },
+    { id: 'new-session', icon: FEATURE_ICON.newSession, label: 'New session', onClick: () => { close(); useStore.getState().openNewSession() } },
+    { id: 'change-model', ref: modelRef, icon: FEATURE_ICON.model, label: 'Change model',
       description: preferences.saveError ?? undefined, disabled: !agents.length,
       onClick: () => setNestedPicker('model') },
-    { id: 'change-thinking', ref: thinkingRef, icon: 'sparkles', label: 'Change thinking',
+    { id: 'change-thinking', ref: thinkingRef, icon: FEATURE_ICON.thinking, label: 'Change thinking',
       description: reasoningEffort ? reasoningOptions.find((option) => option.id === reasoningEffort)?.level : undefined,
       onClick: () => setNestedPicker('thinking') },
-    { id: 'change-project', ref: projectRef, icon: 'folder-git-2', label: 'Change project',
+    { id: 'change-project', ref: projectRef, icon: FEATURE_ICON.project, label: 'Change project',
       description: activeProject?.name ?? 'No project', onClick: () => setNestedPicker('project') },
-    { id: 'open-terminal', icon: 'terminal', label: 'Open terminal',
+    { id: 'open-terminal', icon: FEATURE_ICON.terminal, label: 'Open terminal',
       description: activeProject ? activeProject.name : 'Home folder',
       onClick: () => { close(); onOpenTerminal() } },
-    { id: 'toggle-caffeine', icon: 'coffee', label: 'Toggle caffeine mode', disabled: !settings,
+    { id: 'toggle-caffeine', icon: FEATURE_ICON.caffeine, label: 'Toggle caffeine mode', disabled: !settings,
       unavailable: caffeinePending, pressed: caffeineMode,
       description: caffeinePending ? `Saving ${caffeineMode ? 'on' : 'off'}…`
         : caffeineSave?.status === 'error' ? 'Could not save · Press Enter to retry'

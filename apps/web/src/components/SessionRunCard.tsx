@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
 import { describeModel } from '../model-options'
 import { formatDuration } from '../format'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { useStore } from '../state/store'
 import { taskName } from '../task-name'
@@ -150,7 +151,7 @@ export function SessionRunsButton({ sessionId, open, onToggle }: { sessionId: st
   return <button type="button" aria-expanded={open} aria-label={'Session overview · ' + runs.length + ' active' + (waiting ? ', ' + waiting + ' waiting for you' : '')}
     title="Show runs, tasks and memory" onClick={onToggle}
     className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded-ui-md px-2 text-[12.5px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', waiting ? 'text-warn-text' : 'text-soft')}>
-    <Icon icon="layers" size={15} aria-hidden="true" />
+    <Icon icon={FEATURE_ICON.sessionOverview} size={15} aria-hidden="true" />
     {waiting ? waiting + ' waiting' : runs.length ? runs.length + ' active' : 'Overview'}
   </button>
 }

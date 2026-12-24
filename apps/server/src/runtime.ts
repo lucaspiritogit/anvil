@@ -11,7 +11,7 @@ import { watchWorkspaceAuthChanges } from './agents/workspace-auth-changes'
 import { resolveTaskWorkspace, resolveWorkspaceExecution, setWorkspaceCredentialEnvironment } from './agents/workspace-execution'
 import { WallpaperLibrary } from './wallpapers'
 import { join } from 'node:path'
-import { AgentProcessManager } from './agents/process-manager'
+import { AgentProcessManager, type TaskToolSelection } from './agents/process-manager'
 import { GitDeliveryManager } from './git'
 import { registerAgentHandlers } from './handlers/agents'
 import { registerAgentCommandHandlers } from './handlers/agent-commands'
@@ -57,10 +57,11 @@ import { registerCrewEngine, type CrewEngine } from './orchestration/engine'
 import { registerFactoryHandlers } from './factories'
 import { registerCrewHandlers } from './handlers/crews'
 import { PortForwardManager } from './port-forwards'
-import { PortToolServer, type PortToolConnection } from './port-tools/server'
+import { PortToolServer, type PortToolAccess, type PortToolConnection } from './port-tools/server'
 import { ProjectToolServer, type ProjectToolConnection } from './project-tools/server'
 import { createProjectToolHandler } from './project-tools/actions'
 import { registerPortHandlers } from './handlers/ports'
+import { PreviewManager } from './previews'
 import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
 import { RemoteBrowserHostTransport } from './remote-browser-host'
 import { createServerUpdates, type ServerInstaller } from './server-update'
@@ -138,10 +139,19 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       ...[issueTools, crewTools, portTools, projectTools].map((server) => server.port()).filter((port): port is number => port !== undefined)
     ]
   })
-  const portTools: PortToolServer = new PortToolServer((taskId, port, label) => portForwards.expose(port, { taskId, createdBy: 'agent', ...(label ? { label } : {}) }))
-  const openPortTools = async (taskId: string): Promise<PortToolConnection | undefined> => {
+  const previews = new PreviewManager({
+    ports: portForwards,
+    onExit: ({ taskId, port, label, output }) => {
+      taskEvents.recordSystemEvent(taskId, `The preview${label ? ` "${label}"` : ''} on port ${port} stopped on its own.${output}`)
+    }
+  })
+  const portTools: PortToolServer = new PortToolServer(
+    (taskId, port, label) => portForwards.expose(port, { taskId, createdBy: 'agent', ...(label ? { label } : {}) }),
+    (owner, request) => previews.start({ ...owner, ...request, environment: resolveTaskWorkspace(store, owner.taskId).environment })
+  )
+  const openPortTools = async (taskId: string, access: PortToolAccess): Promise<PortToolConnection | undefined> => {
     try {
-      return await portTools.open(taskId)
+      return await portTools.open(taskId, access)
     } catch (error) {
       console.warn('Could not open port tools for the agent turn:', error)
       return undefined
@@ -172,11 +182,11 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const projectServer = (connection: ProjectToolConnection | undefined) => connection
     ? [{ name: 'anvil_projects', url: connection.url, headers: connection.headers, required: false }]
     : []
-  const openWorkerTools = async (taskId: string, workerId: string) => {
+  const openWorkerTools = async (taskId: string, workerId: string, access: PortToolAccess) => {
     const worker = crewEngine?.crews.worker(taskId, workerId)
     if (!worker) throw new Error('Crew worker not found')
     const crewConnection = await crewTools.open({ taskId, workerId, role: worker.role, ...(worker.assignment.duty ? { duty: worker.assignment.duty } : {}) })
-    const portConnection = await openPortTools(taskId)
+    const portConnection = await openPortTools(taskId, access)
     const projectConnection = await openProjectTools(taskId)
     return {
       mcpServers: [{ name: 'anvil_crew', url: crewConnection.url, headers: crewConnection.headers, required: true }, ...portServer(portConnection), ...projectServer(projectConnection)],
@@ -187,9 +197,10 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       }
     }
   }
-  const openTaskTools = async (taskId: string, selection: { issueTracker: boolean; workerId?: string } = { issueTracker: true }) => {
+  const openTaskTools = async (taskId: string, selection: TaskToolSelection = { issueTracker: true }) => {
     if (store.getTask(taskId)?.origin?.kind === 'side') return { mcpServers: [], close: async () => {} }
-    if (selection.workerId) return openWorkerTools(taskId, selection.workerId)
+    const portAccess: PortToolAccess = selection.cwd && !selection.readOnly ? { previewCwd: selection.cwd } : {}
+    if (selection.workerId) return openWorkerTools(taskId, selection.workerId, portAccess)
     const issueConnection = selection.issueTracker ? await issueTools.open(taskId) : undefined
     let browserConnection: BrowserCapabilityConnection | undefined
     const browserTools = options.browserTools ?? remoteBrowserTools
@@ -201,7 +212,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         console.warn('Could not open browser tools for the agent turn:', error)
       }
     }
-    const portConnection = await openPortTools(taskId)
+    const portConnection = await openPortTools(taskId, portAccess)
     const owner = store.getTask(taskId)
     const projectConnection = owner?.factoryRun ? undefined : await openProjectTools(taskId)
     return {
@@ -231,6 +242,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       portTools.forgetTask(taskId)
       projectTools.forgetTask(taskId)
     }
+    void previews.stopTask(taskId).catch((error: unknown) => console.warn('Could not stop task previews:', error))
     void portForwards.stopTask(taskId).catch((error: unknown) => console.warn('Could not stop task port forwards:', error))
   }
   events.on('event', releaseTaskPorts)
@@ -514,6 +526,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => crewTools.close()),
         Promise.resolve().then(() => portTools.close()),
         Promise.resolve().then(() => projectTools.close()),
+        Promise.resolve().then(() => previews.close()),
         Promise.resolve().then(() => portForwards.close()),
         Promise.resolve().then(() => options.browserTools?.close()),
         Promise.resolve().then(() => remoteBrowserTools.close()),

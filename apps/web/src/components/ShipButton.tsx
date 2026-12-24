@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { ShipMessageModal } from './ShipMessageModal'
 import { checksAreCurrent } from './ShipChecks'
@@ -239,7 +240,7 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
           <span aria-hidden={hold > 0 || shipping} className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5', (hold > 0 || shipping) && 'invisible')}>
             <Icon icon="arrow-big-up" size={14} aria-hidden="true" />
             <span data-ship-label>{label}</span>
-            {offBase && <Icon icon="git-branch" size={13} aria-label={`Started from ${task.baseBranch}`} className="text-canvas/80" />}
+            {offBase && <Icon icon={FEATURE_ICON.branch} size={13} aria-label={`Started from ${task.baseBranch}`} className="text-canvas/80" />}
           </span>
           <span aria-hidden="true" className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5', (hold === 0 || shipping) && 'invisible')}>
             <Icon icon="arrow-big-up" size={14} aria-hidden="true" />

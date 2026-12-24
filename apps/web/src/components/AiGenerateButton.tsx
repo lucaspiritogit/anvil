@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { useRef, useState } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { btn, cn } from '../ui'
 
@@ -48,7 +49,7 @@ export function AiGenerateButton({
       disabled={disabled || busy}
       onClick={() => void run()}
     >
-      <Icon icon="sparkles" size={18} className={busy ? 'animate-pulse' : ''} />
+      <Icon icon={FEATURE_ICON.generate} size={18} className={busy ? 'animate-pulse' : ''} />
     </button>
   )
 }

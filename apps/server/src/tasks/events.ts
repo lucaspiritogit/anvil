@@ -3,7 +3,7 @@ import { trackFactoryAttempts } from './factory-pipeline'
 import { resetProviderSession } from './provider-session'
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import { randomUUID } from 'node:crypto'
-import type { ExitInfo, SessionInfo, UsageInfo } from '../agents/process-manager'
+import type { ExitInfo, SessionInfo, UsageInfo, WaitingInfo } from '../agents/process-manager'
 import type { TaskEvent, TaskUsage, TaskTurnUsage } from '@anvil/protocol/types'
 import type { RecordSystemEvent, TaskContext } from './context'
 
@@ -67,6 +67,12 @@ export function registerTaskEvents({ store, agentProcesses, send }: Pick<TaskCon
     else compacting.delete(info.taskId)
     const task = store.updateTask(info.taskId, { contextCompactionError: info.error ?? null })
     if (task) send('task:updated', { ...task, contextCompacting: info.running })
+  })
+
+  agentProcesses.on('waiting', ({ taskId, jobs }: WaitingInfo) => {
+    store.setBackgroundJobs(taskId, jobs)
+    const task = store.getTask(taskId)
+    if (task) send('task:updated', { ...task, contextCompacting: compacting.has(taskId) })
   })
 
   const usageBaselines = new Map<string, TaskUsage>()

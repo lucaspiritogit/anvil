@@ -2,6 +2,7 @@ import type { JSX, MouseEvent, ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canSettleTask, isTaskSettled, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { isTaskFinishedUnseen, taskActivityAt } from '@anvil/protocol/task-review'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon, type IconName } from '../icons'
 import { activePins, useSessionPins } from '../state/session-pins'
 import { useStore } from '../state/store'
@@ -213,7 +214,7 @@ export function TaskContextMenu(): JSX.Element | null {
             setTaskMenu(null)
             useSessionPins.getState().toggle(task, tasks)
           }}>{pinned ? 'Unpin session' : 'Pin session'}</MenuItem>
-        {hasChildren && <MenuItem icon="square-kanban" onClick={() => navigate(() => showBoard(scoped ? undefined : task.id))}>
+        {hasChildren && <MenuItem icon={FEATURE_ICON.board} onClick={() => navigate(() => showBoard(scoped ? undefined : task.id))}>
           {scoped ? 'Show all tasks on the board' : 'Show its tasks on the board'}
         </MenuItem>}
       </MenuGroup>}
