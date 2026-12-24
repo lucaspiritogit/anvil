@@ -38,6 +38,31 @@ test('Antigravity models are listed with their creators and thinking levels', as
   await expect(page.getByRole('main').getByRole('button', { name: 'Model: Gemini 3.0 Pro', exact: true }).locator('[data-effort]')).toHaveText('· high')
 })
 
+test('choosing a model keeps the list order, and hovering other models keeps its thinking levels', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?antigravity')
+  await page.getByRole('main').getByRole('button', { name: /^(Choose a model|Model:)/ }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Choose model', exact: true })
+  await dialog.getByRole('navigation', { name: 'Providers' }).getByRole('button', { name: 'Antigravity', exact: true }).click()
+  const models = dialog.getByRole('group', { name: 'Models', exact: true })
+  const order = ['Gemini 3.0 Pro', 'Gemini 3.0 Flash', 'Sonnet 5.0']
+  await models.getByRole('button', { name: 'Sonnet 5.0', exact: true }).click()
+  await expect(models.getByRole('button', { name: 'Sonnet 5.0', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(models.getByRole('button')).toHaveText(order)
+
+  await models.getByRole('button', { name: 'Gemini 3.0 Pro', exact: true }).click()
+  await expect(models.getByRole('button')).toHaveText(order)
+  const slider = dialog.getByRole('slider', { name: 'Thinking for Gemini 3.0 Pro', exact: true })
+  await expect(slider).toBeVisible()
+  await models.getByRole('button', { name: 'Sonnet 5.0', exact: true }).hover()
+  await expect(slider).toBeVisible()
+
+  await models.getByRole('button', { name: 'Gemini 3.0 Pro', exact: true }).focus()
+  await page.keyboard.press('Tab')
+  await expect(slider).toBeFocused()
+  await dialog.getByRole('radio', { name: 'low', exact: true }).click()
+  await expect(page.getByRole('main').getByRole('button', { name: 'Model: Gemini 3.0 Pro', exact: true }).locator('[data-effort]')).toHaveText('· low')
+})
+
 test('a signed-out Antigravity workspace offers to connect instead of an empty model list', async ({ page }, testInfo) => {
   await page.goto('/tests/e2e/fixture/?antigravity=signed-out')
   await page.getByRole('main').getByRole('button', { name: /^(Choose a model|Model:)/ }).first().click()

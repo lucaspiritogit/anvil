@@ -113,9 +113,12 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const providerLabel = agents.find((agent) => agent.id === providerId)?.label ?? 'this provider'
   const allowCustom = !models?.length && !loading && !signInRequired
   const options = useMemo(() => catalogueModelOptions(catalogue, providerId, value), [providerId, catalogue, value])
-  const selectModel = (model: string): void => onSelect(providerId, model)
-  const selectLevel = (model: string, level: string): void => {
+  const selectModel = (model: string): void => {
+    setPreviewId(model)
     onSelect(providerId, model)
+  }
+  const selectLevel = (model: string, level: string): void => {
+    selectModel(model)
     effort?.onChange(providerId, model, level)
   }
 
@@ -132,15 +135,23 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   const reasoning = preview && effort && !catalogue?.error ? catalogue?.reasoningByModel?.[preview.id] : undefined
   const previewSelected = Boolean(preview) && providerId === agentId && preview?.id === value
   const previewLevel = previewSelected && effort?.value ? effort.value : reasoning?.default
+  const tabStopId = filtered.some((option) => option.id === preview?.id) ? preview?.id : filtered[0]?.id
+  useEffect(() => {
+    listRef.current?.querySelector('button[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [providerId, loading])
+  const focusCurrentModel = (): void => {
+    listRef.current?.querySelector<HTMLButtonElement>('button[data-model][tabindex="0"]')?.focus()
+  }
   const focusProvider = (): void => {
     const providers = providerListRef.current
     const selectedProvider = providers?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
     const provider = selectedProvider ?? providers?.querySelector<HTMLButtonElement>('button')
     provider?.focus()
   }
-  const focusFirstModel = (): void => {
-    const firstModel = listRef.current?.querySelector<HTMLButtonElement>('button')
-    const modelControl = firstModel ?? customModelRef.current
+  const focusModelList = (): void => {
+    const model = listRef.current?.querySelector<HTMLButtonElement>(search ? 'button' : 'button[data-model][tabindex="0"]')
+      ?? listRef.current?.querySelector<HTMLButtonElement>('button')
+    const modelControl = model ?? customModelRef.current
     modelControl?.focus()
   }
   return (
@@ -160,7 +171,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               onKeyDown={(event) => {
                 if (event.key === 'ArrowDown') {
                   event.preventDefault()
-                  focusFirstModel()
+                  focusModelList()
                 } else if (event.key === 'ArrowUp') {
                   event.preventDefault()
                   focusProvider()
@@ -221,7 +232,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               buttons[nextIndex]?.focus()
             }}
           >
-            {filtered.map((option) => <ModelRow key={option.id} option={option} selected={option.id === value} onSelect={selectModel} onPreview={setPreviewId} />)}
+            {filtered.map((option) => <ModelRow key={option.id} option={option} selected={option.id === value} previewed={option.id === preview?.id} tabStop={option.id === tabStopId} onSelect={selectModel} onPreview={setPreviewId} />)}
             {loading && <p role="status" className="px-3 py-4 text-xs text-dim">Loading models…</p>}
             {signInRequired && (
               <div role="status" className="flex flex-col items-center gap-3 px-3 py-6 text-center text-xs text-dim">
@@ -288,7 +299,7 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
               {reasoning?.options.length ? (
                 <ReasoningSlider sliderRef={sliderRef} label={`Thinking for ${preview.name}`} levels={reasoning.options} value={previewLevel}
                   selected={previewSelected} onChange={(level) => selectLevel(preview.id, level)}
-                  onExit={() => listRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()} />
+                  onExit={focusCurrentModel} />
               ) : (
                 <p className="flex justify-between text-[11px] text-dim">
                   <span>Reasoning</span>
@@ -309,18 +320,20 @@ export function ModelPickerDialog({ anchorRef, agentId, agents, selectedModels, 
   )
 }
 
-function ModelRow({ option, selected, onSelect, onPreview }: {
+function ModelRow({ option, selected, previewed, tabStop, onSelect, onPreview }: {
   option: ModelOption
   selected: boolean
+  previewed: boolean
+  tabStop: boolean
   onSelect: (model: string) => void
   onPreview: (model: string) => void
 }): JSX.Element {
   return (
-    <div data-model-row className={cn('flex items-center gap-2 pr-2.5 hover:bg-hover focus-within:bg-hover', selected && 'row-selected')}
-      onMouseEnter={() => onPreview(option.id)}>
+    <div data-model-row className={cn('flex items-center gap-2 pr-2.5 hover:bg-hover focus-within:bg-hover', previewed && 'bg-hover', selected && 'row-selected')}>
       <button
         type="button"
         data-model
+        tabIndex={tabStop ? 0 : -1}
         aria-label={option.name}
         aria-description={`Uses ${option.providerName} credentials`}
         aria-pressed={selected}

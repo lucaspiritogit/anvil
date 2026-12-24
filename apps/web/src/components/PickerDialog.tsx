@@ -51,7 +51,7 @@ export function PickerDialog({ anchorRef, label, onClose, children, wide = false
           event.preventDefault()
         }
         if (event.key === 'Tab') {
-          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary')].filter((item) => item.getClientRects().length > 0)
+          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), summary')].filter((item) => item.getClientRects().length > 0)
           const first = controls[0]
           const last = controls.at(-1)
           if (event.shiftKey && document.activeElement === first) {

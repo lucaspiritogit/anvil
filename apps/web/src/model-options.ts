@@ -112,17 +112,21 @@ export function describeModel(id: string, agentId: string, display?: ProviderMod
 }
 
 export function catalogueModelOptions(catalogue: ProviderModelList | undefined, agentId: string, selectedModel = ''): ModelOption[] {
-  const models = selectedModel ? [selectedModel, ...(catalogue?.models ?? [])] : catalogue?.models ?? []
-  const seen = new Set<string>()
+  const models = catalogue?.models ?? []
+  const positions = new Map<string, number>()
   const options: ModelOption[] = []
-  for (const id of models) {
+  for (const id of selectedModel ? [...models, selectedModel] : models) {
     const display = catalogue?.displayByModel?.[id]
     const option = describeModel(id, agentId, display)
     const resolvedModel = display?.resolvedModel || id
     const key = JSON.stringify([option.providerId, resolvedModel, /\[1m\]/i.test(id), id.endsWith(':free'), id === 'opusplan'])
-    if (seen.has(key)) continue
-    seen.add(key)
-    options.push(option)
+    const position = positions.get(key)
+    if (position === undefined) {
+      positions.set(key, options.length)
+      options.push(option)
+    } else if (id === selectedModel) {
+      options[position] = option
+    }
   }
   return options
 }

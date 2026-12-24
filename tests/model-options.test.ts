@@ -136,6 +136,10 @@ test('collapses aliases for the same resolved model while preserving selected ID
     }
   }, 'test')
   expect(routes.map((option) => option.providerName)).toEqual(['OpenAI', 'OpenRouter'])
+  expect(catalogueModelOptions(catalogue, 'claude', 'claude-fable-5').map((option) => option.id))
+    .toEqual(['default', 'fable', 'claude-fable-5', 'opus[1m]', 'opusplan'])
+  expect(catalogueModelOptions(catalogue, 'claude', 'claude-custom-9').map((option) => option.id))
+    .toEqual(['default', 'fable', 'claude-fable-5', 'opus[1m]', 'opusplan', 'claude-custom-9'])
   expect(catalogueModelOptions(undefined, 'codex', 'custom-model').map((option) => option.id)).toEqual(['custom-model'])
 })
 
