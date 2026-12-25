@@ -180,9 +180,59 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  tui:
+    name: Build terminal app for ${{ matrix.system }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Darwin-arm64
+            os: macos-15
+          - system: Darwin-x86_64
+            os: macos-15-intel
+          - system: Linux-x86_64
+            os: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.release_commit }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+      - name: Install the static Linux target
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - run: cargo test --locked
+        working-directory: apps/tui
+      - run: node scripts/package-tui.mjs
+      - name: Verify the packaged terminal app
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+        run: |
+          mkdir "$RUNNER_TEMP/tui"
+          tar -xzf "release/Anvil-tui-$(uname -s)-$(uname -m).tar.gz" -C "$RUNNER_TEMP/tui"
+          test "$("$RUNNER_TEMP/tui/anvil-tui" --version)" = "anvil-tui ${RELEASE_TAG#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-tui-${{ matrix.system }}
+          path: release/Anvil-tui-${{ matrix.system }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   release:
     name: Publish release and checksums
-    needs: [check, build]
+    needs: [check, build, tui]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -210,7 +260,10 @@ jobs:
             "Anvil-server-${version}-macos-arm64.tar.gz" \
             "Anvil-server-${version}-macos-x64.tar.gz" \
             "Anvil-server-${version}-windows-x64.zip" \
-            "Anvil-server-${version}-linux-x64.tar.gz"; do
+            "Anvil-server-${version}-linux-x64.tar.gz" \
+            "Anvil-tui-Darwin-arm64.tar.gz" \
+            "Anvil-tui-Darwin-x86_64.tar.gz" \
+            "Anvil-tui-Linux-x86_64.tar.gz"; do
             if [[ ! -s "release/$name" ]]; then
               echo "::error::Missing release file $name. Re-run all jobs if its artifact has expired."
               missing=1
@@ -234,11 +287,13 @@ jobs:
             printf '\n## Downloads\n\n' >> release-notes.md
           fi
           cat >> release-notes.md <<'NOTES'
-          Download the desktop app or the Anvil server archive for your platform below.
+          Download the desktop app, the terminal app or the Anvil server archive for your platform below.
           macOS desktop builds use Anvil's self-signed certificate and are not notarized by Apple.
           macOS may require an explicit security override on first launch.
 
           Server archives include Node.js and the browser UI. Extract one and run `anvil-server` for local access or `anvil-server --tailscale` for private Tailscale HTTPS access.
+
+          `Anvil-tui` archives contain the terminal app, `anvil-tui`, for macOS and Linux x64. It downloads the server when none is running.
 
           Download `SHA256SUMS.txt` alongside the binaries to verify their SHA-256 hashes.
 

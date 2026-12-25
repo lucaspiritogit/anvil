@@ -235,8 +235,17 @@ phone also switches it on your other clients.
 edits behind each reply, changes and context use. You do not need the Anvil app,
 Node.js or a copy of this repository.
 
-Install it with [Rust](https://rustup.rs) 1.94 or later and a C compiler (on macOS,
-run `xcode-select --install`):
+Releases after 3.0.0 include it for macOS and Linux x64. Install the latest one with:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/lucaspiritogit/anvil/releases/latest/download/Anvil-tui-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C ~/.local/bin anvil-tui
+```
+
+If your shell then cannot find `anvil-tui`, add `~/.local/bin` to your `PATH`.
+
+You can also build it from source with [Rust](https://rustup.rs) 1.94 or later and a C
+compiler (on macOS, run `xcode-select --install`):
 
 ```sh
 cargo install --locked --git https://github.com/lucaspiritogit/anvil anvil-tui
@@ -280,9 +289,12 @@ but keep your tasks and settings:
 
 ```sh
 anvil-tui stop
-cargo uninstall anvil-tui
+rm ~/.local/bin/anvil-tui
 rm -rf ~/.anvil-composer/server
 ```
+
+If you installed it with Cargo, run `cargo uninstall anvil-tui` instead of the `rm` for
+`~/.local/bin/anvil-tui`.
 
 From a clone of this repository, `npm run tui` builds and starts it without installing.
 

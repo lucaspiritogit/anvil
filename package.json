@@ -45,6 +45,7 @@
     "deploy:server": "node scripts/deploy-local-server.mjs",
     "serve": "npm run build:server && node out/server/index.js --headless",
     "serve:tailscale": "npm run build:server && node out/server/index.js --headless --tailscale",
+    "package:tui": "node scripts/package-tui.mjs",
     "tui": "cargo run --release --quiet --manifest-path apps/tui/Cargo.toml --"
   },
   "dependencies": {

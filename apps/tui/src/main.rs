@@ -36,7 +36,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             ("--version" | "-V", _) => {
-                println!("anvil-tui {}", env!("CARGO_PKG_VERSION"));
+                println!("anvil-tui {}", option_env!("ANVIL_TUI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")));
                 return ExitCode::SUCCESS;
             }
             ("status", None) => return finish(Local::from_environment().map(|local| local.status())),
