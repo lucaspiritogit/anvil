@@ -195,6 +195,8 @@ jobs:
             os: macos-15-intel
           - system: Linux-x86_64
             os: ubuntu-24.04
+          - system: Windows-x86_64
+            os: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
@@ -202,7 +204,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.20.0'
+          cache: npm
+      - run: npm ci
       - name: Install Rust
+        shell: bash
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           rustup default 1.95.0
@@ -216,16 +221,22 @@ jobs:
         working-directory: apps/tui
       - run: node scripts/package-tui.mjs
       - name: Verify the packaged terminal app
+        shell: bash
         env:
           RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
         run: |
-          mkdir "$RUNNER_TEMP/tui"
-          tar -xzf "release/Anvil-tui-$(uname -s)-$(uname -m).tar.gz" -C "$RUNNER_TEMP/tui"
-          test "$("$RUNNER_TEMP/tui/anvil-tui" --version)" = "anvil-tui ${RELEASE_TAG#v}"
+          mkdir tui-check
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf release/Anvil-tui-${{ matrix.system }}.zip -C tui-check
+          else
+            tar -xzf "release/Anvil-tui-$(uname -s)-$(uname -m).tar.gz" -C tui-check
+          fi
+          test "$(tui-check/anvil-tui --version)" = "anvil-tui ${RELEASE_TAG#v}"
+          node apps/tui/tests/first-run.mjs "tui-check/anvil-tui$([[ "$RUNNER_OS" == "Windows" ]] && echo .exe)"
       - uses: actions/upload-artifact@v4
         with:
           name: binary-tui-${{ matrix.system }}
-          path: release/Anvil-tui-${{ matrix.system }}.tar.gz
+          path: release/Anvil-tui-${{ matrix.system }}.*
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
@@ -263,7 +274,8 @@ jobs:
             "Anvil-server-${version}-linux-x64.tar.gz" \
             "Anvil-tui-Darwin-arm64.tar.gz" \
             "Anvil-tui-Darwin-x86_64.tar.gz" \
-            "Anvil-tui-Linux-x86_64.tar.gz"; do
+            "Anvil-tui-Linux-x86_64.tar.gz" \
+            "Anvil-tui-Windows-x86_64.zip"; do
             if [[ ! -s "release/$name" ]]; then
               echo "::error::Missing release file $name. Re-run all jobs if its artifact has expired."
               missing=1
@@ -293,7 +305,7 @@ jobs:
 
           Server archives include Node.js and the browser UI. Extract one and run `anvil-server` for local access or `anvil-server --tailscale` for private Tailscale HTTPS access.
 
-          `Anvil-tui` archives contain the terminal app, `anvil-tui`, for macOS and Linux x64. It downloads the server when none is running.
+          `Anvil-tui` archives contain the terminal app, `anvil-tui`, for macOS, Linux x64 and Windows x64. It downloads the server when none is running.
 
           Download `SHA256SUMS.txt` alongside the binaries to verify their SHA-256 hashes.
 

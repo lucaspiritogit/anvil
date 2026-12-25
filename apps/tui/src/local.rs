@@ -1,14 +1,17 @@
 use crate::protocol::{Health, Snapshot};
 use crate::release::{self, Archive, version};
+use crate::system;
 use crate::text::{clean, plural};
+use crossterm::terminal::{Clear, ClearType};
+use crossterm::{cursor, execute};
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -41,27 +44,24 @@ impl Drop for Work {
 }
 
 struct Interrupt {
-    handle: signal_hook::iterator::Handle,
+    _guard: system::Guard,
     work: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Interrupt {
     fn new() -> Result<Self, String> {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let mut signals = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGTERM]).map_err(|error| error.to_string())?;
         let work: Arc<Mutex<Option<PathBuf>>> = Arc::default();
-        let interrupt = Self { handle: signals.handle(), work: work.clone() };
-        thread::spawn(move || {
-            if signals.forever().next().is_some() {
-                if let Ok(work) = work.lock()
-                    && let Some(path) = &*work
-                {
-                    let _ = fs::remove_dir_all(path);
-                }
-                println!();
-                std::process::exit(130);
+        let cleaned = work.clone();
+        let guard = system::on_signal(move || {
+            if let Ok(work) = cleaned.lock()
+                && let Some(path) = &*work
+            {
+                let _ = fs::remove_dir_all(path);
             }
+            println!();
+            std::process::exit(130);
         });
+        let interrupt = Self { _guard: guard.map_err(|error| error.to_string())?, work };
         Ok(interrupt)
     }
 
@@ -69,12 +69,6 @@ impl Interrupt {
         if let Ok(mut work) = self.work.lock() {
             *work = path;
         }
-    }
-}
-
-impl Drop for Interrupt {
-    fn drop(&mut self) {
-        self.handle.close();
     }
 }
 
@@ -86,38 +80,14 @@ fn ask(question: &str) -> bool {
 }
 
 fn short(path: &Path) -> String {
-    match env::home_dir().and_then(|home| path.strip_prefix(home.canonicalize().unwrap_or(home)).ok().map(Path::to_path_buf)) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
+    match env::home_dir().and_then(|home| path.strip_prefix(system::full(&home)).ok().map(Path::to_path_buf)) {
+        Some(rest) if cfg!(unix) => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
     }
 }
 
 fn megabytes(bytes: u64) -> String {
     format!("{} MB", bytes.div_ceil(1_000_000))
-}
-
-pub fn runs(command: &str, root: &str) -> bool {
-    command.strip_prefix(&format!("{root}/runtime/node {root}/app/server/index.js")).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-}
-
-fn commands() -> Vec<(i32, String)> {
-    if cfg!(target_os = "linux") {
-        let Ok(entries) = fs::read_dir("/proc") else { return Vec::new() };
-        return entries
-            .flatten()
-            .filter_map(|entry| {
-                let pid = entry.file_name().to_str()?.parse().ok()?;
-                let command = fs::read(entry.path().join("cmdline")).ok()?;
-                Some((pid, String::from_utf8_lossy(&command).trim_end_matches('\0').replace('\0', " ")))
-            })
-            .collect();
-    }
-    let Ok(output) = Command::new("/bin/ps").args(["-axww", "-o", "pid=,command="]).output() else { return Vec::new() };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.trim_start().split_once(' '))
-        .filter_map(|(pid, command)| Some((pid.parse().ok()?, command.trim_start().to_string())))
-        .collect()
 }
 
 impl Local {
@@ -133,7 +103,7 @@ impl Local {
         if !data.is_absolute() {
             return Err("ANVIL_DATA_DIR must be an absolute path.".into());
         }
-        let root = data.canonicalize().unwrap_or(data.clone()).join("server");
+        let root = system::full(&data).join("server");
         Ok(Self { data, root, port })
     }
 
@@ -151,8 +121,8 @@ impl Local {
 
     fn probe(&self) -> Port {
         let address = SocketAddr::from(([127, 0, 0, 1], self.port));
-        match TcpStream::connect_timeout(&address, Duration::from_secs(2)) {
-            Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => return Port::Free,
+        match TcpStream::connect_timeout(&address, system::CONNECT) {
+            Err(error) if error.kind() == io::ErrorKind::ConnectionRefused || (cfg!(windows) && error.kind() == io::ErrorKind::TimedOut) => return Port::Free,
             Err(_) => return Port::Foreign,
             Ok(_) => {}
         }
@@ -197,7 +167,11 @@ impl Local {
 
     fn lock(&self, waiting: impl FnOnce()) -> Result<File, String> {
         let failed = |error: io::Error| format!("Could not use {}: {error}", self.root.display());
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.root).map_err(failed)?;
+        let mut folder = DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        folder.mode(0o700);
+        folder.create(&self.root).map_err(failed)?;
         let file = OpenOptions::new().create(true).write(true).truncate(false).open(self.root.join("lock")).map_err(failed)?;
         if file.try_lock().is_err() {
             waiting();
@@ -224,9 +198,7 @@ impl Local {
         }
         let interrupt = Interrupt::new()?;
         let _lock = self.lock(|| println!("Another anvil-tui is setting up the server. Waiting…"))?;
-        if let Ok(root) = self.root.canonicalize() {
-            self.root = root;
-        }
+        self.root = system::full(&self.root);
         if self.settled(waiting)? {
             return Ok(false);
         }
@@ -253,7 +225,7 @@ impl Local {
     fn tidy(&self) {
         let (current, previous) = (self.current(), self.root.join("previous"));
         if !current.exists() && previous.exists() {
-            let _ = fs::rename(&previous, &current);
+            let _ = system::rename(&previous, &current);
         }
         for entry in fs::read_dir(&self.root).into_iter().flatten().flatten() {
             let name = entry.file_name();
@@ -319,7 +291,8 @@ impl Local {
             if done || shown.elapsed() > Duration::from_millis(100) {
                 shown = Instant::now();
                 let total = total.map(|total| format!(" of {} ({}%)", megabytes(total), received * 100 / total.max(1))).unwrap_or_default();
-                print!("\r\x1b[KDownloading {}{total}{}", megabytes(received), if done { "\nChecking and unpacking…" } else { "" });
+                let _ = execute!(io::stdout(), cursor::MoveToColumn(0), Clear(ClearType::UntilNewLine));
+                print!("Downloading {}{total}{}", megabytes(received), if done { "\nChecking and unpacking…" } else { "" });
                 let _ = io::stdout().flush();
             }
         });
@@ -328,10 +301,10 @@ impl Local {
         let (current, previous) = (self.current(), self.root.join("previous"));
         let place = || {
             if current.exists() {
-                fs::rename(&current, &previous)?;
+                system::rename(&current, &previous)?;
             }
-            fs::rename(work.0.join(&archive.name), &current).inspect_err(|_| {
-                let _ = fs::rename(&previous, &current);
+            system::rename(&work.0.join(&archive.name), &current).inspect_err(|_| {
+                let _ = system::rename(&previous, &current);
             })
         };
         place().map_err(|error| format!("Could not install the server in {}: {error}", self.root.display()))?;
@@ -342,7 +315,11 @@ impl Local {
     }
 
     pub fn trim_log(&self) -> io::Result<u64> {
-        let mut file = OpenOptions::new().create(true).read(true).append(true).mode(0o600).open(self.log())?;
+        let mut options = OpenOptions::new();
+        options.create(true).read(true).write(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(self.log())?;
         let length = file.metadata()?.len();
         if length <= MAX_LOG {
             return Ok(length);
@@ -351,6 +328,7 @@ impl Local {
         file.seek(SeekFrom::Start(length - KEPT_LOG))?;
         file.read_to_end(&mut kept)?;
         file.set_len(0)?;
+        file.rewind()?;
         file.write_all(&kept)?;
         Ok(kept.len() as u64)
     }
@@ -368,7 +346,7 @@ impl Local {
         let failed = |error: io::Error| format!("Could not start the Anvil server: {error}");
         let from = self.trim_log().map_err(failed)?;
         let log = OpenOptions::new().append(true).open(self.log()).map_err(failed)?;
-        let mut command = Command::new(self.current().join("anvil-server"));
+        let mut command = system::server(&self.current());
         command
             .env("ANVIL_DATA_DIR", &self.data)
             .env("ANVIL_SERVER_PORT", self.port.to_string())
@@ -376,9 +354,6 @@ impl Local {
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(failed)?)
             .stderr(log);
-        unsafe {
-            command.pre_exec(|| if libc::setsid() < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
-        }
         let mut child = command.spawn().map_err(failed)?;
         let deadline = Instant::now() + START;
         while Instant::now() < deadline {
@@ -400,10 +375,8 @@ impl Local {
         Err(format!("The Anvil server is still starting. The log is in {}", short(&self.log())))
     }
 
-    fn running(&self) -> Vec<i32> {
-        let current = self.current();
-        let Some(root) = current.to_str() else { return Vec::new() };
-        commands().into_iter().filter(|(_, command)| runs(command, root)).map(|(pid, _)| pid).collect()
+    fn running(&self) -> Vec<u32> {
+        system::servers(&self.current())
     }
 
     pub fn status(&self) -> String {
@@ -442,9 +415,7 @@ impl Local {
             }
         }
         for pid in self.running() {
-            unsafe {
-                libc::kill(pid, libc::SIGTERM);
-            }
+            system::interrupt(pid);
         }
         let deadline = Instant::now() + STOP;
         while Instant::now() < deadline {
@@ -460,23 +431,6 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn matches_only_its_own_server() {
-        let root = "/Users/a b/.anvil-composer/server/current";
-        assert!(runs(&format!("{root}/runtime/node {root}/app/server/index.js --headless"), root));
-        assert!(runs(&format!("{root}/runtime/node {root}/app/server/index.js"), root));
-        for command in [
-            "node out/server/index.js --headless".to_string(),
-            "/Applications/Anvil.app/Contents/MacOS/Anvil /Applications/Anvil.app/Contents/Resources/app/server/index.js".into(),
-            format!("{root}/runtime/node {root}/app/server/index.js.bak"),
-            format!("{root}/runtime/node -e {root}/app/server/index.js"),
-            format!("vim {root}/app/server/index.js"),
-            format!("/other{root}/runtime/node /other{root}/app/server/index.js"),
-        ] {
-            assert!(!runs(&command, root), "{command}");
-        }
-    }
 
     #[test]
     fn keeps_the_end_of_a_long_log() {

@@ -16,6 +16,18 @@ pub struct Folder {
     offer: bool,
 }
 
+fn drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
+}
+
+pub fn slashed(path: &str) -> String {
+    if drive(path) || path.starts_with("\\\\") { path.replace('\\', "/") } else { path.to_string() }
+}
+
+fn absolute(path: &str) -> bool {
+    path.starts_with('/') || (drive(path) && path[2..].starts_with('/'))
+}
+
 pub fn split(path: &str) -> (&str, &str) {
     path.rfind('/').map_or(("", path), |end| path.split_at(end + 1))
 }
@@ -67,7 +79,7 @@ impl Folder {
 
 impl App {
     pub fn here(&self) -> Option<&(String, bool)> {
-        self.here.as_ref().filter(|(path, _)| !self.world.projects.iter().any(|project| *project.path == **path))
+        self.here.as_ref().filter(|(path, _)| !self.world.projects.iter().any(|project| slashed(&project.path) == *path))
     }
 
     pub fn add_project(&mut self) {
@@ -80,10 +92,11 @@ impl App {
         self.client.call::<Folders, _>("projects:browse", Some(json!({})), Wait::Read, |app, result| {
             app.dirty = true;
             if let (Some(Modal::Folder(folder)), Ok(listing)) = (&mut app.modal, result) {
-                if let Some(rest) = folder.path.strip_prefix(&listing.path).filter(|rest| rest.starts_with('/')) {
+                let home = slashed(&listing.path);
+                if let Some(rest) = folder.path.strip_prefix(&home).filter(|rest| rest.starts_with('/')) {
                     folder.path = format!("~{rest}");
                 }
-                folder.home = Some(listing.path);
+                folder.home = Some(home);
                 app.folder_changed();
             }
         });
@@ -93,8 +106,11 @@ impl App {
         let Some(Modal::Folder(folder)) = &mut self.modal else { return };
         folder.error = None;
         folder.cursor = None;
+        if folder.home.as_deref().is_some_and(drive) {
+            folder.path = folder.path.replace('\\', "/");
+        }
         let parent = expand(split(&folder.path).0, folder.home.as_deref());
-        if parent == folder.shown || !parent.starts_with('/') {
+        if parent == folder.shown || !absolute(&parent) {
             return;
         }
         folder.shown = parent.clone();
@@ -140,8 +156,8 @@ impl App {
         if folder.sending {
             return;
         }
-        if !path.starts_with('/') {
-            folder.error = Some("Write the full path, starting with / or ~.".into());
+        if !absolute(&path) {
+            folder.error = Some("Write the full path, starting with /, ~ or a drive such as C:/.".into());
             return;
         }
         folder.sending = true;
@@ -183,6 +199,17 @@ mod tests {
         assert_eq!(complete("/work/ÅN", &["Ångström", "Ånger"], 0), "/work/Ång");
         assert_eq!(complete("/work/none", &[], 0), "/work/none");
         assert_eq!(complete("/work/de", &["Dev", "dev"], 0), "/work/Dev/");
+    }
+
+    #[test]
+    fn reads_windows_paths() {
+        assert_eq!(slashed("C:\\Users\\me"), "C:/Users/me");
+        assert_eq!(slashed("/a\\b"), "/a\\b");
+        assert_eq!(expand("~/a", Some("C:/Users/me")), "C:/Users/me/a");
+        assert_eq!(split("C:/Users"), ("C:/", "Users"));
+        for (path, expected) in [("C:/", true), ("/a", true), ("C:", false), ("C:a", false), ("a/b", false), ("é:/", false)] {
+            assert_eq!(absolute(path), expected, "{path}");
+        }
     }
 
     #[test]

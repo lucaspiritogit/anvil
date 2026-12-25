@@ -40,6 +40,8 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             ("status", None) => return finish(Local::from_environment().map(|local| local.status())),
+            #[cfg(windows)]
+            ("interrupt", Some(pid)) => return if pid.parse().is_ok_and(anvil_tui::system::send_interrupt) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
             ("stop", None) => return finish(Local::from_environment().and_then(|local| local.stop())),
             ("--server", Some(value)) => server = Some(value),
             ("--theme", Some(value)) if value == "dark" => chosen = Some(theme::DARK),
@@ -91,7 +93,7 @@ fn main() -> ExitCode {
     let theme = chosen.unwrap_or(if terminal::is_light() { theme::LIGHT } else { theme::DARK });
     let mut app = App::new(client, theme, terminal::color_level());
     if address::is_local(&app.client.address) {
-        app.here = env::current_dir().ok().map(anvil_tui::folder::repository).and_then(|(path, repository)| Some((path.to_str()?.to_string(), repository)));
+        app.here = env::current_dir().ok().map(anvil_tui::folder::repository).and_then(|(path, repository)| Some((anvil_tui::folder::slashed(path.to_str()?), repository)));
     }
     app.local = local;
     app.started = started;

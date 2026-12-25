@@ -156,11 +156,11 @@ pub fn tokens(count: f64) -> String {
 }
 
 pub fn relative<'a>(path: &'a str, cwd: &str) -> &'a str {
-    path.strip_prefix(cwd.trim_end_matches('/')).and_then(|rest| rest.strip_prefix('/')).unwrap_or(path)
+    path.strip_prefix(cwd.trim_end_matches(['/', '\\'])).and_then(|rest| rest.strip_prefix(['/', '\\'])).unwrap_or(path)
 }
 
 pub fn split_path(path: &str) -> (&str, &str) {
-    match path.trim_end_matches('/').rsplit_once('/') {
+    match path.trim_end_matches(['/', '\\']).rsplit_once(['/', '\\']) {
         Some((folder, name)) => (name, folder),
         None => (path, ""),
     }

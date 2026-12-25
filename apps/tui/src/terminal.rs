@@ -1,8 +1,13 @@
 use crate::Msg;
 use crate::app::App;
+use crate::system;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use crossterm::event::{self, Event};
+#[cfg(unix)]
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+#[cfg(any(windows, test))]
+use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
 use crossterm::{cursor, execute, queue};
 use ratatui::backend::CrosstermBackend;
@@ -10,11 +15,15 @@ use std::io::{self, BufWriter, IsTerminal, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 use xai_grok_markdown::ColorLevel;
 
 static ENTERED: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
 const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+#[cfg(unix)]
 const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1002l\x1b[?1000l";
 const MAX_COPY: usize = 1024 * 1024;
 
@@ -43,8 +52,14 @@ impl Terminal {
         enable_raw_mode()?;
         ENTERED.store(true, Ordering::SeqCst);
         let mut out = io::stdout();
-        execute!(out, EnterAlternateScreen, EnableBracketedPaste, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
-        out.write_all(MOUSE_ON)?;
+        execute!(out, EnterAlternateScreen)?;
+        #[cfg(unix)]
+        {
+            execute!(out, EnableBracketedPaste, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+            out.write_all(MOUSE_ON)?;
+        }
+        #[cfg(windows)]
+        execute!(out, event::EnableMouseCapture)?;
         out.flush()?;
         let backend = CrosstermBackend::new(BufWriter::with_capacity(64 * 1024, io::stdout()));
         Ok(Self { inner: ratatui::Terminal::new(backend)? })
@@ -67,8 +82,14 @@ pub fn restore() {
         return;
     }
     let mut out = io::stdout();
-    let _ = out.write_all(MOUSE_OFF);
-    let _ = execute!(out, EndSynchronizedUpdate, PopKeyboardEnhancementFlags, DisableBracketedPaste, LeaveAlternateScreen, cursor::Show);
+    #[cfg(unix)]
+    {
+        let _ = out.write_all(MOUSE_OFF);
+        let _ = execute!(out, EndSynchronizedUpdate, PopKeyboardEnhancementFlags, DisableBracketedPaste);
+    }
+    #[cfg(windows)]
+    let _ = execute!(out, EndSynchronizedUpdate, event::DisableMouseCapture);
+    let _ = execute!(out, LeaveAlternateScreen, cursor::Show);
     let _ = disable_raw_mode();
 }
 
@@ -81,25 +102,74 @@ pub fn copy(text: &str) -> io::Result<()> {
 
 pub fn listen(tx: Sender<Msg>) {
     let signals = tx.clone();
+    if let Ok(guard) = system::on_signal(move || {
+        let _ = signals.send(Msg::Quit);
+        thread::sleep(Duration::from_secs(1));
+        restore();
+        std::process::exit(1);
+    }) {
+        std::mem::forget(guard);
+    }
     thread::spawn(move || {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        if let Ok(mut waiting) = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGTERM])
-            && waiting.forever().next().is_some()
-        {
-            let _ = signals.send(Msg::Quit);
-            thread::sleep(Duration::from_secs(1));
-            restore();
-            std::process::exit(1);
-        }
-    });
-    thread::spawn(move || {
-        while let Ok(event) = crossterm::event::read() {
-            if tx.send(Msg::Input(event)).is_err() {
-                return;
+        while let Ok(events) = read() {
+            for event in events {
+                if tx.send(Msg::Input(event)).is_err() {
+                    return;
+                }
             }
         }
         let _ = tx.send(Msg::Quit);
     });
+}
+
+#[cfg(unix)]
+fn read() -> io::Result<Vec<Event>> {
+    event::read().map(|event| vec![event])
+}
+
+#[cfg(windows)]
+fn read() -> io::Result<Vec<Event>> {
+    let mut events = vec![event::read()?];
+    let mut wait = Duration::ZERO;
+    while events.last().and_then(typed).is_some() && event::poll(wait)? {
+        let next = event::read()?;
+        if !matches!(&next, Event::Key(key) if key.kind == KeyEventKind::Release) {
+            events.push(next);
+            wait = Duration::from_millis(10);
+        }
+    }
+    Ok(pasted(events))
+}
+
+#[cfg(any(windows, test))]
+fn typed(event: &Event) -> Option<char> {
+    let Event::Key(key) = event else { return None };
+    let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    match key.code {
+        _ if key.kind == KeyEventKind::Release => None,
+        KeyCode::Char(char) if (key.modifiers - KeyModifiers::SHIFT).is_empty() || key.modifiers.contains(altgr) => Some(char),
+        KeyCode::Enter if key.modifiers.is_empty() => Some('\n'),
+        KeyCode::Tab if key.modifiers.is_empty() => Some('\t'),
+        _ => None,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn pasted(mut events: Vec<Event>) -> Vec<Event> {
+    let count = events.iter().take_while(|event| typed(event).is_some()).count();
+    let text: String = events[..count].iter().filter_map(typed).collect();
+    if count > 2 && text.contains(['\n', '\t']) {
+        events.splice(..count, [Event::Paste(text)]);
+    }
+    for event in &mut events {
+        if let Event::Key(key) = event
+            && matches!(key.code, KeyCode::Char(_))
+            && key.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            key.modifiers -= KeyModifiers::CONTROL | KeyModifiers::ALT;
+        }
+    }
+    events
 }
 
 pub fn is_light() -> bool {
@@ -112,6 +182,12 @@ fn from_environment() -> Option<f32> {
     Some(if matches!(background, 7 | 9..=15) { 1.0 } else { 0.0 })
 }
 
+#[cfg(windows)]
+fn background() -> Option<f32> {
+    None
+}
+
+#[cfg(unix)]
 fn background() -> Option<f32> {
     let mut out = io::stdout();
     out.write_all(b"\x1b]11;?\x1b\\\x1b[c").ok()?;
@@ -125,10 +201,12 @@ fn background() -> Option<f32> {
     parse_background(&String::from_utf8_lossy(&reply))
 }
 
+#[cfg(any(unix, test))]
 fn answered(reply: &[u8]) -> bool {
     reply.windows(3).position(|part| part == b"\x1b[?").is_some_and(|start| reply[start..].contains(&b'c'))
 }
 
+#[cfg(unix)]
 fn read_available(timeout: Duration) -> Option<Vec<u8>> {
     let mut poll = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
     let mut buffer = [0u8; 256];
@@ -141,6 +219,7 @@ fn read_available(timeout: Duration) -> Option<Vec<u8>> {
     (count > 0).then(|| buffer[..count as usize].to_vec())
 }
 
+#[cfg(any(unix, test))]
 fn parse_background(reply: &str) -> Option<f32> {
     let (_, rest) = reply.split_once("rgb:")?;
     let mut parts = rest.split(['/', '\x1b', '\x07']).take(3).map(|part| {
@@ -155,6 +234,22 @@ fn parse_background(reply: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
+        Event::Key(event::KeyEvent::new(code, modifiers))
+    }
+
+    #[test]
+    fn joins_pasted_lines_and_reads_altgr() {
+        let plain = KeyModifiers::NONE;
+        let (a, enter) = (key(KeyCode::Char('a'), plain), key(KeyCode::Enter, plain));
+        assert_eq!(pasted(vec![a.clone(), enter.clone(), a.clone()]), [Event::Paste("a\na".into())]);
+        assert_eq!(pasted(vec![a.clone(), enter.clone()]), [a.clone(), enter.clone()]);
+        assert_eq!(pasted(vec![enter.clone()]), [enter]);
+        assert_eq!(pasted(vec![key(KeyCode::Char('@'), KeyModifiers::CONTROL | KeyModifiers::ALT)]), [key(KeyCode::Char('@'), plain)]);
+        let control = key(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert_eq!(pasted(vec![control.clone()]), [control]);
+    }
 
     #[test]
     fn reads_the_background_colour() {

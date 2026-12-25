@@ -15,6 +15,7 @@ pub mod protocol;
 pub mod release;
 pub mod status;
 pub mod steps;
+pub mod system;
 pub mod terminal;
 pub mod text;
 pub mod theme;

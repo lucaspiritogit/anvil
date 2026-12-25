@@ -235,7 +235,8 @@ phone also switches it on your other clients.
 edits behind each reply, changes and context use. You do not need the Anvil app,
 Node.js or a copy of this repository.
 
-Releases after 3.0.0 include it for macOS and Linux x64. Install the latest one with:
+Releases after 3.0.0 include it for macOS, Linux x64 and Windows x64. Install the latest
+one on macOS or Linux with:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -244,8 +245,22 @@ curl -fsSL "https://github.com/lucaspiritogit/anvil/releases/latest/download/Anv
 
 If your shell then cannot find `anvil-tui`, add `~/.local/bin` to your `PATH`.
 
+On Windows 10 or 11, in PowerShell. WSL is not needed:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\anvil-tui"
+mkdir $dir -Force | Out-Null
+curl.exe -fsSL https://github.com/lucaspiritogit/anvil/releases/latest/download/Anvil-tui-Windows-x86_64.zip -o "$dir\anvil-tui.zip"
+& "$env:SystemRoot\System32\tar.exe" -xf "$dir\anvil-tui.zip" -C $dir
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($path -notlike "*$dir*") { [Environment]::SetEnvironmentVariable('Path', "$path;$dir", 'User') }
+```
+
+Then open a new terminal. Windows Terminal works best. The build is unsigned.
+
 You can also build it from source with [Rust](https://rustup.rs) 1.94 or later and a C
-compiler (on macOS, run `xcode-select --install`):
+compiler (on macOS, run `xcode-select --install`; on Windows, install the Visual Studio
+C++ build tools):
 
 ```sh
 cargo install --locked --git https://github.com/lucaspiritogit/anvil anvil-tui
@@ -261,7 +276,7 @@ If an Anvil server is already running on this computer, for example because the 
 open, `anvil-tui` uses it. If not, it asks before it downloads the self-contained server
 (about 66 MB) from [Releases](https://github.com/lucaspiritogit/anvil/releases), checks
 it against `SHA256SUMS.txt` and installs it in `~/.anvil-composer/server`. Server
-downloads exist for macOS and for Linux x64. When it starts the server again later, it
+downloads exist for macOS, Linux x64 and Windows x64. When it starts the server again later, it
 offers each newer version once.
 
 On the first run, add your project, press `s` to sign in to a provider and `Ctrl+N` to
@@ -293,7 +308,8 @@ rm ~/.local/bin/anvil-tui
 rm -rf ~/.anvil-composer/server
 ```
 
-If you installed it with Cargo, run `cargo uninstall anvil-tui` instead of the `rm` for
+On Windows, delete `%LOCALAPPDATA%\Programs\anvil-tui` and
+`%USERPROFILE%\.anvil-composer\server` instead. If you installed it with Cargo, run `cargo uninstall anvil-tui` instead of the `rm` for
 `~/.local/bin/anvil-tui`.
 
 From a clone of this repository, `npm run tui` builds and starts it without installing.

@@ -1,3 +1,4 @@
+use crate::system;
 use ring::digest::{Context, SHA256};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -11,6 +12,9 @@ use ureq::{Agent, AgentBuilder, Response};
 const RELEASES: &str = "https://github.com/lucaspiritogit/anvil/releases";
 const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024;
 const MAX_CHECKSUMS: u64 = 64 * 1024;
+const ARCHIVE: &str = if cfg!(windows) { "zip" } else { "tar.gz" };
+const LAUNCHER: &str = if cfg!(windows) { "anvil-server.cmd" } else { "anvil-server" };
+const NODE: &str = if cfg!(windows) { "runtime/node.exe" } else { "runtime/node" };
 const NATIVE_CHECK: &str =
     "require('node-pty'); const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(':memory:'); db.prepare('SELECT 1').get(); db.close()";
 
@@ -34,6 +38,7 @@ pub fn target(system: &str, machine: &str) -> Option<&'static str> {
         ("macos", "aarch64") => Some("macos-arm64"),
         ("macos", "x86_64") => Some("macos-x64"),
         ("linux", "x86_64") => Some("linux-x64"),
+        ("windows", "x86_64") => Some("windows-x64"),
         _ => None,
     }
 }
@@ -92,11 +97,11 @@ impl Archive {
     }
 
     pub fn size(&self) -> Option<u64> {
-        get(&self.url(&format!("{}.tar.gz", self.name))).ok()?.header("content-length")?.parse().ok()
+        get(&self.url(&format!("{}.{ARCHIVE}", self.name))).ok()?.header("content-length")?.parse().ok()
     }
 
     pub fn unpack(&self, work: &Path, mut report: impl FnMut(u64, Option<u64>)) -> Result<(), String> {
-        let file = format!("{}.tar.gz", self.name);
+        let file = format!("{}.{ARCHIVE}", self.name);
         let mut sums = String::new();
         get(&self.url("SHA256SUMS.txt"))?.into_reader().take(MAX_CHECKSUMS).read_to_string(&mut sums).map_err(|error| format!("Could not read the checksums: {error}"))?;
         let expected = checksum(&sums, &file).ok_or_else(|| format!("Release {} has no checksum for {file}.", self.version))?;
@@ -130,16 +135,16 @@ impl Archive {
             return Err("The download does not match its checksum, so it was deleted.".into());
         }
 
-        let listing = output_of(Command::new("tar").arg("-tzf").arg(&path))?;
+        let listing = output_of(system::tar().arg("-tzf").arg(&path))?;
         if !contained(&listing, &self.name) {
             return Err("The download has unexpected contents, so it was deleted.".into());
         }
-        output_of(Command::new("tar").arg("-xzf").arg(&path).arg("-C").arg(work))?;
+        output_of(system::tar().arg("-xzf").arg(&path).arg("-C").arg(work))?;
         let root = work.join(&self.name);
         if installed(&root).as_ref() != Some(&self.version) {
             return Err("The download has unexpected contents, so it was deleted.".into());
         }
-        output_of(Command::new(root.join("runtime/node")).args(["-e", NATIVE_CHECK]).current_dir(root.join("app")))
+        output_of(Command::new(root.join(NODE)).args(["-e", NATIVE_CHECK]).current_dir(root.join("app")))
             .map_err(|error| format!("The Anvil server does not run on this system: {error}"))?;
         Ok(())
     }
@@ -159,7 +164,7 @@ pub fn installed(root: &Path) -> Option<String> {
     struct Package {
         version: String,
     }
-    let complete = ["anvil-server", "runtime/node", "app/server/index.js"].iter().all(|file| root.join(file).is_file());
+    let complete = [LAUNCHER, NODE, "app/server/index.js"].iter().all(|file| root.join(file).is_file());
     let package: Package = serde_json::from_slice(&std::fs::read(root.join("app/package.json")).ok()?).ok()?;
     (complete && version(&package.version).is_some()).then_some(package.version)
 }
@@ -202,6 +207,6 @@ mod tests {
     fn knows_the_systems_with_a_download() {
         assert_eq!(target("macos", "aarch64"), Some("macos-arm64"));
         assert_eq!(target("linux", "aarch64"), None);
-        assert_eq!(target("windows", "x86_64"), None);
+        assert_eq!(target("windows", "x86_64"), Some("windows-x64"));
     }
 }

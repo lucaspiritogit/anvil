@@ -4,7 +4,7 @@ use crate::protocol::{Account, Callback, Terminal, TerminalOutput};
 use crate::text::{Text, clean};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const MAX_TERMINAL: usize = 64 * 1024;
 
@@ -91,6 +91,8 @@ pub fn discreet(account: &str) -> String {
 
 pub fn missing(agent: &str) -> &'static str {
     match agent {
+        "codex" if cfg!(windows) => "Install the Codex CLI: npm install -g @openai/codex",
+        "claude" if cfg!(windows) => "Install Claude Code in PowerShell: irm https://claude.ai/install.ps1 | iex",
         "codex" => "Install the Codex CLI: brew install --cask codex, or npm install -g @openai/codex",
         "claude" => "Install Claude Code: curl -fsSL https://claude.ai/install.sh | bash",
         "antigravity" => "Install the Antigravity CLI: https://antigravity.google/docs/cli",
@@ -103,9 +105,8 @@ fn web(url: &str) -> bool {
 }
 
 pub fn browse(url: &str) -> bool {
-    let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     web(url)
-        && match Command::new(program).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        && match crate::system::browser(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
                 true

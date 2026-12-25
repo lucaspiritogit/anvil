@@ -19,7 +19,6 @@ ratatui = "0.29"
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-signal-hook = "0.3"
 syntect = { version = "5.3", default-features = false, features = ["default-onig"] }
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
@@ -30,6 +29,11 @@ xai-ratatui-textarea = { path = "vendor/xai-ratatui-textarea" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+signal-hook = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
 
 [profile.release]
 lto = "thin"
