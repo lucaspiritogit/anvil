@@ -44,7 +44,8 @@
     "package:server": "npm run build:server && node scripts/package-server.mjs",
     "deploy:server": "node scripts/deploy-local-server.mjs",
     "serve": "npm run build:server && node out/server/index.js --headless",
-    "serve:tailscale": "npm run build:server && node out/server/index.js --headless --tailscale"
+    "serve:tailscale": "npm run build:server && node out/server/index.js --headless --tailscale",
+    "tui": "cargo run --release --quiet --manifest-path apps/tui/Cargo.toml --"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",

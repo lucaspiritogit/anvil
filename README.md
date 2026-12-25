@@ -229,6 +229,30 @@ that HTTPS address in the app. The app refuses plain HTTP except for
 `127.0.0.1`. The active workspace belongs to the server, so switching it on the
 phone also switches it on your other clients.
 
+### Terminal app
+
+`anvil-tui` is a client for the same server that runs in a terminal. It shows your
+tasks, the chain of commands and edits behind each reply, changes and context use.
+
+Install it with [Rust](https://rustup.rs) 1.94 or later and a C compiler (on macOS,
+run `xcode-select --install`):
+
+```sh
+cargo install --locked --git https://github.com/lucaspiritogit/anvil anvil-tui
+```
+
+This puts `anvil-tui` in `~/.cargo/bin`. Run the same command again to update it,
+or `cargo uninstall anvil-tui` to remove it. With Anvil open, or `npm run serve`
+running:
+
+```sh
+anvil-tui
+anvil-tui --server https://your-machine.your-tailnet.ts.net
+```
+
+Press `F1` for the keys and `Ctrl+P` for all commands. From a clone of this
+repository, `npm run tui` builds and starts it without installing.
+
 ### Connecting a subscription account on a remote server
 
 Anvil supports connecting your subscription using a one-time device code. If device-code login is unavailable or you prefer browser sign-in, use an encrypted SSH tunnel to forward the OAuth callback to your server.

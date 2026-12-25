@@ -1,0 +1,630 @@
+use crate::app::{Action, App, Click, Focus, Modal, Tab};
+use crate::form::{EFFORT, PROMPT};
+use crate::status;
+use crate::text::clean;
+use crate::transcript::Transcript;
+use crate::view::{Hit, Pane, Source};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use xai_ratatui_textarea::TextArea;
+
+const WHEEL: isize = 3;
+
+fn plain(key: &KeyEvent) -> Option<char> {
+    match key.code {
+        KeyCode::Char(char) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => Some(char),
+        _ => None,
+    }
+}
+
+fn newline(key: &KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Enter => key.modifiers.contains(KeyModifiers::SHIFT),
+        KeyCode::Char('j') => key.modifiers == KeyModifiers::CONTROL,
+        _ => false,
+    }
+}
+
+impl App {
+    pub fn input(&mut self, event: Event) {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
+            Event::Mouse(mouse) => {
+                self.mouse(mouse);
+                return;
+            }
+            Event::Paste(text) => self.paste(&clean(&text)),
+            Event::Resize(..) => {}
+            _ => return,
+        }
+        self.dirty = true;
+    }
+
+    fn paste(&mut self, text: &str) {
+        if let Some(modal) = &mut self.modal {
+            if let Modal::Pick(picker) = modal {
+                picker.query.push_str(text.lines().next().unwrap_or(""));
+                picker.search();
+            }
+        } else if let Some(form) = &mut self.form {
+            form.focus = PROMPT;
+            form.prompt.insert_str_replacing_selection(text);
+        } else if self.filtering {
+            self.filter.push_str(text.lines().next().unwrap_or(""));
+            self.list_changed();
+        } else if let Some(open) = &mut self.open {
+            self.focus = Focus::Composer;
+            open.draft.insert_str_replacing_selection(text);
+            self.draft_changed();
+        }
+    }
+
+    fn key(&mut self, key: KeyEvent) {
+        let control = key.modifiers == KeyModifiers::CONTROL;
+        if control && key.code == KeyCode::Char('c') {
+            return self.interrupt();
+        }
+        if self.modal.is_some() {
+            return self.modal_key(key);
+        }
+        match key.code {
+            KeyCode::F(1) => return self.run(Action::Help),
+            KeyCode::Char('p') if control => return self.run(Action::Palette),
+            _ => {}
+        }
+        if self.form.is_some() {
+            return self.form_key(key);
+        }
+        match key.code {
+            KeyCode::Char('n') if control => return self.run(Action::NewTask),
+            KeyCode::Char('b') if control => return self.run(Action::Sidebar),
+            KeyCode::Char('o') if control => {
+                let next = match self.open.as_ref().map(|open| open.tab) {
+                    Some(Tab::Output) => Tab::Changes,
+                    Some(Tab::Changes) => Tab::Context,
+                    _ => Tab::Output,
+                };
+                return self.run(Action::Tab(next));
+            }
+            KeyCode::Char('x') if control && self.open_task().is_some_and(|task| task.running()) => return self.run(Action::Stop),
+            KeyCode::PageUp | KeyCode::PageDown if self.open.is_some() && self.focus != Focus::List => {
+                let page = self.pane().map_or(10, |(pane, _)| pane.area.height.saturating_sub(2) as isize);
+                return self.scroll(if key.code == KeyCode::PageUp { -page } else { page });
+            }
+            _ => {}
+        }
+        match self.focus {
+            _ if self.filtering => self.filter_key(key),
+            Focus::Composer if self.open.is_some() => self.composer_key(key),
+            Focus::Output if self.open.is_some() => self.output_key(key),
+            _ => self.list_key(key),
+        }
+    }
+
+    fn interrupt(&mut self) {
+        if self.modal.take().is_some() {
+            return;
+        }
+        if let Some(form) = &mut self.form {
+            if form.prompt.is_empty() {
+                self.form = None;
+            } else {
+                form.prompt.set_text("");
+            }
+            return;
+        }
+        if self.filtering || !self.filter.is_empty() {
+            self.filtering = false;
+            self.filter.clear();
+            return self.list_changed();
+        }
+        match self.open.as_mut().filter(|open| !open.draft.is_empty()) {
+            Some(open) => {
+                open.draft.set_text("");
+                open.recall = None;
+                self.draft_changed();
+            }
+            None => self.quit = true,
+        }
+    }
+
+    fn modal_key(&mut self, key: KeyEvent) {
+        let text = plain(&key);
+        if key.code == KeyCode::Esc {
+            self.modal = None;
+            return;
+        }
+        match self.modal.as_mut() {
+            Some(Modal::Help(scroll)) => match key.code {
+                KeyCode::Down | KeyCode::PageDown | KeyCode::Char('j') => *scroll += 1,
+                KeyCode::Up | KeyCode::PageUp | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
+                _ => self.modal = None,
+            },
+            Some(Modal::Pick(picker)) => match key.code {
+                KeyCode::Down | KeyCode::Tab => picker.step(1),
+                KeyCode::Up | KeyCode::BackTab => picker.step(-1),
+                KeyCode::PageDown => picker.step(8),
+                KeyCode::PageUp => picker.step(-8),
+                KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => picker.step(1),
+                KeyCode::Char('p') if key.modifiers == KeyModifiers::CONTROL => picker.step(-1),
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                    picker.query.clear();
+                    picker.search();
+                }
+                KeyCode::Backspace => {
+                    picker.query.pop();
+                    picker.search();
+                }
+                KeyCode::Enter => {
+                    let action = picker.chosen();
+                    self.modal = None;
+                    if let Some(action) = action {
+                        self.run(action);
+                    }
+                }
+                _ => {
+                    if let Some(char) = text {
+                        picker.query.push(char);
+                        picker.search();
+                    }
+                }
+            },
+            Some(Modal::Ship(ship)) => match key.code {
+                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => ship.focus = 1 - ship.focus,
+                KeyCode::Char('p') => self.toggle_push(),
+                KeyCode::Enter => self.press_ship(None),
+                _ => {}
+            },
+            None => {}
+        }
+    }
+
+    fn toggle_push(&mut self) {
+        if let Some(Modal::Ship(ship)) = &mut self.modal
+            && ship.sync.as_ref().is_none_or(|sync| sync.behind == 0)
+        {
+            ship.push = !ship.push;
+        }
+    }
+
+    fn press_ship(&mut self, button: Option<usize>) {
+        let Some(Modal::Ship(ship)) = &self.modal else { return };
+        match button.unwrap_or(ship.focus) {
+            0 => self.modal = None,
+            1 => self.confirm_ship(),
+            _ => self.toggle_push(),
+        }
+    }
+
+    fn form_key(&mut self, key: KeyEvent) {
+        let Some(form) = &mut self.form else { return };
+        let field = form.focus;
+        match key.code {
+            KeyCode::Esc => {
+                self.form = None;
+                return;
+            }
+            KeyCode::Tab => form.focus = (field + 1) % (PROMPT + 1),
+            KeyCode::BackTab => form.focus = (field + PROMPT) % (PROMPT + 1),
+            _ if field == PROMPT => {
+                if newline(&key) {
+                    form.prompt.insert_str("\n");
+                } else if key.code == KeyCode::Enter {
+                    self.start_task();
+                } else if key.code == KeyCode::Up && form.prompt.is_empty() {
+                    form.focus = EFFORT;
+                } else {
+                    form.prompt.input(key);
+                    form.error = None;
+                }
+                return;
+            }
+            KeyCode::Down => form.focus += 1,
+            KeyCode::Up => form.focus = field.saturating_sub(1),
+            KeyCode::Left => self.cycle_field(field, -1),
+            KeyCode::Right => self.cycle_field(field, 1),
+            KeyCode::Enter | KeyCode::Char(' ') => self.pick_field(field),
+            _ => {}
+        }
+        if let Some(form) = &self.form
+            && form.focus == EFFORT
+            && form.efforts().is_empty()
+        {
+            let back = matches!(key.code, KeyCode::Up | KeyCode::BackTab);
+            if let Some(form) = &mut self.form {
+                form.focus = if back { EFFORT - 1 } else { PROMPT };
+            }
+        }
+    }
+
+    fn filter_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.filtering = false;
+                self.filter.clear();
+            }
+            KeyCode::Enter => {
+                self.filtering = false;
+                return self.open_cursor();
+            }
+            KeyCode::Down | KeyCode::Up => return self.move_list(if key.code == KeyCode::Down { 1 } else { -1 }),
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            _ => match plain(&key) {
+                Some(char) => self.filter.push(char),
+                None => return,
+            },
+        }
+        self.list_changed();
+    }
+
+    fn open_cursor(&mut self) {
+        if let Some(id) = self.list_cursor.clone() {
+            self.show(&id);
+        }
+    }
+
+    fn list_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Down => self.move_list(1),
+            KeyCode::Up => self.move_list(-1),
+            KeyCode::PageDown => self.move_list(10),
+            KeyCode::PageUp => self.move_list(-10),
+            KeyCode::Enter | KeyCode::Right => self.open_cursor(),
+            KeyCode::Tab | KeyCode::Esc if self.open.is_some() => self.focus = Focus::Composer,
+            KeyCode::Esc if !self.filter.is_empty() => {
+                self.filter.clear();
+                self.list_changed();
+            }
+            _ => match plain(&key) {
+                Some('j') => self.move_list(1),
+                Some('k') => self.move_list(-1),
+                Some('l') => self.open_cursor(),
+                Some('g') => self.move_list(-(self.rows.len() as isize)),
+                Some('G') => self.move_list(self.rows.len() as isize),
+                Some('/') => self.run(Action::Filter),
+                Some('n') => self.run(Action::NewTask),
+                Some('?') => self.run(Action::Help),
+                Some('a') => {
+                    self.archived = !self.archived;
+                    self.list_changed();
+                }
+                Some('q') => self.quit = true,
+                _ => {}
+            },
+        }
+    }
+
+    fn output_key(&mut self, key: KeyEvent) {
+        let Some(open) = &mut self.open else { return };
+        let tab = open.tab;
+        let selectable = |transcript: &Transcript, item: usize| transcript.selectable(item);
+        match key.code {
+            KeyCode::Tab | KeyCode::Esc if open.pane.selection.is_some() || key.code == KeyCode::Tab => {
+                open.pane.selection = None;
+                if key.code == KeyCode::Tab {
+                    self.focus = Focus::Composer;
+                }
+                return;
+            }
+            KeyCode::BackTab | KeyCode::Esc => {
+                self.focus = Focus::List;
+                return;
+            }
+            KeyCode::Home => return self.run(Action::Start),
+            KeyCode::End => return self.run(Action::Latest),
+            _ => {}
+        }
+        let character = plain(&key);
+        match character {
+            Some('1') => return self.run(Action::Tab(Tab::Output)),
+            Some('2') => return self.run(Action::Tab(Tab::Changes)),
+            Some('3') => return self.run(Action::Tab(Tab::Context)),
+            Some('i') => {
+                self.focus = Focus::Composer;
+                return;
+            }
+            Some('?') => return self.run(Action::Help),
+            Some('/') => return self.run(Action::Filter),
+            Some('S') => return self.run(Action::Ship),
+            Some('Y') => return self.run(Action::CopyReply),
+            Some('q') => {
+                self.focus = Focus::List;
+                return;
+            }
+            Some('d') => return self.scroll(10),
+            Some('u') => return self.scroll(-10),
+            _ => {}
+        }
+        match (tab, key.code, character) {
+            (Tab::Output, KeyCode::Down, _) | (Tab::Output, _, Some('j')) => self.step(true, selectable),
+            (Tab::Output, KeyCode::Up, _) | (Tab::Output, _, Some('k')) => self.step(false, selectable),
+            (Tab::Output, KeyCode::Enter, _) | (Tab::Output, _, Some(' ' | 'o')) => {
+                if open.cursor.is_none() {
+                    self.step(false, selectable);
+                }
+                if let Some(item) = self.open.as_ref().and_then(|open| open.cursor) {
+                    self.toggle(item);
+                }
+            }
+            (Tab::Output, _, Some('y')) => {
+                let text = match (open.pane.selected_text(&mut open.transcript), open.cursor) {
+                    (Some(text), _) => Some(text),
+                    (None, Some(cursor)) => Some(open.transcript.raw_text(cursor)),
+                    _ => None,
+                };
+                match text {
+                    Some(text) => self.copy(text),
+                    None => self.say("Select a step with j and k first."),
+                }
+            }
+            (Tab::Output, _, Some('f')) => self.run(Action::Failure(true)),
+            (Tab::Output, _, Some('F')) => self.run(Action::Failure(false)),
+            (Tab::Output, _, Some('E')) => self.run(Action::ExpandAll),
+            (Tab::Output, _, Some('C')) => self.run(Action::CollapseAll),
+            (Tab::Output, _, Some('g')) => self.run(Action::Start),
+            (Tab::Output, _, Some('G')) => self.run(Action::Latest),
+            (Tab::Changes, _, Some(direction @ ('f' | 'F'))) => {
+                if let crate::app::Loaded::Ready(changes) = &mut open.changes {
+                    let current = open.changes_pane.rows.first().and_then(|pos| changes.file_at(pos.item));
+                    let next = match (current, direction) {
+                        (None, _) => 0,
+                        (Some(file), 'f') => file + 1,
+                        (Some(file), _) => file.saturating_sub(1),
+                    };
+                    if let Some(item) = changes.item_of(next) {
+                        open.changes_pane.jump(changes, item);
+                        open.changes_pane.scroll(changes, 2);
+                    }
+                }
+            }
+            (Tab::Context, _, Some('c')) => self.run(Action::Compact),
+            (_, KeyCode::Down, _) | (_, _, Some('j')) => self.scroll(1),
+            (_, KeyCode::Up, _) | (_, _, Some('k')) => self.scroll(-1),
+            (_, _, Some('g')) => self.scroll(-1_000_000),
+            (_, _, Some('G')) => self.scroll(1_000_000),
+            _ => {}
+        }
+    }
+
+    fn composer_key(&mut self, key: KeyEvent) {
+        let gate = self.open_task().and_then(status::gate);
+        let Some(open) = &mut self.open else { return };
+        if gate.is_some_and(|gate| gate.approval) && !open.revising {
+            match key.code {
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => open.gate_choice = open.gate_choice.saturating_sub(1),
+                KeyCode::Right | KeyCode::Down => open.gate_choice = (open.gate_choice + 1).min(2),
+                KeyCode::Enter => {
+                    let choice = open.gate_choice;
+                    self.gate_option(choice);
+                }
+                KeyCode::Tab | KeyCode::Esc => self.focus = Focus::Output,
+                _ => match plain(&key) {
+                    Some(choice @ '1'..='3') => self.gate_option(choice as usize - '1' as usize),
+                    Some('?') => self.run(Action::Help),
+                    _ => {}
+                },
+            }
+            return;
+        }
+        let commands = open.matching_commands().len();
+        if commands > 0 {
+            match key.code {
+                KeyCode::Down => {
+                    open.command = (open.command + 1).min(commands - 1);
+                    return;
+                }
+                KeyCode::Up => {
+                    open.command = open.command.saturating_sub(1);
+                    return;
+                }
+                KeyCode::Tab | KeyCode::Enter if !newline(&key) => {
+                    let command = open.command;
+                    return self.use_command(command);
+                }
+                KeyCode::Esc => {
+                    open.commands_closed = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if matches!(key.code, KeyCode::Up | KeyCode::Down) && key.modifiers.is_empty() && self.recall(key.code == KeyCode::Up) {
+            return;
+        }
+        let Some(open) = &mut self.open else { return };
+        match key.code {
+            _ if newline(&key) => open.draft.insert_str("\n"),
+            KeyCode::Enter => return self.send(key.modifiers.contains(KeyModifiers::ALT)),
+            KeyCode::Tab => {
+                self.focus = Focus::Output;
+                return;
+            }
+            KeyCode::BackTab => {
+                self.focus = Focus::List;
+                return;
+            }
+            KeyCode::Esc if open.revising => {
+                open.revising = false;
+                return;
+            }
+            KeyCode::Esc => {
+                self.focus = Focus::Output;
+                return;
+            }
+            KeyCode::Char('?') if open.draft.is_empty() => return self.run(Action::Help),
+            _ => {
+                let before = open.draft.text().len();
+                open.draft.input(key);
+                if open.draft.text().len() != before {
+                    open.recall = None;
+                }
+                if let Some(text) = open.draft.take_clipboard() {
+                    self.copy(text);
+                }
+            }
+        }
+        self.draft_changed();
+    }
+
+    fn pane(&mut self) -> Option<(&mut Pane, &mut dyn Source)> {
+        let open = self.open.as_mut()?;
+        Some(match open.tab {
+            Tab::Output => (&mut open.pane, &mut open.transcript),
+            Tab::Changes => match &mut open.changes {
+                crate::app::Loaded::Ready(changes) => (&mut open.changes_pane, changes),
+                _ => return None,
+            },
+            Tab::Context => (&mut open.context_pane, &mut open.context),
+        })
+    }
+
+    fn scroll(&mut self, delta: isize) {
+        if let Some((pane, source)) = self.pane() {
+            pane.scroll(source, delta);
+        }
+        self.load_at_edges();
+    }
+
+    fn mouse(&mut self, mouse: MouseEvent) {
+        let (x, y) = (mouse.column, mouse.row);
+        let over_list = self.clicks.iter().any(|(area, click)| *click == Click::Focus(Focus::List) && area.contains((x, y).into()));
+        self.dirty = true;
+        match mouse.kind {
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let delta = if mouse.kind == MouseEventKind::ScrollDown { WHEEL } else { -WHEEL };
+                match &mut self.modal {
+                    Some(Modal::Help(scroll)) => *scroll = scroll.saturating_add_signed(delta as i16),
+                    Some(Modal::Pick(picker)) => picker.step(delta.signum()),
+                    Some(Modal::Ship(_)) => {}
+                    None if self.form.is_some() => {}
+                    None if over_list => self.list_scroll = self.list_scroll.saturating_add_signed(delta).min(self.rows.len().saturating_sub(self.list_height)),
+                    None => self.scroll(delta),
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => self.press(mouse),
+            MouseEventKind::Drag(MouseButton::Left) if self.drag => {
+                if let Some((pane, source)) = self.pane() {
+                    if y <= pane.area.y {
+                        pane.scroll(source, -1);
+                    } else if y + 1 >= pane.area.bottom() {
+                        pane.scroll(source, 1);
+                    }
+                    if let (Some(point), Some((anchor, _))) = (pane.point(x, y), pane.selection) {
+                        pane.selection = Some((anchor, point));
+                    }
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.drag => {
+                self.drag = false;
+                let Some((pane, source)) = self.pane() else { return };
+                if let Some(text) = pane.selected_text(source) {
+                    return self.copy(text);
+                }
+                pane.selection = None;
+                if let Some(point) = pane.hit(x, y) {
+                    let hit = source.lines(point.pos.item, pane.area.width).get(point.pos.line).map_or(Hit::None, |line| line.hit);
+                    self.click_line(point.pos.item, hit);
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => self.text_mouse(mouse),
+            _ => self.dirty = false,
+        }
+    }
+
+    fn click_line(&mut self, item: usize, hit: Hit) {
+        let Some(open) = &mut self.open else { return };
+        match (open.tab, hit) {
+            (Tab::Output, hit) => {
+                if open.transcript.selectable(item) {
+                    open.cursor = Some(item);
+                }
+                if hit == Hit::Toggle {
+                    self.toggle(item);
+                }
+            }
+            (Tab::Changes, hit) => {
+                if let crate::app::Loaded::Ready(changes) = &mut open.changes {
+                    match hit {
+                        Hit::Jump(item) => open.changes_pane.jump(changes, item),
+                        Hit::Toggle => changes.toggle(item),
+                        Hit::None => {}
+                    }
+                }
+            }
+            (Tab::Context, Hit::Jump(event)) => self.jump_to_event(event),
+            _ => {}
+        }
+    }
+
+    fn text_mouse(&mut self, mouse: MouseEvent) {
+        let area = |wanted: Click| self.clicks.iter().rfind(|(_, click)| *click == wanted).map(|(area, _)| *area);
+        let (field, composer) = (area(Click::Field(PROMPT)), area(Click::Focus(Focus::Composer)));
+        let forward = |text: &mut TextArea, state, area| {
+            text.handle_mouse(mouse, area, state);
+            text.take_clipboard()
+        };
+        let copied = match (&mut self.form, &mut self.open) {
+            (Some(form), _) => field.and_then(|area| forward(&mut form.prompt, form.prompt_state, area)),
+            (None, Some(open)) => composer.and_then(|area| forward(&mut open.draft, open.draft_state, area)),
+            _ => None,
+        };
+        if let Some(text) = copied.filter(|text| !text.is_empty()) {
+            self.copy(text);
+        }
+    }
+
+    fn press(&mut self, mouse: MouseEvent) {
+        let point = (mouse.column, mouse.row);
+        let click = self.clicks.iter().rfind(|(area, _)| area.contains(point.into())).map(|(_, click)| click.clone());
+        if self.modal.is_some() && !matches!(click, Some(Click::Choice(_) | Click::Ship(_) | Click::Submit)) {
+            self.modal = None;
+            return;
+        }
+        match click {
+            Some(Click::Run(action)) => self.run(action),
+            Some(Click::Step(event)) => self.jump_to_event(event),
+            Some(Click::Choice(index)) => {
+                if let Some(Modal::Pick(picker)) = &mut self.modal {
+                    picker.cursor = index;
+                    let action = picker.chosen();
+                    self.modal = None;
+                    if let Some(action) = action {
+                        self.run(action);
+                    }
+                }
+            }
+            Some(Click::Gate(option)) => self.gate_option(option),
+            Some(Click::Ship(button)) => self.press_ship(Some(button)),
+            Some(Click::Command(index)) => self.use_command(index),
+            Some(Click::Turn(item)) => {
+                if let Some(open) = &mut self.open {
+                    open.pane.jump(&mut open.transcript, item);
+                }
+            }
+            Some(Click::Field(field)) => {
+                if let Some(form) = &mut self.form {
+                    form.focus = field;
+                }
+                if field == PROMPT { self.text_mouse(mouse) } else { self.pick_field(field) }
+            }
+            Some(Click::Submit) => {}
+            Some(Click::Focus(Focus::Output)) => {
+                self.focus = Focus::Output;
+                self.drag = true;
+                if let Some((pane, _)) = self.pane()
+                    && let Some(point) = pane.hit(mouse.column, mouse.row)
+                {
+                    pane.selection = Some((point, point));
+                }
+            }
+            Some(Click::Focus(focus)) => {
+                self.focus = focus;
+                if focus == Focus::Composer {
+                    self.text_mouse(mouse);
+                }
+            }
+            None => {}
+        }
+    }
+}

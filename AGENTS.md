@@ -4,6 +4,7 @@
 - Typecheck with `npm run typecheck`. It does not cover `tests/`; after changing tests, also run `npm run typecheck:tests`.
 - Run one test file with `npx vitest run tests/<name>.test.ts`, and one UI spec with `npx playwright test tests/e2e/<name>.spec.ts`.
 - `npm run dev` starts Electron. Unset `ELECTRON_RUN_AS_NODE` first, or Electron starts as plain Node.
+- The terminal app in `apps/tui` is Rust. Run `cargo test` and `cargo clippy` there, then `cargo build --release && node tests/e2e.mjs`, which needs tmux and `out/server`.
 - After changing `apps/server/src/db/schema.ts`, run `npm run db:generate` and commit the generated SQL, snapshot and journal together. Do not hand-edit generated migrations.
 
 # Checking your work

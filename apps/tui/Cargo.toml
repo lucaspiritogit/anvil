@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [".", "vendor/xai-grok-markdown", "vendor/xai-ratatui-textarea"]
+default-members = ["."]
+
+[package]
+name = "anvil-tui"
+version = "0.1.0"
+rust-version = "1.94"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+anstyle = "1.0"
+base64 = "0.22"
+crossterm = "0.28"
+ratatui = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+signal-hook = "0.3"
+syntect = { version = "5.3", default-features = false, features = ["default-onig"] }
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+url = "2"
+xai-grok-markdown = { path = "vendor/xai-grok-markdown" }
+xai-ratatui-textarea = { path = "vendor/xai-ratatui-textarea" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind"
