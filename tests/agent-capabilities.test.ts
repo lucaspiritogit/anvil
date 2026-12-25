@@ -13,7 +13,7 @@ test('the provider registry, discovery API and executors agree on advertised cap
     expect(capabilities).toMatchObject({
       steering: agent.id !== 'antigravity', resume: true, imageInput: agent.id !== 'antigravity', crew: agent.id !== 'antigravity',
       streamingUsage: true, cachedTokenUsage: true, dynamicTools: agent.id !== 'antigravity',
-      readOnlyChat: agent.id !== 'antigravity', readOnlyLead: agent.id === 'codex',
+      readOnlyChat: agent.id !== 'antigravity', readOnlyLead: agent.id === 'codex' || agent.id === 'openrouter',
       compaction: agent.id !== 'antigravity', cachedInputIncluded: agent.id !== 'claude',
       nativeFork: false, nativeRollback: false
     })

@@ -396,7 +396,7 @@ test('updates projects, validates task references and selects supported agents a
   expect(titleFor('a'.repeat(72))).toBe('a'.repeat(72))
   expect(titleFor('a'.repeat(73))).toBe(`${'a'.repeat(69)}...`)
   expect(call('projects:list')).toStrictEqual([project])
-  expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['codex', 'claude', 'antigravity'])
+  expect(call('agents:list').map((agent: { id: string }) => agent.id)).toStrictEqual(['codex', 'openrouter', 'claude', 'antigravity'])
   for (const options of [{ checkoutMode: 'worktree' }, { kind: 'session' }]) {
     await expect(call('tasks:start', { projectId: project.id, agentId: 'antigravity', prompt: 'Test', ...options })).rejects.toThrow(/local text tasks only/)
   }

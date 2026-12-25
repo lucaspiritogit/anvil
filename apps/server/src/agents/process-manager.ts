@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events'
 import { resolveCommand } from './resolve'
 import { closeAgentServer, killAgentServer } from './agent-server-process'
 import { parseAgentLine } from './output'
+import { missingOpenRouterSession } from './openrouter-client'
 import { getAgentAdapter } from './adapters'
 import { listModels } from './models'
 import type { AgentExecutor, TaskResult, TaskSteeringInput } from './agent-executor'
@@ -498,8 +499,9 @@ export class AgentProcessManager extends EventEmitter {
           } catch (failure) {
             // Keep Codex's explicit missing-session recovery available. execute()
             // alone owns creating a replacement session from the saved plan.
-            if (!opts.resumeFallbackPrompt || opts.agent.id !== 'codex' || !(failure instanceof Error) ||
-              failure.message !== `no rollout found for thread id ${opts.resumeSessionId}`) throw failure
+            const missing = opts.agent.id === 'codex' ? `no rollout found for thread id ${opts.resumeSessionId}`
+              : opts.agent.id === 'openrouter' ? missingOpenRouterSession(opts.resumeSessionId) : undefined
+            if (!opts.resumeFallbackPrompt || !missing || !(failure instanceof Error) || failure.message !== missing) throw failure
           }
           controller.signal.throwIfAborted()
         }

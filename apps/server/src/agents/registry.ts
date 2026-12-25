@@ -24,6 +24,13 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
     args: ['app-server', '--listen', 'stdio://']
   },
   {
+    ...providerRegistration('openrouter'),
+    label: 'OpenRouter',
+    description: 'Built-in agent for OpenRouter models, billed to the API key in this workspace. No CLI needed.',
+    command: '',
+    args: []
+  },
+  {
     ...providerRegistration('claude'),
     label: 'Claude',
     description: 'Uses Claude Code with the account configured in this workspace.',

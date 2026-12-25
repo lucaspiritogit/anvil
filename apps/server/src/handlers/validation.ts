@@ -228,15 +228,16 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'connections:status': optional(workspaceId),
   'connections:test': workspaceId,
   'connections:configure': object({ workspaceId, tailscaleHttps: optional(boolean), tailscaleHttpsPort: optional(number(1, 65535, true)) }),
-  'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
+  'accounts:status': object({ workspaceId, agentId: oneOf('codex', 'openrouter', 'claude', 'antigravity') }),
   'accounts:rate-limits': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
-  'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity') }),
-  'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), sessionId: id }),
+  'accounts:disconnect': object({ workspaceId, agentId: oneOf('codex', 'openrouter', 'claude', 'antigravity') }),
+  'accounts:cancel': object({ workspaceId, agentId: oneOf('codex', 'openrouter', 'claude', 'antigravity'), sessionId: id }),
   'accounts:codex-callback': object({ workspaceId, agentId: oneOf('codex'), sessionId: id, callbackUrl: text(8192) }),
   'accounts:connect': (value, field) => {
-    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native', 'console'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
+    const input = object<IpcRequests['accounts:connect']>({ workspaceId, agentId: oneOf('codex', 'openrouter', 'claude', 'antigravity'), method: oneOf('apiKey', 'chatgpt', 'deviceAuth', 'native', 'console'), apiKey: optional(text(8192, true, /^[^\s]+$/)) })(value, field)
     if (input.agentId === 'codex'
       ? !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method)
+      : input.agentId === 'openrouter' ? input.method !== 'apiKey'
       : input.method !== 'native' && !(input.agentId === 'claude' && input.method === 'console')) invalid(field, 'has an unsupported agent login method')
     if ((input.method === 'apiKey') !== (input.apiKey !== undefined)) invalid(field, 'requires a key only for API key login')
     return input

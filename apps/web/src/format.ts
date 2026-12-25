@@ -46,7 +46,7 @@ export function tokenBreakdown(task: Task): string {
     `${task.outputTokens.toLocaleString('en')} output`,
     `${task.cachedTokens.toLocaleString('en')} cached input`
   ]
-  if (task.agentId === 'codex') {
+  if (task.agentId === 'codex' || task.agentId === 'openrouter') {
     breakdown.push(`${Math.max(0, task.inputTokens - task.cachedTokens).toLocaleString('en')} uncached input`)
     return `${breakdown.join(', ')}. Input includes cached tokens. Totals accumulate across model requests, not a single prompt.`
   }

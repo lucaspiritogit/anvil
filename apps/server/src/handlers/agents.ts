@@ -12,7 +12,7 @@ export function registerAgentHandlers(ipc: HandlerRegistry, store: Store, update
   ipc.handle('agents:update-install', ({ agentId }) => updates.install(agentId))
 
   ipc.handle('agents:list', () => BUILTIN_AGENTS)
-  ipc.handle('agents:versions', () => installedAgentVersions(BUILTIN_AGENTS.map((agent) => ({ id: agent.id, command: agent.command }))))
+  ipc.handle('agents:versions', () => installedAgentVersions(BUILTIN_AGENTS.filter((agent) => agent.command).map((agent) => ({ id: agent.id, command: agent.command }))))
 
   ipc.handle('agents:models', ({ agentId, workspaceId }): Promise<ProviderModelList> => {
     const agent = getAgent(agentId)

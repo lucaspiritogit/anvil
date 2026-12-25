@@ -3,6 +3,8 @@ import type { providerProtocols } from '@anvil/protocol/agent-capabilities'
 import type { AgentDefinition, ProviderModelList } from '@anvil/protocol/types'
 import type { AgentExecutor } from './agent-executor'
 import { CodexAppServerClient } from './codex-app-server'
+import { listOpenRouterModels } from './openrouter'
+import { OpenRouterClient } from './openrouter-client'
 import { ClaudeCodeClient } from './claude-code'
 import { AntigravityCliClient, discoverAntigravityModels } from './antigravity-cli'
 
@@ -47,6 +49,12 @@ export const codexAdapter: AgentAdapter = {
   }
 }
 
+export const openRouterAdapter: AgentAdapter = {
+  id: 'openrouter',
+  createExecutor: (workspace) => new OpenRouterClient({ workspace }),
+  listModels: (_agent, workspace, signal) => listOpenRouterModels(workspace, signal)
+}
+
 export const claudeAdapter: AgentAdapter = {
   id: 'claude',
   createExecutor: (workspace) => new ClaudeCodeClient({ workspace }),
@@ -73,6 +81,7 @@ export const antigravityAdapter: AgentAdapter = {
 const registry = new AgentAdapterRegistry()
 const builtins: Record<keyof typeof providerProtocols, AgentAdapter> = {
   codex: codexAdapter,
+  openrouter: openRouterAdapter,
   claude: claudeAdapter,
   antigravity: antigravityAdapter
 }

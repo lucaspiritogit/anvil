@@ -59,6 +59,27 @@ test('workspace API key connect, redacted failure, retry and disconnect apply im
   await expect(codex.getByRole('status')).toHaveText('Signed out')
 })
 
+test('OpenRouter connects with an API key and disconnects', async ({ page }, testInfo) => {
+  await openAccounts(page)
+  const openRouter = card(page, 'OpenRouter')
+  const connect = openRouter.getByRole('button', { name: 'Connect OpenRouter for Default', exact: true })
+  const key = openRouter.getByLabel('OpenRouter API key for Default')
+  await expect(openRouter.getByRole('status')).toHaveText('Signed out')
+  await expect(connect).toBeDisabled()
+  await expect(key).toHaveAttribute('type', 'password')
+  await key.fill('fixture-fail')
+  await connect.click()
+  await expect(openRouter.getByText('Account operation failed. Retry the connection.')).toBeVisible()
+  await key.fill('sk-or-fixture-never-persist')
+  await connect.click()
+  await expect(openRouter.getByRole('status')).toHaveText('API key')
+  await expect(key).toHaveValue('')
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('sk-or-fixture-never-persist')
+  await page.screenshot({ path: testInfo.outputPath('openrouter-account.png') })
+  await openRouter.getByRole('button', { name: 'Disconnect OpenRouter for Default', exact: true }).click()
+  await expect(openRouter.getByRole('status')).toHaveText('Signed out')
+})
+
 test('subscription stays with its workspace through switches and can be cancelled or retried', async ({ page }) => {
   await openAccounts(page)
   await card(page).getByRole('button', { name: 'Connect Codex for Default', exact: true }).click()

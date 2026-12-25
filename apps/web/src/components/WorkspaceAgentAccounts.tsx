@@ -20,7 +20,8 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
   const mounted = useRef(true)
   const accountRef = useRef(account)
   accountRef.current = account
-  const label = agentId === 'codex' ? 'Codex' : agentId === 'claude' ? 'Claude' : 'Antigravity'
+  const usesApiKey = agentId === 'openrouter' || (agentId === 'codex' && accountType === 'apiKey')
+  const label = agentId === 'codex' ? 'Codex' : agentId === 'openrouter' ? 'OpenRouter' : agentId === 'claude' ? 'Claude' : 'Antigravity'
   const target = { workspaceId, agentId }
   const refresh = async (): Promise<void> => {
     try {
@@ -51,11 +52,11 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
   }
   const connect = (): void => {
     let method: AgentAccountConnect['method'] = agentId === 'claude' ? claudeLogin : 'native'
-    if (agentId === 'codex' && accountType === 'apiKey') method = 'apiKey'
+    if (usesApiKey) method = 'apiKey'
     if (agentId === 'codex' && accountType === 'chatgpt' && chatgptSignInFlow === 'browser') method = 'chatgpt'
     if (agentId === 'codex' && accountType === 'chatgpt' && chatgptSignInFlow === 'deviceCode') method = 'deviceAuth'
     const input: AgentAccountConnect = { ...target, method,
-      ...(agentId === 'codex' && accountType === 'apiKey' ? { apiKey } : {}) }
+      ...(usesApiKey ? { apiKey } : {}) }
     setApiKey('')
     void run(() => window.anvil.accounts.connect(input))
   }
@@ -85,7 +86,7 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button className={cn(btn.primary, 'h-8 text-xs')} aria-label={`Connect ${label} for ${workspaceName}`}
-            disabled={disabled || (agentId === 'codex' && accountType === 'apiKey' && !apiKey.trim())} onClick={connect}>Connect</button>
+            disabled={disabled || (usesApiKey && !apiKey.trim())} onClick={connect}>Connect</button>
           {account?.status === 'connected' && <button className={cn(btn.ghost, 'h-8 text-xs')} aria-label={`Disconnect ${label} for ${workspaceName}`}
             disabled={disabled} onClick={() => void run(() => window.anvil.accounts.disconnect(target))}>Disconnect</button>}
           <button className={cn(btn.ghost, 'h-8 text-xs')} aria-label={`Refresh ${label} for ${workspaceName}`}
@@ -128,10 +129,18 @@ function AccountRow({ workspaceId, workspaceName, agentId, version }: AgentAccou
         {accountType === 'chatgpt' && chatgptSignInFlow === 'browser' && <p className="mt-2 text-xs text-dim">Sign in with ChatGPT in your browser. If Anvil runs on another machine, paste the browser's final address back here to finish.</p>}
         {accountType === 'chatgpt' && chatgptSignInFlow === 'deviceCode' && <p className="mt-2 text-xs text-dim">Open the verification link from any device and enter the one-time code in the terminal panel. This signs Codex in with your ChatGPT subscription.</p>}
       </>}
+      {agentId === 'openrouter' && !pending && <>
+        <label className="mt-3 block pl-8">
+          <span className={field.label}>API key</span>
+          <input className={cn(field.control, 'h-8 px-2.5 text-xs')} aria-label={`OpenRouter API key for ${workspaceName}`} type="password" autoComplete="off" spellCheck={false} value={apiKey}
+            disabled={disabled} onChange={(event) => setApiKey(event.target.value)} />
+        </label>
+        <p className="mt-2 text-xs text-dim">Anvil calls OpenRouter directly, so no CLI is needed. Usage is billed to your OpenRouter account.</p>
+      </>}
       {agentId === 'antigravity' && !pending && <p className="mt-2 text-xs text-dim">Connect lets this workspace use the current Antigravity CLI account on this machine. Switching the CLI account can affect other workspaces. Disconnect only removes access here.</p>}
       {agentId === 'antigravity' && pending && account.authAction === 'sign-in' && <p className="mt-2 text-xs text-dim">Open the link from the terminal panel, sign in with your account and enter the code below.</p>}
       {agentId === 'claude' && pending && account.authAction === 'sign-in' && <p className="mt-2 text-xs text-dim">Complete the browser sign-in, then paste, review, and send its code below when prompted.</p>}
-      {pending && agentId !== 'codex' && <p className="mt-3 text-xs text-dim">Complete sign-in or sign-out in the terminal panel. Cancelling stops the command.</p>}
+      {pending && agentId !== 'codex' && agentId !== 'openrouter' && <p className="mt-3 text-xs text-dim">Complete sign-in or sign-out in the terminal panel. Cancelling stops the command.</p>}
       {pending && account.terminalSessionId && <GhosttyTerminal key={`${account.terminalSessionId}:terminal`} sessionId={account.terminalSessionId} className="mt-3 h-[180px]" />}
       {pending && agentId === 'codex' && account.authUrl && account.sessionId && <CodexCallbackInput key={account.sessionId} workspaceId={workspaceId} workspaceName={workspaceName} sessionId={account.sessionId} authUrl={account.authUrl} />}
       {pending && agentId === 'claude' && account.authAction === 'sign-in' && account.terminalSessionId && <TerminalAuthInput key={`${account.terminalSessionId}:input`} sessionId={account.terminalSessionId} />}
@@ -155,6 +164,6 @@ export function WorkspaceAgentAccounts(): JSX.Element {
   }, [])
   if (!workspaceId) return <p>Select a workspace to manage accounts.</p>
   return <SettingsPanel title={`Accounts · ${workspaceName}`} aside="Changes apply immediately. Credentials stay in each agent's workspace profile.">
-    {(['codex', 'claude', 'antigravity'] as const).map((agentId) => <AccountRow key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} workspaceName={workspaceName} agentId={agentId} version={versions[agentId]} />)}
+    {(['codex', 'openrouter', 'claude', 'antigravity'] as const).map((agentId) => <AccountRow key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} workspaceName={workspaceName} agentId={agentId} version={versions[agentId]} />)}
   </SettingsPanel>
 }

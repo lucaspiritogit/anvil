@@ -220,6 +220,7 @@ function CodeChangesChart({ daily }: { daily: AnalyticsDailyPoint[] }): JSX.Elem
 function rankingCompany(entry: Pick<AnalyticsBreakdown, 'key' | 'label' | 'agentId'>, modelNames: boolean): string {
   if (modelNames) return describeModel(entry.key, entry.agentId ?? '').company
   if (entry.key === 'codex') return 'OpenAI'
+  if (entry.key === 'openrouter') return 'OpenRouter'
   if (entry.key === 'claude') return 'Anthropic'
   if (entry.key === 'antigravity') return 'Antigravity'
   return entry.label

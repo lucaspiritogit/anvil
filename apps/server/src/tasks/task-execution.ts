@@ -319,7 +319,7 @@ export function registerTaskExecution(
       clearRetry(info.taskId)
       if (state.factory && state.factory.run.stage !== 'end') {
         const attempt = state.factory.attempts?.at(-1)
-        if (initialTask.parentTaskId && initialTask.agentId === 'codex' && initialTask.expectedFiles?.length &&
+        if (initialTask.parentTaskId && (initialTask.agentId === 'codex' || initialTask.agentId === 'openrouter') && initialTask.expectedFiles?.length &&
           attempt?.stage === state.factory.run.stage && !factoryReadOnly(state.factory) && !info.result?.changedFiles?.length &&
           !store.readEvents(info.taskId, 100).some(event => event.ts >= attempt.startedAt && event.category === 'tool_use')) {
           attempt.failed = true

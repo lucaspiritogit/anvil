@@ -19,6 +19,7 @@ export function AgentIcon({
   size?: number
 }): JSX.Element {
   if (agentId === 'codex') return <ProviderIcon company="OpenAI" size={size} />
+  if (agentId === 'openrouter') return <ProviderIcon company="OpenRouter" size={size} />
   if (agentId === 'claude') return <ProviderIcon company="Claude" size={size} />
   if (agentId === 'antigravity') return <ProviderIcon company="Antigravity" size={size} />
   const mark = MARKS[agentId]

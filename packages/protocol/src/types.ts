@@ -393,7 +393,7 @@ export interface AgentDefinition {
   defaultModel?: string
   /** How to enumerate this agent's models. Omitted when the CLI takes none. */
   models?: ModelSource
-  executionProtocol?: 'antigravity-cli' | 'codex-app-server' | 'claude-code'
+  executionProtocol?: 'antigravity-cli' | 'codex-app-server' | 'claude-code' | 'openrouter-api'
   /** The adapter can inject user input into an active turn without restarting it. */
   supportsCompaction?: boolean
   supportsSteering?: boolean
@@ -844,7 +844,7 @@ export interface Settings {
 
 export interface AgentAccountTarget {
   workspaceId: string
-  agentId: 'codex' | 'claude' | 'antigravity'
+  agentId: 'codex' | 'openrouter' | 'claude' | 'antigravity'
 }
 
 export interface AgentAccountConnect extends AgentAccountTarget {

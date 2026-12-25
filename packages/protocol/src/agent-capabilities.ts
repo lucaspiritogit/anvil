@@ -33,11 +33,13 @@ const streaming: AgentCapabilities = {
 const protocols: Record<Protocol, AgentCapabilities> = {
   'codex-app-server': { ...streaming, compaction: true, readOnlyChat: true, readOnlyLead: true, cachedInputIncluded: true },
   'claude-code': { ...streaming, compaction: true, readOnlyChat: true },
+  'openrouter-api': { ...streaming, compaction: true, readOnlyChat: true, readOnlyLead: true, cachedInputIncluded: true },
   'antigravity-cli': { ...cli, localTasksOnly: true, resume: true, streamingUsage: true, cachedTokenUsage: true, cachedInputIncluded: true }
 }
 
 export const providerProtocols = {
   codex: 'codex-app-server',
+  openrouter: 'openrouter-api',
   claude: 'claude-code',
   antigravity: 'antigravity-cli'
 } as const satisfies Record<string, Protocol>

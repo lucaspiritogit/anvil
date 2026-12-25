@@ -11,6 +11,7 @@ import { ClaudeCodeConnection } from './claude-code-connection'
 import { readNativeClaudeAccount, type ClaudeAccountStatus } from './claude-account'
 import { parseClaudeRateLimits } from './claude-usage'
 import { antigravityEnabled, setAntigravityEnabled, readAntigravityAccount, type AntigravityAccountStatus } from './antigravity-cli'
+import { connectOpenRouter, disconnectOpenRouter, openRouterConnected } from './openrouter'
 import { readNativeAntigravityRateLimits } from './antigravity-usage'
 
 interface AccountConnection extends CodexAppServerProtocol {
@@ -183,6 +184,10 @@ export class WorkspaceAccounts {
       if (enableAntigravity || !account.connected) setAntigravityEnabled(workspace, account.connected)
       return this.state(target, { status: account.connected ? 'connected' : 'signed-out', accounts: account.connected ? ['Google account'] : [] })
     }
+    if (target.agentId === 'openrouter') {
+      const connected = openRouterConnected(workspace)
+      return this.state(target, { status: connected ? 'connected' : 'signed-out', accounts: connected ? ['API key'] : [] })
+    }
     const connection = this.connectCodex(workspace)
     try {
       await this.initialize(connection)
@@ -277,6 +282,7 @@ export class WorkspaceAccounts {
     const target: AgentAccountTarget = { workspaceId: input.workspaceId, agentId: input.agentId }
     const key = this.key(target)
     if (target.agentId === 'codex' && !logout && !['apiKey', 'chatgpt', 'deviceAuth'].includes(input.method ?? '')) throw new Error('Unsupported Codex login method')
+    if (target.agentId === 'openrouter' && !logout && (input.method !== 'apiKey' || !input.apiKey)) throw new Error('Use an OpenRouter API key')
     if (target.agentId === 'claude' && !logout && input.method !== 'native' && input.method !== 'console') throw new Error('Use native Claude Code login')
     if (target.agentId === 'antigravity' && !logout && input.method !== 'native') throw new Error('Use native Antigravity login')
     let release: () => void
@@ -335,6 +341,13 @@ export class WorkspaceAccounts {
           if (early) return this.finish(operation, early.success === true ? undefined : 'Sign-in failed or was cancelled. Retry the connection.')
           operation.earlyNotifications = []
         }
+      } else if (target.agentId === 'openrouter') {
+        if (logout) {
+          await disconnectOpenRouter(workspace)
+          return this.finish(operation)
+        }
+        const { error } = await connectOpenRouter(workspace, input.apiKey!)
+        return this.finish(operation, error)
       } else if (target.agentId === 'claude') {
         const before = await (this.dependencies.readClaude ?? readNativeClaudeAccount)(workspace)
         const revision = await this.claudeAuthRevision(workspace)

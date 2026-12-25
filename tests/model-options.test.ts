@@ -153,3 +153,9 @@ test('labels Antigravity models by their creator under one Antigravity provider'
   expect(options.every((option) => option.providerId === 'antigravity' && option.providerName === 'Antigravity')).toBe(true)
   expect(describeModel('', 'antigravity').providerName).toBe('')
 })
+
+test('OpenRouter models keep their creator and belong to the OpenRouter provider', () => {
+  expect(describeModel('anthropic/claude-sonnet-5.6', 'openrouter', { name: 'Claude Sonnet 5.6' })).toMatchObject({
+    id: 'anthropic/claude-sonnet-5.6', name: 'Sonnet 5.6', company: 'Anthropic', providerId: 'openrouter', providerName: 'OpenRouter'
+  })
+})

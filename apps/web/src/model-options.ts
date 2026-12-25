@@ -103,7 +103,7 @@ export function describeModel(id: string, agentId: string, display?: ProviderMod
   const segments = id.split('/')
   const name = segments.at(-1) ?? id
   const normalized = name.toLowerCase()
-  const providerId = id ? agentId === 'claude' || agentId === 'antigravity' ? agentId : segments.length > 1 ? segments[0] : agentId : ''
+  const providerId = id ? agentId === 'claude' || agentId === 'antigravity' || agentId === 'openrouter' ? agentId : segments.length > 1 ? segments[0] : agentId : ''
   return {
     id, name: modelDisplayName(id, display), company: agentId === 'claude' && id ? 'Anthropic' : modelCompany(normalized, segments),
     providerId, providerName: providerLabels[providerId] ?? providerId,

@@ -7,6 +7,7 @@ import { claudeWorkspaceProfile } from './workspace-execution'
 const AUTH_FILES = [
   ['codex', 'auth.json'],
   ['codex', 'config.toml'],
+  ['openrouter', 'api-key'],
 ]
 
 const ANTIGRAVITY_DIRECTORY = ['home', '.gemini', 'antigravity-cli']
