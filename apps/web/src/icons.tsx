@@ -288,6 +288,7 @@ const artwork = {
   'wand-sparkles': body(wandSparkles),
   'user-round': body(userRound),
   'clipboard-check': body(clipboardCheck),
+  'columns-2': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/>',
   'columns-3': body(columns3),
   trophy: body(trophy),
   'messages-square': body(messagesSquare),

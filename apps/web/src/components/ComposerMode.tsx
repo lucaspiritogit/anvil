@@ -81,7 +81,7 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
         title={session ? 'For this message only' : undefined}
         value={value} options={options} onChange={select} disabled={disabled}
         placeholder="Factory unavailable"
-        className={session && value !== 'auto' ? 'max-w-[calc(100%-1.5rem)] rounded-ui-md border-transparent text-ember-400' : 'rounded-ui-md border-transparent text-dim hover:border-transparent hover:text-fg'} />
+        className={session && value !== 'auto' ? 'max-w-[calc(100%-1.5rem)] rounded-ui-md border-transparent font-sans! text-[13px]!' : 'rounded-ui-md font-sans! text-[13px]! border-transparent text-dim hover:border-transparent hover:text-fg'} />
       {session && value !== 'auto' && <button type="button" title="Reset to Auto" aria-label="Reset to Auto"
         className="size-6 shrink-0 rounded-ui-md text-dim hover:bg-hover hover:text-fg" disabled={disabled} onClick={() => select('auto')}>×</button>}
     </span>

@@ -4,12 +4,7 @@ import { cn } from '../ui'
 
 const icons = {
   snoozed: 'clock',
-  running: 'loader-circle',
-  'needs-input': 'circle-alert',
   review: 'circle-dot',
-  done: 'circle-check',
-  failed: 'circle-x',
-  idle: 'circle-dashed',
   check: 'check',
   factories: FEATURE_ICON.factories,
   board: FEATURE_ICON.board,

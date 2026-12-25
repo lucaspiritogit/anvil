@@ -14,9 +14,9 @@ export function SessionUsage({ task }: { task: Task }) {
   if (usage.missing && costs.length) costs.push('partial')
   const tokens = usage.tokens.toLocaleString() + (task.budget?.maxTokens ? ' / ' + task.budget.maxTokens.toLocaleString() : '')
   const description = ['Session and all its tasks', tokens + ' tokens', ...costs].join(' · ')
-  return <span title={description} aria-label={description} className="text-xs tabular-nums text-dim @max-[640px]:hidden">
+  return <span title={description} aria-label={description} className="text-[13px] tabular-nums text-soft">
     {formatTokensCompact(usage.tokens)}{task.budget?.maxTokens ? ' / ' + formatTokensCompact(task.budget.maxTokens) : ''} tokens
-    {costs.length > 0 && <span className="@max-[900px]:hidden"> · {costs.join(' · ')}</span>}
+    {costs.length > 0 && <> · {costs.join(' · ')}</>}
   </span>
 }
 

@@ -84,19 +84,8 @@ function WorkspaceNameDialog({ workspace, onClose, onCreated }: {
   </dialog>
 }
 
-const avatarColors = [
-  'bg-sky-800 text-white', 'bg-violet-800 text-white',
-  'bg-amber-800 text-white', 'bg-teal-800 text-white',
-  'bg-rose-800 text-white', 'bg-lime-800 text-white'
-]
-
-function WorkspaceAvatar({ workspace, large = false }: { workspace: Workspace; large?: boolean }): JSX.Element {
-  let hash = 0
-  for (const char of workspace.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
-  return <span aria-hidden="true" className={cn('grid shrink-0 place-items-center rounded-md font-semibold',
-    large ? 'size-8 text-sm' : 'size-6 text-xs', avatarColors[hash % avatarColors.length])}>
-    {[...workspace.name][0]?.toUpperCase()}
-  </span>
+export function LetterMark({ name }: { name: string }): JSX.Element {
+  return <span aria-hidden="true" className="letter-mark">{[...name.trim()][0]?.toUpperCase()}</span>
 }
 
 export function WorkspacePicker(): JSX.Element {
@@ -152,29 +141,27 @@ export function WorkspacePicker(): JSX.Element {
     }
   }
   const closeDialog = (): void => { flushSync(() => { setEditing(null); setDeleting(null) }); restoreFocus() }
-  const item = 'flex items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-35'
+  const item = 'flex min-h-7 items-center gap-2 rounded-ui-sm px-2 text-left text-[13px] text-soft hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-35'
 
-  return <div role="group" aria-label="Workspaces" className="relative shrink-0 p-2"
+  return <div role="group" aria-label="Workspaces" className="relative shrink-0 px-2 pb-2 pt-px"
     onBlur={(event) => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
     }}>
     <button ref={activeRef} type="button" aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? `${id}-menu` : undefined} title={selected?.name} disabled={!selected}
-      className={cn('flex w-full items-center gap-2.5 rounded-md p-1.5 text-left text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', open && 'bg-overlay')}
+      className={cn('flex h-8 w-full items-center gap-2 rounded-ui-sm px-2 text-left text-[13px] text-soft hover:bg-selected/50 hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent', open && 'bg-selected/50 text-fg')}
       onClick={() => setOpen(!open)}
       onKeyDown={(event) => {
         if (event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) }
         if (event.key === 'Escape') setOpen(false)
       }}>
-      {selected && <WorkspaceAvatar workspace={selected} large />}
-      <span className="min-w-0 flex-1">
-        <span className="block text-[11.5px] leading-4 text-dim">Workspace</span>
-        <span className="block truncate text-[13px] font-semibold">{selected?.name}</span>
-      </span>
-      <SidebarGlyph icon={open ? 'down' : 'up'} size={16} className="shrink-0 text-dim" />
+      {selected && <LetterMark name={selected.name} />}
+      <span className="sr-only">Workspace </span>
+      <span className="min-w-0 flex-1 truncate">{selected?.name}</span>
+      <SidebarGlyph icon={open ? 'down' : 'up'} size={14} className="text-dim" />
     </button>
     {open && selected && <div ref={menuRef} id={`${id}-menu`} role="dialog" aria-label="Workspaces"
-      className="absolute inset-x-2 bottom-full z-30 flex max-h-[calc(100dvh-76px)] flex-col rounded-lg border border-line-strong bg-overlay p-1.5 text-fg shadow-xl"
+      className="absolute inset-x-2 bottom-full z-30 flex max-h-[calc(100dvh-76px)] flex-col rounded-ui-lg border border-line-strong bg-overlay p-1 text-fg shadow-[0_8px_24px_var(--float-shadow)]"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -193,7 +180,7 @@ export function WorkspacePicker(): JSX.Element {
           items[(next + items.length) % items.length]?.focus()
         }
       }}>
-      <h2 className="px-2 py-2 text-xs font-medium text-dim">Workspaces</h2>
+      <h2 className="px-2 py-1.5 text-[12px] font-medium text-dim">Workspaces</h2>
       {workspaces.length > 5 && <input type="search" aria-label="Search workspaces" placeholder="Search workspaces"
         className={cn(field.sized, 'mb-1.5')} value={query}
         onChange={(event) => { setQuery(event.target.value); setActions(null) }} />}
@@ -202,18 +189,18 @@ export function WorkspacePicker(): JSX.Element {
           const current = workspace.id === value
           const expanded = actions === workspace.id
           return <div key={workspace.id}>
-            <div className={cn('flex items-center rounded-md hover:bg-hover', current && 'bg-accent/10')}>
+            <div className={cn('flex items-center rounded-ui-sm hover:bg-hover')}>
               <button type="button" aria-current={current} title={workspace.name}
-                className={cn(item, 'min-w-0 flex-1 gap-2.5 font-medium focus-visible:-outline-offset-1')}
+                className={cn(item, 'min-w-0 flex-1', current && 'text-fg')}
                 onClick={() => { if (current) { setOpen(false); restoreFocus() } else void choose(workspace.id) }}>
-                <WorkspaceAvatar workspace={workspace} />
+                <LetterMark name={workspace.name} />
                 <span className="flex-1 truncate">{workspace.name}</span>
-                {current && <SidebarGlyph icon="check" size={15} className="shrink-0 text-accent" />}
+                {current && <SidebarGlyph icon="check" size={15} className="text-dim" />}
               </button>
-              <button type="button" className={cn(item, 'mr-1 size-7 justify-center text-dim hover:text-fg')}
+              <button type="button" className={cn(item, 'size-7 justify-center px-0 text-dim')}
                 aria-label={`Actions for ${workspace.name}`} aria-expanded={expanded}
                 onClick={(event) => { actionTrigger.current = event.currentTarget; setActions(expanded ? null : workspace.id) }}>
-                <span aria-hidden="true" className="text-lg leading-none">⋯</span>
+                <SidebarGlyph icon="more" size={14} />
               </button>
             </div>
             {expanded && <div data-actions className="ml-6 flex flex-col border-l border-line pl-1">
@@ -226,9 +213,9 @@ export function WorkspacePicker(): JSX.Element {
         })}
         {!matches.length && <p role="status" className="p-3 text-center text-xs text-dim">No matching workspaces</p>}
       </div>
-      <div className="mt-1.5 border-t border-line pt-1.5">
-        <button type="button" className={cn(item, 'w-full gap-2.5 font-medium')} onClick={() => { setOpen(false); setEditing('create') }}>
-          <SidebarGlyph icon="plus" size={16} className="mx-1 text-dim" />
+      <div className="mt-1 border-t border-line pt-1">
+        <button type="button" className={cn(item, 'w-full')} onClick={() => { setOpen(false); setEditing('create') }}>
+          <SidebarGlyph icon="plus" size={16} className="text-dim" />
           Create workspace
         </button>
       </div>

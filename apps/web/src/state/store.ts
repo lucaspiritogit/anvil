@@ -8,6 +8,7 @@ import { carryTaskComposerPrompt } from './task-composer-drafts'
 import { enqueueWorkspaceRequest } from './workspace-requests'
 import { queueApi } from './queue-api'
 import type { SettingsSectionId } from '../settings-sections'
+import type { IconName } from '../icons'
 import type {
   AgentDefinition,
   ProviderModelList,
@@ -96,6 +97,12 @@ const mergeTaskResultNotice = (current: TaskResultNotice | undefined, incoming: 
   ...(current?.dismissedAt !== undefined && incoming.dismissedAt === undefined ? { dismissedAt: current.dismissedAt } : {})
 })
 
+export interface TaskMenuItem {
+  icon: IconName
+  label: string
+  onSelect: () => void
+}
+
 interface AnvilState {
   workspaces: Workspace[]
   activeWorkspaceId: string | null
@@ -112,7 +119,6 @@ interface AnvilState {
   projects: Project[]
   tasks: Task[]
   taskSeenAt: Record<string, number>
-  createdTask: { id: string; at: number } | null
   markTaskSeen: (taskId: string) => void
   taskResultNotices: TaskResultNotice[]
   taskResultNoticeError: TaskResultNoticeError | null
@@ -154,7 +160,7 @@ interface AnvilState {
   setSettingsSection: (section: SettingsSectionId) => void
   setSettingsProject: (id: string) => void
   sidebarCollapsed: boolean
-  taskMenu: { taskId: string; x: number; y: number; onNavigate?: () => void } | null
+  taskMenu: { taskId: string; x: number; y: number; onNavigate?: () => void; items?: TaskMenuItem[] } | null
   setTaskMenu: (menu: AnvilState['taskMenu']) => void
   deleteTask: (taskId: string) => Promise<void>
   settleTask: (taskId: string) => Promise<void>
@@ -329,7 +335,6 @@ export const useStore = create<AnvilState>((set, get) => ({
   projects: [],
   tasks: [],
   taskSeenAt: loadTaskSeenAt(),
-  createdTask: null,
   markTaskSeen: (taskId) => {
     const task = get().tasks.find((item) => item.id === taskId)
     if (task && (task.status === 'failed' || task.status === 'succeeded') && task.triage?.seenAt !== (task.endedAt ?? task.startedAt)) {
@@ -646,7 +651,6 @@ export const useStore = create<AnvilState>((set, get) => ({
       // SSE may deliver preparation, cancellation, or failure before the RPC
       // response arrives. The creation snapshot must not undo those updates.
       tasks: [s.tasks.find((item) => item.id === task.id) ?? task, ...s.tasks.filter((item) => item.id !== task.id)],
-      createdTask: { id: task.id, at: Date.now() }
     }))
     return task
   },

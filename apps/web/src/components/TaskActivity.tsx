@@ -31,10 +31,6 @@ export function activityLabel(task: Task, event?: TaskEvent): string {
   }
 }
 
-export function StreamCursor({ className }: { className?: string }): JSX.Element {
-  return <span aria-hidden="true" data-stream-cursor="" className={cn('stream-cursor inline-block w-[1ch] text-center font-mono leading-none select-none', className)} />
-}
-
 function finishLabel(task: Task): string {
   const noun = (task.backgroundJobs?.length ?? 0) > 1 ? 'jobs' : 'job'
   if (isSessionTask(task)) return `Stop ${noun} and finish`
@@ -58,14 +54,14 @@ export function FinishWaitingButton({ task }: { task: Task }): JSX.Element | nul
     title={`The agent has answered. This stops: ${task.backgroundJobs.join(', ')}`}>{busy ? 'Stopping…' : finishLabel(task)}</button>
 }
 
-export function TaskActivity({ task, event, presentation, steps = 0, partial = false, plan, className }: {
+export function TaskActivity({ task, event, presentation, steps = 0, partial = false, plan, connected = false }: {
   presentation?: ReturnType<typeof taskIssuePresentation>
   task: Task
   event?: TaskEvent
   steps?: number
   partial?: boolean
   plan?: { done: number; total: number } | null
-  className?: string
+  connected?: boolean
 }): JSX.Element | null {
   if (task.deliveryStatus !== 'merge_conflict' && (task.status !== 'running' || (presentation && presentation.status !== 'working'))) return null
   const activity = activityLabel(task, event)
@@ -74,11 +70,12 @@ export function TaskActivity({ task, event, presentation, steps = 0, partial = f
 
   const status = (
     <div role="status" aria-label="Agent activity" aria-description={activity} aria-live="polite" aria-atomic="true" title={activity}
-      className={cn('flex min-w-0 items-center gap-2 py-1.5 text-[12px]', !task.backgroundJobs?.length && (className ?? 'my-2'))}>
-      <StreamCursor className="text-run" />
-      <span className="block truncate font-mono leading-[18px] tabular-nums text-run-text">{label}</span>
+      className="relative flex min-h-7 min-w-0 items-center gap-[9px] text-[13.5px]">
+      {connected && <span aria-hidden="true" className="absolute -top-0.5 left-[9px] h-2.5 w-px bg-line-strong" />}
+      <span className="grid w-[19px] shrink-0 place-items-center"><span aria-hidden="true" data-stream-cursor="" className="size-1.5 rounded-full bg-run motion-safe:animate-breathe" /></span>
+      <span className="block truncate tabular-nums text-dim">{label}</span>
     </div>
   )
   if (!task.backgroundJobs?.length) return status
-  return <div className={cn('flex min-w-0 flex-wrap items-center gap-x-3', className ?? 'my-2')}>{status}<FinishWaitingButton task={task} /></div>
+  return <div className="flex min-w-0 flex-wrap items-center gap-x-3">{status}<FinishWaitingButton task={task} /></div>
 }

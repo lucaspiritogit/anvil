@@ -2,9 +2,7 @@ import { memoryCategories, memoryEntries, serializeMemory, formatMemory, type Me
 import { useLayoutEffect, useRef, useState } from 'react'
 import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
 import type { Task } from '@anvil/protocol/types'
-import { FEATURE_ICON } from '../feature-icons'
-import { Icon } from '../icons'
-import { btn, cn, field, modal, toolbar } from '../ui'
+import { btn, cn, field, modal } from '../ui'
 
 export function MemoryDialog({ task, close }: { task: Task; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -98,20 +96,5 @@ export function MemoryDialog({ task, close }: { task: Task; close: () => void })
           onClick={() => void save()}>{saving ? 'Saving…' : 'Save memory'}</button>}
       </div>
     </dialog>
-  )
-}
-
-export function SessionMemory({ task }: { task: Task }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <button type="button" aria-haspopup="dialog" aria-label="Session memory" title="Session memory"
-        className={cn(toolbar.action, 'h-7 rounded-ui-md! px-2 text-[12.5px] @max-[640px]:w-7 @max-[640px]:px-0')}
-        onClick={() => setOpen(true)}>
-        <Icon icon={FEATURE_ICON.sessionMemory} size={15} aria-hidden="true" />
-        <span className="@max-[640px]:hidden">Memory</span>
-      </button>
-      {open && <MemoryDialog task={task} close={() => setOpen(false)} />}
-    </>
   )
 }

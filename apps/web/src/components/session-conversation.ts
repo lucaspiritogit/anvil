@@ -1,8 +1,7 @@
 import { factoryMessage } from '@anvil/protocol/factories'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
-import { isToolResult } from './output-steps'
+import { isToolResult, USER_TURN } from './output-steps'
 
-const userTurn = /^You(?: \([^)\n]*\))?:\n/
 const taskReference = /(?:\btask(?:[ _-]?id)?[: #]+)?`?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})`?/gi
 
 function isPayload(text: string) {
@@ -21,7 +20,7 @@ export function sessionConversation(events: readonly TaskEvent[], sessionId: str
   for (const event of events) {
     if (event.workerId) continue
     if (event.kind === 'delivery') {
-      const prefix = userTurn.exec(event.text)
+      const prefix = USER_TURN.exec(event.text)
       if (prefix) {
         const sourceTaskId = /^You \(from task ([\w-]+)\)/.exec(prefix[0])?.[1]
         messages.push({

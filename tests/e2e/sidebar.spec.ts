@@ -166,7 +166,7 @@ test('the sidebar has a named New task row, quiet search and / focuses search wi
   await expect(newTask).toContainText('New task')
   await expect(newTask).toHaveAttribute('title', 'New task')
   await expect(sessionsNav.getByRole('button', { name: 'New session' })).toBeVisible()
-  await expect(sessionsNav.getByText('Long-lived chats that start tasks for you.')).toBeVisible()
+  await expect(sessionsNav.getByRole('button', { name: 'New session' })).toHaveAttribute('title', /long-lived chat that starts tasks for you/)
   await expect(sidebar.getByRole('button', { name: 'Open terminal', exact: true })).toHaveCount(0)
   await expect(sidebar.getByText(/navigate/)).toHaveCount(0)
 
@@ -219,7 +219,7 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
   const roadmap = sessions.locator('li[data-task-id="session-roadmap"]')
   await expect(roadmap.getByRole('button', { name: 'Open session: Roadmap and triage', exact: true })).toBeVisible()
   await expect(roadmap.locator('[data-session-line]')).toHaveText('Collapse the Done group by default?')
-  await expect(sessions.locator('li[data-task-id="session-notes"]')).toContainText('no tasks')
+  await expect(sessions.getByRole('button', { name: 'Open session: Release notes helper' })).toHaveAttribute('title', /No tasks/)
   const children = roadmap.getByRole('list', { name: 'Tasks in Roadmap and triage' })
   for (const title of ['Polish task cards', 'Review sidebar changes', 'Build streaming support']) {
     await expect(children.getByRole('button', { name: `Open task: ${title}`, exact: true })).toBeVisible()

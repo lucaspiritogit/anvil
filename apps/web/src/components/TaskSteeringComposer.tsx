@@ -8,7 +8,6 @@ import { FactoryGate } from './FactoryGate'
 import { sessionRunState } from './session-runs'
 import { useComposerMode } from './ComposerMode'
 import { ComposerModelPicker } from './ComposerModelPicker'
-import { TaskContextControl, type TaskContextControlProps } from './TaskContextControl'
 import { StatusGlyph } from './StatusGlyph'
 import { taskName } from '../task-name'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
@@ -28,13 +27,13 @@ const FILES_ONLY_MESSAGE = 'Take a look at the attached files.'
 
 function AttachmentChip({ item, disabled, onRemove }: { item: ComposerAttachment; disabled: boolean; onRemove: () => void }): JSX.Element {
   return (
-    <li className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border bg-overlay py-0.5 pr-1 pl-1 text-xs ${item.status === 'error' ? 'border-danger/60' : 'border-line-strong'}`}
+    <li className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-md bg-overlay py-1 pr-1 pl-1 text-xs"
       title={item.error ? `${item.filename}: ${item.error}` : item.filename}>
       <span className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-ui-xs border border-line bg-raised text-dim">
         {item.preview ? <img src={item.preview} alt="" draggable={false} className="size-full object-cover" /> : <Icon icon="p-read" size={12} aria-hidden="true" />}
       </span>
       <span className="min-w-0 max-w-48 truncate font-mono text-[11px] text-soft">{item.filename}</span>
-      {item.status === 'reading' && <span role="status" className="font-mono text-[11px] text-dim">reading…</span>}
+      {item.status === 'reading' && <span role="status" className="text-[12px] text-dim">reading…</span>}
       {item.error && <span role="alert" className="min-w-0 truncate text-[11px] text-danger">{item.error}</span>}
       <button type="button" aria-label={`Remove ${item.filename}`} className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         disabled={disabled} onClick={onRemove}>
@@ -47,7 +46,7 @@ function AttachmentChip({ item, disabled, onRemove }: { item: ComposerAttachment
 function ScreenshotChip({ item, disabled }: { item: ComposerScreenshot; disabled: boolean }): JSX.Element {
   const { url, onError } = useTaskMediaUrl(item.taskId, item.media.id)
   return (
-    <li className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay py-0.5 pr-1 pl-1 text-xs" title={`Screenshot from ${item.media.source}`}>
+    <li className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-md bg-overlay py-1 pr-1 pl-1 text-xs" title={`Screenshot from ${item.media.source}`}>
       <span className="block size-5 shrink-0 overflow-hidden rounded-ui-xs border border-line bg-raised">
         {url && <img src={url} alt="" draggable={false} onError={onError} className="size-full object-cover" />}
       </span>
@@ -109,24 +108,24 @@ function QueuedPrompts({ task, running, onError }: {
     if (!message) return Promise.resolve()
     return act(() => editQueuedPrompt(task.id, item.id, message))
   }
-  const actionClass = 'inline-flex h-6 items-center gap-1 rounded-ui-sm px-1.5 font-mono text-[11px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint'
+  const actionClass = 'inline-flex h-6 items-center gap-1 rounded-ui-sm px-1.5 text-[12px] text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint'
 
   return (
-    <section aria-label="Queued messages" className="border-b border-dashed border-line px-3 py-2">
+    <section aria-label="Queued messages" className="px-3 pt-3">
       <ul aria-label="Queued for after this turn" className="flex flex-wrap items-center gap-1.5">
-        <li aria-hidden="true" className="font-mono text-[11px] text-dim">Queued for after this turn</li>
+        <li aria-hidden="true" className="text-[12px] text-dim">Queued for after this turn</li>
         {items.map((item) => <li key={item.id}
-          className={`flex max-w-full min-w-0 items-center gap-1 rounded-ui-sm border bg-overlay py-0.5 pr-1 pl-2 text-xs ${item.id === openId ? 'border-accent/60' : 'border-line-strong'}`}>
+          className={`flex max-w-full min-w-0 items-center gap-1 rounded-ui-md py-1 pr-1 pl-2 text-xs ${item.id === openId ? 'bg-hover' : 'bg-overlay'}`}>
           <button type="button" aria-label={`Open queued message: ${item.message}`} aria-expanded={item.id === openId}
             title="Read, edit, or steer this message" className="min-w-0 max-w-64 truncate text-left text-soft hover:text-fg"
             onClick={() => { setOpenId(item.id === openId ? null : item.id); setDraft(null) }}>
             {item.sessionMode === 'auto' && <span className="mr-1.5 text-dim">Auto</span>}
-            {item.sessionMode === 'chat' && <span className="mr-1.5 text-ember-400">Chat · </span>}
-            {item.factoryId && <span className="mr-1.5 text-ember-400">Factory · {item.factoryId}</span>}
+            {item.sessionMode === 'chat' && <span className="mr-1.5 text-dim">Chat · </span>}
+            {item.factoryId && <span className="mr-1.5 text-dim">Factory · {item.factoryId}</span>}
             {item.message}
           </button>
-          {item.files?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={item.files.map((file) => file.filename).join('\n')}>+{item.files.length} file{item.files.length === 1 ? '' : 's'}</span> : null}
-          {item.media?.length ? <span className="shrink-0 font-mono text-[11px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
+          {item.files?.length ? <span className="shrink-0 text-[12px] text-dim" title={item.files.map((file) => file.filename).join('\n')}>+{item.files.length} file{item.files.length === 1 ? '' : 's'}</span> : null}
+          {item.media?.length ? <span className="shrink-0 text-[12px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
           {running && <button type="button" aria-label={`Steer now: ${item.message}`} title="Steer now: add it to the running turn"
             className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
             <Icon icon="p-kret" size={14} aria-hidden="true" className="-scale-x-100" />
@@ -137,8 +136,8 @@ function QueuedPrompts({ task, running, onError }: {
           </button>
         </li>)}
       </ul>
-      {open && <div role="group" aria-label="Queued message" className="mt-2 overflow-hidden rounded-ui-md border border-line-strong bg-overlay">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-line px-2 py-1 font-mono text-[11px] text-dim">
+      {open && <div role="group" aria-label="Queued message" className="mt-2 overflow-hidden rounded-ui-md bg-overlay">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-2 pt-1 text-[12px] text-dim">
           <span className="min-w-0 truncate">#{openIndex + 1} in the queue · queued at {new Date(open.queuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{open.model && open.model !== task.model && <QueuedModel agentId={task.agentId} model={open.model} />}</span>
           <span className="flex items-center gap-1">
             {draft === null ? <>
@@ -150,7 +149,7 @@ function QueuedPrompts({ task, running, onError }: {
               </button>
             </> : <>
               <button type="button" className={actionClass} disabled={busy} onClick={() => setDraft(null)}>cancel</button>
-              <button type="button" className={`${actionClass} enabled:[&:not(:hover)]:text-ember-400`} disabled={busy || !draft.trim()} onClick={() => void save(open)}>save</button>
+              <button type="button" className={`${actionClass} enabled:text-fg`} disabled={busy || !draft.trim()} onClick={() => void save(open)}>save</button>
             </>}
           </span>
         </div>
@@ -178,10 +177,9 @@ function QueuedPrompts({ task, running, onError }: {
   )
 }
 
-export function TaskSteeringComposer({ task: output, contextControl: outputContext, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers }: {
+export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers }: {
   task: Task
   workers?: CrewWorker[]
-  contextControl?: TaskContextControlProps
   notes?: TaskComment[]
   onRemoveNote?: (id: string) => void
   onSent?: () => void
@@ -192,7 +190,6 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
     ? state.tasks.find(candidate => candidate.id === output.parentTaskId && candidate.workspaceId === output.workspaceId && isSessionTask(candidate))
     : undefined)
   const task = parent ?? output
-  const contextControl = parent ? undefined : outputContext
   const openTask = useStore(state => state.openTask)
   const agent = useStore((state) => state.agents.find((agent) => agent.id === task.agentId))
   const supported = agentCapabilities(agent).steering
@@ -334,11 +331,12 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
   const slash = useComposerSlashCommands({ agentId: task.agentId, workspaceId: task.workspaceId, taskId: task.id }, slashSettings, message, setMessage, textarea)
 
   const iconButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent'
+  const primaryButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md bg-fg text-canvas transition-colors hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-hover disabled:text-faint'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
   const question = output.factoryRun?.waitingFor && sessionRunState(output).question
   const gate = question && output.factoryRun?.gateKind !== 'approval' ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
-      <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-lg border border-warn bg-raised">
+      <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-xl border border-line-strong bg-raised">
         <p className="px-3 py-2 text-xs font-medium text-warn-text">
           Waiting for you · {output.factoryRun?.name} · {output.factoryRun?.stage}
         </p>
@@ -367,17 +365,17 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
       }}
       onSubmit={(event) => { event.preventDefault(); void send() }}
     >
-      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-lg border bg-raised/95 shadow-[0_12px_32px_var(--float-shadow)] backdrop-blur-md transition-colors focus-within:border-accent/70 ${dragging ? 'border-accent' : 'border-line-strong'}`}>
+      <div className={`pointer-events-auto mx-auto max-w-[832px] overflow-hidden rounded-ui-xl border bg-raised/95 shadow-[0_8px_24px_var(--float-shadow)] backdrop-blur-md transition-colors ${dragging ? 'border-accent' : 'border-line focus-within:border-line-strong'}`}>
         {parent && <button type="button" onClick={() => void openTask(parent.id)}
-          className="flex w-full items-center gap-2 border-b border-line px-3.5 py-2 text-xs text-dim hover:bg-hover focus-visible:outline-accent">
-          <span className="shrink-0 font-medium text-ember-400">To main session</span>
+          className="flex w-full items-center gap-2 px-3.5 pt-2.5 text-xs text-dim hover:text-fg focus-visible:outline-accent">
+          <span className="shrink-0 font-medium text-soft">To main session</span>
           <span className="truncate">{taskName(parent)}</span>
           <span className="ml-auto shrink-0">Open session ↗</span>
         </button>}
         <QueuedPrompts task={task} running={running && !session} onError={setError} />
-        {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 border-b border-dashed border-line px-3 py-2">
-          {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-line-strong bg-overlay py-0.5 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
-            <span className="shrink-0 font-mono text-[11px] text-ember-400">{noteLocation(note)}</span>
+        {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 px-3 pt-3">
+          {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-md bg-overlay py-1 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
+            <span className="shrink-0 font-mono text-[11px] text-dim">{noteLocation(note)}</span>
             <span className="min-w-0 truncate text-soft">{note.body}</span>
             {onRemoveNote && <button type="button" aria-label={`Remove note: ${note.body}`} className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg"
               disabled={sending} onClick={() => onRemoveNote(note.id)}>
@@ -385,12 +383,12 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
             </button>}
           </li>)}
         </ul>}
-        {attachments.attachments.length > 0 && <ul aria-label="File attachments" className="flex flex-wrap items-center gap-1.5 border-b border-dashed border-line px-3 py-2">
+        {attachments.attachments.length > 0 && <ul aria-label="File attachments" className="flex flex-wrap items-center gap-1.5  px-3 pt-3">
           {attachments.attachments.map((item) => <AttachmentChip key={item.id} item={item} disabled={sending} onRemove={() => attachments.remove(item.id)} />)}
         </ul>}
-        {(screenshots.items.length > 0 || target || notice) && <div className="flex flex-wrap items-center gap-1.5 border-b border-dashed border-line px-3 py-2">
-          {target && <p role="group" aria-label="Message target" className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-sm border border-accent/60 bg-overlay py-0.5 pr-1 pl-2 text-xs">
-            <span className="shrink-0 font-mono text-[11px] text-ember-400">to</span>
+        {(screenshots.items.length > 0 || target || notice) && <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
+          {target && <p role="group" aria-label="Message target" className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-md bg-overlay py-1 pr-1 pl-2 text-xs">
+            <span className="shrink-0 text-dim">to</span>
             <span className="min-w-0 truncate text-soft">{target.label}</span>
             <button type="button" aria-label={`Send to the whole crew instead of ${target.label}`} title="Send to the whole crew instead"
               className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
@@ -401,14 +399,14 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
           {screenshots.items.length > 0 && <ul aria-label="Screenshots for the agent" className="contents">
             {screenshots.items.map((item) => <ScreenshotChip key={item.media.id} item={item} disabled={sending} />)}
           </ul>}
-          <span role="status" className="font-mono text-[11px] text-ok">{notice}</span>
+          <span role="status" className="text-[12px] text-dim">{notice}</span>
         </div>}
-        {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} className="border-x-0 border-t-0 border-dashed" />}
+        {slash.open && <ComposerSlashPicker id={slash.id} entries={slash.entries} selected={slash.selected} loading={slash.loading} result={slash.result} query={Boolean(slash.query)} onChoose={slash.choose} onRetry={slash.retry} className="border-x-0 border-t-0" />}
         <TerminalContext draft={draft} input={textarea} disabled={sending || unavailable} />
         <textarea
           ref={textarea}
           aria-label={parent ? 'Message to main session' : 'Message to agent'}
-          className="block max-h-44 min-h-11 w-full resize-none overflow-y-auto bg-transparent px-3.5 pt-2.5 pb-1 text-[14px] leading-[21px] text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
+          className="block max-h-44 min-h-11 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 pb-1.5 text-[14px] leading-[21px] text-fg outline-none field-sizing-content placeholder:text-dim disabled:text-faint"
           rows={1}
           value={message}
           disabled={sending || unavailable}
@@ -431,7 +429,7 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
             }
           }}
         />
-        <div className="flex min-w-0 items-center gap-1 pt-0.5 pr-2 pb-2 pl-2 font-mono text-[12px] text-dim">
+        <div className="flex min-w-0 items-center gap-1 px-2 pt-0.5 pb-2 text-[13px] text-dim">
           <input
             ref={fileInput}
             type="file"
@@ -479,7 +477,6 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
             <span className="truncate">As new task</span>
           </button>}
           <span className="ml-auto flex shrink-0 items-center gap-1">
-            {contextControl && <TaskContextControl {...contextControl} />}
             {canSteer && <button
               type="button"
               aria-label="Queue message"
@@ -494,26 +491,26 @@ export function TaskSteeringComposer({ task: output, contextControl: outputConte
               type="button"
               aria-label="Stop task"
               title={stopping ? 'Stopping…' : 'Stop task'}
-              className={`${iconButton} hover:text-danger-text`}
+              className={hasContent ? iconButton : primaryButton}
               disabled={stopping}
               onClick={() => void stop()}
             >
               {stopping ? <StatusGlyph glyph="running" /> : <Icon icon="p-stop" size={15} aria-hidden="true" />}
             </button>}
-            <button
+            {(output.status !== 'running' || hasContent) && <button
               type="submit"
               aria-label={running ? (canSteer ? 'Steer message' : 'Queue message') : 'Send message'}
               aria-keyshortcuts="Enter"
               title={primaryTitle}
-              className="grid size-8 shrink-0 place-items-center rounded-ui-lg bg-accent text-canvas transition-opacity hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:hover:brightness-100"
+              className={primaryButton}
               disabled={sendDisabled}
             >
               {sending ? <StatusGlyph glyph="running" /> : <Icon icon="p-up" size={16} aria-hidden="true" />}
-            </button>
+            </button>}
           </span>
         </div>
-        {attachments.attachmentError && <p role="alert" className="border-t border-line px-3.5 py-1.5 text-xs text-danger">{attachments.attachmentError}</p>}
-        {(error || contextControl?.error) && <p role="alert" className="max-h-16 overflow-y-auto border-t border-line px-3.5 py-1.5 text-xs text-danger">{error || contextControl?.error}</p>}
+        {attachments.attachmentError && <p role="alert" className="px-4 pb-2.5 text-xs text-danger-text">{attachments.attachmentError}</p>}
+        {error && <p role="alert" className="max-h-16 overflow-y-auto px-4 pb-2.5 text-xs text-danger-text">{error}</p>}
       </div>
     </form>
   </>

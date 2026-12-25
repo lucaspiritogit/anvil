@@ -1,8 +1,15 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import type { TaskEvent } from '@anvil/protocol/types'
+
+async function showAllSteps(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Output view' }).click()
+  await page.getByRole('button', { name: 'All steps', exact: true }).click()
+  await page.keyboard.press('Escape')
+}
 
 test('tool calls show a name and gray input, with one expandable result per call', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&tools=1')
+  await showAllSteps(page)
   const output = page.getByRole('log', { name: 'Task output' })
   const tool = output.locator('[data-output-category="tool_use"]')
   const results = output.locator('[data-output-category="tool_result"]')
@@ -41,6 +48,7 @@ test('tool calls show a name and gray input, with one expandable result per call
 
 test('shell commands and paths are not MCP tool calls', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&tools=1')
+  await showAllSteps(page)
   const output = page.getByRole('log', { name: 'Task output' })
   await expect(output.locator('[data-output-category="tool_use"]')).toHaveCount(1)
   const emit = (detail: TaskEvent) => page.evaluate((event) => {
@@ -60,6 +68,7 @@ test('shell commands and paths are not MCP tool calls', async ({ page }) => {
 
 test('partial message and thinking snapshots update existing rows', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&tools=1')
+  await showAllSteps(page)
   const output = page.getByRole('log', { name: 'Task output' })
   await expect(output.locator('[data-output-category="tool_result"]')).toHaveCount(1)
   for (const category of ['thinking', 'message'] as const) {
@@ -80,7 +89,7 @@ test('partial message and thinking snapshots update existing rows', async ({ pag
   }
 })
 
-test('agent messages render markdown, start expanded and toggle on click', async ({ page }) => {
+test('agent messages render markdown, start expanded and collapse with their own button', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&running=1')
   const output = page.getByRole('log', { name: 'Task output' })
   await expect(output).toHaveAttribute('aria-busy', 'false')
@@ -89,7 +98,6 @@ test('agent messages render markdown, start expanded and toggle on click', async
     text: ['## Summary', 'The **parser** now handles `inline code` and [links](https://example.com).', '', '- first item', '- second *item*', '', '```ts', 'const value = 1', '```', ...Array.from({ length: 20 }, (_, index) => `Line ${index + 1}`)].join('\n')
   } })))
   const row = output.locator('[data-event-id="markdown-message"]')
-  await expect(row).toHaveAttribute('aria-expanded', 'true')
   await expect(row.locator('strong')).toHaveText('parser')
   await expect(row.locator('code').first()).toHaveText('inline code')
   await expect(row.getByRole('link', { name: 'links' })).toHaveAttribute('href', 'https://example.com')
@@ -97,10 +105,20 @@ test('agent messages render markdown, start expanded and toggle on click', async
   await expect(row.locator('li')).toHaveCount(2)
   await expect(row.locator('pre')).toHaveText('const value = 1')
   await expect(row).not.toContainText('**')
+  await expect(row).toContainText('Line 20')
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:output', { detail: {
+    id: 'next-message', taskId: 'output', ts: Date.now(), stream: 'stdout', kind: 'output', category: 'message', text: 'Next'
+  } })))
+  await expect(output.getByText('Next', { exact: true })).toBeVisible()
+  const height = () => row.evaluate((element) => element.getBoundingClientRect().height)
+  const expanded = await height()
   await row.locator('strong').click()
-  await expect(row).toHaveAttribute('aria-expanded', 'false')
-  await row.locator('strong').click()
-  await expect(row).toHaveAttribute('aria-expanded', 'true')
+  expect(await height()).toBe(expanded)
+  await row.hover()
+  await row.getByRole('button', { name: 'Show less' }).click()
+  await expect.poll(height).toBeLessThan(expanded)
+  await row.getByRole('button', { name: 'Show more' }).click()
+  await expect(row.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('chat links reveal the task browser and respect the system browser setting', async ({ page }) => {
@@ -145,7 +163,7 @@ test('file links render as file badges with icons and copy their path on click',
     ].join('\n')
   } })))
   const row = output.locator('[data-event-id="file-links-message"]')
-  await expect(row).toHaveAttribute('aria-expanded', 'true')
+  await expect(row).toContainText('Detail 16')
   await expect(row).not.toContainText('file:///')
 
   const badges = row.locator('[data-file-badge]')
@@ -173,7 +191,7 @@ test('file links render as file badges with icons and copy their path on click',
 
   await inspectBadge.click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('apps/server/src/design/inspect-headless.ts')
-  await expect(row).toHaveAttribute('aria-expanded', 'true')
+  await expect(row).toContainText('Detail 16')
 })
 
 test('edits render one step with an inline diff that truncates long changes', async ({ page }) => {
@@ -231,7 +249,7 @@ test('failed tool calls mark the step and open their output', async ({ page }) =
   await expect(result).toBeHidden()
 })
 
-test('steps sit on a rail with their kind, intent and folded permission', async ({ page }) => {
+test('steps show their kind, subject, intent and folded permission', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1')
   const output = page.getByRole('log', { name: 'Task output' })
   await expect(output).toHaveAttribute('aria-busy', 'false')
@@ -246,14 +264,14 @@ test('steps sit on a rail with their kind, intent and folded permission', async 
   await emit({ ...base, id: 'tool-result:bash', category: 'tool_result', text: 'ok' })
   const search = output.locator('[data-event-id="tool-use:grep"]')
   await expect(search.getByText('Search', { exact: true })).toBeVisible()
-  await expect(search.getByText('Search for usageLimit', { exact: true })).toBeVisible()
+  await expect(search.getByText('usageLimit', { exact: true })).toBeVisible()
   await expect(search.getByText('allowed', { exact: true })).toBeVisible()
   await expect(search).toContainText('2 results')
   await expect(output.locator('[data-output-category="system"]')).toHaveCount(0)
   const shell = output.locator('[data-event-id="tool-use:bash"]')
   await expect(shell.getByText('Run the limits tests', { exact: true })).toBeVisible()
   await expect(shell.getByText('pnpm vitest run limits', { exact: true })).toBeVisible()
-  await expect(output.getByRole('img', { name: /^2 steps/ })).toHaveAttribute('aria-label', /Search, Shell$/)
+  await expect(page.getByRole('group', { name: 'Turn summary' })).toContainText('2 steps')
   await output.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect(output.getByRole('region', { name: 'Task prompt' })).toBeInViewport()
 })

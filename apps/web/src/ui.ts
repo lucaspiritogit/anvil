@@ -60,21 +60,21 @@ export const ISSUE_STATUS: Record<Issue['status'], { label: string; tone: string
 }
 
 const toolbarButton =
-  'inline-flex h-6 shrink-0 items-center justify-center gap-1.5 rounded-md text-dim transition-colors duration-100 enabled:hover:bg-hover enabled:hover:text-fg aria-pressed:bg-overlay aria-pressed:text-accent aria-expanded:bg-overlay aria-expanded:text-accent focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40'
+  'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-ui-sm text-dim transition-colors duration-100 enabled:hover:bg-hover enabled:hover:text-fg aria-pressed:bg-hover aria-pressed:text-fg aria-expanded:bg-hover aria-expanded:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-40'
 
 export const toolbar = {
-  icon: `${toolbarButton} w-6`,
+  icon: `${toolbarButton} w-7`,
   action: `${toolbarButton} px-2 text-[12px] font-medium`,
   toggle: `${toolbarButton} px-2 text-[12px]`
 }
 
 export const btn = {
   primary:
-    'rounded-ui-lg px-3.5 py-[7px] font-semibold whitespace-nowrap bg-accent text-canvas transition-[filter,background-color] duration-[120ms] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-overlay disabled:text-faint disabled:cursor-not-allowed',
-  ghost: 'rounded-ui-lg px-3 py-[7px] border border-line-strong bg-overlay text-fg transition-colors duration-[120ms] enabled:hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:text-faint disabled:cursor-not-allowed',
-  danger: 'rounded-ui-lg px-3 py-[5px] border border-danger/35 bg-danger-tint text-danger-text transition-colors duration-[120ms] enabled:hover:border-danger/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 disabled:cursor-not-allowed',
-  icon: 'size-[22px] text-[15px] leading-none text-dim hover:text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent',
-  text: 'text-xs text-ember-400 hover:text-ember-300'
+    'rounded-ui-sm px-3 py-1 leading-5 font-medium whitespace-nowrap bg-accent text-canvas transition-[filter,background-color] duration-[120ms] enabled:hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-overlay disabled:text-faint disabled:cursor-not-allowed',
+  ghost: 'rounded-ui-sm px-3 py-[3px] leading-5 border border-line-strong text-fg transition-colors duration-[120ms] enabled:hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:text-faint disabled:cursor-not-allowed',
+  danger: 'rounded-ui-sm px-3 py-[3px] leading-5 border border-danger/35 bg-danger-tint text-danger-text transition-colors duration-[120ms] enabled:hover:border-danger/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 disabled:cursor-not-allowed',
+  icon: 'size-7 rounded-ui-sm text-[15px] leading-none text-dim hover:text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent',
+  text: 'text-xs text-soft hover:text-fg'
 }
 
 /*

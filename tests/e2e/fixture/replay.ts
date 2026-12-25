@@ -3,7 +3,8 @@ import { TASK_EVENT_CATEGORIES } from '@anvil/protocol/types'
 import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 
 type Output = Pick<TaskEvent, 'category' | 'text'> & Partial<Pick<TaskEvent, 'id' | 'kind' | 'stream' | 'title'>>
-type State = Partial<Pick<Task, 'status' | 'deliveryStatus' | 'contextUsed' | 'contextSize' | 'contextCompacting' | 'factoryRun' | 'error'>>
+type State = Partial<Pick<Task, 'status' | 'deliveryStatus' | 'contextUsed' | 'contextSize' | 'contextCompacting' | 'factoryRun' | 'error' |
+  'inputTokens' | 'cachedTokens' | 'outputTokens' | 'totalTokens' | 'costUsd'>>
 type Frame = { after: number; output?: Output; state?: State }
 export interface Recording { title: string; prompt: string; frames: Frame[] }
 
@@ -23,6 +24,21 @@ const gate = (revision: boolean): Frame => ({
 const message = (text: string, after = 400): Frame => ({ after, output: { category: 'message', text } })
 const done: Frame = { after: 200, state: { status: 'succeeded', deliveryStatus: 'no_changes' } }
 const planning = { title: 'Review keyboard navigation', prompt: 'Plan a fix for keyboard navigation in the project list.' }
+
+const usage = (requests: number, contextUsed: number): State => ({
+  contextSize: 200000, contextUsed, inputTokens: requests * 61000, cachedTokens: requests * 54000, outputTokens: requests * 1300,
+  totalTokens: requests * 62300, costUsd: requests * 0.041
+})
+const traceTools = [['Read', 'src/projects/project-list.tsx', 900], ['Bash', 'npx vitest run tests/project-list.test.ts', 1400], ['Grep', 'selectedProjectId', 260], ['mcp__browser__snapshot', 'Project list', 700]] as const
+const traceSteps = (name: string, count: number, from: number, growth: number, firstRequest: number): Frame[] => Array.from({ length: count }, (_, i) => {
+  const [tool, detail, lines] = traceTools[i % traceTools.length]
+  const id = name + '-' + i
+  return [
+    { after: 40, output: { category: 'thinking', text: 'The selection changes before the list reloads, so the identifier may be stale. '.repeat(8) } },
+    { after: 40, output: { id: 'tool-use:' + id, category: 'tool_use', text: tool + '\n' + detail } },
+    { after: 80, output: { id: 'tool-result:' + id, category: 'tool_result', text: 'const selected = projects.find(item => item.id === id)\n'.repeat(Math.round(lines * (1 + i % 3) / 6)) }, state: usage(firstRequest + i, from + growth * (i + 1)) }
+  ] satisfies Frame[]
+}).flat()
 
 export const recordings: Record<string, Recording> = {
   approval: {
@@ -61,9 +77,12 @@ export const recordings: Record<string, Recording> = {
   'context-compaction': {
     title: 'Compact a long session', prompt: 'Continue the investigation and summarize the current findings.',
     frames: [
-      { ...message('I have collected the relevant traces.'), state: { contextSize: 200000, contextUsed: 188000 } },
+      { ...message('Reading the selection code and its tests first.'), state: usage(1, 21000) },
+      ...traceSteps('before', 24, 21000, 6900, 2),
+      { ...message('I have collected the relevant traces.'), state: usage(26, 188000) },
       { after: 800, state: { contextCompacting: true } },
       { after: 1500, output: { category: 'system', text: CONTEXT_COMPACTED, stream: 'system', kind: 'delivery' }, state: { contextCompacting: false, contextUsed: 16400 } },
+      ...traceSteps('after', 7, 24000, 6100, 27),
       message('The stale selection comes from the cached project identifier.'), done
     ]
   }

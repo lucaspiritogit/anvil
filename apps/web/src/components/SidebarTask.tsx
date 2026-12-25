@@ -12,71 +12,43 @@ import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { openTaskContextMenu } from './TaskContextMenu'
-import { SidebarCardDither } from './SidebarCardDither'
 import { StatusGlyph } from './StatusGlyph'
-import { SessionSwatch } from './SessionArt'
-import { useTheme } from '../state/theme'
 import { describeModel } from '../model-options'
-import { TASK_STATUS, type TaskStatusKind } from './task-status'
+import { needsAttention, TASK_STATUS, type TaskStatusKind } from './task-status'
 import { taskRelativeTime, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
 
-const LANDING_MS = 2000
+const MARKER_TONE: Partial<Record<TaskStatusKind, string>> = { done: 'text-dim', idle: 'text-faint' }
 
-interface TaskBadge { label: string; tone: string }
-
-function taskBadge(task: Task, shipping: boolean, snapshot?: TaskIssueSnapshot | null): TaskBadge | undefined {
-  if (shipping) return { label: 'Shipping', tone: 'text-run-text animate-breathe' }
-  if (task.deliveryStatus === 'merge_conflict') return { label: 'Resolving conflicts', tone: 'text-run-text' }
-  if (task.deliveryStatus === 'reviewable' && task.pullRequest) return { label: 'Open PR', tone: 'text-ok-text' }
-  if (task.deliveryStatus === 'approved') return { label: 'Shipped', tone: 'text-ok-text' }
-  if (taskIssuePresentation(task, snapshot)?.status === 'blocked') return { label: 'Blocked', tone: 'text-danger-text' }
+function taskBadge(task: Task, shipping: boolean, snapshot?: TaskIssueSnapshot | null): string | undefined {
+  if (shipping) return 'Shipping'
+  if (task.deliveryStatus === 'merge_conflict') return 'Resolving conflicts'
+  if (task.deliveryStatus === 'reviewable' && task.pullRequest) return 'Open PR'
+  if (task.deliveryStatus === 'approved') return 'Shipped'
+  if (taskIssuePresentation(task, snapshot)?.status === 'blocked') return 'Blocked'
   return undefined
 }
 
-export function StatusMarker({ status, kind, landing = false, label }: {
-  status: TaskStatusKind
-  kind: 'session' | 'task'
-  landing?: boolean
-  label?: string
-}): JSX.Element {
-  const style = TASK_STATUS[status]
-  const name = label ?? style.label
+function StatusMarker({ status, label, className }: { status: TaskStatusKind; label: string; className?: string }): JSX.Element {
   return (
-    <span role="img" aria-label={name} title={name} className="flex size-[18px] shrink-0 items-center justify-center">
-      <SidebarGlyph icon={status} size={16}
-        className={cn(landing ? 'text-ember-400' : style.text, status === 'running' && 'motion-safe:animate-spin')} />
+    <span role="img" aria-label={label} title={label} className={cn('grid size-4 shrink-0 place-items-center', className)}>
+      <StatusGlyph glyph={TASK_STATUS[status].glyph} size={14} className={MARKER_TONE[status] ?? TASK_STATUS[status].text} />
     </span>
   )
 }
 
-function useLanding(taskId: string): boolean {
-  const createdAt = useStore((state) => state.createdTask?.id === taskId ? state.createdTask.at : null)
-  const [landing, setLanding] = useState(false)
-  useEffect(() => {
-    if (createdAt === null) return
-    const remaining = createdAt + LANDING_MS - Date.now()
-    if (remaining <= 0) return
-    setLanding(true)
-    const timer = setTimeout(() => setLanding(false), remaining)
-    return () => clearTimeout(timer)
-  }, [createdAt])
-  return landing
-}
-
-function RowShell({ task, noun, active, machineName, project, landing, className, leading, onNavigate, children }: {
+function RowShell({ task, noun, active, machineName, project, details = [], className = 'pl-2', leading, onNavigate, children }: {
   task: Task
   noun: 'session' | 'task'
   active: boolean
   machineName: string
   project?: Project
-  landing: boolean
-  className: string
+  details?: string[]
+  className?: string
   leading?: ReactNode
   onNavigate?: () => void
   children: ReactNode
 }): JSX.Element {
   const openTask = useStore((state) => state.openTask)
-  const theme = useTheme((state) => state.theme)
   const menuOpen = useStore((state) => state.taskMenu?.taskId === task.id)
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
   const markTaskSeen = useStore((state) => state.markTaskSeen)
@@ -92,6 +64,7 @@ function RowShell({ task, noun, active, machineName, project, landing, className
     `Server: ${machineName}`,
     model,
     ...(project ? [project.name] : []),
+    ...details,
     task.prompt,
     ...(task.pullRequest ? [task.pullRequest.url, `${IS_MAC ? '⌘' : 'Ctrl'}+click to open pull request`] : [])
   ].join('\n')
@@ -113,18 +86,14 @@ function RowShell({ task, noun, active, machineName, project, landing, className
   return (
     <article
       data-unseen={finishedUnseen && !active ? '' : undefined}
-      className={cn(
-        'group relative overflow-hidden rounded-ui-lg transition-colors duration-[120ms]',
-        active ? 'bg-ember-950 ring-1 ring-inset ring-ember-800' : 'hover:bg-hover',
-        landing && 'sidebar-task-landed'
-      )}
+      className={cn('group relative rounded-ui-sm', !active && 'hover:bg-selected/50', menuOpen && !active && 'bg-selected/50')}
     >
-      {active && <SidebarCardDither key={theme} />}
+      {active && <span data-motion-active aria-hidden="true" className="absolute inset-0 -z-10 rounded-ui-sm bg-selected" />}
       {leading}
       <button
         aria-label={`Open ${noun}: ${taskName(task)}`}
         aria-current={active ? 'page' : undefined}
-        className={cn('relative z-10 flex w-full min-w-0 flex-col text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent', className)}
+        className={cn('flex w-full min-w-0 flex-col rounded-ui-sm pr-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent', className)}
         onClick={open}
         onPointerEnter={active ? undefined : () => intendToOpenTask(task.id)}
         onPointerLeave={cancelTaskIntent}
@@ -142,16 +111,15 @@ function RowShell({ task, noun, active, machineName, project, landing, className
         aria-expanded={menuOpen}
         data-row-actions
         className={cn(
-          'absolute right-1.5 z-20 grid size-6 place-items-center rounded-ui-sm text-dim transition-opacity hover:bg-overlay hover:text-fg focus-visible:opacity-100 focus-visible:outline focus-visible:outline-accent group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
-          noun === 'session' ? 'top-1.5' : 'top-1',
-          menuOpen ? 'bg-overlay text-fg opacity-100' : 'opacity-0'
+          'absolute right-1 top-[3px] grid size-6 place-items-center rounded-ui-sm text-dim transition-opacity duration-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 group-has-focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+          menuOpen ? 'bg-hover text-fg opacity-100' : 'opacity-0'
         )}
         onClick={(event) => openTaskContextMenu(event, task.id, onNavigate)}
       >
-        <SidebarGlyph icon="more" size={16} />
+        <SidebarGlyph icon="more" size={15} />
       </button>
       {error && (
-        <p role="alert" className="relative z-10 border-t border-danger/30 bg-danger-tint/70 px-3 py-1.5 text-xs text-danger-text">
+        <p role="alert" className="px-2 pb-1.5 text-xs text-danger-text">
           {error}
         </p>
       )}
@@ -159,18 +127,20 @@ function RowShell({ task, noun, active, machineName, project, landing, className
   )
 }
 
+const TRAILING = 'flex min-w-6 shrink-0 items-center justify-end gap-1.5 text-[12px] tabular-nums text-dim transition-opacity duration-100 group-hover:opacity-0 group-has-focus-visible:opacity-0 [@media(hover:none)]:opacity-0'
+
 function RowTime({ task, now, active }: { task: Task; now: number; active: boolean }): JSX.Element {
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
   const unseen = isTaskFinishedUnseen(task, seenAt) && (!active || task.triage?.seenAt === 0)
   const wake = task.triage?.snoozedUntil
   return (
-    <span className={cn(
-      'flex min-w-6 shrink-0 items-center justify-end gap-1.5 font-mono text-[12px] leading-5 tabular-nums transition-opacity',
-      active ? 'text-soft' : 'text-dim',
-      'group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0'
-    )}>
+    <span className={TRAILING}>
       {unseen && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />}
-      {wake && wake > now ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`}>◷ {new Date(wake).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span> : taskRelativeTime(task, now)}
+      {wake && wake > now
+        ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`} className="flex items-center gap-1">
+          <SidebarGlyph icon="snoozed" size={12} />{new Date(wake).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        </span>
+        : taskRelativeTime(task, now)}
     </span>
   )
 }
@@ -186,24 +156,9 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
 }): JSX.Element {
   const { task, project, status } = item
   const shipping = useStore((state) => Boolean(state.shippingTaskIds[task.id]))
-  const landing = useLanding(task.id)
   const meta = taskRowMeta(task, snapshot?.children.length)
   const badge = taskBadge(task, shipping, snapshot)
   const marker = shipping ? 'running' : status
-  const sub = [
-    standalone && project && <span key="project" className="truncate">{project.name}</span>,
-    meta?.kind === 'diff' && (
-      <span key="meta" className="shrink-0 font-mono tabular-nums" aria-label={`${meta.additions} additions, ${meta.deletions} deletions`}>
-        <span className={meta.additions ? 'text-ok-text' : 'text-faint'}>+{meta.additions}</span> <span className={meta.deletions ? 'text-danger-text' : 'text-faint'}>−{meta.deletions}</span>
-      </span>
-    ),
-    meta?.kind === 'steps' && <span key="meta" className="shrink-0 font-mono tabular-nums">{meta.label}</span>,
-    badge && (
-      <span key="badge" className={cn('flex shrink-0 items-center gap-1 lowercase', badge.tone)}>
-        {badge.label}
-      </span>
-    )
-  ].filter(Boolean)
   return (
     <RowShell
       task={task}
@@ -211,22 +166,20 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
       active={active}
       machineName={machineName}
       project={project}
-      landing={landing}
+      details={[...(badge ? [badge] : []), ...(meta ? [meta.label] : [])]}
       onNavigate={onNavigate}
-      className={cn('gap-0.5 py-1.5 pr-3', standalone ? 'pl-7' : 'pl-2')}
+      className={standalone ? undefined : 'pl-6'}
     >
-      <span className="flex w-full min-w-0 items-center gap-2">
-        <StatusMarker status={marker} kind="task" landing={landing} label={`${standalone ? 'Standalone task' : 'Task'} · ${badge?.label ?? TASK_STATUS[marker].label}`} />
-        <span className={cn('min-w-0 flex-1 truncate text-[13.5px] leading-5', active ? 'font-medium text-fg' : status === 'running' || standalone ? 'text-fg' : 'text-soft group-hover:text-fg')}>
-          <SessionTitle task={task} />
+      <span className="flex h-[30px] w-full min-w-0 items-center gap-2">
+        <StatusMarker status={marker} label={`${standalone ? 'Standalone task' : 'Task'} · ${badge ?? TASK_STATUS[marker].label}`} />
+        <span className="flex h-5 min-w-0 flex-1 flex-wrap overflow-hidden text-[13px] leading-5">
+          <span className={cn('fade-end max-w-full', active || needsAttention(status) || status === 'running' ? 'text-fg' : 'text-soft group-hover:text-fg')}>
+            <SessionTitle task={task} />
+          </span>
+          {standalone && project && <span className="-ml-2 max-w-24 truncate text-[12px] text-faint">{project.name}</span>}
         </span>
-        <RowTime task={task} now={now} active={active} />
+        {badge && badge !== 'Shipped' ? <span className={TRAILING}>{badge}</span> : <RowTime task={task} now={now} active={active} />}
       </span>
-      {sub.length > 0 && (
-        <span className={cn('flex w-full min-w-0 items-center gap-1.5 pl-[26px] text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
-          {sub.flatMap((node, index) => index === 0 ? [node] : [<span key={`sep-${index}`} aria-hidden="true" className="text-faint">·</span>, node])}
-        </span>
-      )}
     </RowShell>
   )
 })
@@ -242,25 +195,8 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
   onNavigate?: () => void
 }): JSX.Element {
   const { session: task, project, status, totalChildren, runningChildren, attention } = group
-  const landing = useLanding(task.id)
   const asks = task.status !== 'running' && sessionAsksQuestion(task)
-  const badge = !expanded && attention.length > 0 ? attention : undefined
   const name = taskName(task)
-  const sub = asks
-    ? <span data-session-line className="min-w-0 truncate text-warn-text">{task.lastMessage}</span>
-    : (
-      <>
-        {project && <span className="truncate">{project.name}</span>}
-        {project && <span aria-hidden="true" className="text-faint">·</span>}
-        <span className="shrink-0">{totalChildren ? `${totalChildren} task${totalChildren === 1 ? '' : 's'}` : 'no tasks'}</span>
-        {runningChildren > 0 && (
-          <>
-            <span aria-hidden="true" className="text-faint">·</span>
-            <span className="shrink-0 text-run-text">{runningChildren} running</span>
-          </>
-        )}
-      </>
-    )
   return (
     <RowShell
       task={task}
@@ -268,48 +204,47 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
       active={active}
       machineName={machineName}
       project={project}
-      landing={landing}
+      details={[`${totalChildren || 'No'} ${totalChildren === 1 ? 'task' : 'tasks'}${runningChildren ? `, ${runningChildren} running` : ''}`]}
       onNavigate={onNavigate}
-      className="gap-0.5 py-2 pl-2 pr-2.5"
       leading={totalChildren > 0 && (
         <button
           type="button"
           aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} tasks in ${name}`}
           title={expanded ? 'Collapse tasks' : 'Expand tasks'}
-          className="absolute bottom-1.5 right-1.5 z-20 grid size-5 rounded-ui-xs place-items-center text-dim hover:bg-overlay hover:text-fg focus-visible:outline focus-visible:outline-accent"
+          data-fold
+          className="absolute left-1 top-[3px] z-10 grid size-6 place-items-center rounded-ui-sm text-dim opacity-0 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:right-8 [@media(hover:none)]:opacity-100"
           onClick={() => onToggle(task.id)}
         >
-          <SidebarGlyph icon="expand" size={13} className={cn('transition-transform duration-[120ms] motion-reduce:transition-none', expanded && 'rotate-90')} />
+          <SidebarGlyph icon="expand" size={14} className={cn('transition-transform duration-200 motion-reduce:transition-none', expanded && 'rotate-90')} />
         </button>
       )}
     >
-      <span className="flex w-full min-w-0 items-center gap-2">
-        {pin > 0 && <span className="font-mono text-xs text-accent">#{pin}</span>}
-        <span role="img" aria-label={`Session · ${TASK_STATUS[status].label}`} title={`Session · ${TASK_STATUS[status].label}`}
-          className={cn('relative mt-0.5 -mb-5 shrink-0 self-start', landing && 'brightness-125')}>
-          <SessionSwatch id={task.id} size={28} />
-          {status !== 'idle' && <span aria-hidden="true" className={cn('absolute -bottom-1.5 -right-1.5 grid size-[18px] place-items-center rounded-full bg-void', TASK_STATUS[status].text)}>
-            <StatusGlyph glyph={TASK_STATUS[status].glyph} size={15} />
-          </span>}
-        </span>
-        <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', 'font-semibold text-fg')}>
+      <span className="flex h-[30px] w-full min-w-0 items-center gap-2">
+        <StatusMarker status={status} label={`Session · ${TASK_STATUS[status].label}`}
+          className={cn(totalChildren > 0 && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-fold]:focus-visible]:opacity-0')} />
+        <span className={cn('fade-end min-w-0 flex-1 text-[13px] font-medium leading-5 text-fg', totalChildren > 0 && '[@media(hover:none)]:mr-6')}>
           <SessionTitle task={task} />
         </span>
-        {badge ? (
+        {pin > 0 && <span title={`Pinned session ${pin}`} className="shrink-0 text-[12px] tabular-nums text-faint">#{pin}</span>}
+        {!expanded && attention.length > 0 ? (
           <span
             data-attention-badge
-            title={badge.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
-            aria-label={`${badge.length} ${badge.length === 1 ? 'task needs' : 'tasks need'} you`}
-            className={cn('flex h-[18px] min-w-6 shrink-0 items-center justify-center rounded-ui-xs px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-opacity', TASK_STATUS[badge[0].status].tint, TASK_STATUS[badge[0].status].text, 'group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0')}
+            title={attention.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
+            aria-label={`${attention.length} ${attention.length === 1 ? 'task needs' : 'tasks need'} you`}
+            className={TRAILING}
           >
-            {badge.length}
+            <StatusGlyph glyph={TASK_STATUS[attention[0].status].glyph} size={13} className={TASK_STATUS[attention[0].status].text} />
+            {attention.length}
+          </span>
+        ) : !expanded && runningChildren > 0 ? (
+          <span aria-label={`${runningChildren} running`} title={`${runningChildren} running`} className={TRAILING}>
+            <StatusGlyph glyph="running" size={13} className={TASK_STATUS.running.text} />
+            {runningChildren}
           </span>
         ) : <RowTime task={task} now={now} active={active} />}
       </span>
-      <span className={cn('flex w-full min-w-0 items-center gap-1.5 pl-9 pr-6 text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
-        {sub}
-      </span>
+      {asks && <span data-session-line className="-mt-1 truncate pb-1.5 pl-6 text-[12px] leading-4 text-dim">{task.lastMessage}</span>}
     </RowShell>
   )
 })

@@ -19,11 +19,11 @@ export function StatusBar({ terminalOpen, terminal, onToggleTerminal }: {
       <CaffeineToggle />
       <button type="button" aria-label={terminalOpen ? 'Hide project terminal' : 'Open project terminal'} aria-pressed={terminalOpen}
         title={terminalTitle} onClick={onToggleTerminal} data-terminal-sessions={terminal?.sessions}
-        className={cn(statusIconButton, terminalOpen && 'bg-hover text-fg')}>
+        className={cn(statusIconButton, terminalOpen && 'bg-selected text-fg')}>
         <Icon icon={FEATURE_ICON.terminal} size={15} aria-hidden="true" />
         {terminal && terminal.sessions > 0 && (
           <span aria-hidden="true" data-testid="terminal-session-badge"
-            className={cn('absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-[5px] px-0.5 font-mono text-[10px] leading-none',
+            className={cn('absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-ui-xs px-0.5 font-mono text-[10px] leading-none',
               exit !== undefined && exit !== 0 ? 'bg-danger-tint text-danger-text' : 'bg-overlay text-dim')}>
             {exit !== undefined && exit !== 0 ? '✕' : terminal.sessions}
           </span>

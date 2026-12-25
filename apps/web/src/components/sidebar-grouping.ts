@@ -64,11 +64,11 @@ export function matchesSidebarSearch(task: Task, project: Project | undefined, q
   return fields.some((text) => text?.toLowerCase().includes(search))
 }
 
-export function reviewTime(item: SidebarTreeTask): number | undefined {
+function reviewTime(item: SidebarTreeTask): number | undefined {
   return item.status === 'review' ? taskActivityAt(item.task) : undefined
 }
 
-export function sessionReviewTime(group: SidebarTreeSession): number | undefined {
+function sessionReviewTime(group: SidebarTreeSession): number | undefined {
   const own = group.status === 'review' ? taskActivityAt(group.session) : undefined
   const child = group.children.length ? reviewTime(group.children[0]) : undefined
   if (own === undefined) return child

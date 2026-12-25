@@ -62,13 +62,14 @@ export function ComposerModelPicker({ agents, agentId, selectedModels, value, on
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
-        className={cn('flex h-[30px] min-w-0 max-w-full items-center gap-2 overflow-hidden px-2 font-mono text-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint', ghost ? 'text-fg' : 'border border-line-strong bg-overlay')}
+        className={cn('flex h-[30px] min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-ui-md px-2 focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint',
+          ghost ? 'font-sans text-[13px] text-soft hover:bg-hover hover:text-fg' : 'border border-line-strong bg-overlay font-mono text-xs text-fg hover:bg-hover')}
       >
         {agent && selected.name ? <AgentIcon agentId={agentId} label={agent.label} size={16} />
           : <Icon icon={FEATURE_ICON.model} size={16} className="shrink-0 text-dim" aria-hidden="true" />}
         <span className="truncate">{selected.name || fallback}</span>
         {selected.name && effortLabel && <span data-effort className="shrink-0 text-dim">· {effortLabel}</span>}
-        <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" aria-hidden="true" />
+        {!ghost && <Icon icon="chevron-down" size={12} className="shrink-0 text-dim" aria-hidden="true" />}
       </button>
       {open && (
         <ModelPickerDialog

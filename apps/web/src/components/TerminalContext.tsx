@@ -28,7 +28,7 @@ export function TerminalContext({ draft, input, disabled }: {
     return () => { useTerminalReceiver.setState({ receiver: null }) }
   }, [disabled, input, selections, setTerminal])
   if (!selections.length) return null
-  return <ul aria-label="Terminal context" className="max-h-36 overflow-y-auto border-b border-dashed border-line px-3 py-2">
+  return <ul aria-label="Terminal context" className="max-h-36 overflow-y-auto px-4 pt-3">
     {selections.map((text, index) => <li key={index} className="flex items-start gap-2 text-xs text-dim">
       <details className="min-w-0 flex-1">
         <summary className="cursor-pointer truncate hover:text-fg">Terminal · {text.includes('\n') ? `${text.split('\n').length} lines` : '1 line'} · {text}</summary>

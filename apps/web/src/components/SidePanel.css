@@ -1,0 +1,38 @@
+.session-panel-enter {
+  animation: session-panel-in 320ms linear(0, 0.058, 0.187, 0.338, 0.482, 0.607, 0.708, 0.788, 0.848, 0.893, 0.926, 0.949, 0.965, 0.976, 0.984, 0.993, 1);
+}
+
+@keyframes session-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+[data-theme] {
+  --context-user: #338ced;
+  --context-reply: #e76624;
+  --context-thinking: #00a888;
+  --context-read: #d28e05;
+  --context-shell: #e24d8b;
+  --context-edit: #0aac23;
+  --context-tool: #9887ef;
+  --context-image: #eb6263;
+}
+
+[data-theme='light'] {
+  --context-user: #257de0;
+  --context-reply: #f47230;
+  --context-thinking: #00b894;
+  --context-read: #f2a600;
+  --context-shell: #ee7fac;
+  --context-edit: #008a17;
+  --context-tool: #6a4ce2;
+  --context-image: #ec4647;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-panel-enter {
+    animation: none;
+  }
+}

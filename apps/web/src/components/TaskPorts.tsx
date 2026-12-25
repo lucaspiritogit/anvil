@@ -153,22 +153,22 @@ export function TaskPorts({ taskId, onOpenBrowser, className }: { taskId: string
     <button
       ref={buttonRef}
       type="button"
-      className={toolbar.toggle}
+      className={cn(toolbar.action, 'h-7 rounded-ui-md! px-1.5 aria-expanded:bg-hover aria-expanded:text-fg')}
+      aria-label={taskPorts.length ? `Ports: ${taskPorts.length}` : 'Ports'}
       aria-haspopup="dialog"
       aria-expanded={open}
       title="Ports forwarded from the Anvil server"
       onClick={() => setOpen((value) => !value)}
     >
-      <Icon icon={FEATURE_ICON.ports} size={14} aria-hidden="true" />
-      Ports
-      {taskPorts.length > 0 && <span className="tabular-nums text-accent">{taskPorts.length}</span>}
+      <Icon icon={FEATURE_ICON.ports} size={16} aria-hidden="true" />
+      {taskPorts.length > 0 && <span className="tabular-nums">{taskPorts.length}</span>}
     </button>
     {open && createPortal(<div
       ref={popoverRef}
       role="dialog"
       aria-label="Forwarded ports"
       style={position}
-      className="z-40 flex flex-col gap-2 rounded-lg border border-line bg-overlay p-3 text-fg shadow-[0_0_0_1px_var(--color-void)]"
+      className="z-40 flex flex-col gap-2 rounded-ui-lg border border-line-strong bg-overlay p-3 text-fg shadow-[0_12px_32px_var(--float-shadow)]"
     >
       {taskPorts.length
         ? <ul className="flex flex-col">

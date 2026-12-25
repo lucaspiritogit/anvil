@@ -73,14 +73,3 @@ export function SessionCover({ id, className }: { id: string; className?: string
   }, [look])
   return <canvas ref={ref} aria-hidden="true" className={cn('block w-full [image-rendering:pixelated]', className)} />
 }
-
-export function SessionSwatch({ id, size = 24, className }: { id: string; size?: number; className?: string }): JSX.Element {
-  const ref = useRef<HTMLCanvasElement>(null)
-  const look = useMemo(() => sessionLook(id), [id])
-  useEffect(() => {
-    const cells = Math.round(size / CELL)
-    if (ref.current) paint(ref.current, cells, cells, look.colors, (x, y) => 0.15 + 0.8 * (x / cells * 0.6 + (1 - y / cells) * 0.4))
-  }, [look, size])
-  return <canvas ref={ref} aria-hidden="true" style={{ width: size, height: size }}
-    className={cn('block shrink-0 [image-rendering:pixelated]', size > 16 ? 'rounded-ui-sm' : 'rounded-ui-xs', className)} />
-}

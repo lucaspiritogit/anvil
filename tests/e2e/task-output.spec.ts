@@ -79,13 +79,13 @@ test('prompt, tool rows, delivery messages, empty output and activity retain acc
   await expect(output(page)).toContainText('No output recorded.')
 })
 
-test('filters events by category chip and text query', async ({ page }) => {
+test('filters events by category and text query', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&tools=1&steering=1&running=1')
   await eventTotal(page, 2)
   await emit(page, 'agent-message', 'A message from the agent')
   await emit(page, 'agent-error', 'Something failed', 'output', 'error')
   const filters = page.getByRole('toolbar', { name: 'Output filters' })
-  await filters.getByRole('button', { name: 'Filters' }).click()
+  await filters.getByRole('button', { name: 'Output view' }).click()
   await filters.getByRole('button', { name: 'error', exact: true }).click()
   await expect(output(page).locator('[data-event-id="agent-error"]')).toBeHidden()
   await expect(output(page).locator('[data-event-id="agent-message"]')).toBeVisible()
@@ -108,7 +108,8 @@ test('filters MCP and ordinary tool calls independently with paired results', as
   await eventTotal(page, 4)
 
   const filters = page.getByRole('toolbar', { name: 'Output filters' })
-  await filters.getByRole('button', { name: 'Filters' }).click()
+  await filters.getByRole('button', { name: 'Output view' }).click()
+  await filters.getByRole('button', { name: 'All steps', exact: true }).click()
   await filters.getByRole('button', { name: 'results', exact: true }).click()
   const mcp = filters.getByRole('button', { name: 'mcp_tool', exact: true })
   const ordinary = filters.getByRole('button', { name: 'tool_use', exact: true })
@@ -542,7 +543,7 @@ test('Compare with previous appears only when an earlier screenshot from the sam
   await expect(viewer.getByRole('img', { name: 'Screenshot from browser_screenshot' })).toBeVisible()
 })
 
-test('Focus groups routine calls while keeping messages and failures visible', async ({ page }) => {
+test('Focus lists consecutive reads on one step while keeping messages and failures visible', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1')
   await eventTotal(page, 0)
   await emit(page, 'intro', 'I will check the export route and its tests.')
@@ -551,7 +552,7 @@ test('Focus groups routine calls while keeping messages and failures visible', a
     await emit(page, 'tool-result:' + index, 'contents', 'output', 'tool_result')
   }
   await emit(page, 'failure', 'Export test failed', 'output', 'error')
-  const group = output(page).getByRole('button', { name: '3 reads' })
+  const group = output(page).getByRole('button', { name: 'Read file0.ts, file1.ts, file2.ts' })
   await expect(group).toHaveAttribute('aria-expanded', 'false')
   await expect(output(page).getByText('Export test failed')).toBeVisible()
   await expect(output(page).getByText('I will check the export route and its tests.')).toBeVisible()
@@ -559,6 +560,7 @@ test('Focus groups routine calls while keeping messages and failures visible', a
   await expect(output(page).locator('[data-output-category="tool_use"]')).toHaveCount(3)
   await group.click()
   await expect(output(page).locator('[data-output-category="tool_use"]')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Output view' }).click()
   await page.getByRole('button', { name: 'All steps' }).click()
   await expect(output(page).locator('[data-output-category="tool_use"]')).toHaveCount(3)
 })
@@ -595,7 +597,7 @@ test('scrolling up pauses live follow and Jump to live counts new lines and retu
   await expect(jump).toHaveCount(0)
 })
 
-test('running task header ticks tokens and cost up as usage updates arrive', async ({ page }) => {
+test('running task details tick tokens and cost up as usage updates arrive', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&steering=1&running=1')
   const stats = page.getByRole('group', { name: 'Task statistics' })
   const update = (patch: { inputTokens: number; outputTokens: number; cachedTokens: number; totalTokens: number; costUsd: number | null }) => page.evaluate(async (patch) => {
@@ -603,9 +605,114 @@ test('running task header ticks tokens and cost up as usage updates arrive', asy
     window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...task, ...patch } }))
   }, patch)
   await update({ inputTokens: 1000, outputTokens: 200, cachedTokens: 0, totalTokens: 1200, costUsd: 0.05 })
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
   await expect(stats).toContainText('1.2k')
   await expect(stats).toContainText('$0.05')
   await update({ inputTokens: 3000, outputTokens: 400, cachedTokens: 0, totalTokens: 3400, costUsd: 0.12 })
   await expect(stats).toContainText('3.4k')
   await expect(stats).toContainText('$0.12')
+})
+
+test('a streaming reply paces its text, keeps a selection and completes when the turn ends', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&steering=1&running=1')
+  await eventTotal(page, 0)
+  const words = Array.from({ length: 200 }, (_, index) => `word${index}`)
+  const reply = output(page).locator('[data-event-id="reply"]')
+  await emit(page, 'reply', 'First settled paragraph.\n\n' + words.slice(0, 20).join(' '))
+  await expect(reply).toContainText('First settled paragraph.')
+  await reply.getByText('First settled paragraph.').evaluate((element) => window.getSelection()!.selectAllChildren(element))
+  await emit(page, 'reply', 'First settled paragraph.\n\n' + words.join(' ') + ' end')
+  expect(await reply.textContent()).not.toContain('word199')
+  await expect(reply).toContainText('word199 end')
+  expect(await page.evaluate(() => window.getSelection()!.toString().trim())).toBe('First settled paragraph.')
+  await emit(page, 'reply', 'First settled paragraph.\n\n' + words.join(' ') + ' end\n\n' + words.join(' ') + ' done')
+  await page.evaluate(async () => {
+    const task = (await window.anvil.tasks.list()).find((task) => task.id === 'output')!
+    window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...task, status: 'succeeded' } }))
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  expect(await reply.textContent()).toContain('word199 done')
+})
+
+test('opening a step at the live end keeps it where the reader pressed it', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&steering=1&running=1')
+  await eventTotal(page, 0)
+  for (let index = 0; index < 40; index++) await emit(page, `line-${index}`, `Live line ${index}`)
+  await emit(page, 'tool-use:run', 'Bash\nnpm test', 'output', 'tool_use')
+  await emit(page, 'tool-result:run', 'one\ntwo\nthree\nfour', 'output', 'tool_result')
+  await eventTotal(page, 42)
+  await expect.poll(() => atBottom(page)).toBe(true)
+  await page.waitForTimeout(500)
+  const step = output(page).locator('[data-event-id="tool-use:run"]')
+  const top = () => step.evaluate((element) => element.getBoundingClientRect().top)
+  const before = await top()
+  await step.getByText('Shell', { exact: true }).click()
+  await expect(output(page).locator('[data-event-id="tool-result:run"]')).toBeVisible()
+  for (let sample = 0; sample < 8; sample++) {
+    expect(Math.abs(await top() - before)).toBeLessThan(2)
+    await page.waitForTimeout(50)
+  }
+  await page.getByRole('button', { name: /^Jump to live/ }).click()
+  await expect.poll(() => atBottom(page)).toBe(true)
+})
+
+test('the step strip names a step, jumps to it and opens the earlier steps that hide it', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1')
+  await eventTotal(page, 0)
+  for (let index = 0; index < 40; index++) {
+    await emit(page, `tool-use:s${index}`, `Bash\necho step ${index}`, 'output', 'tool_use')
+    await emit(page, `tool-result:s${index}`, `out ${index}`, 'output', index === 5 ? 'error' : 'tool_result')
+  }
+  await eventTotal(page, 80)
+  const summary = page.getByRole('group', { name: 'Turn summary' })
+  await expect(summary).toContainText('40 steps')
+  await expect(output(page).getByText('echo step 39', { exact: true })).toBeInViewport()
+  await expect(output(page).locator('[data-event-id="tool-use:s5"]')).toBeAttached()
+  await expect(output(page).locator('[data-event-id="tool-use:s20"]')).toHaveCount(0)
+  await expect(output(page).getByRole('button', { name: /^5 earlier steps/ })).toBeAttached()
+  await expect(output(page).getByRole('button', { name: /^22 earlier steps/ })).toBeAttached()
+  const strip = summary.getByRole('slider')
+  const box = (await strip.boundingBox())!
+  await page.mouse.move(box.x + box.width * 20.5 / 40, box.y + box.height / 2)
+  await expect(strip).toHaveAttribute('aria-valuetext', 'Shell · echo step 20')
+  await page.mouse.click(box.x + box.width * 20.5 / 40, box.y + box.height / 2)
+  await expect(output(page).locator('[data-event-id="tool-use:s20"]')).toBeInViewport()
+  await expect(output(page).locator('[data-event-id="tool-use:s20"]')).toBeFocused()
+  await strip.focus()
+  await page.keyboard.press('Home')
+  await expect(strip).toHaveAttribute('aria-valuetext', 'Shell · echo step 0')
+  await page.keyboard.press('Enter')
+  await expect(output(page).locator('[data-event-id="tool-use:s0"]')).toBeInViewport()
+})
+
+test('a growing chain never folds away the steps a scrolled-up reader is looking at', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&emptyOutput=1&steering=1&running=1')
+  await eventTotal(page, 0)
+  const step = async (index: number): Promise<void> => {
+    await emit(page, `tool-use:s${index}`, `Bash\necho step ${index}`, 'output', 'tool_use')
+    await emit(page, `tool-result:s${index}`, Array.from({ length: 8 }, (_, line) => `line ${line}`).join('\n'), 'output', 'error')
+  }
+  for (let index = 0; index < 10; index++) await emit(page, `intro-${index}`, `Introduction ${index}`)
+  for (let index = 0; index < 4; index++) await step(index)
+  for (let index = 4; index < 15; index++) {
+    await emit(page, `tool-use:s${index}`, `Bash\necho step ${index}`, 'output', 'tool_use')
+    await emit(page, `tool-result:s${index}`, 'ok', 'output', 'tool_result')
+  }
+  const target = output(page).locator('[data-event-id="tool-use:s6"]')
+  await expect.poll(() => atBottom(page)).toBe(true)
+  await output(page).evaluate((element) => { element.scrollTop -= 200 })
+  await expect(target).toBeInViewport()
+  await expect(page.getByRole('button', { name: /^Jump to live/ })).toBeVisible()
+  await page.waitForTimeout(500)
+  const top = () => target.evaluate((element) => element.getBoundingClientRect().top)
+  const before = await top()
+  for (let index = 15; index < 30; index++) {
+    await emit(page, `tool-use:s${index}`, `Bash\necho step ${index}`, 'output', 'tool_use')
+    await emit(page, `tool-result:s${index}`, 'ok', 'output', 'tool_result')
+  }
+  await eventTotal(page, 70)
+  expect(Math.abs(await top() - before)).toBeLessThan(2)
+  await page.getByRole('button', { name: /^Jump to live/ }).click()
+  await expect.poll(() => atBottom(page)).toBe(true)
+  await expect(target).toHaveCount(0)
 })

@@ -5,12 +5,12 @@ import { isTaskFinishedUnseen, taskActivityAt } from '@anvil/protocol/task-revie
 import { FEATURE_ICON } from '../feature-icons'
 import { Icon, type IconName } from '../icons'
 import { activePins, useSessionPins } from '../state/session-pins'
-import { useStore } from '../state/store'
+import { useStore, type TaskMenuItem } from '../state/store'
 import { useToasts } from '../state/toasts'
 import { taskName } from '../task-name'
 import { btn, cn, modal } from '../ui'
 
-export function openTaskContextMenu(event: MouseEvent<HTMLElement>, taskId: string, onNavigate?: () => void): void {
+export function openTaskContextMenu(event: MouseEvent<HTMLElement>, taskId: string, onNavigate?: () => void, items?: TaskMenuItem[]): void {
   event.preventDefault()
   event.stopPropagation()
   event.currentTarget.focus()
@@ -19,7 +19,8 @@ export function openTaskContextMenu(event: MouseEvent<HTMLElement>, taskId: stri
     taskId,
     x: event.type === 'click' ? bounds.left : event.clientX || bounds.left,
     y: event.type === 'click' ? bounds.bottom + 4 : event.clientY || bounds.bottom,
-    onNavigate
+    onNavigate,
+    items
   })
 }
 
@@ -204,9 +205,12 @@ export function TaskContextMenu(): JSX.Element | null {
       ref={menuRef}
       role="menu"
       aria-label="Task actions"
-      className="fixed z-[110] max-h-[calc(100dvh-16px)] min-w-36 overflow-y-auto rounded-ui-md p-1 text-[13px] bg-overlay border border-line-strong shadow-md"
+      className="fixed z-[110] max-h-[calc(100dvh-16px)] min-w-36 overflow-y-auto rounded-ui-lg p-1 text-[13px] bg-overlay border border-line-strong shadow-[0_8px_24px_var(--float-shadow)]"
       style={{ left: menu.x, top: menu.y }}
     >
+      {menu.items && <MenuGroup>
+        {menu.items.map((item) => <MenuItem key={item.label} icon={item.icon} onClick={() => navigate(item.onSelect)}>{item.label}</MenuItem>)}
+      </MenuGroup>}
       {session && task.settledAt === undefined && <MenuGroup>
         <MenuItem icon={pinned ? 'pin-off' : 'pin'} disabled={!pinned && pins.length === 9}
           title={!pinned && pins.length === 9 ? 'Unpin a session first' : undefined}
@@ -255,7 +259,7 @@ function MenuItem({ icon, danger, disabled, title, onClick, children }: {
 }): JSX.Element {
   return (
     <button type="button" role="menuitem" title={title} disabled={disabled} onClick={onClick}
-      className={cn('flex w-full items-center gap-2.5 rounded-ui-sm px-2.5 py-1.5 text-left hover:bg-hover focus:bg-hover focus:outline-none disabled:opacity-45', danger ? 'text-danger' : 'text-soft hover:text-fg focus:text-fg')}>
+      className={cn('flex w-full items-center min-h-7 gap-2 rounded-ui-sm px-2 py-1 text-left hover:bg-hover focus:bg-hover focus:outline-none disabled:opacity-45', danger ? 'text-danger' : 'text-soft hover:text-fg focus:text-fg')}>
       <span className="grid size-4 shrink-0 place-items-center">{icon && <Icon icon={icon} size={15} aria-hidden="true" />}</span>
       {children}
     </button>

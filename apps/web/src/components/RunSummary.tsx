@@ -13,7 +13,7 @@ export function RunSummary({ task, event }: { task: Task; event?: TaskEvent }) {
   const state = sessionRunState(task)
   const model = task.model ? describeModel(task.model, task.agentId).name : task.agentLabel
   const status = task.status === 'running' && !task.deliveryError ? state.label + ' · ' + activityLabel(task, event) : state.label
-  return <section aria-label="Run details" className="shrink-0 border-b border-line bg-raised px-5 py-2 text-xs">
+  return <section aria-label="Run details" className="shrink-0 px-4 pt-1.5 pb-5 text-[13px]">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-dim">
       <span className="truncate font-medium text-fg">{factory ? factorySelectionLabel(factory) : 'Single agent'}</span>
       {factory && factory.stage !== 'end' && <span className="truncate">Stage <span className="text-soft">{factory.stage}</span></span>}

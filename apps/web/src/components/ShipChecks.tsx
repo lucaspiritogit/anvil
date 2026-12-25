@@ -106,17 +106,18 @@ export function ShipChecks({ task }: { task: Task }): JSX.Element | null {
     <button
       ref={buttonRef}
       type="button"
-      className={cn('inline-flex items-center gap-1.5 px-2 py-[7px] text-xs font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', tone)}
+      className={cn('inline-flex items-center gap-1.5 rounded-ui-md px-2 py-[5px] text-xs font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', tone)}
       aria-haspopup="dialog"
       aria-expanded={open}
-      title={checks ? `${checks.command}${checks.finishedAt ? ` · finished ${new Date(checks.finishedAt).toLocaleTimeString()}` : ''}` : checkCommand}
+      title={checks ? `${label} · ${checks.command}${checks.finishedAt ? ` · finished ${new Date(checks.finishedAt).toLocaleTimeString()}` : ''}` : checkCommand}
       onClick={() => {
         if (!checks && !running) void run()
         else setOpen((value) => !value)
       }}
     >
+      {!icon && <Icon icon="clipboard-check" size={15} aria-hidden="true" className="hidden @max-[620px]:block" />}
       {icon && <Icon icon={icon} size={13} aria-hidden="true" className={running ? 'animate-spin' : undefined} />}
-      {label}
+      <span data-ship-label>{label}</span>
     </button>
     {open && checks && createPortal(<div
       ref={popoverRef}

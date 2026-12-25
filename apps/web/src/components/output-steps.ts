@@ -1,3 +1,4 @@
+import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import type { TaskEvent } from '@anvil/protocol/types'
 
 export type Permission = 'allowed' | 'cancelled'
@@ -14,7 +15,7 @@ export type OutputMode = 'focus' | 'all' | 'raw'
 
 export type StreamItem =
   | { type: 'row'; key: string; row: Row }
-  | { type: 'fold'; key: string; rows: Row[]; label: string; open: boolean }
+  | { type: 'fold'; key: string; rows: Row[]; label: string; open: boolean; kind?: StepKind }
 
 export const STEP_TYPES: StepType[] = ['command', 'edit', 'read', 'search', 'thought', 'tool', 'mcp', 'message', 'system', 'error']
 
@@ -31,6 +32,7 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   error: 'Errors'
 }
 
+export const USER_TURN = /^You(?: \([^)\n]*\))?:\n/
 const PERMISSION_EVENT = /^(Allowed|Cancelled) tool permission: (.*)$/
 const PERMISSION_LOOKBACK = 6
 const MCP_TOOL_NAME = /^[^\S\n]*(?:anvil_issue_tracker|anvil_browser|anvil_crew)(?:[/_]|[^\S\n]*(?:\n|$))/
@@ -38,13 +40,23 @@ const READ_TOOL = /^(?:read|view)\b/i
 const SEARCH_TOOL = /^(?:grep|glob|search|find|ls|list|web ?search|web ?fetch|fetch|codebase_search|rg|ripgrep)\b/i
 const SHELL_TOOL = /^(?:bash|shell|terminal|exec|execute|run|command|powershell|sh)\b/i
 const EDIT_TOOL = /^(?:edit|multi_?edit|write|notebook_?edit|apply_?patch|str_replace|create)/i
-const ROUTINE_KINDS: ReadonlySet<StepKind> = new Set(['read', 'search', 'think', 'system', 'shell'])
+const SHARED_KINDS: ReadonlySet<StepKind> = new Set(['read', 'search', 'think'])
+export const CHAIN_KEEP = 12
 const FOLD_NOUN: Partial<Record<StepKind, [string, string]>> = {
   shell: ['command', 'commands'],
   read: ['read', 'reads'],
   search: ['search', 'searches'],
+  tool: ['tool call', 'tool calls'],
   think: ['thought', 'thoughts'],
   system: ['system event', 'system events']
+}
+
+export function isCompaction(event: TaskEvent): boolean {
+  return event.category === 'system' && event.text === CONTEXT_COMPACTED
+}
+
+export function userTurnPrefix(event: TaskEvent): string | undefined {
+  return event.category === 'system' && event.stream === 'system' ? USER_TURN.exec(event.text)?.[0] : undefined
 }
 
 export function isToolResult(event: TaskEvent): boolean {
@@ -53,6 +65,16 @@ export function isToolResult(event: TaskEvent): boolean {
 
 export function isMcpTool(event: TaskEvent): boolean {
   return event.category === 'tool_use' && MCP_TOOL_NAME.test(event.text)
+}
+
+const MCP_NAME = /^(?:mcp__(.+?)__|([\w-]+)\/)(.+)$/
+
+export function toolName(name: string): { server?: string; tool: string } {
+  const match = MCP_NAME.exec(name)
+  if (!match) return { tool: name }
+  const words = (text: string): string => text.replace(/^anvil_/, '').replace(/[_-]+/g, ' ')
+  const server = words(match[1] ?? match[2])
+  return { server: server[0].toUpperCase() + server.slice(1), tool: words(match[3]) }
 }
 
 export function firstLine(text: string): string {
@@ -117,8 +139,12 @@ export function toolKind(verb: string, mcp: boolean, edits: boolean): StepKind {
   return 'tool'
 }
 
+const toolKinds = new WeakMap<TaskEvent, StepKind>()
+
 export function toolUseKind(use: TaskEvent): StepKind {
-  return toolKind(firstLine(use.text), isMcpTool(use), !!use.edits?.length)
+  let kind = toolKinds.get(use)
+  if (!kind) toolKinds.set(use, kind = toolKind(firstLine(use.text), isMcpTool(use), !!use.edits?.length))
+  return kind
 }
 
 export function rowStepKind(row: Row): StepKind {
@@ -162,57 +188,99 @@ export function filterRowsByType(rows: readonly Row[], hidden: ReadonlySet<StepT
   return rows.filter((row) => !hidden.has(rowStepType(row)))
 }
 
-export function isRoutineRow(row: Row): boolean {
-  if (row.permission || !ROUTINE_KINDS.has(rowStepKind(row))) return false
-  if (row.kind === 'tool') {
-    const { use, result } = row
-    return result.category === 'tool_result' && !!result.text && !result.media?.length && !use.media?.length && !use.edits?.length
-  }
-  return row.event.category !== 'tool_use' && !row.event.media?.length && row.event.kind !== 'did_not_commit'
+export function isChainRow(row: Row): boolean {
+  if (row.kind === 'tool') return true
+  return rowStepKind(row) !== 'msg' && !userTurnPrefix(row.event) && !isCompaction(row.event)
+}
+
+export function isStepRow(row: Row): boolean {
+  if (row.kind === 'tool' || row.event.category === 'tool_use') return true
+  return row.event.category === 'thinking' || row.event.category === 'error'
+}
+
+export function isFailedRow(row: Row): boolean {
+  return row.permission === 'cancelled' || (row.kind === 'tool' ? row.result : row.event).category === 'error'
+}
+
+function hasMedia(row: Row): boolean {
+  return !!(row.kind === 'tool' ? row.use.media?.length || row.result.media?.length : row.event.media?.length)
+}
+
+function sharesNode(row: Row, first: Row): boolean {
+  const kind = rowStepKind(row)
+  return SHARED_KINDS.has(kind) && kind === rowStepKind(first) && rowHead(row).workerId === rowHead(first).workerId
+    && [row, first].every((candidate) => !candidate.permission && !isFailedRow(candidate) && !hasMedia(candidate))
 }
 
 export function foldLabel(rows: readonly Row[]): string {
   const counts = new Map<StepKind, number>()
   for (const row of rows) {
-    const kind = rowStepKind(row)
+    const step = rowStepKind(row)
+    const kind = step === 'mcp' ? 'tool' : step
     counts.set(kind, (counts.get(kind) ?? 0) + 1)
   }
-  return [...counts].map(([kind, count]) => {
+  const last: StepKind[] = ['think', 'system']
+  const kinds = [...counts.keys()].sort((a, b) => last.indexOf(a) - last.indexOf(b))
+  return kinds.map((kind) => {
+    const count = counts.get(kind) ?? 0
     const [one, many] = FOLD_NOUN[kind] ?? ['step', 'steps']
     return `${count} ${count === 1 ? one : many}`
   }).join(', ')
 }
 
-export function foldKey(row: Row): string {
-  return `fold:${rowId(row)}`
-}
-
-export function foldStream(rows: readonly Row[], options: { mode: OutputMode; open: ReadonlySet<string>; live?: boolean; minRun?: number }): StreamItem[] {
+export function foldStream(rows: readonly Row[], options: { mode: OutputMode; open: ReadonlySet<string>; visibleFrom?: string }): StreamItem[] {
   const items: StreamItem[] = []
-  const minRun = options.minRun ?? 2
-  const folding = options.mode === 'focus'
-  const lastIndex = rows.length - 1
-  const routine = (index: number): boolean => folding && isRoutineRow(rows[index]) && !(options.live && index === lastIndex)
+  const pushRow = (row: Row): void => { items.push({ type: 'row', key: rowId(row), row }) }
+  if (options.mode !== 'focus') {
+    rows.forEach(pushRow)
+    return items
+  }
+  const pushFold = (key: string, run: Row[], kind?: StepKind): boolean => {
+    const open = options.open.has(key)
+    items.push({ type: 'fold', key, rows: run, label: foldLabel(run), open, ...(kind && { kind }) })
+    return open
+  }
+  const pushNode = (node: Row[]): void => {
+    if (node.length === 1 || pushFold(`group:${rowId(node[0])}`, node, rowStepKind(node[0]))) node.forEach(pushRow)
+  }
   for (let index = 0; index < rows.length;) {
-    const first = rows[index]
-    let end = index + 1
-    if (routine(index)) {
-      const commands = rowStepKind(first) === 'shell'
-      while (end < rows.length && routine(end) && rowHead(rows[end]).workerId === rowHead(first).workerId
-        && (rowStepKind(rows[end]) === 'shell') === commands) end++
+    if (!isChainRow(rows[index])) {
+      pushRow(rows[index++])
+      continue
     }
-    if (end - index >= minRun) {
-      const run = rows.slice(index, end)
-      const key = foldKey(first)
-      const open = options.open.has(key)
-      items.push({ type: 'fold', key, rows: run, label: foldLabel(run), open })
-      if (open) for (const row of run) items.push({ type: 'row', key: rowId(row), row })
-    } else {
-      for (let i = index; i < end; i++) items.push({ type: 'row', key: rowId(rows[i]), row: rows[i] })
+    const nodes: Row[][] = []
+    for (; index < rows.length && isChainRow(rows[index]); index++) {
+      const node = nodes.at(-1)
+      if (node && sharesNode(rows[index], node[0])) node.push(rows[index])
+      else nodes.push([rows[index]])
     }
-    index = end
+    const seen = options.visibleFrom ? nodes.findIndex((node) => node.some((row) => rowId(row) === options.visibleFrom)) : -1
+    const cutoff = seen < 0 ? nodes.length - CHAIN_KEEP : Math.min(seen, nodes.length - CHAIN_KEEP)
+    let earlier: Row[][] = []
+    const flush = (): void => {
+      if (earlier.length < 2 || pushFold(`fold:${rowId(earlier[0][0])}`, earlier.flat())) earlier.forEach(pushNode)
+      earlier = []
+    }
+    nodes.forEach((node, position) => {
+      if (position < cutoff && !isFailedRow(node[0]) && !hasMedia(node[0])) {
+        earlier.push(node)
+        return
+      }
+      flush()
+      pushNode(node)
+    })
   }
   return items
+}
+
+export function chainVisibleFrom(items: readonly StreamItem[]): string | undefined {
+  let first: string | undefined
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]
+    if (item.type === 'fold' ? !item.kind : !isChainRow(item.row)) break
+    first = rowId(item.type === 'fold' ? item.rows[0] : item.row)
+  }
+  return first
 }
 
 export function foldContaining(items: readonly StreamItem[], id: string): string | null {

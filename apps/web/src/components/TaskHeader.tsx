@@ -1,18 +1,16 @@
-import type { JSX, MouseEvent, ReactNode } from 'react'
-import { useEffect, useState } from 'react'
+import type { JSX, ReactNode } from 'react'
+import { useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
-import { canSettleTask } from '@anvil/protocol/task-settlement'
+import { isTaskSettled } from '@anvil/protocol/task-settlement'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon, type IconName } from '../icons'
-import { formatCost, formatDuration, formatTokensCompact, taskTokenTotal, tokenBreakdown } from '../format'
-import { useStore } from '../state/store'
-import { useModelLabel } from '../state/agent-models'
+import { useStore, type TaskMenuItem, type TaskPanel } from '../state/store'
+import { useToasts } from '../state/toasts'
 import { cn, toolbar } from '../ui'
 import { taskName } from '../task-name'
-import { AgentIcon } from './AgentIcon'
-import { CopyableText } from './CopyableText'
-import { SessionUsage } from './RunBudget'
-import { SessionMemory } from './SessionMemory'
-import { SessionCover, SessionSwatch } from './SessionArt'
+import { AnimatedNumber } from './AnimatedNumber'
+import { BranchDialog } from './ConversationBranch'
+import { MemoryDialog } from './SessionMemory'
 import { SessionTitle } from './SessionTitle'
 import { StatusGlyph } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
@@ -20,121 +18,86 @@ import { TASK_STATUS, taskStatusKind } from './task-status'
 import { taskBreadcrumb } from './task-header'
 import { planProgressLabel, type PlanProgress } from './task-details'
 
-function useTaskClock(task: Task): number {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    setNow(Date.now())
-    if (task.workingStartedAt === undefined) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [task.id, task.workingStartedAt])
-  return now
-}
+const headerIcon = cn(toolbar.icon, 'size-7 rounded-ui-md! aria-expanded:bg-hover aria-expanded:text-fg aria-pressed:bg-hover aria-pressed:text-fg')
 
 function Breadcrumb({ task, projectName, workspaceName }: { task: Task; projectName: string; workspaceName: string }): JSX.Element {
   const tasks = useStore((state) => state.tasks)
   const openTask = useStore((state) => state.openTask)
-  const crumb = taskBreadcrumb(task, tasks, projectName)
+  const { project, tail } = taskBreadcrumb(task, tasks, projectName)
+  const slash = <span aria-hidden="true" className="shrink-0 text-faint">/</span>
   return (
-    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-dim">
-      <span className="min-w-0 truncate" title={`${workspaceName} / ${crumb.project}`}>{crumb.project}</span>
-      {crumb.tail.kind !== 'none' && <Icon icon="p-chev" size={14} aria-hidden="true" className="shrink-0 text-faint" />}
-      {crumb.tail.kind === 'session' && (
-        <button
-          type="button"
-          className="min-w-0 truncate hover:text-fg focus-visible:outline focus-visible:outline-accent"
-          title={`Open session: ${crumb.tail.title}`}
-          onClick={() => crumb.tail.kind === 'session' && void openTask(crumb.tail.id)}
-        >
-          {crumb.tail.title}
-        </button>
-      )}
-      {crumb.tail.kind === 'standalone' && <span className="shrink-0">Standalone task</span>}
+    <nav aria-label="Breadcrumb" className="flex min-w-0 max-w-[45%] shrink-[3] items-center gap-2 text-dim @max-[820px]:hidden">
+      <span className="min-w-0 truncate" title={`${workspaceName} / ${project}`}>{project}</span>
+      {slash}
+      {tail.kind === 'session' && <>
+        <button type="button" className="min-w-0 truncate rounded-ui-xs hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+          title={`Open session: ${tail.title}`} onClick={() => void openTask(tail.id)}>{tail.title}</button>
+        {slash}
+      </>}
     </nav>
   )
 }
 
-export function TaskStatusPill({ task }: { task: Task }): JSX.Element {
+function TaskStatus({ task, status }: { task: Task; status?: ReactNode }): JSX.Element {
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
   const kind = taskStatusKind(task, seenAt)
   const style = TASK_STATUS[kind]
   return (
-    <span title={style.label} className={cn('inline-flex h-[22px] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium', style.tint, style.text)}>
+    <span aria-label="Task status" title={style.label} className="flex min-w-4 shrink-[2] items-center gap-1.5 text-[12.5px] whitespace-nowrap text-dim">
       {kind === 'running'
-        ? <StatusGlyph glyph="running" size={13} />
-        : <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', style.bg)} />}
-      <span className="min-w-0 truncate">{style.label}</span>
+        ? <StatusGlyph glyph="running" size={13} className={style.text} />
+        : <span aria-hidden="true" className={cn('mx-0.5 size-[7px] shrink-0 rounded-full', style.bg)} />}
+      <span className="min-w-0 truncate @max-[620px]:sr-only">{status ?? style.label}</span>
     </span>
   )
 }
 
-function MetaItem({ icon, label, title, children }: { icon?: IconName; label?: string; title?: string; children: ReactNode }): JSX.Element {
-  return (
-    <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" title={title}>
-      {icon && <Icon icon={icon} size={14} aria-hidden="true" className="shrink-0 text-faint" />}
-      {label && <span className="text-dim">{label}</span>}
-      <span className="min-w-0 truncate tabular-nums text-fg">{children}</span>
-    </span>
-  )
+export interface TaskTab {
+  panel: TaskPanel
+  attention?: number
+  loading?: boolean
 }
 
-function TaskMeta({ task }: { task: Task }): JSX.Element {
-  const modelLabel = useModelLabel(task.agentId, task.model)
-  const now = useTaskClock(task)
-  const total = taskTokenTotal(task)
+const TAB: Record<TaskPanel, { label: string; icon: IconName }> = {
+  output: { label: 'Output', icon: 'messages-square' },
+  changes: { label: 'Changes', icon: 'file-diff' },
+  issues: { label: 'Issues', icon: 'square-kanban' },
+  crew: { label: 'Crew', icon: 'users' }
+}
+
+export function TaskTabs({ task, tabs, selected, onSelect }: { task: Task; tabs: readonly TaskTab[]; selected: TaskPanel; onSelect: (panel: TaskPanel) => void }): JSX.Element {
   return (
-    <div aria-label="Task statistics" role="group" className="flex min-w-0 items-center gap-x-5 overflow-x-auto whitespace-nowrap pr-6 text-[12.5px] [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] @max-[560px]:gap-x-4 [&::-webkit-scrollbar]:hidden">
-      <span className="flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap" title={task.model ? `${task.agentLabel} · ${task.model}` : task.agentLabel}>
-        <AgentIcon agentId={task.agentId} label={task.agentLabel} size={13} />
-        <span className="min-w-0 truncate text-fg">{modelLabel || task.agentLabel}</span>
-      </span>
-      <MetaItem icon="p-clock" title="Working time">{formatDuration(task, now)}</MetaItem>
-      <MetaItem label="Tokens" title={`${total.toLocaleString('en')} tokens. ${tokenBreakdown(task)}`}>{formatTokensCompact(total)}</MetaItem>
-      <MetaItem label="Cost">{formatCost(task.costUsd)}</MetaItem>
-      {task.branchName && (
-        <span className="flex shrink-0 items-center gap-1.5 font-mono text-dim">
-          <Icon icon="p-branch" size={14} aria-hidden="true" className="shrink-0 text-faint" />
-          {task.baseBranch && <span className="shrink-0 @max-[560px]:hidden" title={task.baseBranch}>{task.baseBranch} ←</span>}
-          <CopyableText label="branch name" value={task.branchName} />
-        </span>
-      )}
-      <span className="flex shrink-0 items-center gap-1.5 font-mono text-dim @max-[640px]:hidden">
-        <span className="shrink-0">ID</span>
-        <CopyableText label="task ID" value={task.id} />
-      </span>
+    <div role="tablist" aria-label="Task panels" className="flex shrink-0 items-center gap-0.5">
+      {tabs.map(({ panel, attention, loading }) => {
+        const active = panel === selected
+        const { label, icon } = TAB[panel]
+        return (
+          <button key={panel} type="button" role="tab" id={`task-tab-${panel}`} aria-controls={`task-panel-${panel}`} aria-selected={active} title={label}
+            className={cn('flex h-7 items-center gap-1.5 rounded-ui-md px-2.5 text-[13px] focus-visible:outline-2 focus-visible:outline-accent @max-[760px]:px-2',
+              active ? 'bg-hover text-fg' : 'text-dim hover:text-fg')}
+            onClick={() => onSelect(panel)}>
+            {!active && <Icon icon={icon} size={15} aria-hidden="true" className="hidden @max-[760px]:block" />}
+            <span className={active ? undefined : '@max-[760px]:sr-only'}>{label}</span>
+            {panel === 'crew' && Boolean(attention) && <>{' '}<span className="text-[12px] tabular-nums text-warn-text">{attention}</span></>}
+            {panel === 'changes' && <>
+              {' '}<span className={cn('text-[12px] tabular-nums text-dim', !loading && !task.filesChanged && 'sr-only')}>{loading ? 'Loading…' : task.filesChanged}</span>
+              {!loading && task.filesChanged > 0 && <>{' '}<span className="flex gap-1 text-[12px] @max-[620px]:hidden">
+                <AnimatedNumber value={`+${task.additions}`} className="text-ok-text" /> <AnimatedNumber value={`−${task.deletions}`} className="text-danger-text" />
+              </span></>}
+            </>}
+          </button>
+        )
+      })}
     </div>
   )
 }
 
-function HeaderIconButton({ icon, label, disabled, onClick }: { icon: IconName; label: string; disabled?: boolean; onClick: (event: MouseEvent<HTMLButtonElement>) => void }): JSX.Element {
+export function HeaderToggle({ icon, label, pressed, badge, onClick }: { icon: IconName; label: string; pressed: boolean; badge?: boolean; onClick: () => void }): JSX.Element {
   return (
-    <button type="button" className={cn(toolbar.icon, 'size-7 rounded-ui-md!')} aria-label={label} title={label} disabled={disabled} onClick={onClick}>
-      <Icon icon={icon} size={15} aria-hidden="true" />
+    <button type="button" className={cn(headerIcon, 'relative')} aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>
+      <Icon icon={icon} size={16} aria-hidden="true" />
+      {badge && <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-run ring-2 ring-canvas" />}
     </button>
-  )
-}
-
-function HeaderActions({ task }: { task: Task }): JSX.Element {
-  const settleTask = useStore((state) => state.settleTask)
-  const [archiving, setArchiving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const pullRequest = task.pullRequest
-  const archive = async (): Promise<void> => {
-    setArchiving(true)
-    setError(null)
-    try { await settleTask(task.id) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setArchiving(false) }
-  }
-  return (
-    <span className="flex shrink-0 items-center gap-0.5">
-      {pullRequest && <HeaderIconButton icon="p-pr" label="Open pull request" onClick={() => {
-        void window.anvil.github.openUrl(pullRequest.url).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
-      }} />}
-      {canSettleTask(task) && <HeaderIconButton icon="archive" label={`Archive ${taskName(task)}`} disabled={archiving} onClick={() => void archive()} />}
-      <HeaderIconButton icon="ellipsis" label="More actions" onClick={(event) => openTaskContextMenu(event, task.id)} />
-      {error && <span role="alert" className="sr-only">{error}</span>}
-    </span>
   )
 }
 
@@ -144,63 +107,73 @@ export interface TaskDetailsToggle {
   onToggle: () => void
 }
 
-function DetailsButton({ details, task }: { details: TaskDetailsToggle; task: Task }): JSX.Element {
+function DetailsButton({ details: { open, plan, onToggle }, task }: { details: TaskDetailsToggle; task: Task }): JSX.Element {
   const factory = task.factoryRun
-  if (factory || task.parentTaskId) {
-    const name = factory ? [factory.name, factory.stage !== 'end' && factory.stage].filter(Boolean).join(' · ') : 'Task input'
-    return <button type="button" className={cn(toolbar.action, 'h-7 max-w-[28cqw] rounded-ui-md! border border-line px-2 text-xs')}
-      aria-expanded={details.open} aria-controls={details.open ? 'task-details' : undefined}
-      aria-label={'Run details · ' + name} title={name + ' · Show task input and run details'} onClick={details.onToggle}>
-      <span className="truncate">{name}</span>
-      <Icon icon="chevron-right" size={13} className={cn('shrink-0', details.open && 'rotate-90')} />
-    </button>
-  }
-  const label = planProgressLabel(details.plan)
+  const name = factory ? [factory.name, factory.stage !== 'end' && factory.stage].filter(Boolean).join(' · ') : task.parentTaskId ? 'Task input' : null
+  const label = name ? `Run details · ${name}` : planProgressLabel(plan)
+  const text = name ?? (plan && `${plan.done}/${plan.total}`)
   return (
-    <button type="button" className={cn(toolbar.action, 'h-7 rounded-ui-md! border border-line text-[12.5px]', details.plan ? 'px-2.5 @max-[640px]:px-2 @max-[480px]:w-7 @max-[480px]:px-0' : 'w-7 px-0')} aria-expanded={details.open}
-      aria-controls={details.open ? 'task-details' : undefined} aria-label={label} title={details.open ? 'Hide details' : 'Show details'} onClick={details.onToggle}>
-      {details.plan
-        ? <><Icon icon="p-todo" size={14} aria-hidden="true" /><span className="@max-[640px]:hidden">Plan</span><span className="font-mono tabular-nums text-fg @max-[480px]:hidden">{details.plan.done}/{details.plan.total}</span></>
-        : <Icon icon="p-todo" size={15} aria-hidden="true" />}
+    <button type="button" className={cn(headerIcon, text && 'w-auto! gap-1.5 px-2 text-[12.5px] tabular-nums')}
+      aria-expanded={open} aria-controls={open ? 'task-details' : undefined} aria-label={label} title={name ? `${name} · Show task input and run details` : open ? 'Hide details' : 'Show details'} onClick={onToggle}>
+      <Icon icon="table-of-contents" size={16} aria-hidden="true" className="shrink-0" />
+      {text && <span className="max-w-[18cqw] truncate @max-[620px]:hidden">{text}</span>}
     </button>
   )
 }
 
-export function TaskHeader({ task, projectName, workspaceName, status, actions, details }: {
+function HeaderMenu({ task, browser }: { task: Task; browser?: { shown: boolean; onToggle: () => void } }): JSX.Element {
+  const parent = useStore((state) => state.tasks.find((item) => item.id === task.parentTaskId))
+  const openTask = useStore((state) => state.openTask)
+  const [dialog, setDialog] = useState<'fork' | 'memory' | null>(null)
+  const pullRequest = task.pullRequest
+  const report = (title: string) => (cause: unknown): void => {
+    useToasts.getState().show({ id: `header-${task.id}`, title, body: cause instanceof Error ? cause.message : String(cause) })
+  }
+  const items: TaskMenuItem[] = [
+    { icon: 'git-branch', label: 'Fork…', onSelect: () => setDialog('fork') },
+    ...(task.kind === 'session' ? [{ icon: FEATURE_ICON.sessionMemory, label: 'Session memory', onSelect: () => setDialog('memory') }] : []),
+    ...(parent && !isTaskSettled(parent) ? [{ icon: FEATURE_ICON.sessionOverview, label: 'Open session', onSelect: () => void openTask(parent.id) }] : []),
+    ...(pullRequest ? [{ icon: 'git-pull-request' as const, label: 'Open pull request', onSelect: () => void window.anvil.github.openUrl(pullRequest.url).catch(report('Could not open the pull request')) }] : []),
+    ...(browser ? [{ icon: FEATURE_ICON.browser, label: browser.shown ? 'Hide browser' : 'Show browser', onSelect: browser.onToggle }] : []),
+    { icon: 'copy', label: 'Copy task ID', onSelect: () => void navigator.clipboard.writeText(task.id).catch(report('Could not copy the task ID')) }
+  ]
+  return <>
+    <button type="button" className={headerIcon} aria-label="More actions" title="More actions" aria-haspopup="menu" onClick={(event) => openTaskContextMenu(event, task.id, undefined, items)}>
+      <Icon icon="ellipsis" size={16} aria-hidden="true" />
+    </button>
+    {dialog === 'fork' && <BranchDialog task={task} close={() => setDialog(null)} />}
+    {dialog === 'memory' && <MemoryDialog task={task} close={() => setDialog(null)} />}
+  </>
+}
+
+export function TaskHeader({ task, projectName, workspaceName, status, actions, tabs, tools, context, details, browser }: {
   task: Task
   projectName: string
   workspaceName: string
   status?: ReactNode
   actions?: ReactNode
-  details?: TaskDetailsToggle
+  tabs: ReactNode
+  tools?: ReactNode
+  context: ReactNode
+  details: TaskDetailsToggle
+  browser?: { shown: boolean; onToggle: () => void }
 }): JSX.Element {
   return (
-    <header className="shrink-0">
-      {task.kind === 'session' && <SessionCover id={task.id} className="h-16 [@media(max-height:760px)]:hidden" />}
-      <div className="px-5 pt-3 pb-2.5 @max-[760px]:px-4 @max-[760px]:pt-2">
-      <Breadcrumb task={task} projectName={projectName} workspaceName={workspaceName} />
-      <div className="mt-1 flex min-w-0 items-center gap-3 @max-[480px]:gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-3 @max-[480px]:gap-2">
-          {task.kind === 'session' && <SessionSwatch id={task.id} size={24} className="@max-[480px]:hidden" />}
-          <h1 className="min-w-[min(11ch,40%)] shrink truncate text-[17px] font-semibold leading-snug tracking-[-0.01em]" title={taskName(task)}>
-            <SessionTitle key={task.id} task={task} />
-          </h1>
-          <span aria-label="Task status" className="flex min-w-[34px] flex-[1_1_auto] items-center gap-2 whitespace-nowrap text-[12.5px]">
-            <TaskStatusPill task={task} />
-            {status && <span className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap [contain:inline-size] [&>*]:min-w-0 [&>*]:truncate @max-[480px]:hidden">{status}</span>}
-          </span>
-        </div>
-        <span className="flex shrink-0 items-center gap-2 text-xs @max-[480px]:gap-1.5 @max-[480px]:[&_[data-ship-label]]:hidden">
-          {actions}
-          {task.kind === 'session' && <SessionUsage task={task} />}
-          {task.kind === 'session' && <SessionMemory key={task.id} task={task} />}
-          {details && <DetailsButton details={details} task={task} />}
-          <HeaderActions task={task} />
-        </span>
+    <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line pr-2.5 pl-5 text-[13.5px] @max-[760px]:gap-2 @max-[760px]:pl-3.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Breadcrumb task={task} projectName={projectName} workspaceName={workspaceName} />
+        <h1 className="min-w-[min(7ch,50%)] truncate font-medium" title={`${projectName} / ${taskName(task)}`}>
+          <SessionTitle key={task.id} task={task} />
+        </h1>
+        <TaskStatus task={task} status={status} />
       </div>
-      {task.kind !== 'session' && !task.factoryRun && !task.parentTaskId && <div className="mt-2">
-        <TaskMeta task={task} />
-      </div>}
+      {actions && <span className="flex shrink-0 items-center gap-1.5 text-xs @max-[620px]:[&_[data-ship-label]]:sr-only">{actions}</span>}
+      {tabs}
+      <div className="flex shrink-0 items-center gap-0.5">
+        {tools}
+        <DetailsButton details={details} task={task} />
+        {context}
+        <HeaderMenu key={task.id} task={task} browser={browser} />
       </div>
     </header>
   )

@@ -1,0 +1,32 @@
+.rolling-number {
+  position: relative;
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+}
+
+.rolling-number-value {
+  display: inline-flex;
+  line-height: 1.3em;
+  white-space: pre;
+}
+
+.rolling-number-digit {
+  height: 1.3em;
+  overflow: clip;
+}
+
+.rolling-number-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.rolling-number [data-character]::before {
+  content: attr(data-character);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rolling-number-strip {
+    transition: none;
+  }
+}

@@ -29,11 +29,11 @@ test('review gives Pierre the full width, with per-file viewed state and a prese
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('/tests/e2e/fixture/?scenario=review')
   const output = page.getByRole('region', { name: 'Output', exact: true })
-  await expect(output.getByText('system', { exact: true })).toBeVisible()
+  await expect(output.getByText(/Keep existing keyboard shortcuts working\./)).toBeVisible()
   // The prompt opens the transcript instead of taking a fixed band above it.
   const prompt = output.getByRole('region', { name: 'Task prompt' })
   await expect(prompt).toContainText('Keep the task list readable')
-  expect((await prompt.boundingBox())!.y).toBeLessThan((await output.getByText('system', { exact: true }).boundingBox())!.y)
+  expect((await prompt.boundingBox())!.y).toBeLessThan((await output.getByText(/Keep existing keyboard shortcuts working\./).boundingBox())!.y)
   await page.getByRole('textbox', { name: 'Message to agent' }).fill('Keep this draft while reviewing')
   await page.getByRole('tab', { name: /^Changes/ }).click()
   const review = page.getByRole('region', { name: 'Code changes' })

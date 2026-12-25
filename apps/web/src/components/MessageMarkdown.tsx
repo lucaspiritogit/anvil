@@ -1,150 +1,20 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
+import './transcript/transcript.css'
+import { CodeBlock } from './transcript/CodeBlock'
+import { advanceMarkdown, closeOpenInline, emptyMarkdownStream, type Block } from './transcript/markdown-blocks'
+import { useInkFade, useStreamedText } from './transcript/use-streamed-text'
 import { cn } from '../ui'
 import { parseFileLink, type ParsedFileLink } from './file-links'
 import { localhostLink, openPortOnThisComputer } from '../state/ports'
 import { useStore } from '../state/store'
 import { showToast } from '../state/toasts'
 
-type Block =
-  | { kind: 'paragraph'; text: string }
-  | { kind: 'heading'; level: number; text: string }
-  | { kind: 'code'; language: string; text: string }
-  | { kind: 'quote'; blocks: Block[] }
-  | { kind: 'list'; ordered: boolean; start: number; items: Block[][] }
-  | { kind: 'table'; header: string[]; align: Array<'left' | 'center' | 'right' | null>; rows: string[][] }
-  | { kind: 'rule' }
-
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)/
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
-const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/
-const QUOTE = /^ {0,3}>\s?/
-const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])\s+(.*)$/
-const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
-
-function splitRow(line: string): string[] {
-  let row = line.trim()
-  if (row.startsWith('|')) row = row.slice(1)
-  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1)
-  const cells: string[] = []
-  let current = ''
-  for (let index = 0; index < row.length; index++) {
-    const char = row[index]
-    if (char === '\\' && row[index + 1] === '|') {
-      current += '|'
-      index++
-    } else if (char === '|') {
-      cells.push(current.trim())
-      current = ''
-    } else current += char
-  }
-  cells.push(current.trim())
-  return cells
-}
-
-function startsBlock(line: string, next: string | undefined): boolean {
-  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || LIST_ITEM.test(line)
-    || (line.includes('|') && next !== undefined && TABLE_SEPARATOR.test(next) && next.includes('-'))
-}
-
-function parseBlocks(source: string): Block[] {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const blocks: Block[] = []
-  let index = 0
-  while (index < lines.length) {
-    const line = lines[index]
-    if (!line.trim()) {
-      index++
-      continue
-    }
-    const fence = FENCE.exec(line)
-    if (fence) {
-      const marker = fence[1]
-      const body: string[] = []
-      index++
-      while (index < lines.length && !lines[index].trimStart().startsWith(marker)) body.push(lines[index++])
-      index++
-      blocks.push({ kind: 'code', language: fence[2], text: body.join('\n') })
-      continue
-    }
-    const heading = HEADING.exec(line)
-    if (heading) {
-      blocks.push({ kind: 'heading', level: heading[1].length, text: heading[2] })
-      index++
-      continue
-    }
-    if (RULE.test(line)) {
-      blocks.push({ kind: 'rule' })
-      index++
-      continue
-    }
-    if (QUOTE.test(line)) {
-      const body: string[] = []
-      while (index < lines.length && lines[index].trim() && QUOTE.test(lines[index])) body.push(lines[index++].replace(QUOTE, ''))
-      blocks.push({ kind: 'quote', blocks: parseBlocks(body.join('\n')) })
-      continue
-    }
-    const next = lines[index + 1]
-    if (line.includes('|') && next !== undefined && TABLE_SEPARATOR.test(next) && next.includes('-')) {
-      const header = splitRow(line)
-      const align = splitRow(next).map((cell) => {
-        const left = cell.startsWith(':')
-        const right = cell.endsWith(':')
-        return left && right ? 'center' : right ? 'right' : left ? 'left' : null
-      })
-      const rows: string[][] = []
-      index += 2
-      while (index < lines.length && lines[index].trim() && lines[index].includes('|')) rows.push(splitRow(lines[index++]))
-      blocks.push({ kind: 'table', header, align, rows })
-      continue
-    }
-    const item = LIST_ITEM.exec(line)
-    if (item) {
-      const ordered = /\d/.test(item[2])
-      const baseIndent = item[1].length
-      const items: string[][] = []
-      while (index < lines.length) {
-        const current = lines[index]
-        const match = LIST_ITEM.exec(current)
-        if (match && match[1].length <= baseIndent + 1 && /\d/.test(match[2]) === ordered) {
-          items.push([match[3]])
-          index++
-          continue
-        }
-        if (!current.trim()) {
-          const following = lines[index + 1]
-          if (following !== undefined && /^\s{2,}\S/.test(following)) {
-            items[items.length - 1].push('')
-            index++
-            continue
-          }
-          break
-        }
-        if (/^\s{2,}\S/.test(current) || (!match && !startsBlock(current, lines[index + 1]))) {
-          items[items.length - 1].push(current.replace(/^\s{1,4}/, ''))
-          index++
-          continue
-        }
-        break
-      }
-      blocks.push({ kind: 'list', ordered, start: ordered ? Number.parseInt(item[2], 10) : 1, items: items.map((body) => parseBlocks(body.join('\n'))) })
-      continue
-    }
-    const body: string[] = [line]
-    index++
-    while (index < lines.length && lines[index].trim() && !startsBlock(lines[index], lines[index + 1])) body.push(lines[index++])
-    blocks.push({ kind: 'paragraph', text: body.join('\n') })
-  }
-  return blocks
-}
-
 const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(!?)\[([^\]\n]+)\]\(\s*(?:<([^>\n]+)>|([^)\s>]+))(?:\s+"[^"]*")?\s*\)|<?((?:https?:\/\/|file:\/\/)[^\s<>]*[^\s<>.,;:!?"')\]])>?|\\([\\`*_{}[\]()#+\-.!|~>])/g
 
 function isLocalPath(url: string): boolean {
   return !url.startsWith('#') && !url.startsWith('//') && (!/^[a-z][a-z0-9+.-]*:/i.test(url) || /^([A-Za-z]:[\\/]|file:\/\/)/i.test(url))
 }
-
-const LOCAL_IMAGE_LINE = /^[ \t]*!\[[^\]\n]*\]\(\s*<?(?!(?:https?|mailto|data):)[^)\n]*\)[ \t]*$/gim
 
 function safeHref(url: string): string | null {
   return /^(https?:|mailto:)/i.test(url) ? url : null
@@ -182,7 +52,7 @@ function ChatLink({ href, children }: { href: string; children: ReactNode }): JS
     })
   }
   return <a href={href} target="_blank" rel="noreferrer" onClick={open}
-    className="text-ember-400 underline decoration-ember-800 underline-offset-2 hover:text-ember-300 [overflow-wrap:anywhere]">{children}</a>
+    className="md-link">{children}</a>
 }
 
 function FileBadge({ file }: { file: ParsedFileLink }): JSX.Element {
@@ -207,9 +77,9 @@ function FileBadge({ file }: { file: ParsedFileLink }): JSX.Element {
       data-file-badge={file.path}
       title={copied ? `Copied ${file.path}` : `${file.path} · Click to copy path`}
       onClick={copy}
-      className="mx-px inline-flex max-w-full select-text items-center gap-1 align-baseline rounded-sm border border-line-strong bg-overlay px-1.5 py-px font-mono text-[0.86em] leading-[1.35] text-fg transition-colors hover:border-ember-800 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      className="mx-px inline-flex max-w-full select-text items-center gap-1 align-baseline rounded-ui-xs bg-overlay px-1.5 py-px font-mono text-[0.86em] leading-[1.35] text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
     >
-      <Icon icon={copied ? 'check' : file.icon} size={12} className={cn('shrink-0', copied ? 'text-ok' : 'text-ember-400')} />
+      <Icon icon={copied ? 'check' : file.icon} size={12} className={cn('shrink-0', copied ? 'text-ok' : 'text-dim')} />
       <span className="inline-flex min-w-0 items-baseline">
         <span className="min-w-0 truncate">{file.name}</span>
         {file.lines && <span className="shrink-0 text-dim">{file.lines}</span>}
@@ -227,7 +97,7 @@ function renderInline(text: string, keyPrefix = 'i', cwd?: string): ReactNode[] 
     if (start > last) nodes.push(text.slice(last, start))
     const key = `${keyPrefix}-${count++}`
     const [, ticks, code, strong, strongAlt, strike, em, emAlt, bang, label, angleUrl, bareUrl, autolink, escaped] = match
-    if (ticks) nodes.push(<code key={key} className="rounded-sm border border-line bg-raised px-1 py-px font-mono text-[0.88em] text-ember-300">{code.replace(/^ (.+) $/, '$1')}</code>)
+    if (ticks) nodes.push(<code key={key} className="md-inline-code">{code.replace(/^ (.+) $/, '$1')}</code>)
     else if (strong ?? strongAlt) nodes.push(<strong key={key} className="font-semibold text-fg">{renderInline(strong ?? strongAlt, key, cwd)}</strong>)
     else if (strike) nodes.push(<del key={key} className="text-dim">{renderInline(strike, key, cwd)}</del>)
     else if (em ?? emAlt) nodes.push(<em key={key} className="italic">{renderInline(em ?? emAlt, key, cwd)}</em>)
@@ -265,57 +135,67 @@ function splitBreaks(text: string, key: string): ReactNode[] {
   return parts.flatMap((part, index) => index === 0 ? [part] : [<br key={`${key}-${index}`} />, part])
 }
 
-const HEADING_CLASS: Record<number, string> = {
-  1: 'text-[17px] font-semibold',
-  2: 'text-[16px] font-semibold',
-  3: 'text-[15px] font-semibold',
-  4: 'text-[14px] font-medium',
-  5: 'text-[12px] font-medium',
-  6: 'text-[12px] font-medium text-dim'
-}
-
 const ALIGN_CLASS = { left: 'text-left', center: 'text-center', right: 'text-right' }
 
-function renderBlocks(blocks: Block[], keyPrefix: string, cwd?: string): ReactNode[] {
-  return blocks.map((block, index) => {
-    const key = `${keyPrefix}-${index}`
-    switch (block.kind) {
-      case 'paragraph':
-        return <div key={key}>{renderInline(block.text, key, cwd)}</div>
-      case 'heading':
-        return <div key={key} role="heading" aria-level={block.level} className={cn('text-fg', HEADING_CLASS[block.level])}>{renderInline(block.text, key, cwd)}</div>
-      case 'code':
-        return <pre key={key} className="overflow-x-auto rounded-ui-lg border border-line bg-raised px-3.5 py-2.5 font-mono text-[12.5px] leading-5 text-soft whitespace-pre">
-          <code data-language={block.language || undefined}>{block.text}</code>
-        </pre>
-      case 'quote':
-        return <blockquote key={key} className="space-y-1.5 border-l-2 border-line-strong pl-3 text-dim">{renderBlocks(block.blocks, key, cwd)}</blockquote>
-      case 'list': {
-        const Tag = block.ordered ? 'ol' : 'ul'
-        return <Tag key={key} start={block.ordered && block.start !== 1 ? block.start : undefined}
-          className={cn('space-y-1.5 pl-5', block.ordered ? 'list-decimal marker:text-dim' : 'list-disc marker:text-faint')}>
-          {block.items.map((item, itemIndex) => <li key={`${key}-${itemIndex}`} className="space-y-1 pl-0.5">{renderBlocks(item, `${key}-${itemIndex}`, cwd)}</li>)}
-        </Tag>
-      }
-      case 'table':
-        return <div key={key} className="overflow-x-auto">
-          <table className="border-collapse text-[13px]">
-            <thead>
-              <tr>{block.header.map((cell, cellIndex) => <th key={cellIndex} className={cn('border border-line bg-raised px-2 py-1 font-semibold text-fg', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(cell, `${key}-h${cellIndex}`, cwd)}</th>)}</tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rowIndex) => <tr key={rowIndex}>
-                {block.header.map((_, cellIndex) => <td key={cellIndex} className={cn('border border-line px-2 py-1 align-top', ALIGN_CLASS[block.align[cellIndex] ?? 'left'])}>{renderInline(row[cellIndex] ?? '', `${key}-${rowIndex}-${cellIndex}`, cwd)}</td>)}
-              </tr>)}
-            </tbody>
-          </table>
-        </div>
-      case 'rule':
-        return <hr key={key} className="border-0 border-t border-dashed border-line-strong" />
+const BlockView = memo(function BlockView({ block, cwd, live }: { block: Block; cwd?: string; live?: boolean }): JSX.Element {
+  switch (block.kind) {
+    case 'paragraph':
+      return <p>{renderInline(block.text, 'p', cwd)}</p>
+    case 'heading':
+      return <div role="heading" aria-level={block.level} data-level={block.level}>{renderInline(block.text, 'h', cwd)}</div>
+    case 'code':
+      return <CodeBlock code={block.text} language={block.language} open={block.open && !!live} />
+    case 'quote':
+      return <blockquote><Blocks blocks={block.blocks} cwd={cwd} live={live} /></blockquote>
+    case 'list': {
+      const Tag = block.ordered ? 'ol' : 'ul'
+      return <Tag start={block.ordered && block.start !== 1 ? block.start : undefined}>
+        {block.items.map((item, index) => <li key={index} data-task={item.checked === undefined ? undefined : ''}>
+          {item.checked !== undefined && <input type="checkbox" checked={item.checked} disabled readOnly aria-label={item.checked ? 'Done' : 'To do'} />}
+          <Blocks blocks={item.blocks} cwd={cwd} live={live && index === block.items.length - 1} />
+        </li>)}
+      </Tag>
     }
-  })
+    case 'table':
+      return <div className="md-table"><table>
+        <thead>
+          <tr>{block.header.map((cell, index) => <th key={index} className={ALIGN_CLASS[block.align[index] ?? 'left']}>{renderInline(cell, 'c', cwd)}</th>)}</tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row, rowIndex) => <tr key={rowIndex}>
+            {block.header.map((_, index) => <td key={index} className={ALIGN_CLASS[block.align[index] ?? 'left']}>{renderInline(row[index] ?? '', 'c', cwd)}</td>)}
+          </tr>)}
+        </tbody>
+      </table></div>
+    case 'rule':
+      return <hr />
+  }
+})
+
+function Blocks({ blocks, cwd, live }: { blocks: Block[]; cwd?: string; live?: boolean }): JSX.Element {
+  return <>{blocks.map((block, index) => <BlockView key={index} block={block} cwd={cwd} live={live && index === blocks.length - 1} />)}</>
 }
 
-export const MessageMarkdown = memo(function MessageMarkdown({ text, cwd }: { text: string; cwd?: string }): JSX.Element {
-  return <>{renderBlocks(parseBlocks(text.replace(LOCAL_IMAGE_LINE, '')), 'm', cwd)}</>
+const CHUNK_SIZE = 16
+
+const BlockChunk = memo(Blocks, (previous, next) => previous.cwd === next.cwd && previous.live === next.live
+  && previous.blocks.length === next.blocks.length && previous.blocks.every((block, index) => block === next.blocks[index]))
+
+export const MessageMarkdown = memo(function MessageMarkdown({ text, cwd, live = false, fresh = false }: {
+  text: string
+  cwd?: string
+  live?: boolean
+  fresh?: boolean
+}): JSX.Element {
+  const root = useRef<HTMLDivElement>(null)
+  const stream = useRef(emptyMarkdownStream)
+  const shown = useStreamedText(text, live, fresh)
+  stream.current = advanceMarkdown(stream.current, shown)
+  const { settled, tail } = stream.current
+  useInkFade(root, shown.length, live)
+  const blocks = [...settled, ...(live ? closeOpenInline(tail) : tail)]
+  const chunks = Array.from({ length: Math.ceil(blocks.length / CHUNK_SIZE) }, (_, index) => blocks.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE))
+  return <div ref={root} className="md" aria-busy={live || undefined}>
+    {chunks.map((chunk, index) => <BlockChunk key={index} blocks={chunk} cwd={cwd} live={live && index === chunks.length - 1} />)}
+  </div>
 })

@@ -90,7 +90,17 @@ for (const running of [false, true]) {
     await expect(composer.getByRole('combobox')).toHaveCount(0)
     await expect(composer.getByText(/thinking/)).toHaveCount(0)
     const submit = composer.getByRole('button', { name: running ? 'Steer message' : 'Send message' })
-    await expect(submit).toBeDisabled()
+    const stop = composer.getByRole('button', { name: 'Stop task' })
+    if (running) {
+      await expect(stop).toBeEnabled()
+      await expect(submit).toHaveCount(0)
+      await input.fill('Draft')
+      await expect(stop).toBeEnabled()
+      await expect(submit).toBeEnabled()
+    } else {
+      await expect(stop).toHaveCount(0)
+      await expect(submit).toBeDisabled()
+    }
     await expect(submit).toHaveText('')
     await expect(submit).toHaveAttribute('title', /↵/)
     await expect(composer.getByRole('button', { name: 'As new task' })).toHaveCount(0)
@@ -104,7 +114,8 @@ for (const running of [false, true]) {
     await captureSteering(page)
     await input.fill('  Validate the empty state too  ')
     await input.press('Enter')
-    await expect(composer.getByRole('button', { name: running ? 'Steer message' : 'Send message' })).toBeDisabled()
+    if (running) await expect(submit).toHaveCount(0)
+    else await expect(submit).toBeDisabled()
     await expect(input).toHaveValue('')
     expect(await steeringRequests(page)).toEqual([running
       ? { taskId: 'output', message: 'Validate the empty state too', mode: 'steer' }

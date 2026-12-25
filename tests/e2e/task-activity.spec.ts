@@ -16,7 +16,7 @@ async function updateTask(page: Page, patch: Partial<Task>): Promise<void> {
   }, patch)
 }
 
-test('activity streams a dither cursor while waiting and follows thinking, tool calls, results, and messages', async ({ page }, testInfo) => {
+test('activity streams a pulsing dot while waiting and follows thinking, tool calls, results, and messages', async ({ page }, testInfo) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&steering=1&running=1&emptyOutput=1')
   const output = page.getByRole('log', { name: 'Task output' })
   const activity = output.getByRole('status', { name: 'Agent activity' })
@@ -24,8 +24,8 @@ test('activity streams a dither cursor while waiting and follows thinking, tool 
   await expect(activity).toContainText('Step 1')
   await expect(activity).not.toContainText('Working')
   const cursor = activity.locator('[data-stream-cursor]')
-  await expect.poll(() => cursor.evaluate((element) => getComputedStyle(element, '::before').animationName)).toBe('stream-cursor')
-  await expect.poll(() => cursor.evaluate((element) => getComputedStyle(element, '::before').animationIterationCount)).toBe('infinite')
+  await expect.poll(() => cursor.evaluate((element) => getComputedStyle(element).animationName)).toBe('breathe')
+  await expect.poll(() => cursor.evaluate((element) => getComputedStyle(element).animationIterationCount)).toBe('infinite')
   await expect(output.locator('[data-output-category]')).toHaveCount(0)
 
   await emitOutput(page, { id: 'thinking', category: 'thinking', text: 'Checking how the sidebar handles focus' })
@@ -41,7 +41,7 @@ test('activity streams a dither cursor while waiting and follows thinking, tool 
   await emitOutput(page, { id: 'tool-result:shell', category: 'tool_result', text: 'Typecheck passed' })
   await expect(activity).toHaveAttribute('title', 'Processing tool result…')
   await output.locator('[data-event-id="tool-use:shell"]').getByText('Shell', { exact: true }).click()
-  await expect(output.getByText('Typecheck passed', { exact: true })).toBeVisible()
+  await expect(output.getByRole('group', { name: 'Tool output' }).getByText('Typecheck passed', { exact: true })).toBeVisible()
   await emitOutput(page, { id: 'message', category: 'message', text: 'The changes are ready' })
   await expect(activity).toHaveAttribute('title', 'Writing a response…')
   await emitOutput(page, { id: 'message', category: 'message', text: 'The changes are ready for review.' })

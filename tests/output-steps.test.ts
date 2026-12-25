@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
+import { CONTEXT_COMPACTED } from '@anvil/protocol/task-context'
 import type { TaskEvent } from '@anvil/protocol/types'
 import {
-  buildRows, countStepTypes, filterRowsByType, finalResultId, foldContaining, foldLabel, foldStream, rawLines, rowId, rowStepKind, rowStepType, tailLines,
+  buildRows, chainVisibleFrom, CHAIN_KEEP, countStepTypes, filterRowsByType, finalResultId, foldContaining, foldLabel, foldStream, rawLines, rowId, rowStepKind, rowStepType, tailLines, toolName,
   type StreamItem
 } from '../apps/web/src/components/output-steps'
 
@@ -28,18 +29,7 @@ const stream = [
   event('m2', 'message', 'Fixed the export route and added tests.')
 ]
 
-describe('output step folding', () => {
-  test('completed commands group separately, leaving unpaired and failed tools visible', () => {
-    const rows = buildRows([
-      ...tool('a', 'Read\na'), ...tool('b', 'Read\nb'),
-      ...tool('c', 'Bash\nls'), ...tool('d', 'Shell\npwd'),
-      event('e', 'tool_use', 'Shell\nnpm test'), event('tool-result:e', 'error', 'failed'),
-      event('f', 'tool_use', 'Read\nx'), event('g', 'tool_use', 'Read\ny')
-    ])
-    const items = foldStream(rows, { mode: 'focus', open: new Set(['fold:c']) })
-    expect(shape(items)).toEqual(['fold(2 reads)', 'fold(2 commands):open', 'c', 'd', 'e', 'f', 'g'])
-  })
-
+describe('output step chain', () => {
   test('Git commands recorded during automatic commits appear under Shell and count as commands', () => {
     const rows = buildRows([
       event('add', 'system', '$ git add --all', { kind: 'did_not_commit' }),
@@ -52,28 +42,55 @@ describe('output step folding', () => {
     expect(filterRowsByType(rows, new Set(['command'])).map(rowId)).toEqual(['note', 'example'])
   })
 
-  test('Focus folds runs of routine steps into one labelled line and keeps order', () => {
-    const items = foldStream(buildRows(stream), { mode: 'focus', open: new Set() })
-    expect(shape(items)).toEqual(['m1', 'fold(2 reads, 1 thought, 1 search)', 'sh1', 'e1', 'r3', 'm2'])
+  test('Focus keeps every step on the chain and lists steps of one kind on a shared node', () => {
+    expect(shape(foldStream(buildRows(stream), { mode: 'focus', open: new Set() }))).toEqual(['m1', 'r1', 'th1', 'r2', 'g1', 'sh1', 'e1', 'r3', 'm2'])
+    const reads = buildRows([...tool('a', 'Read\nx'), ...tool('b', 'Read\ny'), ...tool('c', 'Bash\nls'), ...tool('d', 'Bash\npwd')])
+    expect(shape(foldStream(reads, { mode: 'focus', open: new Set() }))).toEqual(['fold(2 reads)', 'c', 'd'])
+    expect(shape(foldStream(reads, { mode: 'focus', open: new Set(['group:a']) }))).toEqual(['fold(2 reads):open', 'a', 'b', 'c', 'd'])
   })
 
-  test('fold labels count each kind in order of first appearance', () => {
+  const commands = (count: number, failed: number[] = []) => buildRows(Array.from({ length: count }, (_, index) => failed.includes(index)
+    ? [event(`c${index}`, 'tool_use', 'Bash\nfalse'), event(`tool-result:c${index}`, 'error', 'failed')]
+    : tool(`c${index}`, `Bash\necho ${index}`)).flat())
+
+  test('a long run keeps its latest and failed steps behind an earlier-steps node', () => {
+    const rows = commands(20, [3])
+    const items = foldStream(rows, { mode: 'focus', open: new Set() })
+    expect(shape(items)).toEqual(['fold(3 commands)', 'c3', 'fold(4 commands)', ...Array.from({ length: CHAIN_KEEP }, (_, index) => `c${index + 8}`)])
+    const opened = foldStream(rows, { mode: 'focus', open: new Set(['fold:c0', 'fold:c4']) })
+    expect(shape(opened).filter((key) => !key.startsWith('fold('))).toEqual(rows.map(rowId))
+    expect(foldContaining(items, 'tool-result:c5')).toBe('fold:c4')
+  })
+
+  test('steps a reader can still see are not folded while the chain grows', () => {
+    const before = foldStream(commands(14), { mode: 'focus', open: new Set() })
+    expect(shape(before).slice(0, 2)).toEqual(['fold(2 commands)', 'c2'])
+    const visibleFrom = chainVisibleFrom(before)
+    expect(visibleFrom).toBe('c2')
+    expect(shape(foldStream(commands(30), { mode: 'focus', open: new Set(), visibleFrom })).slice(0, 2)).toEqual(['fold(2 commands)', 'c2'])
+    expect(chainVisibleFrom(foldStream(buildRows([prompt, ...tool('a', 'Read\nx'), ...tool('b', 'Bash\ny')]), { mode: 'focus', open: new Set() }))).toBe('a')
+  })
+
+  test('fold labels count each kind in order of first appearance, with thoughts last', () => {
     const rows = buildRows([...tool('a', 'Read\nx'), ...tool('b', 'Read\ny'), ...tool('c', 'Read\nz'), event('t', 'thinking', 'hmm')])
     expect(foldLabel(rows)).toBe('3 reads, 1 thought')
     expect(foldLabel(buildRows([...tool('g', 'Grep\nx'), ...tool('h', 'Glob\n*.ts')]))).toBe('2 searches')
   })
 
-  test('a single routine step is not folded', () => {
-    const items = foldStream(buildRows([prompt, ...tool('solo', 'Read\nsrc/a.ts'), event('m3', 'message', 'done')]), { mode: 'focus', open: new Set() })
-    expect(shape(items)).toEqual(['m1', 'solo', 'm3'])
+  test('tool calls fold with the steps around them and count thoughts and system events last', () => {
+    const rows = buildRows([event('s', 'system', 'Resumed'), event('t', 'thinking', 'hmm'), ...tool('a', 'mcp__browser__snapshot\nList'), ...tool('b', 'anvil_browser/browser_open\n{}')])
+    expect(foldLabel(rows)).toBe('2 tool calls, 1 thought, 1 system event')
   })
 
-  test('an open fold keeps its summary line and lists its steps in place', () => {
-    const rows = buildRows(stream)
-    const closed = foldStream(rows, { mode: 'focus', open: new Set() })
-    const fold = closed.find((item) => item.type === 'fold')!
-    const opened = foldStream(rows, { mode: 'focus', open: new Set([fold.key]) })
-    expect(shape(opened).slice(0, 6)).toEqual(['m1', 'fold(2 reads, 1 thought, 1 search):open', 'r1', 'th1', 'r2', 'g1'])
+  test('a context compaction splits the run and stays visible', () => {
+    const rows = buildRows([...tool('a', 'Read\nx'), ...tool('b', 'Read\ny'), event('compact', 'system', CONTEXT_COMPACTED), ...tool('c', 'Read\nz'), ...tool('d', 'Read\nw')])
+    expect(shape(foldStream(rows, { mode: 'focus', open: new Set() }))).toEqual(['fold(2 reads)', 'compact', 'fold(2 reads)'])
+  })
+
+  test('MCP names read as a server and a tool', () => {
+    expect(toolName('mcp__browser__take_snapshot')).toEqual({ server: 'Browser', tool: 'take snapshot' })
+    expect(toolName('anvil_issue_tracker/anvil_get_plan')).toEqual({ server: 'Issue tracker', tool: 'get plan' })
+    expect(toolName('TodoWrite')).toEqual({ tool: 'TodoWrite' })
   })
 
   test('All steps shows every row unfolded in time order', () => {
@@ -81,30 +98,21 @@ describe('output step folding', () => {
     expect(shape(foldStream(rows, { mode: 'all', open: new Set() }))).toEqual(rows.map(rowId))
   })
 
-  test('failures, permissions, pending and live tail steps stay visible', () => {
+  test('failed and permission steps keep a node of their own', () => {
     const rows = buildRows([
       ...tool('a', 'Read\nx'),
       event('b', 'tool_use', 'Read\ny'), event('tool-result:b', 'error', 'ENOENT'),
-      ...tool('c', 'Read\nz'),
-      event('d', 'tool_use', 'Read\nw'), event('tool-result:d', 'tool_result', ''),
       ...tool('e', 'Read\nv'),
       event('perm', 'system', 'Allowed tool permission: Read'),
       ...tool('f', 'Read\nu'),
       ...tool('g', 'Read\nt')
     ])
-    expect(shape(foldStream(rows, { mode: 'focus', open: new Set() }))).toEqual(['a', 'b', 'c', 'd', 'e', 'fold(2 reads)'])
-    expect(shape(foldStream(rows, { mode: 'focus', open: new Set(), live: true }))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+    expect(shape(foldStream(rows, { mode: 'focus', open: new Set() }))).toEqual(['a', 'b', 'e', 'fold(2 reads)'])
   })
 
-  test('runs break across crew workers', () => {
+  test('shared nodes break across crew workers', () => {
     const rows = buildRows([...tool('a', 'Read\nx'), ...tool('b', 'Read\ny', 'ok', { workerId: 'w2' }), ...tool('c', 'Read\nz', 'ok', { workerId: 'w2' })])
     expect(shape(foldStream(rows, { mode: 'focus', open: new Set() }))).toEqual(['a', 'fold(2 reads)'])
-  })
-
-  test('foldContaining finds the closed fold that hides an event', () => {
-    const items = foldStream(buildRows(stream), { mode: 'focus', open: new Set() })
-    expect(foldContaining(items, 'tool-result:r2')).toBe('fold:r1')
-    expect(foldContaining(items, 'sh1')).toBeNull()
   })
 })
 

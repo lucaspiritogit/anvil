@@ -5,13 +5,14 @@ import { useStore } from '../state/store'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
+import { SPRING, SPRING_MS } from '../hooks/use-list-motion'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
 import { SidebarTreeList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
 import { SIDEBAR_FILTERS, normalizeSidebarQuery, sidebarTree, type SidebarFilter } from './sidebar-grouping'
 import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
 
-const ICON_BUTTON = 'grid size-8 rounded-ui-lg shrink-0 place-items-center text-dim hover:text-fg hover:bg-hover focus-visible:outline focus-visible:outline-accent'
+const ICON_BUTTON = 'grid size-7 rounded-ui-sm shrink-0 place-items-center text-dim hover:text-fg hover:bg-selected/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent'
 const COLLAPSED_KEY = 'anvil.sidebar.collapsedSessions'
 
 function readCollapsed(): Set<string> {
@@ -23,17 +24,18 @@ function readCollapsed(): Set<string> {
   }
 }
 
-const NAV_ROW = 'flex h-8 w-full shrink-0 items-center gap-2.5 rounded-ui-lg px-2.5 text-left text-[13.5px] text-soft hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:text-faint'
+const NAV_ROW = 'flex h-7 w-full shrink-0 items-center gap-2 rounded-ui-sm px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:text-faint'
+const NAV_IDLE = 'text-soft hover:bg-selected/50 hover:text-fg'
 
 function QuietSearch({ value, onChange }: { value: string; onChange: (value: string) => void }): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
   const [focused, setFocused] = useState(false)
   const engaged = focused || value !== ''
   return (
-    <div className={cn('relative flex h-8 shrink-0 items-center gap-2.5 rounded-ui-lg px-2.5 text-[13.5px]',
-      engaged ? 'bg-raised text-fg ring-1 ring-inset ring-line-strong' : 'text-soft hover:bg-hover hover:text-fg')}>
-      <SidebarGlyph icon="search" size={16} className="pointer-events-none text-dim" />
-      {!engaged && <span aria-hidden="true" className="pointer-events-none absolute left-9">Search</span>}
+    <div className={cn('relative flex h-7 shrink-0 items-center gap-2 rounded-ui-sm px-2 text-[13px]',
+      engaged ? 'bg-selected text-fg' : 'text-soft hover:bg-selected/50 hover:text-fg')}>
+      <SidebarGlyph icon="search" size={15} className="pointer-events-none text-dim" />
+      {!engaged && <span aria-hidden="true" className="pointer-events-none absolute left-[31px]">Search</span>}
       <input
         ref={inputRef}
         type="search"
@@ -51,9 +53,9 @@ function QuietSearch({ value, onChange }: { value: string; onChange: (value: str
           onChange('')
           inputRef.current?.blur()
         }}
-        className={cn('h-8 min-w-0 flex-1 bg-transparent text-fg caret-accent outline-none [&::-webkit-search-cancel-button]:appearance-none', !engaged && 'cursor-pointer')}
+        className={cn('h-7 min-w-0 flex-1 bg-transparent text-fg caret-accent outline-none [&::-webkit-search-cancel-button]:appearance-none', !engaged && 'cursor-pointer')}
       />
-      {!value && <kbd aria-hidden="true" className="font-mono text-[11px] text-faint">{engaged ? 'Esc' : '/'}</kbd>}
+      {!value && <kbd aria-hidden="true" className="font-sans text-[11.5px] text-faint">{engaged ? 'Esc' : '/'}</kbd>}
       {value && (
         <button type="button" className="-mr-1 grid size-6 shrink-0 place-items-center text-dim hover:text-fg" aria-label="Clear search" title="Clear search" onClick={() => { onChange(''); inputRef.current?.focus() }}>
           <SidebarGlyph icon="close" size={13} />
@@ -65,7 +67,7 @@ function QuietSearch({ value, onChange }: { value: string; onChange: (value: str
 
 function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; counts: Record<SidebarFilter, number>; onChange: (filter: SidebarFilter) => void }): JSX.Element {
   return (
-    <div role="tablist" aria-label="Filter sessions and tasks" className="flex min-w-0 shrink-0 gap-0.5 overflow-x-auto px-2 pb-1 pt-3 [scrollbar-width:none]">
+    <div role="tablist" aria-label="Filter sessions and tasks" className="flex min-w-0 shrink-0 gap-0.5 overflow-x-auto px-2 pb-1.5 pt-3 [scrollbar-width:none]">
       {SIDEBAR_FILTERS.filter((option) => option.id !== 'snoozed' || counts.snoozed > 0 || filter === 'snoozed').map((option) => {
         const selected = option.id === filter
         const count = counts[option.id]
@@ -77,13 +79,13 @@ function FilterTabs({ filter, counts, onChange }: { filter: SidebarFilter; count
             aria-selected={selected}
             aria-label={`${option.label} ${count}`}
             className={cn(
-              'flex h-7 shrink-0 items-center gap-1.5 rounded-ui-md px-2 text-[12.5px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
-              selected ? 'bg-hover font-medium text-fg' : 'text-dim hover:bg-raised hover:text-fg'
+              'flex h-6 shrink-0 items-center gap-1.5 rounded-ui-sm px-2 text-[12px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+              selected ? 'bg-selected text-fg' : 'text-dim hover:bg-selected/50 hover:text-fg'
             )}
             onClick={() => onChange(option.id)}
           >
             {option.label}
-            {count > 0 && <span className={cn('font-mono text-[11px] tabular-nums', option.id === 'needs-you' ? 'text-ember-300' : 'text-dim')}>{count}</span>}
+            {count > 0 && option.id !== 'all' && option.id !== 'done' && <span className="tabular-nums text-dim">{count}</span>}
           </button>
         )
       })}
@@ -151,11 +153,12 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
       id="task-sidebar"
       aria-label="Task sidebar"
       className={cn(
-        'flex flex-col w-[304px] min-h-0 bg-void',
+        'relative z-10 flex w-[304px] min-h-0 flex-col bg-void',
         'max-[700px]:fixed max-[700px]:inset-y-0 max-[700px]:left-0 max-[700px]:z-30 max-[700px]:max-w-[calc(100vw-48px)] max-[700px]:shadow-2xl',
-        'transition-transform duration-[180ms] ease-[ease] motion-reduce:transition-none',
+        'transition-transform motion-reduce:transition-none',
         sidebarHidden && '-translate-x-full'
       )}
+      style={{ transitionTimingFunction: SPRING, transitionDuration: `${SPRING_MS}ms` }}
       inert={sidebarHidden}
       aria-hidden={sidebarHidden || undefined}
     >
@@ -166,44 +169,44 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
             type="button"
             aria-label={`${reviewCount} ${reviewCount === 1 ? 'task' : 'tasks'} ready to ship`}
             title={`${reviewCount} ${reviewCount === 1 ? 'task' : 'tasks'} ready to ship. Open the ship queue.`}
-            className="no-drag ml-auto inline-flex h-[18px] shrink-0 items-center gap-1 rounded-ui-sm bg-review px-1.5 font-mono text-[11px] font-semibold text-canvas hover:brightness-110 focus-visible:outline-2 focus-visible:outline-accent"
+            className="no-drag ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-ui-sm px-2 text-[12px] tabular-nums text-soft hover:bg-selected/50 hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onClick={() => { showShipQueue(); if (mobileNavigation) onNavigate() }}
           >
-            <SidebarGlyph icon="review" />
+            <SidebarGlyph icon="review" size={14} className="text-review-text" />
             {reviewCount}
           </button>
         )}
         <button
           ref={mobileNavigation ? mobileNavigationCloseRef : undefined}
-          className={cn(ICON_BUTTON, 'no-drag', reviewCount > 0 ? 'ml-1' : 'ml-auto')}
+          className={cn(ICON_BUTTON, 'no-drag', reviewCount > 0 ? 'ml-0.5' : 'ml-auto')}
           aria-label={mobileNavigation ? 'Close navigation' : 'Collapse sidebar'}
           title={mobileNavigation ? 'Close navigation' : 'Collapse sidebar'}
           aria-controls="task-sidebar"
           aria-expanded={true}
           onClick={mobileNavigation ? onCloseMobileNavigation : toggleSidebar}
         >
-          <SidebarGlyph icon={mobileNavigation ? 'close' : 'collapse'} size={17} />
+          <SidebarGlyph icon={mobileNavigation ? 'close' : 'collapse'} size={15} />
         </button>
       </WindowTitlebar>
 
       <div className="flex shrink-0 flex-col gap-px px-2 pt-1">
-        <button type="button" aria-label="New task" title="New task" disabled={!workspaceId} className={NAV_ROW} onClick={() => navigate(focusTaskComposer)}>
-          <SidebarGlyph icon="compose" size={16} className="text-ember-400" />
+        <button type="button" aria-label="New task" title="New task" disabled={!workspaceId} className={cn(NAV_ROW, NAV_IDLE)} onClick={() => navigate(focusTaskComposer)}>
+          <SidebarGlyph icon="compose" size={15} className="text-dim" />
           <span className="flex-1">New task</span>
-          <kbd aria-hidden="true" className="font-mono text-[11px] text-faint">{IS_MAC ? '⌘N' : 'Ctrl N'}</kbd>
+          <kbd aria-hidden="true" className="font-sans text-[11.5px] text-faint">{IS_MAC ? '⌘N' : 'Ctrl N'}</kbd>
         </button>
         <button type="button" aria-current={view.kind === 'board' ? 'page' : undefined}
-          className={cn(NAV_ROW, view.kind === 'board' && 'bg-hover text-fg')} onClick={() => navigate(() => showBoard())}>
-          <SidebarGlyph icon="board" size={16} className="text-dim" />
+          className={cn(NAV_ROW, view.kind === 'board' ? 'bg-selected text-fg' : NAV_IDLE)} onClick={() => navigate(() => showBoard())}>
+          <SidebarGlyph icon="board" size={15} className="text-dim" />
           Board
         </button>
-        <button type="button" aria-haspopup="dialog" disabled={!workspaceId} className={NAV_ROW} onClick={() => navigate(() => setFactoriesOpen(true))}>
-          <SidebarGlyph icon="factories" size={16} className="text-dim" />
+        <button type="button" aria-haspopup="dialog" disabled={!workspaceId} className={cn(NAV_ROW, NAV_IDLE)} onClick={() => navigate(() => setFactoriesOpen(true))}>
+          <SidebarGlyph icon="factories" size={15} className="text-dim" />
           Factories
         </button>
         <button type="button" aria-current={view.kind === 'analytics' ? 'page' : undefined}
-          className={cn(NAV_ROW, view.kind === 'analytics' && 'bg-hover text-fg')} onClick={() => navigate(showAnalytics)}>
-          <SidebarGlyph icon="analytics" size={16} className="text-dim" />
+          className={cn(NAV_ROW, view.kind === 'analytics' ? 'bg-selected text-fg' : NAV_IDLE)} onClick={() => navigate(showAnalytics)}>
+          <SidebarGlyph icon="analytics" size={15} className="text-dim" />
           Analytics
         </button>
         <QuietSearch key={workspaceId} value={search} onChange={setSearch} />
@@ -213,6 +216,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
       <nav aria-label="Sessions and tasks" className="flex min-h-0 flex-1 flex-col">
         <SidebarTreeList
           tree={tree}
+          scope={`${workspaceId} ${filter} ${query}`}
           onNewSession={workspaceId ? () => navigate(openNewSession) : undefined}
           narrowing={Boolean(query) || filter !== 'all'}
           collapsed={collapsed}
@@ -225,8 +229,8 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
       </nav>
 
       <div className="shrink-0 px-2 pt-1">
-        <button type="button" className={NAV_ROW} onClick={() => navigate(() => setSettingsOpen(true))}>
-          <SidebarGlyph icon="settings" size={16} className="text-dim" />
+        <button type="button" className={cn(NAV_ROW, NAV_IDLE)} onClick={() => navigate(() => setSettingsOpen(true))}>
+          <SidebarGlyph icon="settings" size={15} className="text-dim" />
           Settings
         </button>
       </div>

@@ -26,7 +26,7 @@ export function ConversationBranch(props: Props) {
   </>
 }
 
-function BranchDialog({ task, sequence, checkpointId, hasSnapshot, close }: Props & { close(): void }) {
+export function BranchDialog({ task, sequence, checkpointId, hasSnapshot, close }: Props & { close(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const agents = useStore(s => s.agents)
   const [kind, setKind] = useState<ConversationOrigin['kind']>('fork')

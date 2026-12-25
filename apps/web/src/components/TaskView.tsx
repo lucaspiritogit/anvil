@@ -3,15 +3,17 @@ import { BudgetPause } from './RunBudget'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import type { JSX, ReactNode, RefObject } from 'react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { useStore, type TaskPanel } from '../state/store'
-import { btn, cn, toolbar, deliveryTone, ISSUE_STATUS } from '../ui'
+import { btn, cn, deliveryTone } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { SessionRunsButton } from './SessionRunCard'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
-import { TaskHeader } from './TaskHeader'
-import { ConversationBranch, ConversationSource } from './ConversationBranch'
+import { ContextButton, ContextPanel, type ContextCompaction } from './ContextPanel'
+import { HeaderToggle, TaskHeader, TaskTabs, type TaskTab } from './TaskHeader'
+import { ConversationSource } from './ConversationBranch'
 import { TaskDetails } from './TaskDetails'
 import { planProgress } from './task-details'
 import { TaskIssues } from './TaskIssues'
@@ -24,7 +26,7 @@ import { ChatBrowser } from './MessageMarkdown'
 import { SessionOverview } from './SessionOverview'
 import { TaskOutput } from './TaskOutput'
 import { useComposerScreenshots } from '../state/composer-screenshots'
-import { BrowserPane, BrowserToggle, useBrowserPane } from './TaskBrowser'
+import { BrowserPane, useBrowserPane } from './TaskBrowser'
 import { TaskPorts } from './TaskPorts'
 import { ShipButton } from './ShipButton'
 import { useShipTarget } from '../state/ship-target'
@@ -80,7 +82,7 @@ function writePreference(key: string, value: string): void {
   try { window.localStorage.setItem(key, value) } catch {}
 }
 
-const DETAILS_DOCK_QUERY = '(min-width: 1240px)'
+const SIDE_PANEL_DOCK_QUERY = '(min-width: 1240px)'
 
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
@@ -217,6 +219,16 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
     catch (error) { setCompactError(error instanceof Error ? error.message : String(error)) }
     finally { setCompacting(false) }
   }
+  const compaction: ContextCompaction = {
+    visible: Boolean(supportsCompaction && task.sessionId),
+    busy: compactBusy,
+    disabled: task.status === 'running' || compactBusy || task.deliveryStatus === 'finalizing',
+    error: compactError || task.contextCompactionError || '',
+    automatic: settings?.autoCompactContext !== false,
+    threshold: settings?.contextCompactionThreshold ?? 75,
+    danger: Boolean(task.contextCompactionError || /context[._ ]window|context window|context length/i.test(task.error ?? '')),
+    onCompact: () => void compact()
+  }
   const [pullRequestTaskId, setPullRequestTaskId] = useState<string | null>(null)
   const approved = task.deliveryStatus === 'approved'
   const openPullRequest = task.deliveryStatus === 'reviewable' ? task.pullRequest : undefined
@@ -264,12 +276,12 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   // Submission is visible immediately, even while the turn is still stopping.
   const presentation = useMemo(() => taskIssuePresentation(task, snapshot), [task, snapshot])
   const plan = useMemo(() => planProgress(snapshot?.children), [snapshot])
-  const [detailsOpen, setDetailsOpen] = useState(false)
-  const detailsDocked = useMediaQuery(DETAILS_DOCK_QUERY)
-  const toggleDetails = useCallback(() => setDetailsOpen((open) => !open), [])
-  const closeDetails = useCallback(() => setDetailsOpen(false), [])
-  useEffect(() => setDetailsOpen(false), [task.id])
-  useEscape(detailsOpen, closeDetails)
+  const [openPanel, setOpenPanel] = useState<'details' | 'context' | null>(null)
+  const panelDocked = useMediaQuery(SIDE_PANEL_DOCK_QUERY)
+  const togglePanel = (panel: 'details' | 'context'): void => setOpenPanel((open) => open === panel ? null : panel)
+  const closePanel = useCallback(() => setOpenPanel(null), [])
+  useEffect(() => setOpenPanel(null), [task.id])
+  useEscape(openPanel !== null, closePanel)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const wide = useWideLayout(rootRef)
@@ -277,11 +289,14 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const [paneWidth, setPaneWidth] = useState(() => Number(readPreference(CHANGES_WIDTH_KEY)) || 0)
   const split = wide && showsDiff && !paneHidden
   const sidePanel: TaskPanel | null = crewTask ? 'crew' : hasIssues ? 'issues' : null
-  const panels: readonly TaskPanel[] = split
-    ? sidePanel ? ['output', sidePanel] : ['output']
-    : sidePanel ? ['output', 'changes', sidePanel] : ['output', 'changes']
+  const tabs: TaskTab[] = [
+    { panel: 'output' },
+    ...(split ? [] : [{ panel: 'changes' as const, loading: showsDiff && !diff }]),
+    ...(sidePanel ? [{ panel: sidePanel, attention: crewNeeds }] : [])
+  ]
   const visiblePanel = split && activePanel === 'changes' ? 'output' : activePanel
   const browser = useBrowserPane(task.id)
+  const toggleBrowser = (): void => browser.setShown((shown) => !shown)
   const togglePane = (): void => {
     const next = !paneHidden
     setPaneHidden(next)
@@ -311,7 +326,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   )
 
   const session = isSessionTask(task)
-  const showOverview = session && wide && !detailsOpen && !browser.shown
+  const showOverview = session && wide && !openPanel && !browser.shown
   const [overviewOpen, setOverviewOpen] = useState(false)
   const overlayOverview = session && !showOverview && overviewOpen
   const closeOverview = useCallback(() => setOverviewOpen(false), [])
@@ -340,18 +355,17 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         task={task}
         projectName={project?.name ?? 'No project'}
         workspaceName={workspaceName}
-        status={shipping ? (
-          <span className="font-medium text-run">{shipTarget ? `Shipping to ${shipTarget}` : 'Shipping'}</span>
-        ) : presentation ? (
-          <span className={ISSUE_STATUS[presentation.status].tone}>{presentation.label}: {presentation.issue.title}</span>
-        ) : task.deliveryStatus === 'merge_conflict' ? (
-          <span className={cn('font-medium', deliveryTone(task.deliveryStatus))}>Resolving conflicts with {task.mergeConflict?.targetBranch ?? 'the target branch'}</span>
-        ) : worktree && !done && (!task.factoryRun || openPullRequest) ? (
-          <span className={cn('flex items-center gap-1.5', openPullRequest ? 'text-ok' : deliveryTone(task.deliveryStatus))}>
-            {openPullRequest && <Icon icon="p-pr" size={14} aria-hidden="true" />}
-            {openPullRequest ? 'Open PR' : DELIVERY_LABEL[task.deliveryStatus]}
-          </span>
-        ) : undefined}
+        status={shipping ? (shipTarget ? `Shipping to ${shipTarget}` : 'Shipping')
+          : presentation ? `${presentation.label}: ${presentation.issue.title}`
+          : task.deliveryStatus === 'merge_conflict' ? `Resolving conflicts with ${task.mergeConflict?.targetBranch ?? 'the target branch'}`
+          : openPullRequest && worktree ? (
+            <span className="flex items-center gap-1.5 text-ok">
+              <Icon icon="p-pr" size={14} aria-hidden="true" />
+              Open PR
+            </span>
+          ) : worktree && !done && !task.factoryRun && DELIVERY_LABEL[task.deliveryStatus] !== DELIVERY_LABEL.working
+            ? <span className={task.deliveryStatus === 'reviewable' ? undefined : deliveryTone(task.deliveryStatus)}>{DELIVERY_LABEL[task.deliveryStatus]}</span>
+          : undefined}
         actions={reviewable ? <>
           {!approved && <ShipChecks task={task} />}
           <ShipButton
@@ -360,7 +374,21 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
             onOpenPullRequest={worktree && !approved ? () => setPullRequestTaskId(task.id) : undefined}
           />
         </> : undefined}
-        details={{ open: detailsOpen, plan, onToggle: toggleDetails }}
+        tabs={<TaskTabs task={task} tabs={tabs} selected={visiblePanel} onSelect={setActivePanel} />}
+        tools={<>
+          {wide && showsDiff && <HeaderToggle icon="columns-2" label={split ? 'Hide changes' : 'Changes beside output'} pressed={split} onClick={togglePane} />}
+          {session && !showOverview && <SessionRunsButton sessionId={task.id} open={overviewOpen} onToggle={() => setOverviewOpen((open) => !open)} />}
+          <TaskPorts taskId={task.id}
+            onOpenBrowser={window.anvil.browser.navigate ? (url) => {
+              browser.setShown(true)
+              void window.anvil.browser.navigate?.({ taskId: task.id, action: 'open', url }).catch((error: unknown) => console.warn('Could not open the task browser:', error))
+            } : undefined} />
+          {browser.available && (browser.shown || browser.state.open) && <HeaderToggle icon={FEATURE_ICON.browser} label={browser.shown ? 'Hide browser' : 'Show browser'}
+            pressed={browser.shown} badge={browser.state.open} onClick={toggleBrowser} />}
+        </>}
+        browser={browser.available ? { shown: browser.shown, onToggle: toggleBrowser } : undefined}
+        context={<ContextButton task={task} compaction={compaction} open={openPanel === 'context'} onToggle={() => togglePanel('context')} />}
+        details={{ open: openPanel === 'details', plan, onToggle: () => togglePanel('details') }}
       />
 
       {(task.error || task.deliveryError) && !(task.error || task.deliveryError)?.startsWith('Budget paused') &&
@@ -372,61 +400,6 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       <div className="relative flex flex-1 min-h-0 min-w-0">
       <div className="flex flex-1 min-h-0 min-w-0 flex-col">
-      <div className="flex min-w-0 shrink-0 items-center gap-1 border-b border-line px-3 pb-2 @max-[760px]:gap-0 @max-[760px]:px-2" role="tablist" aria-label="Task panels">
-        {panels.map((panel) => {
-          const selected = visiblePanel === panel
-          return (
-            <button
-              key={panel}
-              role="tab"
-              id={`task-tab-${panel}`}
-              aria-controls={`task-panel-${panel}`}
-              aria-selected={selected}
-              className={cn(
-                'relative flex min-w-0 items-center gap-1.5 rounded-ui-md px-2.5 py-1.5 text-[13px] font-medium focus-visible:outline focus-visible:outline-accent @max-[760px]:flex-1 @max-[760px]:justify-center @max-[760px]:gap-1 @max-[760px]:px-1',
-                selected ? 'bg-hover text-fg' : 'text-dim hover:bg-raised hover:text-fg'
-              )}
-              onClick={() => setActivePanel(panel)}
-            >
-              {panel === 'output' && 'Output'}
-              {panel === 'issues' && 'Issues'}
-              {panel === 'crew' && <>
-                Crew{' '}
-                {crewNeeds > 0 && <span className="font-mono text-[11px] font-normal tabular-nums text-warn">{crewNeeds}</span>}
-              </>}
-              {panel === 'changes' && <>
-                Changes{' '}
-                <span className="font-mono text-[11px] font-normal tabular-nums text-dim">{showsDiff && !diff ? 'Loading…' : task.filesChanged}</span>
-                {(!showsDiff || diff) && task.filesChanged > 0 && <>{' '}<span className="font-mono text-[11px] font-normal tabular-nums">
-                  <span className="text-ok">+{task.additions}</span> <span className="text-danger">−{task.deletions}</span>
-                </span></>}
-              </>}
-            </button>
-          )
-        })}
-        {wide && showsDiff && <button
-          type="button"
-          className={cn(toolbar.toggle, 'ml-auto self-center')}
-          aria-pressed={split}
-          title={split ? 'Show changes as a tab' : 'Show changes beside the output'}
-          onClick={togglePane}
-        >
-          <Icon icon="p-diff" size={14} aria-hidden="true" />
-          {split ? 'Hide changes' : 'Changes beside output'}
-        </button>}
-        <div className={cn('flex items-center gap-1.5 self-center', !(wide && showsDiff) && 'ml-auto')}>
-          {session && !showOverview && <SessionRunsButton sessionId={task.id} open={overviewOpen} onToggle={() => setOverviewOpen((open) => !open)} />}
-          <ConversationBranch task={task} />
-          <TaskPorts taskId={task.id}
-            onOpenBrowser={window.anvil.browser.navigate ? (url) => {
-              browser.setShown(true)
-              void window.anvil.browser.navigate?.({ taskId: task.id, action: 'open', url }).catch((error: unknown) => console.warn('Could not open the task browser:', error))
-            } : undefined} />
-          {browser.available && <BrowserToggle shown={browser.shown} open={browser.state.open}
-            onToggle={() => browser.setShown((value) => !value)} />}
-        </div>
-      </div>
-
       <div className="relative flex flex-1 min-h-0 min-w-0 flex-col">
       <div className="relative flex flex-1 min-h-0 min-w-0" style={floating && visiblePanel !== 'output' ? { paddingBottom: composerHeight } : undefined}>
         {hasIssues && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
@@ -453,17 +426,6 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           notes={pending}
           onRemoveNote={(id) => void removeComment(task.id, id)}
           onSent={() => void loadComments(task.id)}
-          contextControl={{
-            compactVisible: Boolean(supportsCompaction && task.sessionId),
-            busy: compactBusy,
-            disabled: task.status === 'running' || compactBusy || task.deliveryStatus === 'finalizing',
-            error: compactError,
-            contextUsed: task.contextUsed,
-            contextSize: task.contextSize,
-            warningThreshold: settings?.contextCompactionThreshold,
-            danger: Boolean(task.contextCompactionError || /context[._ ]window|context window|context length/i.test(task.error ?? '')),
-            onCompact: () => void compact()
-          }}
         />
       </div> : <ArchivedSession key={task.id} taskId={task.id} />}
       </div>
@@ -473,9 +435,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeOverview} />
         <SessionOverview task={task} onClose={closeOverview} />
       </>}
-      {detailsOpen && !detailsDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeDetails} />}
-      {detailsOpen && <TaskDetails task={task} snapshot={snapshot} docked={detailsDocked} onClose={closeDetails}
-        onOpenChanges={showsDiff ? () => { if (!split) setActivePanel('changes'); if (!detailsDocked) closeDetails() } : undefined} />}
+      {openPanel && !panelDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closePanel} />}
+      {openPanel === 'details' && <TaskDetails task={task} projectName={project?.name ?? 'No project'} snapshot={snapshot} docked={panelDocked} onClose={closePanel}
+        onOpenChanges={showsDiff ? () => { if (!split) setActivePanel('changes'); if (!panelDocked) closePanel() } : undefined} />}
+      {openPanel === 'context' && <ContextPanel key={task.id} task={task} compaction={compaction} docked={panelDocked} onClose={closePanel} />}
       </div>
       </div>
       {split && <>

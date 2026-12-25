@@ -14,6 +14,7 @@ import { Toaster } from './components/Toaster'
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { UpdateNotifier } from './components/UpdateNotifier'
 import { AgentUpdateNotifier } from './components/AgentUpdateNotifier'
+import { motionReduced, SPRING, SPRING_MS } from './hooks/use-list-motion'
 import { matchesAccelerator, isTerminalShortcut } from './keys'
 import { cn } from './ui'
 import { useStore } from './state/store'
@@ -49,6 +50,7 @@ export function App(): JSX.Element {
     return task && task.projectId === s.activeProjectId && task.checkoutMode !== 'local' && task.branchName ? task : undefined
   })
   const workspaceRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const mobileNavigationButtonRef = useRef<HTMLButtonElement>(null)
   const mobileNavigationCloseRef = useRef<HTMLButtonElement>(null)
   const fontSize = useStore((s) => s.settings?.fontSize)
@@ -199,6 +201,24 @@ export function App(): JSX.Element {
     }
   }, [sidebarCollapsed])
 
+  useLayoutEffect(() => useStore.subscribe((state, before) => {
+    if (state.sidebarCollapsed === before.sidebarCollapsed || mobileNavigation || motionReduced()) return
+    const tabs = document.querySelector<HTMLElement>('nav[aria-label="Open tabs"]')
+    const center = (element: HTMLElement): number => element.getBoundingClientRect().left + element.offsetWidth * scale / 2
+    const scale = normalizeFontSize(state.settings?.fontSize) / DEFAULT_FONT_SIZE
+    const targets = [
+      ...(panelRef.current ? [{ element: panelRef.current, position: center }] : []),
+      ...(tabs ? [{ element: tabs, position: (element: HTMLElement) => element.getBoundingClientRect().left }] : [])
+    ].map((target) => ({ ...target, from: target.position(target.element) }))
+    window.requestAnimationFrame(() => {
+      for (const { element, position, from } of targets) {
+        element.getAnimations().forEach((animation) => animation.cancel())
+        const shift = (from - position(element)) / scale
+        element.animate({ transform: [`translateX(${shift}px)`, 'none'] }, { duration: SPRING_MS, easing: SPRING })
+      }
+    })
+  }), [mobileNavigation])
+
   // F1 is captured separately so dialogs and terminal widgets that contain
   // their own key events cannot allow the browser help action to escape.
   useEffect(() => {
@@ -313,13 +333,11 @@ export function App(): JSX.Element {
 
   if (!ready) return <AppSkeleton />
 
-  // Collapsing closes the grid column while the sidebar slides out behind it,
-  // so the workspace grows in step with the panel leaving.
   return (
     <>
       <div
         className={cn(
-          'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden bg-void transition-[grid-template-columns] duration-[180ms] ease-[ease] motion-reduce:transition-none',
+          'relative isolate grid h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden bg-void',
           sidebarCollapsed
             ? 'grid-cols-[0_1fr] max-[700px]:grid-cols-1'
             : 'grid-cols-[304px_1fr] max-[700px]:grid-cols-1'
@@ -348,7 +366,7 @@ export function App(): JSX.Element {
           <WorkspaceBar mobileNavigation={mobileNavigation} navigationOpen={mobileNavigation && mobileNavigationOpen}
             navigationHidden={mobileNavigation || sidebarCollapsed} navigationButtonRef={mobileNavigationButtonRef} onToggleNavigation={toggleNavigation}
             terminalOpen={terminalOpen} terminal={terminalCreated ? terminalSummary : null} onToggleTerminal={toggleTerminal} />
-          <div className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} /></div>
+          <div ref={panelRef} className="min-h-0 min-w-0 flex-1"><Workspace key={workspaceId} /></div>
           {terminalCreated && <TerminalDock key={`${workspaceId}:${projectId ?? ''}`} projectId={projectId ?? undefined}
             projectName={projectId ? activeProject?.name ?? 'project' : '~'} task={terminalTask} open={terminalOpen}
             onCollapse={() => setTerminalOpen(false)} onSummary={setTerminalSummary}
