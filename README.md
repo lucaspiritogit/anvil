@@ -231,8 +231,9 @@ phone also switches it on your other clients.
 
 ### Terminal app
 
-`anvil-tui` is a client for the same server that runs in a terminal. It shows your
-tasks, the chain of commands and edits behind each reply, changes and context use.
+`anvil-tui` runs Anvil in a terminal. It shows your tasks, the chain of commands and
+edits behind each reply, changes and context use. You do not need the Anvil app,
+Node.js or a copy of this repository.
 
 Install it with [Rust](https://rustup.rs) 1.94 or later and a C compiler (on macOS,
 run `xcode-select --install`):
@@ -241,17 +242,49 @@ run `xcode-select --install`):
 cargo install --locked --git https://github.com/lucaspiritogit/anvil anvil-tui
 ```
 
-This puts `anvil-tui` in `~/.cargo/bin`. Run the same command again to update it,
-or `cargo uninstall anvil-tui` to remove it. With Anvil open, or `npm run serve`
-running:
+Then run it in the folder of a project:
 
 ```sh
 anvil-tui
+```
+
+If an Anvil server is already running on this computer, for example because the app is
+open, `anvil-tui` uses it. If not, it asks before it downloads the self-contained server
+(about 66 MB) from [Releases](https://github.com/lucaspiritogit/anvil/releases), checks
+it against `SHA256SUMS.txt` and installs it in `~/.anvil-composer/server`. Server
+downloads exist for macOS and for Linux x64. When it starts the server again later, it
+offers each newer version once.
+
+On the first run, add your project, press `s` to sign in to a provider and `Ctrl+N` to
+start a task. Codex, Claude Code and Antigravity need their own command-line tool, and
+`anvil-tui` tells you when one is missing. Press `F1` for the keys and `Ctrl+P` for all
+commands. One of them opens Anvil in the browser for everything the terminal app does
+not cover.
+
+The server shares its tasks with the Anvil app and keeps running after you quit, so
+tasks continue. Check or stop it with:
+
+```sh
+anvil-tui status
+anvil-tui stop
+```
+
+To use a server on another computer:
+
+```sh
 anvil-tui --server https://your-machine.your-tailnet.ts.net
 ```
 
-Press `F1` for the keys and `Ctrl+P` for all commands. From a clone of this
-repository, `npm run tui` builds and starts it without installing.
+Run the install command again to update the terminal app. To remove it and its server
+but keep your tasks and settings:
+
+```sh
+anvil-tui stop
+cargo uninstall anvil-tui
+rm -rf ~/.anvil-composer/server
+```
+
+From a clone of this repository, `npm run tui` builds and starts it without installing.
 
 ### Connecting a subscription account on a remote server
 

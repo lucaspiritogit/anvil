@@ -143,3 +143,38 @@ fn draws_at_any_size() {
         }
     }
 }
+
+#[test]
+fn masks_an_api_key_and_leaves_it_out_of_the_composer() {
+    let mut app = app();
+    app.agents[0].id = "openrouter".into();
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    app.receive(Msg::Input(Event::Paste("sk-secret\n".into())));
+    let shown = screen(&mut app, 80, 24).join("\n");
+    assert!(shown.contains("❯ •••••••••") && !shown.contains("secret"), "{shown}");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Enter);
+    assert!(screen(&mut app, 80, 24).join("\n").contains("Paste the API key"));
+    assert!(app.sent.is_empty() && app.drafts.is_empty() && app.copied.is_none());
+}
+
+#[test]
+fn guides_the_first_run_at_every_size() {
+    let mut app = app();
+    app.tasks.clear();
+    app.world.projects.clear();
+    app.here = Some(("/work/site".into(), true));
+    app.list_changed();
+    for (width, height) in [(30, 8), (80, 24), (120, 40)] {
+        screen(&mut app, width, height);
+    }
+    assert!(screen(&mut app, 80, 24).join("\n").contains("add site as a project"));
+    press(&mut app, KeyCode::Char('n'));
+    let shown = screen(&mut app, 80, 24).join("\n");
+    assert!(shown.contains("Add this folder as a project?") && shown.contains("/work/site"), "{shown}");
+    for (width, height) in [(30, 8), (31, 9), (200, 50)] {
+        screen(&mut app, width, height);
+    }
+}

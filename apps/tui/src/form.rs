@@ -10,6 +10,7 @@ pub const AGENT: usize = 1;
 pub const MODEL: usize = 2;
 pub const EFFORT: usize = 3;
 pub const PROMPT: usize = 4;
+pub const NO_REPOSITORY: &str = "Not a Git repository yet. Press Ctrl+G to run git init there and start.";
 
 pub struct Form {
     pub project: String,
@@ -50,18 +51,23 @@ impl App {
         if self.form.is_some() {
             return;
         }
+        if self.world.projects.is_empty() {
+            return self.add_project();
+        }
         let known = |id: &String| self.world.projects.iter().any(|project| project.id == *id);
-        let project = [self.open_task().and_then(|task| task.project_id.clone()), self.world.preferences.last_project_id.clone()]
+        let inside = |path: &str| self.here.as_ref().is_some_and(|(here, _)| here == path);
+        let here = self.world.projects.iter().find(|project| inside(&project.path)).map(|project| project.id.clone());
+        let project = [self.open_task().and_then(|task| task.project_id.clone()), here, self.world.preferences.last_project_id.clone()]
             .into_iter()
             .flatten()
             .find(known)
             .or_else(|| self.world.projects.first().map(|project| project.id.clone()));
         let Some(project) = project else {
-            return self.fail("Add a project in the Anvil app first.");
+            return;
         };
         let preferred = &self.world.preferences.composer.agent_id;
         let Some(agent) = self.agent(preferred).or(self.agents.first()).map(|agent| agent.id.clone()) else {
-            return self.fail("No agent is available. Set one up in the Anvil app first.");
+            return self.fail("This Anvil server offers no agents.");
         };
         self.form = Some(Form {
             project,
@@ -135,9 +141,10 @@ impl App {
 
     fn field_choices(&self, field: usize) -> (&'static str, Vec<Choice>) {
         let Some(form) = &self.form else { return ("", Vec::new()) };
+        let add = Choice::new("Add a project…", "", Action::AddProject);
         let choice = |label: &str, id: &str| Choice::new(&crate::text::clean(label), "", Action::Set(field, id.to_string()));
         match field {
-            PROJECT => ("Project", self.world.projects.iter().map(|project| choice(&project.name, &project.id)).collect()),
+            PROJECT => ("Project", self.world.projects.iter().map(|project| choice(&project.name, &project.id)).chain([add]).collect()),
             AGENT => ("Agent", self.agents.iter().map(|agent| choice(&agent.label, &agent.id)).collect()),
             MODEL => match &form.models {
                 Loaded::Ready(models) => ("Model", models.models.iter().map(|id| choice(models.display_by_model.get(id).map_or(id, |display| &display.name), id)).collect()),
@@ -148,6 +155,9 @@ impl App {
     }
 
     pub fn pick_field(&mut self, field: usize) {
+        if field == MODEL && self.form.as_ref().is_some_and(|form| matches!(form.models, Loaded::Failed(_))) {
+            return self.show_accounts();
+        }
         let (title, choices) = self.field_choices(field);
         if !choices.is_empty() {
             self.modal = Some(Modal::Pick(Picker::new(title, choices)));
@@ -170,6 +180,21 @@ impl App {
         let index = values.iter().position(|value| *value == current).map_or(0, |index| (index as isize + delta).rem_euclid(values.len() as isize) as usize);
         let value = values[index].clone();
         self.set_field(field, value);
+    }
+
+    pub fn git_init(&mut self) {
+        let Some(form) = self.form.as_mut().filter(|form| form.error.as_deref() == Some(NO_REPOSITORY)) else { return };
+        form.error = None;
+        form.sending = true;
+        self.client.call::<GitStatus, _>("projects:git-init", Some(json!(form.project)), Wait::Write, |app, result| {
+            app.dirty = true;
+            let Some(form) = &mut app.form else { return };
+            form.sending = false;
+            match result {
+                Ok(_) => app.start_task(),
+                Err(error) => form.error = Some(error),
+            }
+        });
     }
 
     pub fn start_task(&mut self) {
@@ -211,7 +236,7 @@ impl App {
                         return Err("Anvil cannot use Git in this project's folder. Check the project on the computer that runs Anvil.".into());
                     }
                     if !status.is_repository {
-                        return Err("This project is not a Git repository yet. Start its first task from the Anvil app.".into());
+                        return Err(NO_REPOSITORY.into());
                     }
                     let branches: Branches = client.request("projects:branches", Some(json!(project)), Wait::Read)?;
                     if let Some(base) = branches.default_worktree_base {

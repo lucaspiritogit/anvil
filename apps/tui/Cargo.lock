@@ -50,6 +50,7 @@ dependencies = [
  "crossterm",
  "libc",
  "ratatui",
+ "ring",
  "serde",
  "serde_json",
  "signal-hook",

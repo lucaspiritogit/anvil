@@ -1,6 +1,9 @@
+use crate::accounts::{self, Accounts};
 use crate::diff::Changes;
+use crate::folder::Folder;
 use crate::form::Form;
 use crate::history::{Change, Direction, History, LIMIT, PAGE};
+use crate::local::Local;
 use crate::net::{Client, Link, Wait};
 use crate::picker::{Choice, Picker};
 use crate::protocol::{Agent, Branches, Command, Commands, Diff, EventsPage, Project, ServerEvent, Settings, Snapshot, SyncStatus, Task, TaskEvent};
@@ -36,6 +39,10 @@ pub enum Action {
     Palette,
     Help,
     NewTask,
+    AddProject,
+    Accounts,
+    Web,
+    Restart,
     Filter,
     Open(String),
     Tab(Tab),
@@ -77,6 +84,8 @@ pub enum Modal {
     Help(u16),
     Pick(Picker),
     Ship(Ship),
+    Folder(Folder),
+    Accounts(Accounts),
 }
 
 pub struct Ship {
@@ -140,6 +149,10 @@ pub enum ListRow {
 
 pub struct App {
     pub client: Client,
+    pub local: Option<Local>,
+    pub started: bool,
+    pub starting: bool,
+    pub here: Option<(String, bool)>,
     pub theme: Theme,
     pub level: ColorLevel,
     pub syntect: Option<Arc<Syntect>>,
@@ -231,6 +244,10 @@ impl App {
     pub fn new(client: Client, theme: Theme, level: ColorLevel) -> Self {
         Self {
             client,
+            local: None,
+            started: false,
+            starting: false,
+            here: None,
             theme,
             level,
             syntect: None,
@@ -280,6 +297,29 @@ impl App {
         matches!(self.connection, Connection::Online)
     }
 
+    pub fn can_restart(&self) -> bool {
+        self.local.is_some() && matches!(self.connection, Connection::Offline { .. })
+    }
+
+    fn restart(&mut self) {
+        let Some(local) = self.local.clone().filter(|_| self.can_restart() && !self.starting) else { return };
+        self.starting = true;
+        self.client.run(
+            move |_| local.restart(),
+            |app, result| {
+                app.starting = false;
+                app.dirty = true;
+                match result {
+                    Ok(started) => {
+                        app.started |= started;
+                        app.client.reconnect();
+                    }
+                    Err(reason) => app.connection = Connection::Offline { reason, until: Instant::now() },
+                }
+            },
+        );
+    }
+
     pub fn project(&self, id: Option<&str>) -> Option<&Project> {
         self.world.projects.iter().find(|project| Some(&*project.id) == id)
     }
@@ -320,7 +360,11 @@ impl App {
             Link::Online { snapshot, agents } => {
                 self.connection = Connection::Online;
                 self.agents = agents;
+                self.starting = false;
                 self.select_workspace(*snapshot);
+                if self.world.projects.is_empty() && self.modal.is_none() && self.here().is_some_and(|(_, repository)| *repository) {
+                    self.add_project();
+                }
                 if let Some(open) = &mut self.open {
                     open.asked_commands = false;
                     self.load(Direction::Latest);
@@ -381,6 +425,8 @@ impl App {
             }
             ServerEvent::Preferences(change) if change.workspace_id == self.world.workspace.id => self.world.preferences = change.preferences,
             ServerEvent::Settings(change) if change.workspace_id == self.world.workspace.id => self.world.settings = change.settings,
+            ServerEvent::Account(account) => return self.account(account),
+            ServerEvent::Terminal(output) => return self.terminal_output(output),
             ServerEvent::ModelsChanged => {
                 if self.form.is_some() {
                     self.load_models();
@@ -943,6 +989,9 @@ impl App {
 
     pub fn palette(&self) -> Picker {
         let mut choices = vec![Choice::new("New task", "Ctrl+N", Action::NewTask), Choice::new("Filter tasks", "/", Action::Filter)];
+        if self.can_restart() {
+            choices.insert(0, Choice::new("Start the Anvil server", "Ctrl+R", Action::Restart));
+        }
         if let Some(task) = self.open_task() {
             let mut add = |label: &str, hint: &str, action| choices.push(Choice::new(label, hint, action));
             if task.running() {
@@ -976,6 +1025,9 @@ impl App {
                 add("Archive this task", "", Action::Archive);
             }
         }
+        choices.push(Choice::new("Add a project", "p", Action::AddProject));
+        choices.push(Choice::new("Providers and sign-in", "s", Action::Accounts));
+        choices.push(Choice::new("Open Anvil in the browser", "", Action::Web));
         choices.push(Choice::new("Show or hide the task list", "Ctrl+B", Action::Sidebar));
         choices.push(Choice::new(if self.theme.dark { "Use light colours" } else { "Use dark colours" }, "", Action::Theme));
         for workspace in self.world.workspaces.iter().filter(|workspace| workspace.id != self.world.workspace.id) {
@@ -1000,6 +1052,17 @@ impl App {
             (Action::Palette, _) => self.modal = Some(Modal::Pick(self.palette())),
             (Action::Help, _) => self.modal = Some(Modal::Help(0)),
             (Action::NewTask, _) => self.new_task(),
+            (Action::AddProject, _) => self.add_project(),
+            (Action::Accounts, _) => self.show_accounts(),
+            (Action::Web, _) => {
+                let address = self.client.address.clone();
+                if accounts::browse(&address) {
+                    self.say(format!("Opened {address} in the browser."))
+                } else {
+                    self.fail(format!("Could not open a browser. The address is {address}"))
+                }
+            }
+            (Action::Restart, _) => self.restart(),
             (Action::Filter, _) => {
                 self.focus = Focus::List;
                 self.sidebar = true;

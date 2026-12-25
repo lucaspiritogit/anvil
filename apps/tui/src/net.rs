@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::io::{BufRead, BufReader, Read};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 use ureq::AgentBuilder;
@@ -37,6 +38,7 @@ impl Wait {
 pub struct Client {
     pub address: String,
     tx: Sender<Msg>,
+    listener: Arc<OnceLock<thread::Thread>>,
 }
 
 pub enum Link {
@@ -75,7 +77,7 @@ fn status_error(response: ureq::Response) -> String {
 
 impl Client {
     pub fn new(address: String, tx: Sender<Msg>) -> Self {
-        Self { address, tx }
+        Self { address, tx, listener: Arc::default() }
     }
 
     pub fn request<T: DeserializeOwned>(&self, channel: &str, input: Option<Value>, wait: Wait) -> Result<T, String> {
@@ -121,7 +123,7 @@ impl Client {
 
     pub fn listen(&self) {
         let client = self.clone();
-        thread::spawn(move || {
+        let listener = thread::spawn(move || {
             let mut attempt = 0;
             loop {
                 let reason = client.stream(&mut attempt);
@@ -130,9 +132,16 @@ impl Client {
                 if client.tx.send(Msg::Link(Link::Offline { reason, retry })).is_err() {
                     return;
                 }
-                thread::sleep(retry);
+                thread::park_timeout(retry);
             }
         });
+        let _ = self.listener.set(listener.thread().clone());
+    }
+
+    pub fn reconnect(&self) {
+        if let Some(listener) = self.listener.get() {
+            listener.unpark();
+        }
     }
 
     fn stream(&self, attempt: &mut u32) -> String {

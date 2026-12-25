@@ -123,18 +123,35 @@ deleted file mode 100644
 
 const agents = [
   { id: 'codex', label: 'Codex', description: '', command: 'codex', args: [], executionProtocol: 'codex-app-server', supportsSteering: true, supportsCompaction: true },
-  { id: 'claude', label: 'Claude Code', description: '', command: 'claude', args: [], executionProtocol: 'claude-code', supportsSteering: true, supportsCompaction: true }
+  { id: 'claude', label: 'Claude Code', description: '', command: 'claude', args: [], executionProtocol: 'claude-code', supportsSteering: true, supportsCompaction: true },
+  { id: 'antigravity', label: 'Antigravity', description: '', command: 'agy', args: [], executionProtocol: 'antigravity-cli' },
+  { id: 'openrouter', label: 'OpenRouter', description: '', args: [], executionProtocol: 'openrouter' }
 ]
 const models = {
   codex: { models: ['gpt-5.5', 'gpt-5.5-mini'], displayByModel: { 'gpt-5.5': { name: 'GPT-5.5' }, 'gpt-5.5-mini': { name: 'GPT-5.5 mini' } }, reasoningByModel: { 'gpt-5.5': { options: [{ id: 'low', level: 'low' }, { id: 'medium', level: 'medium' }, { id: 'high', level: 'high' }], default: 'medium' } } },
   claude: { models: ['opus', 'sonnet'], displayByModel: {}, reasoningByModel: {} }
 }
 
+const projects = [{ id: 'p1', name: 'Anvil', path: '/work/anvil', createdAt: 1, shipPushes: true, finishOnPush: false }, { id: 'p2', name: 'Workbench', path: '/work/bench', createdAt: 1, shipPushes: false, finishOnPush: false }]
+if (process.env.FAKE_EMPTY) { projects.length = 0; tasks.clear() }
+const folders = { '/home/me/': ['Desktop', 'code', 'notes'], '/home/me/code/': ['anvil', 'anvil-site', 'blog'] }
+const repositories = new Set(projects.map((project) => project.id))
+
+const accounts = new Map()
+const account = (agentId, change = {}) => {
+  const state = { workspaceId: 'w1', agentId, workspaceName: 'Default', status: 'signed-out', accounts: [], busy: false, ...change }
+  accounts.set(agentId, state)
+  emit('accounts:changed', state)
+  return state
+}
+const terminal = { data: '', sequence: 0 }
+const print = (data) => { terminal.data += data; emit('terminals:output', { sessionId: 'pty', data, sequence: ++terminal.sequence }) }
+
 const snapshot = () => ({
-  workspaces: [{ id: 'w1', name: 'Default', createdAt: 1 }, { id: 'w2', name: 'Side', createdAt: 2 }], workspace: { id: 'w1', name: 'Default', createdAt: 1 },
+  workspaces: [{ id: 'w1', name: 'Default', createdAt: 1 }, ...process.env.FAKE_EMPTY ? [] : [{ id: 'w2', name: 'Side', createdAt: 2 }]], workspace: { id: 'w1', name: 'Default', createdAt: 1 },
   settings: { autoCompactContext: true, contextCompactionThreshold: 75 },
   preferences: { composer: { agentId: 'codex', modelsByAgent: { codex: 'gpt-5.5' }, reasoningByAgentModel: { '["codex","gpt-5.5"]': 'high' } }, lastProjectId: 'p1' },
-  projects: [{ id: 'p1', name: 'Anvil', path: '/work/anvil', createdAt: 1, shipPushes: true, finishOnPush: false }, { id: 'p2', name: 'Workbench', path: '/work/bench', createdAt: 1, shipPushes: false, finishOnPush: false }],
+  projects,
   tasks: [...tasks.values()], taskResultNotices: []
 })
 
@@ -180,7 +197,36 @@ const handlers = {
   'tasks:unarchive': (id) => update(id, { settledAt: null }),
   'tasks:compact': (id) => { append(id, event(id, `compact-${sequence}`, 'system', 'Context compacted. Earlier model history was summarized; this log is unchanged.', { ts: Date.now() })); return update(id, { contextUsed: 22_000 }) },
   'tasks:queue:remove': ({ taskId, id }) => update(taskId, { promptQueue: tasks.get(taskId).promptQueue.filter((item) => item.id !== id) }),
-  'projects:git-status': () => ({ isRepository: true, gitAvailable: true, pathExists: true }),
+  'projects:browse': ({ path = '/home/me' }) => ({ path, parent: null, truncated: false, directories: (folders[path] ?? []).map((name) => ({ name, path: path + name, repository: name.startsWith('anvil') })) }),
+  'projects:add': ({ path }) => {
+    if (!path.startsWith('/home/me') && !process.env.FAKE_EMPTY) throw new Error(`ENOENT: no such file or directory, realpath '${path}'`)
+    const project = { id: `p${projects.length + 1}`, name: path.split('/').filter(Boolean).at(-1), path, createdAt: 1 }
+    projects.push(project)
+    if (project.name.includes('anvil')) repositories.add(project.id)
+    emit('projects:changed', projects)
+    return project
+  },
+  'projects:git-init': (id) => { repositories.add(id); return handlers['projects:git-status'](id) },
+  'agents:versions': () => ({ codex: '0.50.0', claude: '2.1.0', antigravity: null }),
+  'accounts:status': ({ agentId }) => accounts.get(agentId) ?? account(agentId),
+  'accounts:connect': ({ agentId, method, apiKey }) => {
+    if (method === 'apiKey') return apiKey === 'bad' ? account(agentId, { status: 'error', message: 'OpenRouter did not accept this key.' }) : account(agentId, { status: 'connected', accounts: ['API key'] })
+    if (method === 'chatgpt') return account(agentId, { status: 'pending', sessionId: 's1', authUrl: 'https://auth.example.com/oauth/authorize?client_id=app&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=abc' })
+    terminal.data = ''
+    setTimeout(() => print('\u001b[2J\u001b[1mOpening browser to sign in…\u001b[0m\r\nIf the browser did not open, visit: '), 100)
+    setTimeout(() => print('https://claude.example.com/oauth/authorize?code=true&state=xyz\r\n\r\nPaste code here if prompted > '), 200)
+    return account(agentId, { status: 'pending', sessionId: 's1', terminalSessionId: 'pty', authAction: 'sign-in' })
+  },
+  'accounts:codex-callback': ({ callbackUrl }) => {
+    if (!callbackUrl.includes('code=')) return { error: 'The address has no sign-in code.' }
+    setTimeout(() => account('codex', { status: 'connected', accounts: ['ChatGPT: someone@example.com (plus)'] }), 100)
+    return {}
+  },
+  'accounts:cancel': ({ agentId }) => account(agentId, { status: 'cancelled' }),
+  'accounts:disconnect': ({ agentId }) => account(agentId),
+  'terminals:attach': () => ({ ...terminal }),
+  'terminals:write': ({ data }) => { print('\r\n'); if (data === 'good\r') account('claude', { status: 'connected', accounts: ['Claude: someone@example.com (max)'] }) },
+  'projects:git-status': (id) => ({ isRepository: repositories.has(id), gitAvailable: true, pathExists: true }),
   'projects:branches': () => ({ currentBranch: 'main', defaultBranch: 'main', defaultWorktreeBase: { name: 'main', ref: 'refs/heads/main' } }),
   'tasks:ship': ({ taskId, push }) => update(taskId, { deliveryStatus: 'approved', shippedCommit: 'd', pushedCommit: push ? 'd' : undefined }),
   'tasks:start': (input) => {

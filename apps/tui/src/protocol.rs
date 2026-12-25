@@ -214,6 +214,8 @@ pub struct Project {
     pub id: String,
     pub name: Text,
     #[serde(default)]
+    pub path: Text,
+    #[serde(default)]
     pub ship_pushes: bool,
     pub ship_branch: Option<Text>,
 }
@@ -353,8 +355,56 @@ pub struct Health {
     pub ready: bool,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub workspace_id: String,
+    pub agent_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub accounts: Vec<Text>,
+    pub message: Option<Text>,
+    pub session_id: Option<String>,
+    pub terminal_session_id: Option<String>,
+    pub auth_url: Option<String>,
+    pub auth_action: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Callback {
+    pub error: Option<Text>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Terminal {
+    pub data: String,
+    pub sequence: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalOutput {
+    pub session_id: String,
+    pub data: String,
+    pub sequence: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Folders {
+    pub path: String,
+    pub directories: Vec<FolderItem>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FolderItem {
+    pub name: String,
+    pub repository: bool,
+}
+
 #[derive(Debug)]
 pub enum ServerEvent {
+    Account(Account),
+    Terminal(TerminalOutput),
     Task(Box<Task>),
     TaskDeleted(String),
     Event(Box<TaskEvent>),
@@ -377,6 +427,8 @@ pub fn decode(channel: &str, payload: &str) -> serde_json::Result<Option<ServerE
         "projects:changed" => ServerEvent::Projects(from_str(payload)?),
         "workspaces:preferences:changed" => ServerEvent::Preferences(from_str(payload)?),
         "settings:changed" => ServerEvent::Settings(from_str(payload)?),
+        "accounts:changed" => ServerEvent::Account(from_str(payload)?),
+        "terminals:output" => ServerEvent::Terminal(from_str(payload)?),
         "agents:models:changed" => ServerEvent::ModelsChanged,
         _ => return Ok(None),
     }))

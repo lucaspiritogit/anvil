@@ -1,11 +1,13 @@
+use crate::accounts::{self, Accounts};
 use crate::app::{Action, App, Click, Connection, Focus, ListRow, Loaded, Modal, Ship, Tab, now};
 use crate::context;
+use crate::folder::Folder;
 use crate::form::{AGENT, EFFORT, MODEL, PROJECT, PROMPT};
 use crate::picker::Picker;
-use crate::protocol::Task;
+use crate::protocol::{Agent, Task};
 use crate::status::{self, Group, Status};
 use crate::steps::Kind;
-use crate::text::{age, duration, first_line, plural};
+use crate::text::{age, clean, duration, first_line, plural};
 use crate::theme::{Theme, fg};
 use crate::view::span;
 use crate::wrap::{Spans, clip, truncate, width, wrap};
@@ -77,7 +79,8 @@ impl App {
         }
         buffer.set_style(area, Style::new().bg(theme.canvas).fg(theme.fg));
         self.wide = area.width >= WIDE;
-        let list_only = !self.wide && (self.open.is_none() || self.focus == Focus::List);
+        let empty = self.open.is_none() && (!self.online() || (self.tasks.is_empty() && !self.filtering));
+        let list_only = !self.wide && !empty && (self.open.is_none() || self.focus == Focus::List);
         let side = match (self.wide, self.sidebar) {
             _ if list_only => area.width,
             (true, true) => SIDEBAR + u16::from(area.width >= 160) * 6,
@@ -135,7 +138,7 @@ impl App {
         if self.rows.is_empty() {
             let text = match self.connection {
                 Connection::Online if !self.filter.is_empty() => "No task matches.",
-                Connection::Online => "No tasks yet. Press n to start one.",
+                Connection::Online => "No tasks yet.",
                 _ => "",
             };
             put(buffer, row(list, 0), vec![span(format!(" {text}"), fg(theme.dim))]);
@@ -196,25 +199,42 @@ impl App {
         let theme = self.theme;
         let room = area.width.saturating_sub(4).min(64);
         let mut lines: Vec<Spans> = vec![vec![span("▟█▙", fg(theme.accent)), span("  Anvil", fg(theme.fg).bold())], Spans::new()];
+        let mut clicks = Vec::new();
         let text = |text: &str, color: Color, lines: &mut Vec<Spans>| lines.extend(wrap(vec![span(text.to_string(), fg(color))], room as usize, &[]));
         match &self.connection {
             Connection::Connecting => text("Connecting…", theme.dim, &mut lines),
             Connection::Offline { reason, .. } => {
                 text(reason, theme.danger.text, &mut lines);
                 lines.push(Spans::new());
-                if crate::address::is_local(&self.client.address) {
-                    text("Start it by opening the Anvil app, or run this in the Anvil folder:", theme.dim, &mut lines);
-                    lines.push(Spans::new());
-                    lines.push(vec![span("  npm run serve", fg(theme.fg).bold())]);
-                    lines.push(Spans::new());
-                    text("To use another server, start with --server <address>.", theme.dim, &mut lines);
+                if self.starting {
+                    text("Starting the Anvil server…", theme.dim, &mut lines);
+                } else if self.can_restart() {
+                    clicks.push((lines.len(), Action::Restart));
+                    lines.push(vec![span("Ctrl+R  ", fg(theme.fg)), span("start the Anvil server again", fg(theme.dim))]);
+                } else if crate::address::is_local(&self.client.address) {
+                    text("Start that server, or run anvil-tui without --server to use the one on this computer.", theme.dim, &mut lines);
                 } else {
                     text("Check that the address is right and that this device is on the same Tailscale network.", theme.dim, &mut lines);
                 }
                 text("Trying again on its own.", theme.faint, &mut lines);
             }
             Connection::Online => {
-                for (key, label) in [("Enter", "open the selected task"), ("Ctrl+N", "start a new task"), ("/", "filter tasks"), ("Ctrl+P", "all commands"), ("F1", "help")] {
+                let add = match self.here() {
+                    Some((path, true)) => format!("add {} as a project", path.rsplit('/').next().unwrap_or(path)),
+                    _ => "add a project".into(),
+                };
+                let mut keys =
+                    vec![("p", add, Action::AddProject), ("s", "sign in to a provider".into(), Action::Accounts), ("Ctrl+N", "start a new task".into(), Action::NewTask)];
+                if self.tasks.is_empty() {
+                    text("Add a project, sign in to a provider, then start a task.", theme.soft, &mut lines);
+                    lines.push(Spans::new());
+                } else {
+                    keys.reverse();
+                    keys.push(("/", "filter tasks".into(), Action::Filter));
+                }
+                keys.extend([("Ctrl+P", "all commands".into(), Action::Palette), ("F1", "help".into(), Action::Help)]);
+                for (key, label, action) in keys {
+                    clicks.push((lines.len(), action));
                     lines.push(vec![span(format!("{key:<8}"), fg(theme.fg)), span(label, fg(theme.dim))]);
                 }
             }
@@ -226,6 +246,12 @@ impl App {
             let y = top + index as u16;
             if y < area.bottom() {
                 put(buffer, Rect { x: left, y, width: room, height: 1 }, line);
+            }
+        }
+        for (index, action) in clicks {
+            let y = top + index as u16;
+            if y < area.bottom() {
+                self.clicks.push((Rect { x: left, y, width: room, height: 1 }, Click::Run(action)));
             }
         }
         if self.toast.is_some() {
@@ -589,6 +615,8 @@ impl App {
         let used = if width(&spans) as u16 + 4 <= area.width { put_right(buffer, area, spans) } else { 0 };
         if offline {
             let text = match &self.connection {
+                Connection::Offline { .. } if self.starting => "Starting the Anvil server…".into(),
+                Connection::Offline { .. } if self.can_restart() => "✗ Not connected. Ctrl+R starts the server.".into(),
                 Connection::Offline { until, .. } => format!("✗ Not connected. Trying again in {}s.", until.saturating_duration_since(Instant::now()).as_secs() + 1),
                 _ => String::new(),
             };
@@ -627,7 +655,8 @@ impl App {
             let mark = if form.focus == field { "▎" } else { " " };
             put(buffer, line, vec![span(mark, fg(theme.accent)), span(format!("{label:<10}"), fg(theme.dim)), span(crate::text::clean(&value).into_owned(), fg(tone))]);
             if form.focus == field {
-                put_right(buffer, line, vec![span("←/→ change · Enter list ", fg(theme.faint))]);
+                let failed = field == MODEL && matches!(form.models, Loaded::Failed(_));
+                put_right(buffer, line, vec![span(if failed { " Enter sign in " } else { " ←/→ change · Enter list " }, fg(theme.faint).bg(theme.selected))]);
             }
             self.clicks.push((line, Click::Field(field)));
         }
@@ -670,6 +699,17 @@ impl App {
                 let (cursor, clicks) = draw_picker(picker, area, buffer, &theme);
                 self.clicks.extend(clicks);
                 Some(cursor)
+            }
+            Modal::Folder(folder) => {
+                let (cursor, clicks) = draw_folder(folder, area, buffer, &theme);
+                self.clicks.extend(clicks);
+                Some(cursor)
+            }
+            Modal::Accounts(accounts) => {
+                let (cursor, clicks) = draw_accounts(accounts, &self.agents, area, buffer, &theme);
+                self.spinning |= accounts.sending || accounts.states.values().any(|account| account.status == "pending");
+                self.clicks.extend(clicks);
+                cursor
             }
             Modal::Ship(ship) => {
                 let task = self.tasks.get(&ship.task)?;
@@ -771,6 +811,174 @@ fn draw_picker(picker: &Picker, area: Rect, buffer: &mut Buffer, theme: &Theme) 
     (Position::new((query.x + used).min(query.right().saturating_sub(1)), query.y), clicks)
 }
 
+fn tail(text: &str, room: usize) -> String {
+    let mut start = text.len();
+    let mut used = 0;
+    for (index, char) in text.char_indices().rev() {
+        used += unicode_width::UnicodeWidthChar::width(char).unwrap_or(0);
+        if used > room {
+            break;
+        }
+        start = index;
+    }
+    text[start..].to_string()
+}
+
+fn draw_input(text: &str, placeholder: &'static str, line: Rect, buffer: &mut Buffer, theme: &Theme) -> Position {
+    let mark = put(buffer, line, vec![span("❯ ", fg(theme.accent))]);
+    let field = Rect { x: line.x + mark, width: line.width.saturating_sub(mark), ..line };
+    let used = put(buffer, field, vec![span(tail(&clean(text), field.width.saturating_sub(1) as usize), fg(theme.fg))]);
+    if text.is_empty() {
+        put(buffer, field, vec![span(placeholder, fg(theme.faint))]);
+    }
+    Position::new(field.x + used, field.y)
+}
+
+fn draw_folder(folder: &Folder, area: Rect, buffer: &mut Buffer, theme: &Theme) -> (Position, Vec<(Rect, Click)>) {
+    let place = dialog(buffer, area, 72, 19, if folder.offered() { "Add this folder as a project?" } else { "Add a project" }, theme);
+    let mut clicks = vec![(area, Click::Submit)];
+    let cursor = draw_input(&folder.path, "Folder of the project", row(place, 0), buffer, theme);
+    let list = Rect { y: place.y + 2, height: place.height.saturating_sub(4), ..place };
+    let matches = folder.matches();
+    let skip = folder.cursor.map_or(0, |cursor| (cursor + 1).saturating_sub(list.height as usize));
+    for (index, (name, repository)) in matches.iter().enumerate().skip(skip).take(list.height as usize) {
+        let line = row(list, (index - skip) as u16);
+        let current = folder.cursor == Some(index);
+        if current {
+            buffer.set_style(line, Style::new().bg(theme.selected));
+        }
+        let used = if *repository { put_right(buffer, line, vec![span(" git ", fg(theme.ok.text))]) } else { 0 };
+        let mark = if current { "▎ " } else { "  " };
+        put(
+            buffer,
+            Rect { width: line.width.saturating_sub(used), ..line },
+            vec![span(mark, fg(theme.accent)), span(format!("{}/", clean(name)), fg(if current { theme.fg } else { theme.soft }))],
+        );
+        clicks.push((line, Click::Choice(index)));
+    }
+    if matches.is_empty() && folder.path.ends_with('/') {
+        put(buffer, row(list, 0), vec![span("  No folders in here.", fg(theme.faint))]);
+    }
+    let foot = match &folder.error {
+        Some(error) => span(format!("✗ {}", first_line(error)), fg(theme.danger.text)),
+        None if folder.sending => span("Adding…", fg(theme.dim)),
+        None if folder.cursor.is_some() => span("Enter or Tab open this folder · Esc close", fg(theme.faint)),
+        None => span("Enter add this folder · Tab complete · ↑/↓ choose · Esc close", fg(theme.faint)),
+    };
+    put(buffer, row(place, place.height.saturating_sub(1)), vec![foot]);
+    (cursor, clicks)
+}
+
+fn account_state(accounts: &Accounts, agent: &Agent, theme: &Theme) -> (&'static str, String, Color) {
+    match accounts.states.get(&agent.id) {
+        _ if accounts.is_missing(&agent.id) => ("✗", "Not installed".into(), theme.danger.text),
+        None => ("◌", "Checking…".into(), theme.dim),
+        Some(account) => match account.status.as_str() {
+            "connected" => ("●", format!("Signed in · {}", account.accounts.iter().map(|account| accounts::discreet(account)).collect::<Vec<_>>().join(", ")), theme.ok.text),
+            "pending" => (spinner(), "Signing in…".into(), theme.run.text),
+            "signed-out" => ("○", "Signed out".into(), theme.dim),
+            "cancelled" => ("○", "Cancelled".into(), theme.dim),
+            _ => ("✗", account.message.as_ref().map_or("Could not read the account".into(), |message| first_line(message).to_string()), theme.danger.text),
+        },
+    }
+}
+
+fn draw_accounts(accounts: &mut Accounts, agents: &[Agent], area: Rect, buffer: &mut Buffer, theme: &Theme) -> (Option<Position>, Vec<(Rect, Click)>) {
+    let open = accounts.open.as_ref().and_then(|open| agents.iter().find(|agent| agent.id == *open));
+    let room = 76.min(area.width.saturating_sub(6)) as usize;
+    let mut lines: Vec<Spans> = Vec::new();
+    let mut choices = Vec::new();
+    let mut input = None;
+    let say = |lines: &mut Vec<Spans>, text: &str, color: Color| lines.extend(wrap(vec![span(clean(text).into_owned(), fg(color))], room, &[]));
+    let mut choose = |lines: &mut Vec<Spans>, current: bool, spans: Spans| {
+        choices.push((lines.len(), current));
+        lines.push([vec![span(if current { "▎ " } else { "  " }, fg(theme.accent))], spans].concat());
+    };
+    let foot = match open {
+        None => {
+            for (index, agent) in agents.iter().enumerate() {
+                let (glyph, state, tone) = account_state(accounts, agent, theme);
+                choose(&mut lines, index == accounts.cursor, vec![span(format!("{glyph} "), fg(tone)), span(format!("{:<13} ", agent.label), fg(theme.fg)), span(state, fg(tone))]);
+            }
+            lines.push(Spans::new());
+            say(&mut lines, "Agents run on the computer that runs Anvil and use these accounts.", theme.faint);
+            "Enter choose · Esc close"
+        }
+        Some(agent) => {
+            let (glyph, state, tone) = account_state(accounts, agent, theme);
+            say(&mut lines, &format!("{glyph} {state}"), tone);
+            if accounts.is_missing(&agent.id) {
+                say(&mut lines, accounts::missing(&agent.id), theme.soft);
+            }
+            lines.push(Spans::new());
+            if let Some(account) = accounts.pending() {
+                let link = accounts.link();
+                if let Some(feed) = &accounts.terminal {
+                    let output = feed.lines();
+                    let keep = (area.height as usize).saturating_sub(16).max(4);
+                    let mut shown = Vec::new();
+                    for line in &output {
+                        say(&mut shown, line, theme.soft);
+                    }
+                    lines.extend(shown.split_off(shown.len().saturating_sub(keep)));
+                    if output.is_empty() {
+                        say(&mut lines, "Waiting for the sign-in to start…", theme.dim);
+                    }
+                } else if let Some(url) = &account.auth_url {
+                    say(&mut lines, "Finish signing in with the browser. If none opened, go to this address:", theme.soft);
+                    say(&mut lines, url, theme.dim);
+                    lines.push(Spans::new());
+                    say(&mut lines, "If the browser is on another computer, paste the last address it shows here.", theme.dim);
+                } else {
+                    say(&mut lines, "Working…", theme.dim);
+                }
+                if accounts.wants_code() {
+                    lines.push(Spans::new());
+                    input = Some((lines.len(), accounts.code.clone(), if account.auth_url.is_some() { "Address from the browser" } else { "Code from the browser" }));
+                    lines.push(Spans::new());
+                }
+                match (link.is_some(), input.is_some()) {
+                    (true, true) => "Enter send · Ctrl+O open the link · Ctrl+Y copy it · Ctrl+X cancel",
+                    (true, false) => "Ctrl+O open the link · Ctrl+Y copy it · Ctrl+X cancel · Esc back",
+                    _ => "Ctrl+X cancel · Esc back",
+                }
+            } else if let Some(key) = &accounts.key {
+                say(&mut lines, "The key goes to the Anvil server, which keeps it with this workspace. It is not shown here.", theme.dim);
+                lines.push(Spans::new());
+                input = Some((lines.len(), "•".repeat(key.chars().count()), "Paste the API key"));
+                lines.push(Spans::new());
+                "Enter save · Ctrl+U clear · Esc back"
+            } else {
+                for (index, (_, label)) in accounts.steps(&agent.id).into_iter().enumerate() {
+                    choose(&mut lines, index == accounts.option, vec![span(label, fg(theme.fg))]);
+                }
+                if accounts.sending { "Working…" } else { "Enter choose · Esc back" }
+            }
+        }
+    };
+    if let Some((note, failed)) = &accounts.note {
+        lines.push(Spans::new());
+        say(&mut lines, note, if *failed { theme.danger.text } else { theme.ok.text });
+    }
+    let title = open.map_or("Providers".to_string(), |agent| agent.label.to_string());
+    let place = dialog(buffer, area, room as u16 + 4, lines.len() as u16 + 6, &title, theme);
+    let body = Rect { height: place.height.saturating_sub(1), ..place };
+    let mut clicks = vec![(area, Click::Submit)];
+    for (index, line) in lines.into_iter().enumerate() {
+        let target = row(body, index as u16);
+        if let Some(choice) = choices.iter().position(|(line, _)| *line == index) {
+            if choices[choice].1 {
+                buffer.set_style(target, Style::new().bg(theme.selected));
+            }
+            clicks.push((target, Click::Choice(choice)));
+        }
+        put(buffer, target, line);
+    }
+    put(buffer, row(place, place.height.saturating_sub(1)), vec![span(foot, fg(theme.faint))]);
+    let cursor = input.map(|(index, text, placeholder)| draw_input(&text, placeholder, row(body, index as u16), buffer, theme));
+    (cursor, clicks)
+}
+
 fn draw_ship(ship: &Ship, task: &Task, area: Rect, buffer: &mut Buffer, theme: &Theme) -> Vec<(Rect, Click)> {
     let room = 64.min(area.width.saturating_sub(6)) as usize;
     let mut lines: Vec<Spans> = Vec::new();
@@ -848,6 +1056,7 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("Ctrl+N", "new task"),
                 ("Ctrl+O", "output, changes, context"),
                 ("Ctrl+B", "show or hide the task list"),
+                ("Ctrl+R", "start the server, when it stopped"),
                 ("Ctrl+X twice", "stop the agent"),
                 ("PgUp PgDn", "scroll"),
                 ("Ctrl+C", "clear the text, or quit"),
@@ -877,7 +1086,17 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("S", "ship the changes"),
             ],
         ),
-        ("Tasks", &[("j k Enter", "choose and open"), ("/", "filter"), ("a", "show archived tasks"), ("Esc", "back to the open task")]),
+        (
+            "Tasks",
+            &[
+                ("j k Enter", "choose and open"),
+                ("/", "filter"),
+                ("p", "add a project"),
+                ("s", "providers and sign-in"),
+                ("a", "show archived tasks"),
+                ("Esc", "back to the open task"),
+            ],
+        ),
         ("Mouse", &[("Click", "open what is under the pointer"), ("Drag", "select and copy text"), ("Shift or Option", "use the terminal's own selection")]),
     ];
     let mut lines = Vec::new();

@@ -40,10 +40,20 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        let first = text.lines().next().unwrap_or("").trim();
         if let Some(modal) = &mut self.modal {
-            if let Modal::Pick(picker) = modal {
-                picker.query.push_str(text.lines().next().unwrap_or(""));
-                picker.search();
+            match modal {
+                Modal::Pick(picker) => {
+                    picker.query.push_str(first);
+                    picker.search();
+                }
+                Modal::Folder(_) => self.folder_text(|path, fresh| if fresh { *path = first.into() } else { path.push_str(first) }),
+                Modal::Accounts(accounts) => {
+                    if let Some(input) = accounts.input() {
+                        input.push_str(first);
+                    }
+                }
+                _ => {}
             }
         } else if let Some(form) = &mut self.form {
             form.focus = PROMPT;
@@ -76,6 +86,7 @@ impl App {
         }
         match key.code {
             KeyCode::Char('n') if control => return self.run(Action::NewTask),
+            KeyCode::Char('r') if control && self.can_restart() => return self.run(Action::Restart),
             KeyCode::Char('b') if control => return self.run(Action::Sidebar),
             KeyCode::Char('o') if control => {
                 let next = match self.open.as_ref().map(|open| open.tab) {
@@ -129,8 +140,15 @@ impl App {
 
     fn modal_key(&mut self, key: KeyEvent) {
         let text = plain(&key);
+        let control = key.modifiers == KeyModifiers::CONTROL;
         if key.code == KeyCode::Esc {
-            self.modal = None;
+            let back = match &mut self.modal {
+                Some(Modal::Accounts(accounts)) => accounts.leave(),
+                _ => false,
+            };
+            if !back {
+                self.modal = None;
+            }
             return;
         }
         match self.modal.as_mut() {
@@ -168,6 +186,53 @@ impl App {
                     }
                 }
             },
+            Some(Modal::Folder(_)) => match key.code {
+                KeyCode::Down => self.folder_step(1),
+                KeyCode::Up => self.folder_step(-1),
+                KeyCode::Tab | KeyCode::Right => self.folder_complete(None),
+                KeyCode::Enter => self.folder_enter(),
+                KeyCode::Char('u') if control => self.folder_text(|path, _| path.clear()),
+                KeyCode::Char('w') if control => self.folder_text(|path, _| path.truncate(crate::folder::split(path.trim_end_matches('/')).0.len())),
+                KeyCode::Backspace => self.folder_text(|path, _| {
+                    path.pop();
+                }),
+                _ => {
+                    if let Some(char) = text {
+                        self.folder_text(|path, _| path.push(char));
+                    }
+                }
+            },
+            Some(Modal::Accounts(accounts)) => {
+                let last = accounts.open.as_ref().map_or(self.agents.len(), |agent| accounts.steps(agent).len()).saturating_sub(1);
+                let place = if accounts.open.is_some() { &mut accounts.option } else { &mut accounts.cursor };
+                match key.code {
+                    KeyCode::Down | KeyCode::Tab => *place = (*place + 1).min(last),
+                    KeyCode::Up | KeyCode::BackTab => *place = place.saturating_sub(1),
+                    KeyCode::Enter => self.accounts_enter(),
+                    KeyCode::Char('o') if control => self.open_account_link(),
+                    KeyCode::Char('y') if control => self.copy_account_link(),
+                    KeyCode::Char('x') if control => self.cancel_account(),
+                    KeyCode::Char('n') if control => {
+                        self.modal = None;
+                        self.new_task();
+                    }
+                    KeyCode::Char('u') if control => {
+                        if let Some(input) = accounts.input() {
+                            input.clear();
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        if let Some(input) = accounts.input() {
+                            input.pop();
+                        }
+                    }
+                    _ => {
+                        if let (Some(input), Some(char)) = (accounts.input(), text) {
+                            input.push(char);
+                        }
+                    }
+                }
+            }
             Some(Modal::Ship(ship)) => match key.code {
                 KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => ship.focus = 1 - ship.focus,
                 KeyCode::Char('p') => self.toggle_push(),
@@ -199,6 +264,7 @@ impl App {
         let Some(form) = &mut self.form else { return };
         let field = form.focus;
         match key.code {
+            KeyCode::Char('g') if key.modifiers == KeyModifiers::CONTROL => return self.git_init(),
             KeyCode::Esc => {
                 self.form = None;
                 return;
@@ -284,6 +350,8 @@ impl App {
                 Some('G') => self.move_list(self.rows.len() as isize),
                 Some('/') => self.run(Action::Filter),
                 Some('n') => self.run(Action::NewTask),
+                Some('p') => self.run(Action::AddProject),
+                Some('s') => self.run(Action::Accounts),
                 Some('?') => self.run(Action::Help),
                 Some('a') => {
                     self.archived = !self.archived;
@@ -499,6 +567,8 @@ impl App {
                     Some(Modal::Ship(_)) => {}
                     None if self.form.is_some() => {}
                     None if over_list => self.list_scroll = self.list_scroll.saturating_add_signed(delta).min(self.rows.len().saturating_sub(self.list_height)),
+                    Some(Modal::Folder(_)) => self.folder_step(delta.signum()),
+                    Some(Modal::Accounts(_)) => {}
                     None => self.scroll(delta),
                 }
             }
@@ -592,6 +662,15 @@ impl App {
                     if let Some(action) = action {
                         self.run(action);
                     }
+                } else if let Some(Modal::Folder(_)) = &self.modal {
+                    self.folder_complete(Some(index));
+                } else if let Some(Modal::Accounts(accounts)) = &mut self.modal {
+                    if accounts.open.is_some() {
+                        accounts.option = index
+                    } else {
+                        accounts.cursor = index
+                    }
+                    self.accounts_enter();
                 }
             }
             Some(Click::Gate(option)) => self.gate_option(option),

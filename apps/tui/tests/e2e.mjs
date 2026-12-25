@@ -1,47 +1,10 @@
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { files, finish, freePort, key, launch, restored, root, run, screen, sleep, test, tmux, type, until } from './harness.mjs'
 
-const root = join(import.meta.dirname, '..')
 const binary = join(root, 'target/release/anvil-tui')
-const socket = `anvil-tui-e2e-${process.pid}`
-const children = []
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-const tmux = (...args) => execFileSync('tmux', ['-L', socket, '-f', '/dev/null', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-const freePort = () => new Promise((resolve) => {
-  const server = createServer().listen(0, '127.0.0.1', () => {
-    const { port } = server.address()
-    server.close(() => resolve(port))
-  })
-})
-
-let current = ''
-const screen = () => tmux('capture-pane', '-t', 't', '-p')
-const key = (...keys) => tmux('send-keys', '-t', 't', ...keys)
-const type = (text) => tmux('send-keys', '-t', 't', '-l', '--', text)
 const mouse = (code, x, y, end = 'M') => type(`\x1b[<${code};${x};${y}${end}`)
-const start = async (server, { env = 'COLORTERM=truecolor', size = [120, 40] } = {}) => {
-  try { tmux('kill-session', '-t', 't') } catch { /* first run */ }
-  tmux('new-session', '-d', '-s', 't', '-x', String(size[0]), '-y', String(size[1]),
-    `stty -a > ${files}/before; env -u NO_COLOR ${env} ${binary} --server ${server} --theme dark; echo "EXIT=$?"; stty -a > ${files}/after; sleep 600`)
-  tmux('set-option', '-g', 'set-clipboard', 'on')
-}
-const until = async (what, check, ms = 6_000) => {
-  const deadline = Date.now() + ms
-  for (;;) {
-    const text = screen()
-    if (typeof check === 'string' ? text.includes(check) : await check(text)) return text
-    if (Date.now() > deadline) throw new Error(`${current}: ${what}\n${text}`)
-    await sleep(25)
-  }
-}
-const test = async (name, run) => {
-  current = name
-  await run()
-  console.log(`ok  ${name}`)
-}
+const start = async (server, { env = 'COLORTERM=truecolor', size } = {}) => launch(`env -u NO_COLOR ${env} ${binary} --server ${server} --theme dark`, size)
 const open = async (title) => {
   key('C-p')
   await until('palette', 'Commands')
@@ -51,21 +14,7 @@ const open = async (title) => {
   key('Enter')
   await until('open', (text) => !text.includes('Commands   '))
 }
-const restored = async (code) => {
-  await until('exit', `EXIT=${code}`)
-  await sleep(100)
-  const flags = tmux('display-message', '-p', '-t', 't', '#{alternate_on} #{mouse_any_flag} #{cursor_flag}').trim()
-  if (flags !== '0 0 1') throw new Error(`${current}: terminal flags ${flags}`)
-  execFileSync('cmp', [`${files}/before`, `${files}/after`])
-}
-const run = (command, args, env, ready) => new Promise((resolve, reject) => {
-  const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] })
-  children.push(child)
-  child.stdout.on('data', (data) => { if (String(data).includes(ready)) resolve(child) })
-  child.on('exit', () => reject(new Error(`${args[0]} stopped early`)))
-})
 
-const files = mkdtempSync(join(tmpdir(), 'anvil-tui-'))
 try {
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
@@ -245,9 +194,9 @@ try {
     const colours = tmux('capture-pane', '-t', 't', '-p', '-e')
     if (/8;2;/.test(colours) || !/8;5;/.test(colours)) throw new Error('expected 256 colours')
   })
-  await test('says how to start a missing server', async () => {
+  await test('says how to go on without the chosen server', async () => {
     await start(`http://127.0.0.1:${await freePort()}`)
-    await until('help', 'npm run serve')
+    await until('help', 'run anvil-tui without --server')
     key('C-c')
     await restored(0)
   })
@@ -256,8 +205,8 @@ try {
     await run(process.execPath, [join(root, '../../out/server/index.js'), '--headless'], { ANVIL_DATA_DIR: join(files, 'data'), ANVIL_SERVER_PORT: String(real), ELECTRON_RUN_AS_NODE: '', HOME: files, PATH: '/usr/bin:/bin' }, 'listening')
     await start(`http://127.0.0.1:${real}`)
     await until('connected', `● 127.0.0.1:${real}`)
-    key('C-n')
-    await until('no project', 'Add a project')
+    await until('no project', 'Add this folder as a project?')
+    key('Escape')
     const project = join(files, 'sample')
     execFileSync('git', ['init', '-q', '-b', 'main', project])
     execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'])
@@ -271,7 +220,5 @@ try {
     await restored(0)
   })
 } finally {
-  for (const child of children) { child.removeAllListeners('exit'); child.kill() }
-  try { tmux('kill-server') } catch { /* already gone */ }
-  rmSync(files, { recursive: true, force: true })
+  finish()
 }
