@@ -80,6 +80,7 @@ test('moving a planning card only dispatches an agent on drop into In Progress',
   await dialog.getByRole('button', { name: 'Create task', exact: true }).click()
   const card = page.getByRole('button', { name: 'Edit card: Check the build' })
   const review = page.getByRole('region', { name: 'In Review', exact: true })
+  await review.scrollIntoViewIfNeeded()
   await card.dragTo(review)
   await expect(review.getByRole('button', { name: 'Edit card: Check the build' })).toBeVisible()
   expect(await page.evaluate(() => window.composerTest.starts)).toHaveLength(0)

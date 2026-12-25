@@ -567,7 +567,7 @@ function BoardCardDialog({ workspaceId, card, status: initialStatus, projectId, 
       <div className={ticketBody}>
         <div className={ticketContent}>
           <textarea ref={titleRef} aria-label="Task title" placeholder="Task title" value={title} maxLength={500} rows={1}
-            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void save(false) } }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) { event.preventDefault(); void save(false) } }}
             onChange={(event) => setTitle(event.target.value.replace(/[\r\n]+/g, ' '))}
             className={cn(ticketTitle, 'block w-full resize-none overflow-hidden bg-transparent outline-none placeholder:text-faint [field-sizing:content]')} />
           <div className="mt-5 min-h-32">
