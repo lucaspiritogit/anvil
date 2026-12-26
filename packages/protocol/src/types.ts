@@ -147,14 +147,22 @@ export interface WorktreeProfile {
   retainDays: number
 }
 
+/** Reasons a deletion may override when the user accepts each one explicitly. */
+export type WorktreeSoftBlocker = 'uncommitted' | 'awaiting'
+
 export interface WorktreeEntry {
   taskId: string
   path: string
   branch: string
   title: string
-  bytes: number | null
   orphan: boolean
-  reason?: string
+  state: 'clean' | 'uncommitted' | 'running' | 'blocked'
+  /** Why the server refuses deletion even when every soft blocker is accepted. */
+  blocker?: string
+  softBlockers: WorktreeSoftBlocker[]
+  uncommittedFiles: number
+  /** Identifies the listed commit and uncommitted changes; empty when Git status is unavailable. */
+  fingerprint: string
 }
 
 export interface Project {

@@ -356,7 +356,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
             description: i.id + '/' + (i.id === library.active ? ' · Active' : '') + (i.error ? ' · Invalid' : '') })) ?? []}
           onChange={id => { if (id !== item?.id) guard(() => load(id)) }} />
         {item && item.id === library?.active ? <span className={cn(action, 'text-ok-text')}><Icon icon="check" size={14} />Active</span> :
-          <button title="Save this choice for the workspace. Crew execution stays unchanged." className={cn(btn.primary, action)} disabled={dirty || !item || !!item.errors.length} onClick={() => void run(async () => {
+          <button title="Save this choice for the workspace." className={cn(btn.primary, action)} disabled={dirty || !item || !!item.errors.length} onClick={() => void run(async () => {
             if (version) await api.select(workspaceId, version)
             setLibrary(await api.list(workspaceId))
           })}>Set active</button>}

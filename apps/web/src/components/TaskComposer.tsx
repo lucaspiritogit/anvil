@@ -20,7 +20,6 @@ import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import { ComposerMachinePicker, useComposerMachine } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
-import { DEFAULT_CREW_DEFAULTS, resolveCrewRequest, type CrewSeat } from '@anvil/protocol/crews'
 
 const successDuration = 1800
 const stampDuration = 6000
@@ -91,8 +90,6 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const session = kind === 'session'
   const openTask = useStore((state) => state.openTask)
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
-  const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
-  const selection = crewDefaults.defaultWorkflow ?? 'single'
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
     setCheckoutModeState(mode)
     try { window.localStorage.setItem(CHECKOUT_MODE_KEY, mode) } catch {}
@@ -147,24 +144,20 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const localOnly = agentCapabilities(agent).localTasksOnly
   const sessionUnavailable = session && localOnly
   const worktreeUnavailable = isolated && (localOnly || gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
-  const crewUnavailable = session ? 'Sessions start their own crews' : !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
-  const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
-  const { crew, seat: primary, configured, prompt: crewPrompt } = resolveCrewRequest({ prompt, selection, seat: builderSeat, defaults: crewDefaults, unavailable: crewUnavailable })
-  const mode = useComposerMode({ session, enabled: !machineId && !crew && !localOnly, disabled: busy })
-  const modelPickerShown = primary === builderSeat
+  const mode = useComposerMode({ session, enabled: !machineId && !localOnly, disabled: busy })
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
     ...(projectId ? [
       { id: 'checkout:worktree', name: '/worktree', keywords: 'isolated branch checkout', description: `Run in an isolated worktree${checkoutMode === 'worktree' ? ' · current' : ''}`, apply: () => setCheckoutMode('worktree') },
       { id: 'checkout:local', name: '/local', keywords: 'current checkout', description: `Run in the current checkout${checkoutMode === 'local' ? ' · current' : ''}`, apply: () => setCheckoutMode('local') }
     ] : []),
-    ...(modelPickerShown && agents.length ? [{ id: 'model', name: '/model', keywords: 'provider agent', description: 'Choose the model', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
-    ...(modelPickerShown && reasoningOptions.length ? [{ id: 'effort', name: '/effort', keywords: 'reasoning thinking', description: 'Choose the reasoning effort', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
+    ...(agents.length ? [{ id: 'model', name: '/model', keywords: 'provider agent', description: 'Choose the model', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
+    ...(reasoningOptions.length ? [{ id: 'effort', name: '/effort', keywords: 'reasoning thinking', description: 'Choose the reasoning effort', opensDialog: true, apply: () => setModelOpenRequest((value) => value + 1) }] : []),
     { id: 'attach', name: '/attach', keywords: 'file upload image', description: 'Attach a file', apply: () => fileInputRef.current?.click() }
   ]
   const slash = useComposerSlashCommands({ agentId, projectId, workspaceId }, slashSettings, prompt, setPrompt, promptRef)
   const picker = slash.open ? slash : mentions.open ? mentions : null
-  const requiresModel = !agent || (!primary.model?.trim() && !configured && primary.agentId === agentId) || (primary.agentId === agentId && loadingEfforts)
+  const requiresModel = !agent || !model.trim() || loadingEfforts
   const modelPicker = (
     <ComposerModelPicker
       agentId={agentId}
@@ -191,22 +184,21 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     setShowSuccess(false)
     setBusy(true)
     setError(null)
-    const requestPrompt = crewPrompt.trim()
+    const requestPrompt = prompt.trim()
     try {
       const task = await startTask({
         projectId,
         ...(machineId ? { machineId } : {}),
-        agentId: primary.agentId,
+        agentId,
         ...(session ? { kind: 'session' as const, runTitle: sessionTitle(requestPrompt) } : {}),
         checkoutMode: runMode,
         ...(isolated && gitStatus?.isRepository !== false && startBase ? { startBase } : {}),
         prompt: withTerminalContext(requestPrompt, draft.terminal),
         ...(mentions.references.length ? { fileReferences: mentions.references } : {}),
-        model: primary.model,
+        model: model.trim(),
         ...(attachments.ready.length ? { attachments: attachments.ready } : {}),
-        ...(primary.reasoningEffort !== undefined ? { reasoningEffort: primary.reasoningEffort } : {}),
-        ...(!localOnly ? mode.input : {}),
-        ...(crew ? { crew } : {})
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(!localOnly ? mode.input : {})
       })
       mode.reset()
       draft.clearSubmitted()
@@ -370,7 +362,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
             >
               <Icon icon="plus" size={17} aria-hidden="true" />
             </button>
-            {modelPickerShown && modelPicker}
+            {modelPicker}
             {!localOnly && mode.picker}
             <div role="radiogroup" aria-label="Start as" className="ml-auto flex shrink-0 rounded-ui-lg bg-canvas p-0.5 @max-[480px]/composer:order-first @max-[480px]/composer:mb-1 @max-[480px]/composer:basis-full @max-[480px]/composer:*:flex-1">
               {(['task', 'session'] as const).map((option) => (

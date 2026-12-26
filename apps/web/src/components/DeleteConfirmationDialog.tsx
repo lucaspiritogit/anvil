@@ -1,9 +1,9 @@
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import { btn, cn, modal } from '../ui'
 
-export function DeleteConfirmationDialog({ title, name, description, fileNotice, confirmLabel, onConfirm, onClose }: {
+export function DeleteConfirmationDialog({ title, name, description, fileNotice, confirmLabel, onConfirm, onClose, children }: {
   title: string
   name: string
   description: string
@@ -11,6 +11,7 @@ export function DeleteConfirmationDialog({ title, name, description, fileNotice,
   confirmLabel: string
   onConfirm: () => Promise<void>
   onClose: () => void
+  children?: ReactNode
 }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
   const [deleting, setDeleting] = useState(false)
@@ -39,6 +40,7 @@ export function DeleteConfirmationDialog({ title, name, description, fileNotice,
     onCancel={(event) => { event.preventDefault(); if (!deleting) onClose() }}>
     <h2 id="delete-resource-title" className={modal.title}>{title}</h2>
     <p id="delete-resource-description" className={cn(modal.copy, 'break-words')}>{description.replace('{name}', name)}</p>
+    {children}
     <p className={modal.copy}>{fileNotice}</p>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     <div className={cn(modal.actions, 'justify-end')}>
