@@ -1,15 +1,9 @@
 import { useState } from 'react'
-import type { Project, WorktreeEntry, WorktreeProfile } from '@anvil/protocol/types'
+import type { Project, WorktreeProfile } from '@anvil/protocol/types'
 import { useProjectBranchList } from '../state/ship-target'
 import { useStore } from '../state/store'
 import { btn, field } from '../ui'
 import { SettingsPanel, SettingRow } from './settings-controls'
-
-function size(bytes: number | null): string {
-  if (bytes === null) return 'Size unavailable'
-  if (bytes < 1024 * 1024) return Math.ceil(bytes / 1024) + ' KB'
-  return (bytes / 1024 / 1024).toFixed(1) + ' MB'
-}
 
 export function WorktreeSettings({ project }: { project: Project }) {
   const update = useStore(state => state.updateProject)
@@ -20,8 +14,6 @@ export function WorktreeSettings({ project }: { project: Project }) {
   const [trusted, setTrusted] = useState(false)
   const [cleanup, setCleanup] = useState<WorktreeProfile['cleanup']>(profile?.cleanup ?? 'archive')
   const [days, setDays] = useState(String(profile?.retainDays ?? 0))
-  const [entries, setEntries] = useState<WorktreeEntry[]>()
-  const [pending, setPending] = useState<WorktreeEntry[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const steps = commands.split('\n').map(line => line.trim()).filter(Boolean)
@@ -35,19 +27,7 @@ export function WorktreeSettings({ project }: { project: Project }) {
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }
-  const refresh = async () => {
-    setPending([])
-    setEntries(await window.anvil.projects.worktrees(project.id))
-  }
-  const remove = async () => {
-    try {
-      for (const entry of pending) {
-        await window.anvil.projects.cleanWorktree({ projectId: project.id, taskId: entry.taskId, branch: entry.branch })
-      }
-    } finally { await refresh() }
-  }
-  const eligible = entries?.filter(entry => !entry.reason && !entry.orphan) ?? []
-  return <>
+  return (
     <SettingsPanel title="Worktree profile" aside={project.name}>
       <form onSubmit={event => {
         event.preventDefault()
@@ -88,23 +68,8 @@ export function WorktreeSettings({ project }: { project: Project }) {
           <span className="text-xs text-dim">{changed ? 'Unsaved profile' : 'Profile up to date'}</span>
           <button className={btn.primary} type="submit" disabled={busy || !changed || (needsTrust && !trusted)}>Save profile</button>
         </div>
+        {error && <p role="alert" className="break-words px-4 pb-3 text-xs text-danger">{error}</p>}
       </form>
     </SettingsPanel>
-    <SettingsPanel title="Managed worktrees" aside={entries && size(entries.some(entry => entry.bytes === null) ? null : entries.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0))}>
-      <SettingRow title={entries ? `${entries.length} checkouts · ${entries.filter(entry => entry.orphan).length} orphaned` : 'Disk usage and cleanup'}
-        description="Inspect Git status, ownership and disk usage before removing a directory.">
-        <button disabled={busy} className={btn.ghost} onClick={() => void run(refresh)}>{busy ? 'Working…' : entries ? 'Refresh' : 'Inspect worktrees'}</button>
-        {!!eligible.length && <button disabled={busy} className={btn.ghost} onClick={() => setPending(eligible)}>Clean eligible ({eligible.length})</button>}
-      </SettingRow>
-      {pending.length > 0 && <SettingRow title={`Remove ${pending.length} checkout(s)?`} description={`${pending.map(entry => entry.branch).join(', ')} · This removes the directories including ignored files. Branches are preserved.`}>
-        <button disabled={busy} className={btn.ghost} onClick={() => setPending([])}>Cancel</button>
-        <button disabled={busy} className={btn.danger} onClick={() => void run(remove)}>Confirm removal</button>
-      </SettingRow>}
-      {entries?.map(entry => <SettingRow key={entry.taskId} title={<span className="break-all">{entry.title}</span>}
-        description={<span className="break-all">{entry.branch} · {size(entry.bytes)} · {entry.reason ?? 'Clean'}<br />{entry.path}</span>}>
-        {!entry.reason && <button className={btn.ghost} disabled={busy} onClick={() => setPending([entry])}>Remove checkout</button>}
-      </SettingRow>)}
-      {error && <p role="alert" className="break-words p-4 text-xs text-danger">{error}</p>}
-    </SettingsPanel>
-  </>
+  )
 }

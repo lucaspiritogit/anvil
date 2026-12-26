@@ -6,7 +6,7 @@ import { chooseCapture, ReplayControls } from './ReplayControls'
 import React, { useState } from 'react'
 import { useTaskIssues } from '../../../apps/web/src/hooks/use-task-issues'
 import { createRoot } from 'react-dom/client'
-import type { AnalyticsRange, WorkspaceAnalytics, Workspace, WorkspacePreferences, WorkspaceSnapshot, Project, Task, TaskIssueSnapshot, TaskComment, TaskDiff, TaskEvent, TaskMergeAndPushPreview, TaskMergeConflict, TaskMergeConflictSnapshot, TaskMergePreview, TaskPushPreview, BranchSyncStatus, PullRequestPreview, PullRequestField, Settings, Wallpaper, ProviderModelList, ConnectionsStatus, ConnectionsConfigure, TaskResultNotice, TaskResultNoticeChange } from '@anvil/protocol/types'
+import type { AnalyticsRange, WorkspaceAnalytics, Workspace, WorkspacePreferences, WorkspaceSnapshot, WorktreeEntry, Project, Task, TaskIssueSnapshot, TaskComment, TaskDiff, TaskEvent, TaskMergeAndPushPreview, TaskMergeConflict, TaskMergeConflictSnapshot, TaskMergePreview, TaskPushPreview, BranchSyncStatus, PullRequestPreview, PullRequestField, Settings, Wallpaper, ProviderModelList, ConnectionsStatus, ConnectionsConfigure, TaskResultNotice, TaskResultNoticeChange } from '@anvil/protocol/types'
 import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import { canSettleTask } from '@anvil/protocol/task-settlement'
@@ -310,7 +310,7 @@ window.outputTest = {
   release: (fail = false) => { releaseOutput?.(fail); releaseOutput = null }
 }
 
-let settings: Settings = { fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, tailscaleHttps: false, tailscaleHttpsPort: 443, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: DEFAULT_CREW_DEFAULTS }
+let settings: Settings = { fontSize: 14, overviewBackgroundMode: 'color', overviewBackgroundColor: '#0c0d10', overviewWallpaperId: null, defaultAgentId: 'codex', defaultModel: '', caffeineMode: false, tailscaleHttps: false, tailscaleHttpsPort: 443, keybindings: DEFAULT_KEYBINDINGS, diffThemes: DEFAULT_DIFF_THEMES, crewDefaults: query.has('crewDefaults') ? JSON.parse(query.get('crewDefaults')!) : DEFAULT_CREW_DEFAULTS }
 
 declare global {
   interface Window {
@@ -332,6 +332,16 @@ declare global {
       overview: () => void
     }
     wallpaperTest: { items: Wallpaper[]; reads: string[]; uploads: IpcRequests['wallpapers:upload'][]; fail: boolean; failUpload: boolean; loading: boolean }
+    worktreeTest: {
+      entries: Record<string, WorktreeEntry[]>
+      broken: string[]
+      cleans: IpcRequests['projects:cleanWorktree'][]
+      failures: Record<string, string>
+      sizes: string[]
+      activeSizes: number
+      maxActiveSizes: number
+      releaseSizes: () => void
+    }
     projectSettingsTest: { calls: IpcRequests['projects:update'][]; release: (reject?: boolean) => void }
     settingsTest: {
       apply: (patch: Partial<Settings>) => void
@@ -392,6 +402,33 @@ if (query.has('appearance')) {
   settings.overviewBackgroundColor = '#123456'
   settings.overviewWallpaperId = 'image-0.png'
 }
+let releaseSizes: () => void = noop
+const sizesReleased = query.has('slowSizes') ? new Promise<void>((resolve) => { releaseSizes = resolve }) : Promise.resolve()
+const worktree = (taskId: string, title: string, overrides: Partial<WorktreeEntry> = {}): WorktreeEntry => ({
+  taskId, title, path: `/tmp/anvil-worktrees/${taskId}`, branch: `anvil/${taskId}`, orphan: false, state: 'clean',
+  softBlockers: [], uncommittedFiles: 0, fingerprint: taskId.length.toString(16).padStart(64, 'a'), ...overrides
+})
+const sharedOrphan = worktree('orphan', 'Orphaned checkout', { orphan: true })
+window.worktreeTest = {
+  entries: query.has('worktrees') ? {
+    'project-0': [
+      worktree('approved', 'Polish task cards'),
+      worktree('settled', 'Clean up old logs'),
+      worktree('review', 'Review sidebar changes', { state: 'uncommitted', softBlockers: ['awaiting', 'uncommitted'], uncommittedFiles: 2 }),
+      worktree('running', 'Build streaming support', { state: 'running', blocker: 'The task is running', softBlockers: ['awaiting'] }),
+      sharedOrphan
+    ],
+    'project-1': [
+      worktree('output', 'Layout test task', { softBlockers: ['awaiting'] }),
+      worktree('failed', 'Retry provider setup', { state: 'blocked', blocker: 'The worktree is locked' }),
+      sharedOrphan
+    ]
+  } : {},
+  broken: query.has('worktrees') ? ['project-broken'] : [],
+  cleans: [], failures: {}, sizes: [], activeSizes: 0, maxActiveSizes: 0,
+  releaseSizes: () => releaseSizes()
+}
+if (query.has('worktrees')) projects.push({ ...projects[0], id: 'project-broken', name: 'Broken', path: '/tmp/broken' })
 let releaseProject: ((reject?: boolean) => void) | undefined
 window.projectSettingsTest = {
   calls: [],
@@ -836,8 +873,24 @@ window.anvil = {
     gitStatus: async (id) => ({ isRepository: true, repoRoot: projects.find((project) => project.id === id)!.path, gitAvailable: true, pathExists: true }),
     gitInit: async (id) => window.anvil.projects.gitStatus(id),
     githubOwner: async (projectId: string) => query.has('githubAvatars') && projectId === projects[0]?.id ? 'anvil-org' : null,
-    worktrees: async () => [],
-    cleanWorktree: async () => {},
+    worktrees: async (projectId) => {
+      if (window.worktreeTest.broken.includes(projectId)) throw new Error('The project folder is missing: /tmp/broken')
+      return structuredClone(window.worktreeTest.entries[projectId] ?? [])
+    },
+    worktreeSize: async ({ taskId }) => {
+      const test = window.worktreeTest
+      test.sizes.push(taskId)
+      test.maxActiveSizes = Math.max(test.maxActiveSizes, ++test.activeSizes)
+      await sizesReleased
+      test.activeSizes--
+      return 5 * 1024 ** 2
+    },
+    cleanWorktree: async (input) => {
+      const test = window.worktreeTest
+      test.cleans.push(input)
+      if (test.failures[input.taskId]) throw new Error(test.failures[input.taskId])
+      for (const [id, entries] of Object.entries(test.entries)) test.entries[id] = entries.filter((entry) => entry.taskId !== input.taskId)
+    },
     branches: async (projectId) => ({ currentBranch: projectBranches[projectId] ?? 'main', branches: [
       { name: 'main', checkedOut: (projectBranches[projectId] ?? 'main') === 'main' },
       { name: 'feature/composer', checkedOut: projectBranches[projectId] === 'feature/composer' },

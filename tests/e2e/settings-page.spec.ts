@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 const fixture = '/tests/e2e/fixture/'
 
@@ -16,9 +16,165 @@ test('worktree profiles require trust for edited steps and save the selected bas
   expect(await page.evaluate(() => window.projectSettingsTest.calls.at(-1)?.worktreeProfile)).toMatchObject({
     base: 'refs/heads/main', commands: ['npm run build']
   })
-  await page.getByRole('button', { name: 'Inspect worktrees' }).click()
-  await expect(page.getByText('0 checkouts · 0 orphaned')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Managed worktrees' })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('worktree-profile.png') })
+})
+
+const openWorktrees = async (page: Page, params = '?worktrees'): Promise<void> => {
+  await page.goto(`${fixture}${params}`)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Worktrees', exact: true }).click()
+}
+const cleans = (page: Page) => page.evaluate(() => window.worktreeTest.cleans)
+
+test('Worktrees lists every project before sizes arrive and isolates a broken project', async ({ page }, testInfo) => {
+  await openWorktrees(page, '?worktrees&slowSizes')
+  const anvil = page.getByRole('list', { name: 'Worktrees in Anvil' }).getByRole('listitem')
+  const workbench = page.getByRole('list', { name: 'Worktrees in Workbench' }).getByRole('listitem')
+  await expect(anvil).toHaveCount(5)
+  await expect(workbench).toHaveCount(2)
+  await expect(page.getByText('7 worktrees · 1 orphaned')).toBeVisible()
+  const clean = anvil.filter({ hasText: 'Polish task cards' })
+  await expect(clean).toContainText('Clean')
+  await expect(clean).toContainText('anvil/approved')
+  await expect(clean).toContainText('/tmp/anvil-worktrees/approved')
+  await expect(clean).toContainText('Calculating size…')
+  expect(await page.evaluate(() => window.worktreeTest.sizes.length)).toBe(3)
+  await page.evaluate(() => window.worktreeTest.releaseSizes())
+  await expect(clean).toContainText('5.0 MB')
+  await expect(page.getByRole('region', { name: 'Managed worktrees' })).toContainText('35.0 MB')
+  expect(await page.evaluate(() => [window.worktreeTest.maxActiveSizes, window.worktreeTest.sizes.length])).toEqual([3, 7])
+
+  await expect(anvil.filter({ hasText: 'Review sidebar changes' })).toContainText('2 uncommitted files · Awaiting merge or archive')
+  await expect(anvil.filter({ hasText: 'Orphaned checkout' }).getByRole('button', { name: /Open task/ })).toHaveCount(0)
+  for (const [row, reason] of [
+    [anvil.filter({ hasText: 'Build streaming support' }), 'The task is running'],
+    [workbench.filter({ hasText: 'Retry provider setup' }), 'The worktree is locked']
+  ] as const) {
+    await expect(row).toContainText(`Cannot be deleted: ${reason}`)
+    await expect(row.getByRole('button', { name: /delete/i })).toHaveCount(0)
+  }
+
+  const broken = page.getByRole('region', { name: 'Broken' })
+  await expect(broken.getByRole('alert')).toHaveText('The project folder is missing: /tmp/broken')
   await page.screenshot({ path: testInfo.outputPath('worktrees.png') })
+  await page.evaluate(() => { window.worktreeTest.broken = [] })
+  await broken.getByRole('button', { name: 'Retry loading worktrees for Broken' }).click()
+  await expect(broken).toHaveCount(0)
+  await expect(anvil).toHaveCount(5)
+})
+
+test('deleting a clean worktree needs confirmation and works by keyboard', async ({ page }) => {
+  await openWorktrees(page)
+  const remove = page.getByRole('button', { name: 'Delete worktree Polish task cards (anvil/approved)' })
+  await remove.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Delete worktree?' })
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  for (const text of ['Polish task cards', 'anvil/approved', '/tmp/anvil-worktrees/approved', 'Ignored files', 'The branch and its commits are kept.']) {
+    await expect(dialog).toContainText(text)
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(remove).toBeFocused()
+  expect(await cleans(page)).toEqual([])
+
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Removed 1 worktree. Its branch was kept.')).toBeVisible()
+  await expect(remove).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Worktree summary' })).toBeFocused()
+  const [call] = await cleans(page)
+  expect(call).toEqual({ projectId: 'project-0', taskId: 'approved', branch: 'anvil/approved', fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) })
+})
+
+test('force delete says what is lost and accepts exactly the listed blockers', async ({ page }, testInfo) => {
+  await openWorktrees(page)
+  await page.getByRole('button', { name: 'Force delete worktree Layout test task (anvil/output)' }).click()
+  const open = page.getByRole('dialog', { name: 'Delete worktree of an open task?' })
+  await expect(open).toContainText('This task is not merged or archived yet.')
+  await expect(open).not.toContainText('permanently lost')
+  await open.getByRole('button', { name: 'Delete anyway' }).click()
+  await expect(open).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Force delete worktree Review sidebar changes (anvil/review)' }).click()
+  const dirty = page.getByRole('dialog', { name: 'Delete worktree and lose uncommitted work?' })
+  await expect(dirty).toContainText('2 uncommitted files will be permanently lost.')
+  await expect(dirty).toContainText('This task is not merged or archived yet.')
+  await page.screenshot({ path: testInfo.outputPath('worktree-force-delete.png') })
+  const fingerprint = await page.evaluate(() => window.worktreeTest.entries['project-0'].find((entry) => entry.taskId === 'review')!.fingerprint)
+  await dirty.getByRole('button', { name: 'Delete and lose changes' }).click()
+  await expect(dirty).toHaveCount(0)
+  const calls = await cleans(page)
+  expect(calls[0]).toMatchObject({ projectId: 'project-1', taskId: 'output', accept: ['awaiting'] })
+  expect(calls[1]).toEqual({ projectId: 'project-0', taskId: 'review', branch: 'anvil/review', fingerprint, accept: ['awaiting', 'uncommitted'] })
+})
+
+test('a refused deletion shows the server message and refreshes the list', async ({ page }) => {
+  await openWorktrees(page)
+  const row = page.getByRole('list', { name: 'Worktrees in Anvil' }).getByRole('listitem').filter({ hasText: 'Polish task cards' })
+  await expect(row).toBeVisible()
+  await page.evaluate(() => {
+    window.worktreeTest.failures.approved = 'Checkout changed. Refresh and retry.'
+    Object.assign(window.worktreeTest.entries['project-0'][0], { state: 'uncommitted', softBlockers: ['uncommitted'], uncommittedFiles: 1 })
+  })
+  await row.getByRole('button', { name: /^Delete worktree/ }).click()
+  await page.getByRole('dialog', { name: 'Delete worktree?' }).getByRole('button', { name: 'Delete worktree' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Checkout changed. Refresh and retry.' })).toBeVisible()
+  await expect(row).toContainText('1 uncommitted file')
+  await expect(row.getByRole('button', { name: /^Force delete worktree/ })).toBeVisible()
+})
+
+test('bulk removal covers only safe worktrees and reports partial failures', async ({ page }) => {
+  await openWorktrees(page)
+  await page.evaluate(() => { window.worktreeTest.failures.approved = 'An agent is running' })
+  const bulk = page.getByRole('button', { name: 'Remove safe worktrees (3)' })
+  await bulk.click()
+  const dialog = page.getByRole('dialog', { name: 'Remove 3 safe worktrees?' })
+  await expect(dialog).toContainText('Anvil · 3 worktrees')
+  await expect(dialog).not.toContainText('Review sidebar changes')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(bulk).toBeFocused()
+  expect(await cleans(page)).toEqual([])
+  await bulk.click()
+  await dialog.getByRole('button', { name: 'Remove 3 worktrees' }).click()
+  await expect(page.getByText('Removed 2 worktrees. Their branches were kept.')).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Polish task cards (anvil/approved): An agent is running' })).toBeVisible()
+  const calls = await cleans(page)
+  expect(calls.map((call) => call.taskId)).toEqual(['approved', 'settled', 'orphan'])
+  expect(calls.every((call) => call.accept === undefined)).toBe(true)
+  await expect(page.getByRole('button', { name: 'Remove safe worktrees (1)' })).toBeVisible()
+})
+
+test('Worktrees opens a task and links to the project profile', async ({ page }) => {
+  await openWorktrees(page)
+  await page.getByRole('button', { name: 'Worktree profile for Workbench' }).click()
+  await expect(page.getByRole('heading', { name: 'Source control', exact: true })).toBeVisible()
+  await expect(page.getByTestId('settings-page').getByLabel('Project', { exact: true })).toHaveValue('project-1')
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Worktrees', exact: true }).click()
+  await page.getByRole('button', { name: 'Open task Review sidebar changes (anvil/review)' }).click()
+  await expect(page.getByTestId('settings-page')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Review sidebar changes' })).toBeVisible()
+})
+
+test('Worktrees fits a 390px window and has an empty state', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1024, height: 780 })
+  await openWorktrees(page)
+  await page.setViewportSize({ width: 390, height: 780 })
+  await expect(page.getByRole('list', { name: 'Worktrees in Anvil' }).getByRole('listitem')).toHaveCount(5)
+  const settings = page.getByTestId('settings-page')
+  expect(await settings.locator('main').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('worktrees-narrow.png') })
+  await page.getByRole('button', { name: 'Force delete worktree Review sidebar changes (anvil/review)' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delete worktree and lose uncommitted work?' })
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('worktree-force-delete-narrow.png') })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.setViewportSize({ width: 1024, height: 780 })
+  await openWorktrees(page, '')
+  await expect(page.getByText('No worktrees yet.', { exact: false })).toBeVisible()
 })
 
 test('Display previews and persists the light and dark diff themes', async ({ page }, testInfo) => {
@@ -307,8 +463,8 @@ test('Settings floats over the workspace and fits narrow windows', async ({ page
   expect(await underlying?.isVisible()).toBe(true)
   expect((await dialog.boundingBox())!.x).toBeGreaterThan(0)
   await page.setViewportSize({ width: 390, height: 680 })
-  await dialog.getByRole('button', { name: 'Crews', exact: true }).click()
-  await expect(dialog.getByRole('heading', { name: 'Crews', exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Source control', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: 'Source control', exact: true })).toBeVisible()
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.mouse.click(3, 3)
   await expect(dialog).toBeHidden()

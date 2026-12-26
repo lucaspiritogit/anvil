@@ -7,6 +7,7 @@ import { SETTINGS_SECTIONS } from '../settings-sections'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ComposerModelPicker } from './ComposerModelPicker'
 import { OverviewBackgroundPicker, type OverviewAppearance } from './OverviewBackgroundPicker'
+import { WorktreeList } from './WorktreeList'
 import { WorktreeSettings } from './WorktreeSettings'
 import { GitHubSettings } from './GitHubSettings'
 import { Select } from './Select'
@@ -32,8 +33,6 @@ import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address
 import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
-import { DEFAULT_CREW_DEFAULTS, type CrewDefaults } from '@anvil/protocol/crews'
-import { WorkflowLibrary } from './WorkflowLibrary'
 import { TailscaleEndpoint } from './TailscaleEndpoint'
 import { SavedServers } from './SavedServers'
 
@@ -534,7 +533,7 @@ function CheckCommandRow({ value, projectName, onSave }: {
 }): JSX.Element {
   return <CommandRow
     title="Check command"
-    description={<>Runs in the task's checkout when it is ready to ship, so you can see whether <strong className="font-mono">{projectName}</strong>'s checks pass before shipping. Best of N crews also score attempts with it. Leave empty to skip.</>}
+    description={<>Runs in the task's checkout when it is ready to ship, so you can see whether <strong className="font-mono">{projectName}</strong>'s checks pass before shipping. Leave empty to skip.</>}
     placeholder="npm run typecheck && npm test"
     value={value}
     onSave={onSave}
@@ -587,7 +586,6 @@ export function SettingsPage(): JSX.Element {
   }, [section])
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE)
   const [diffThemes, setDiffThemes] = useState<DiffThemes>(DEFAULT_DIFF_THEMES)
-  const [crewDefaults, setCrewDefaults] = useState<CrewDefaults>(DEFAULT_CREW_DEFAULTS)
   const selectProject = useStore((s) => s.setSettingsProject)
   const settings = useStore((s) => s.settings)
   const agents = useStore((s) => s.agents)
@@ -596,7 +594,6 @@ export function SettingsPage(): JSX.Element {
   const activeProjectId = useStore((s) => s.settingsProjectId)
   const removeProject = useStore((s) => s.removeProject)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
-  const setFactoriesOpen = useStore((s) => s.setFactoriesOpen)
 
   const [chatLinkBrowser, setChatLinkBrowser] = useState(settings?.chatLinkBrowser ?? 'anvil')
   const [autoCompactContext, setAutoCompactContext] = useState(settings?.autoCompactContext ?? true)
@@ -628,7 +625,6 @@ export function SettingsPage(): JSX.Element {
       overviewBackgroundColor: hydrated.overviewBackgroundColor, overviewWallpaperId: hydrated.overviewWallpaperId })
     setFontSize(hydrated.fontSize)
     setDiffThemes(hydrated.diffThemes ?? DEFAULT_DIFF_THEMES)
-    setCrewDefaults(hydrated.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
     setChatLinkBrowser(hydrated.chatLinkBrowser ?? 'anvil')
     setAutoCompactContext(hydrated.autoCompactContext ?? true)
     setContextCompactionThreshold(hydrated.contextCompactionThreshold ?? 75)
@@ -644,7 +640,7 @@ export function SettingsPage(): JSX.Element {
   return (
     <dialog ref={dialogRef} data-testid="settings-page" aria-label="Settings"
       className="m-auto h-[min(760px,calc(100dvh-72px))] max-h-none w-[min(1024px,calc(100vw-80px))] max-w-none overflow-hidden border border-line-strong bg-canvas p-0 text-fg shadow-2xl backdrop:bg-black/65 open:flex open:flex-col max-[760px]:h-[calc(100dvh-24px)] max-[760px]:w-[calc(100vw-24px)]"
-      onCancel={(event) => { event.preventDefault(); setSettingsOpen(false) }}
+      onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); setSettingsOpen(false) }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return
         const bounds = event.currentTarget.getBoundingClientRect()
@@ -671,7 +667,7 @@ export function SettingsPage(): JSX.Element {
             </button>
           ))}
         </nav>
-      <main ref={contentRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-6 max-[600px]:p-4" aria-labelledby="settings-section-title">
+      <main ref={contentRef} tabIndex={-1} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-6 outline-none max-[600px]:p-4" aria-labelledby="settings-section-title">
         <div className="mx-auto max-w-[760px]">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <p className="min-w-0 break-words text-[12.5px] text-dim" aria-label="Settings workspace">Workspace: <span className="text-fg normal-case tracking-normal">{workspaceName}</span></p>
@@ -809,7 +805,7 @@ export function SettingsPage(): JSX.Element {
               {activeProject && <SettingsPanel title="Dependencies">
                 <ToggleRow
                   title="Install dependencies in new worktrees"
-                  description="Before an agent starts in a fresh worktree, Anvil installs the project's dependencies, so builds, tests and browsers work. Read-only crew checkouts reuse the task's install."
+                  description="Before an agent starts in a fresh worktree, Anvil installs the project's dependencies, so builds, tests and browsers work."
                   checked={((edits[`project:${workspaceId}:${activeProject.id}`]?.draft.autoSetup as boolean | undefined) ?? activeProject.autoSetup) !== false}
                   onChange={(value) => {
                     if (workspaceId) autosave(`project:${workspaceId}:${activeProject.id}`, { autoSetup: value })
@@ -830,6 +826,11 @@ export function SettingsPage(): JSX.Element {
               {activeProject && section === 'source-control' && <WorktreeSettings key={`${workspaceId}:${activeProject.id}`} project={activeProject} />}
               <GitHubSettings />
             </div>
+            {section === 'worktrees' && <WorktreeList onOpenProfile={(projectId) => {
+              selectProject(projectId)
+              selectSection('source-control')
+              contentRef.current?.focus()
+            }} />}
             {section === 'shortcuts' && <SettingsPanel title="Shortcuts" aside="Select a shortcut, then press the keys you want to use. Escape cancels.">
               {SHORTCUTS.map((shortcut) => (
                 <ShortcutField
@@ -849,12 +850,6 @@ export function SettingsPage(): JSX.Element {
               </div>
             </SettingsPanel>}
             {section === 'connections' && <ConnectionsSettings workspaceId={workspaceId} />}
-            {section === 'crews' && <WorkflowLibrary onFactories={() => setFactoriesOpen(true)} defaults={crewDefaults} agents={agents}
-              fallback={{ agentId: composer.agentId || settings?.defaultAgentId || 'codex', model: composer.modelsByAgent[composer.agentId] || undefined }}
-              onChange={(next) => {
-                setCrewDefaults(next)
-                persist({ crewDefaults: next })
-              }} />}
             {section === 'display' && <>
               <ThemeSettings />
               <SettingsPanel title="Text">

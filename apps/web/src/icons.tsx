@@ -77,13 +77,8 @@ import gitPullRequest from './icons/git-pull-request.svg?raw'
 import cpu from './icons/cpu.svg?raw'
 import palette from './icons/palette.svg?raw'
 import slidersHorizontal from './icons/sliders-horizontal.svg?raw'
-import wandSparkles from './icons/wand-sparkles.svg?raw'
-import userRound from './icons/user-round.svg?raw'
 import clipboardCheck from './icons/clipboard-check.svg?raw'
-import columns3 from './icons/columns-3.svg?raw'
-import trophy from './icons/trophy.svg?raw'
 import messagesSquare from './icons/messages-square.svg?raw'
-import network from './icons/network.svg?raw'
 import gauge from './icons/gauge.svg?raw'
 import folderTree from './icons/folder-tree.svg?raw'
 import laptop from './icons/laptop.svg?raw'
@@ -285,14 +280,9 @@ const artwork = {
   cpu: body(cpu),
   palette: body(palette),
   'sliders-horizontal': body(slidersHorizontal),
-  'wand-sparkles': body(wandSparkles),
-  'user-round': body(userRound),
   'clipboard-check': body(clipboardCheck),
   'columns-2': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/>',
-  'columns-3': body(columns3),
-  trophy: body(trophy),
   'messages-square': body(messagesSquare),
-  network: body(network),
   gauge: body(gauge),
   'folder-tree': body(folderTree),
   laptop: body(laptop),

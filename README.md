@@ -15,8 +15,8 @@ Use the desktop app or run a standalone server locally or through Tailscale HTTP
   worktree, so agents never collide with your checkout or each other.
 - **Shows you what is happening.** Follow live output, task status, issues,
   elapsed time, context usage, tokens, and cost.
-- **Combines agents when one is not enough.** Run a crew that builds, verifies, and
-  reviews, or define your own stages in a factory.
+- **Combines agents when one is not enough.** Run a factory that builds and
+  verifies a change, or define your own stages.
 - **Puts the diff first.** Review one cumulative diff, comment on exact lines,
   request changes, merge the branch, or open a pull request.
 - **Ships from a server you own.** Anvil runs agents, Git
@@ -62,7 +62,7 @@ Anvil runs the provider CLIs installed on the machine hosting your workspace. Co
 - **Codex** uses the [Codex app server](https://developers.openai.com/codex/app-server) over stdio. Connect with ChatGPT or your own API key. New workspaces have no hardcoded model.
 - **OpenRouter** runs [OpenRouter models](https://openrouter.ai/models) with Anvil's built-in agent, so no CLI is needed. Connect with an OpenRouter API key. The key stays in the workspace profile and usage is billed to OpenRouter. Only models that support tools are listed. Commands and file edits run without approval prompts.
 - **Claude Code** uses the installed CLI and its streaming interface. Choose [Claude Code default or Anthropic Console](https://code.claude.com/docs/en/cli-reference) when signing in. Console uses API billing. Subscription usage windows only appear for supported subscription profiles.
-- **Antigravity** uses the [native CLI](https://antigravity.google/docs/cli/reference/) for sign-in, models and usage. Click **Connect** once per workspace to allow use of the current CLI account. The CLI can share its login across workspaces. **Disconnect** removes this workspace's access. To sign out on the machine, use `agy logout` directly. Install a current version of `agy` with stream-json input and output. Choose **Local** for text tasks in the current checkout. Anvil does not attach project tools or override the CLI's tool permissions. Use Codex or Claude Code for sessions, worktrees, crews, factories, read-only drafting, images or live steering. Old task history remains available. Old session identifiers may require starting a new task.
+- **Antigravity** uses the [native CLI](https://antigravity.google/docs/cli/reference/) for sign-in, models and usage. Click **Connect** once per workspace to allow use of the current CLI account. The CLI can share its login across workspaces. **Disconnect** removes this workspace's access. To sign out on the machine, use `agy logout` directly. Install a current version of `agy` with stream-json input and output. Choose **Local** for text tasks in the current checkout. Anvil does not attach project tools or override the CLI's tool permissions. Use Codex or Claude Code for sessions, worktrees, factories, read-only drafting, images or live steering. Old task history remains available. Old session identifiers may require starting a new task.
 
 Provider terms and account limits apply. Review [OpenAI's app-server authentication guidance](https://developers.openai.com/codex/app-server#auth-endpoints) and [Anthropic's Claude Code terms](https://code.claude.com/docs/en/legal-and-compliance) before deploying. This integration targets personal, user-operated installations. Do not offer app-server authentication as a hosted or commercial service.
 
@@ -79,59 +79,22 @@ so tasks can run in parallel in the same repository. Local project changes stay
 in the project checkout. Use the branch selector above the composer to switch
 the project branch for new tasks. Branches checked out in other worktrees appear
 as in use. Anvil saves one cumulative final diff and keeps each task's worktree
-through completion, restart, and follow-ups. Worktrees are removed only when the
-task is deleted or settled; committed branches remain available. Approved tasks
+through completion, restart, and follow-ups. Worktrees are removed when the task
+is deleted or settled, or when you delete them in **Settings → Worktrees**;
+committed branches remain available. That section lists the worktrees Anvil
+manages for every project in the workspace, with their size and state, and can
+remove all the safe ones at once. Approved tasks
 settle automatically two days after review, and no-change tasks two days after
 completion. Tasks can also be settled manually.
 
-## Crews and factories
+## Factories
 
-A task runs one agent by default. Crews and factories run several steps for the
-same task:
+A task runs one agent by default. A factory runs several steps for the same task,
+in stages that you define in YAML and Markdown. A stage can pause to ask you a
+question or wait for you to approve a plan. Factories work with Codex and Claude
+Code.
 
-- **Crews** put several agents on one request using a built-in pattern, such as
-  a builder followed by a verifier.
-- **Factories** run stages that you define in YAML and Markdown. A stage can
-  pause to ask you a question or wait for you to approve a plan.
-
-A task uses one or the other. Both work with Codex and Claude Code.
-
-### Run a crew
-
-Crews need a project. To use a crew for one task, start the prompt with a prefix:
-
-| Prefix | Pattern | What happens |
-| --- | --- | --- |
-| `/single` | Single | One builder does the work. Runs as a crew only when you add reviewers |
-| `/verify` | Builder + verifier | One agent builds, then a fresh agent checks the result |
-| `/lanes` | Split into lanes | A planner splits the work, agents build the parts in parallel, and Anvil merges them. Falls back to one builder if the work cannot be split |
-| `/best-of` | Best of N | Several agents build the same task and Anvil keeps the best result |
-| `/council` | Council of models | Agents propose plans and vote, then one builder implements the final plan |
-| `/superteam` | Super team | A council plans, then a builder, verifiers, and reviewers follow |
-
-To use a crew for every new task:
-
-1. Open **Settings → Crews** and pick a built-in workflow.
-2. Name it, choose the agent and model for each role, and select **Save workflow**.
-3. Select it under **Default workflow**.
-
-You can also set **Default workflow** to a built-in pattern, or to **Auto** to let
-Anvil choose one for each task. **Role defaults** sets the agents that built-in
-patterns use, and any reviewers you add there also run with **Single**.
-**Execution limits** sets the number of fix rounds, parallel sessions, and an
-optional budget. Roles you leave empty use the model selected in the composer.
-
-Best of N scores attempts with the project's **Check command** in **Settings →
-Source control**, then with an optional eval command in **Execution limits**. The
-smallest change wins a tie.
-
-An orchestrator reads your request first. It starts the crew for work in the
-repository, or answers directly if you only asked a question. It also routes your
-follow-ups to the right agent.
-
-Follow the agents and their findings in the task's **Crew** tab. When the crew
-stops, you can send findings back to the builder, accept the change as is, or
-switch to another pattern.
+Tasks that already ran with a crew keep their **Crew** tab.
 
 ### Run a factory
 
@@ -145,8 +108,7 @@ first when the change spans services or a shared contract.
    draft before you select **Save factory**.
 2. Choose models in **Workflow** and edit prompts, stages, and workers in
    **Files**, then select **Save files**.
-3. In the task composer, open the **Single agent** menu and pick the factory. The
-   menu is hidden while your default workflow runs a crew.
+3. In the task composer, open the **Single agent** menu and pick the factory.
 
 In a session, use the **Auto** menu to pick a factory for one message. If you leave
 it on **Auto**, the agent chooses a factory when it starts a task. **Set active**

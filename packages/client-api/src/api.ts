@@ -438,6 +438,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
         invoke('projects:git-status', id),
       gitInit: (id: string): Promise<ProjectGitStatus> => invoke('projects:git-init', id),
       worktrees: (projectId: string): Promise<import('@anvil/protocol/types').WorktreeEntry[]> => invoke('projects:worktrees', projectId),
+      worktreeSize: (input: IpcRequests['projects:worktreeSize']): Promise<number> => invoke('projects:worktreeSize', input),
       cleanWorktree: (input: IpcRequests['projects:cleanWorktree']): Promise<void> => invoke('projects:cleanWorktree', input),
       branches: (id: string): Promise<ProjectBranches> => invoke('projects:branches', id),
       githubOwner: (id: string): Promise<string | null> => invoke('projects:github-owner', id),

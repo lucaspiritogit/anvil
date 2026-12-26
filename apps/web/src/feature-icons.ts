@@ -1,15 +1,4 @@
-import type { CrewPatternChoice } from '@anvil/protocol/crews'
 import type { IconName } from './icons'
-
-export const CREW_PATTERN_ICON = {
-  auto: 'wand-sparkles',
-  single: 'user-round',
-  'builder-verifier': 'clipboard-check',
-  lanes: 'columns-3',
-  'best-of-n': 'trophy',
-  council: 'messages-square',
-  'super-team': 'network'
-} as const satisfies Record<CrewPatternChoice, IconName>
 
 export const FEATURE_ICON = {
   newTask: 'square-pen',
@@ -21,7 +10,6 @@ export const FEATURE_ICON = {
   settings: 'settings',
   general: 'sliders-horizontal',
   providers: 'cpu',
-  crews: 'users',
   sourceControl: 'git-pull-request',
   shortcuts: 'keyboard',
   connections: 'waypoints',

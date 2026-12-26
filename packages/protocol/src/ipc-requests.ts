@@ -62,7 +62,8 @@ export interface IpcRequests {
   'projects:clone': { url: string; workspaceId?: string }
   'projects:create': { name: string; workspaceId?: string }
   'projects:worktrees': string
-  'projects:cleanWorktree': { projectId: string; taskId: string; branch: string }
+  'projects:worktreeSize': { projectId: string; taskId: string }
+  'projects:cleanWorktree': { projectId: string; taskId: string; branch: string; accept?: import('./types').WorktreeSoftBlocker[]; fingerprint?: string }
   'projects:update': { id: string; worktreeProfile?: import('./types').WorktreeProfile; workspaceId?: string; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; finishOnPush?: boolean; shipPushes?: boolean; checkCommand?: string | null; setupCommand?: string | null; autoSetup?: boolean; autoShip?: boolean; shipBranch?: string | null }
   'projects:remove': string
   'projects:reveal': string
