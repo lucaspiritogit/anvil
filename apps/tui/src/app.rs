@@ -1,12 +1,15 @@
 use crate::accounts::{self, Accounts};
+use crate::crew::Crew;
 use crate::diff::Changes;
+use crate::editor::Edit;
+use crate::factories::{Ask, Choose, Factories};
 use crate::folder::Folder;
-use crate::form::{AGENT, EFFORT, Form, MODEL, PROJECT, PROMPT};
+use crate::form::{AGENT, EFFORT, Form, MODEL, PROJECT, PROMPT, WORKFLOW};
 use crate::history::{Change, Direction, History, LIMIT, PAGE};
 use crate::local::Local;
 use crate::net::{Client, Link, Wait};
 use crate::picker::{Choice, Picker};
-use crate::protocol::{Agent, Branches, Command, Commands, Diff, EventsPage, Project, ServerEvent, Settings, Snapshot, SyncStatus, Task, TaskEvent};
+use crate::protocol::{Agent, Branches, Command, Commands, Diff, EventsPage, Project, ServerEvent, Settings, Snapshot, SyncStatus, Task, TaskEvent, Workflows};
 use crate::status::{self, Gate, Group};
 use crate::text::clean;
 use crate::theme::{DARK, LIGHT, Theme};
@@ -30,6 +33,7 @@ pub enum Focus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Output,
+    Crew,
     Changes,
     Context,
 }
@@ -41,6 +45,9 @@ pub enum Action {
     NewTask,
     AddProject,
     Workspaces,
+    Factories,
+    Factory(Choose),
+    Pattern(String),
     Field(usize),
     Accounts,
     Web,
@@ -88,6 +95,7 @@ pub enum Modal {
     Ship(Ship),
     Folder(Folder),
     Accounts(Accounts),
+    Ask(Ask),
 }
 
 pub struct Ship {
@@ -108,7 +116,9 @@ pub enum Connection {
     Offline { reason: String, until: Instant },
 }
 
+#[derive(Default)]
 pub enum Loaded<T> {
+    #[default]
     Not,
     Loading,
     Ready(T),
@@ -139,6 +149,7 @@ pub struct Open {
     pub context_width: u16,
     pub context_at: Option<Instant>,
     pub context_pane: Pane,
+    pub crew: Crew,
     request: u64,
 }
 
@@ -176,6 +187,9 @@ pub struct App {
     pub open: Option<Open>,
     pub focus: Focus,
     pub form: Option<Form>,
+    pub workflows: Option<Workflows>,
+    pub factories: Factories,
+    pub edit: Option<Edit>,
     pub modal: Option<Modal>,
     pub shipping: HashSet<String>,
     pub toast: Option<(String, bool, Instant)>,
@@ -271,6 +285,9 @@ impl App {
             open: None,
             focus: Focus::Composer,
             form: None,
+            workflows: None,
+            factories: Factories::default(),
+            edit: None,
             modal: None,
             shipping: HashSet::new(),
             toast: None,
@@ -371,6 +388,7 @@ impl App {
                 if let Some(open) = &mut self.open {
                     open.asked_commands = false;
                     self.load(Direction::Latest);
+                    self.load_crew();
                     self.check_changes();
                 }
             }
@@ -387,8 +405,13 @@ impl App {
             self.close_task();
         }
         if moved {
+            self.workflows = None;
             self.move_form();
             self.say(format!("Workspace: {}", self.world.workspace.name));
+        }
+        self.load_workflows();
+        if self.factories.shown {
+            self.load_factories();
         }
         self.ready_form();
         self.list_changed();
@@ -434,7 +457,12 @@ impl App {
                 self.list_changed();
             }
             ServerEvent::Preferences(change) if change.workspace_id == self.world.workspace.id => self.world.preferences = change.preferences,
-            ServerEvent::Settings(change) if change.workspace_id == self.world.workspace.id => self.world.settings = change.settings,
+            ServerEvent::Settings(change) if change.workspace_id == self.world.workspace.id => {
+                self.world.settings = change.settings;
+                self.load_workflows();
+            }
+            ServerEvent::Factory(change) => self.factory_changed(&change.id),
+            ServerEvent::Crew(snapshot) => self.crew_changed(*snapshot),
             ServerEvent::Account(account) => return self.account(account),
             ServerEvent::Terminal(output) => return self.terminal_output(output),
             ServerEvent::ModelsChanged => {
@@ -594,6 +622,7 @@ impl App {
 
     pub fn show(&mut self, id: &str) {
         self.dirty = true;
+        self.factories.shown = false;
         self.list_cursor = Some(id.to_string());
         self.show_list_cursor();
         self.focus = Focus::Composer;
@@ -631,6 +660,7 @@ impl App {
             context_width: 0,
             context_at: None,
             context_pane: Pane::at_start(),
+            crew: Crew::default(),
             request: 0,
         };
         open.rebuild();
@@ -639,6 +669,7 @@ impl App {
         self.list_cursor = Some(id.to_string());
         self.show_list_cursor();
         self.load(Direction::Latest);
+        self.load_crew();
         self.mark_seen();
     }
 
@@ -860,6 +891,10 @@ impl App {
         if !self.online() {
             return self.fail("Not connected to Anvil. Your message is still here.");
         }
+        if self.send_answer(&message) {
+            return;
+        }
+        let Some(open) = &self.open else { return };
         let Some(task) = self.open_task() else { return };
         if let Some(gate) = status::gate(task) {
             let decision = gate.approval.then_some("revise");
@@ -1075,6 +1110,9 @@ impl App {
                 add("Stop the agent", "Ctrl+X", Action::Stop);
             }
             add("Show output", "1", Action::Tab(Tab::Output));
+            if task.crew_pattern.is_some() {
+                add("Show the crew", "4", Action::Tab(Tab::Crew));
+            }
             add("Show changes", "2", Action::Tab(Tab::Changes));
             add("Show context", "3", Action::Tab(Tab::Context));
             add("Next failed step", "f", Action::Failure(true));
@@ -1103,10 +1141,13 @@ impl App {
             }
         }
         if self.home() {
-            for (label, field) in [("Choose the provider", AGENT), ("Choose the model", MODEL), ("Choose the effort", EFFORT), ("Choose the project", PROJECT)] {
+            for (label, field) in
+                [("Choose the provider", AGENT), ("Choose the model", MODEL), ("Choose the effort", EFFORT), ("Choose the workflow", WORKFLOW), ("Choose the project", PROJECT)]
+            {
                 choices.push(Choice::new(label, "", Action::Field(field)));
             }
         }
+        choices.push(Choice::new("Factories", "F3", Action::Factories));
         choices.push(Choice::new("Switch workspace", "F2", Action::Workspaces));
         choices.push(Choice::new("Add a project", "p", Action::AddProject));
         choices.push(Choice::new("Providers and sign-in", "s", Action::Accounts));
@@ -1134,6 +1175,10 @@ impl App {
             (Action::Help, _) => self.modal = Some(Modal::Help(0)),
             (Action::NewTask, _) => self.new_task(),
             (Action::AddProject, _) => self.add_project(),
+            (Action::Factories, _) if self.factories.shown => {}
+            (Action::Factories, _) => self.show_factories(),
+            (Action::Factory(choose), _) => self.factory_choose(choose),
+            (Action::Pattern(pattern), Some(_)) => self.choose_pattern(pattern),
             (Action::Workspaces, _) => self.show_workspaces(),
             (Action::Field(field), _) => self.pick_field(field),
             (Action::Accounts, _) => self.show_accounts(),
@@ -1152,6 +1197,7 @@ impl App {
                 self.filtering = true;
             }
             (Action::Open(id), _) => self.show(&id),
+            (Action::Tab(Tab::Crew), Some(_)) if !self.has_crew() => {}
             (Action::Tab(tab), Some(_)) => {
                 if let Some(open) = &mut self.open {
                     open.tab = tab;

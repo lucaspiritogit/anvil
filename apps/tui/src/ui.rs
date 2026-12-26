@@ -1,8 +1,10 @@
 use crate::accounts::{self, Accounts};
 use crate::app::{Action, App, Click, Connection, Focus, ListRow, Loaded, Modal, Ship, Tab, now};
 use crate::context;
+use crate::crew;
+use crate::factories::Ask;
 use crate::folder::Folder;
-use crate::form::{AGENT, EFFORT, KIND, MODEL, PROJECT, PROMPT};
+use crate::form::{AGENT, EFFORT, KIND, MODEL, PROJECT, PROMPT, WORKFLOW};
 use crate::picker::Picker;
 use crate::protocol::{Agent, Task};
 use crate::status::{self, Group, Status};
@@ -91,7 +93,10 @@ impl App {
         let main = Rect { x: area.x + side, width: area.width - side, ..area };
         let mut cursor = None;
         if main.width > 0 {
-            cursor = if self.open.is_some() {
+            cursor = if self.factories.shown {
+                self.draw_factories(main, buffer);
+                None
+            } else if self.open.is_some() {
                 self.draw_task(main, buffer)
             } else if self.home() {
                 self.draw_home(main, buffer)
@@ -279,7 +284,8 @@ impl App {
         let theme = self.theme;
         let tab = self.open.as_ref().map_or(Tab::Output, |open| open.tab);
         let mut x = area.right();
-        for (value, label) in [(Tab::Context, "Context"), (Tab::Changes, "Changes"), (Tab::Output, "Output")] {
+        let tabs = [(Tab::Context, "Context"), (Tab::Changes, "Changes"), (Tab::Crew, "Crew"), (Tab::Output, "Output")];
+        for (value, label) in tabs.into_iter().filter(|(value, _)| *value != Tab::Crew || task.crew_pattern.is_some()) {
             let label = format!(" {label} ");
             x = x.saturating_sub(label.len() as u16);
             let place = Rect { x, width: label.len() as u16, ..area };
@@ -437,6 +443,17 @@ impl App {
                 Loaded::Not if task.running() => message("Changes show here when the task saves its work.", theme.dim, buffer),
                 Loaded::Not => message("This task has no changes to show.", theme.dim, buffer),
             },
+            Tab::Crew => {
+                let facts = crew::Facts { task, agents: &self.agents, events: &open.transcript.history.events, theme: &theme, spin };
+                match &open.crew.state {
+                    Loaded::Ready(_) => {
+                        self.spinning |= open.crew.build(&facts, area.width as usize);
+                        open.crew.cards.draw(buffer, area, &theme, self.focus == Focus::Output, spin);
+                    }
+                    Loaded::Failed(error) => message(&format!("Could not load the crew: {error}"), theme.danger.text, buffer),
+                    _ => message("Loading the crew…", theme.dim, buffer),
+                }
+            }
             Tab::Context => {
                 let stale = open.context_at.is_none_or(|at| at.elapsed() > Duration::from_secs(1));
                 if open.context_width != area.width && (stale || open.context.is_empty()) {
@@ -522,6 +539,7 @@ impl App {
         let placeholder = match (&gate, blocked) {
             (Some(gate), _) if gate.approval => "Say what should change…",
             (Some(_), _) => "Answer the question…",
+            _ if self.open.as_ref().is_some_and(|open| open.crew.answering.is_some()) => "Your answer…",
             (_, Some(reason)) => reason,
             _ if session => "Message the main session about this task…",
             _ if task.is_session() && running => "Message this session while it works…",
@@ -597,9 +615,15 @@ impl App {
             return;
         }
         let hints: &[(&str, &str)] = match (self.focus, self.open.as_ref().map(|open| open.tab)) {
+            _ if !list && self.factories.shown && self.focus != Focus::List => match (self.factories.open.is_some(), self.factories.draft) {
+                (true, true) => &[("j/k", "move"), ("Enter", "change"), ("Esc", "leave")],
+                (true, _) => &[("Enter", "change"), ("a", "activate"), ("c", "duplicate"), ("D", "delete"), ("Esc", "back")],
+                _ => &[("Enter", "open"), ("n", "new"), ("g", "generate"), ("a", "activate"), ("c", "duplicate"), ("D", "delete")],
+            },
             _ if list => &[("Enter", "open"), ("n", "new"), ("w", "workspace"), ("?", "help")],
             (Focus::Composer, None) => &[("Tab", "options"), ("Esc", "list"), ("F2", "workspace"), ("Ctrl+P", "commands"), ("F1", "help")],
             (Focus::Output, Some(Tab::Output)) => &[("j/k", "steps"), ("Enter", "expand"), ("f", "failures"), ("y", "copy"), ("Tab", "write"), ("Esc", "tasks")],
+            (Focus::Output, Some(Tab::Crew)) => &[("j/k", "move"), ("Enter", "choose"), ("b", "send findings"), ("x", "dismiss"), ("Esc", "tasks")],
             (Focus::Output, Some(Tab::Changes)) => &[("j/k", "scroll"), ("f/F", "files"), ("S", "ship"), ("1", "output"), ("Esc", "tasks")],
             (Focus::Output, _) => &[("j/k", "scroll"), ("c", "compact"), ("1", "output"), ("Esc", "tasks")],
             (Focus::List, _) => &[("Enter", "open"), ("/", "filter"), ("w", "workspace"), ("a", "archived"), ("Esc", "back")],
@@ -684,16 +708,33 @@ impl App {
         let project = self.project(form.project.as_deref()).map(|project| project.name.to_string());
         let kind = if form.session { "Session" } else { "Task" };
         let failed = matches!(form.models, Loaded::Failed(_));
-        let place_chips = vec![(KIND, kind.to_string(), theme.soft), (PROJECT, project.unwrap_or("No project".into()), theme.soft)];
+        let mut place_chips = vec![(KIND, kind.to_string(), theme.soft)];
+        let workflow = self.workflow();
+        if self.modern() {
+            let label = match (form.session, form.workflow.as_deref()) {
+                (true, None | Some("auto")) => "Auto".into(),
+                (true, Some("chat")) => "Chat".into(),
+                _ => workflow.map_or("Single agent".into(), |option| option.label.to_string()),
+            };
+            place_chips.push((WORKFLOW, label, theme.soft));
+        }
+        place_chips.push((PROJECT, project.unwrap_or("No project".into()), theme.soft));
         let placeholder = if form.session { "What should this session work towards?" } else { "What should the agent do?" };
         let note = match (&form.error, &form.models) {
             (Some(error), _) => vec![span(format!("✗ {}", first_line(error)), fg(theme.danger.text))],
             _ if form.sending => vec![span("Starting…", fg(theme.dim))],
             (_, Loaded::Failed(error)) => vec![span(format!("✗ {}", first_line(error)), fg(theme.danger.text))],
             _ if writing && form.focus != PROMPT => {
-                let name = ["Provider", "Model", "Effort", "Task or session", "Project"][form.focus];
+                let name = ["Provider", "Model", "Effort", "Task or session", "Workflow", "Project"][form.focus];
                 vec![span(name, fg(theme.soft)), span("   ←/→ change · Enter list · Esc back to the message", fg(theme.faint))]
             }
+            _ if workflow.is_some_and(|option| option.kind != "agent") && !(form.session && form.workflow.as_deref().is_none_or(|id| id == "auto")) => {
+                let option = workflow.map(|option| (first_line(&option.description).to_string(), option.seat.as_ref()));
+                let (about, seat) = option.unwrap_or_default();
+                let builder = seat.and_then(|seat| Some(format!("Builds with {}. ", self.agent(&seat.agent_id)?.label)));
+                vec![span(format!("{}{about}", builder.unwrap_or_default()), fg(theme.faint))]
+            }
+            _ if form.session && form.workflow.as_deref() == Some("chat") => vec![span("Answers in this chat without choosing a factory.", fg(theme.faint))],
             _ if form.session => vec![span("A session is an ongoing chat that can start its own tasks.", fg(theme.faint))],
             _ if form.project.is_none() => vec![span("Runs without a project folder.", fg(theme.faint))],
             _ => vec![span("Enter start · Ctrl+J new line", fg(theme.faint))],
@@ -718,6 +759,36 @@ impl App {
         self.clicks.push((text, Click::Field(PROMPT)));
         let form = self.form.as_mut()?;
         draw_text(&form.prompt, &mut form.prompt_state, text, placeholder, buffer, &theme).filter(|_| writing && form.focus == PROMPT)
+    }
+
+    fn draw_factories(&mut self, area: Rect, buffer: &mut Buffer) {
+        let theme = self.theme;
+        let content = area.width.saturating_sub(2).min(CONTENT);
+        let column = Rect { x: area.x + (area.width - content) / 2, width: content, ..area };
+        let top = u16::from(area.height >= 30);
+        let head = inset(row(column, top), 2, 0);
+        let mut title = vec![span("Factories", fg(if self.factories.open.is_some() { theme.dim } else { theme.fg }).bold())];
+        if let Some(factory) = &self.factories.open {
+            title.push(span(format!(" / {}", factory.title()), fg(theme.fg).bold()));
+            if matches!(&self.factories.library, Loaded::Ready(library) if !self.factories.draft && library.active.as_ref() == Some(&factory.id)) {
+                title.push(span("  ● active", fg(theme.accent)));
+            }
+        }
+        let spin = spinner();
+        let busy = self.factories.busy.or(self.factories.generating.then_some("Writing a factory…"));
+        let used = busy.map_or(0, |busy| put_right(buffer, head, vec![span(format!("{spin} "), fg(theme.run.mark)), span(busy, fg(theme.dim))]));
+        self.spinning |= busy.is_some();
+        put(buffer, Rect { width: head.width.saturating_sub(used + 1), ..head }, title);
+        let body = Rect { y: area.y + top + 1, height: area.height.saturating_sub(top + 2), ..column };
+        self.clicks.push((body, Click::Focus(Focus::Output)));
+        let modern = self.modern();
+        self.factories.rebuild(&theme, &self.agents, body.width as usize, modern);
+        let focused = self.focus != Focus::List;
+        match self.factories.open.is_some() {
+            true => self.factories.cards.draw(buffer, body, &theme, focused, spin),
+            false => self.factories.list.draw(buffer, body, &theme, focused, spin),
+        }
+        self.draw_hints(row(inset(column, 2, 0), area.height - 1), buffer, false);
     }
 
     fn draw_modal(&mut self, area: Rect, buffer: &mut Buffer) -> Option<Position> {
@@ -752,6 +823,10 @@ impl App {
                 self.spinning |= accounts.sending || accounts.states.values().any(|account| account.status == "pending");
                 self.clicks.extend(clicks);
                 cursor
+            }
+            Modal::Ask(ask) => {
+                self.clicks.push((area, Click::Submit));
+                Some(draw_ask(ask, area, buffer, &theme))
             }
             Modal::Ship(ship) => {
                 let task = self.tasks.get(&ship.task)?;
@@ -874,6 +949,13 @@ fn draw_input(text: &str, placeholder: &'static str, line: Rect, buffer: &mut Bu
         put(buffer, field, vec![span(placeholder, fg(theme.faint))]);
     }
     Position::new(field.x + used, field.y)
+}
+
+fn draw_ask(ask: &Ask, area: Rect, buffer: &mut Buffer, theme: &Theme) -> Position {
+    let place = dialog(buffer, area, 72, 9, ask.title, theme);
+    put(buffer, row(place, 2), vec![span(ask.note, fg(theme.dim))]);
+    put(buffer, row(place, place.height.saturating_sub(1)), vec![span("Enter confirm · Ctrl+U clear · Esc cancel", fg(theme.faint))]);
+    draw_input(&ask.text, ask.placeholder, row(place, 0), buffer, theme)
 }
 
 fn draw_folder(folder: &Folder, area: Rect, buffer: &mut Buffer, theme: &Theme) -> (Position, Vec<(Rect, Click)>) {
@@ -1097,7 +1179,8 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("Ctrl+P", "commands, sessions and tasks"),
                 ("Ctrl+N", "new task or session"),
                 ("F2", "switch workspace"),
-                ("Ctrl+O", "output, changes, context"),
+                ("F3", "factories"),
+                ("Ctrl+O", "output, crew, changes, context"),
                 ("Ctrl+B", "show or hide the list"),
                 ("Ctrl+R", "start the server, when it stopped"),
                 ("Ctrl+X twice", "stop the agent"),
@@ -1114,7 +1197,8 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("Up Down", "earlier messages, when empty"),
                 ("/", "agent commands"),
                 ("Tab Esc", "go to the steps"),
-                ("Tab ← →", "new task: provider, model, effort"),
+                ("Tab ← →", "new task: model, workflow, project"),
+                ("/council /lanes …", "start a crew with this message"),
             ],
         ),
         (
@@ -1126,7 +1210,7 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("E C", "expand or collapse every step"),
                 ("g G", "start, latest"),
                 ("y Y", "copy the step, copy the last reply"),
-                ("1 2 3", "output, changes, context"),
+                ("1 2 3 4", "output, changes, context, crew"),
                 ("S", "ship the changes"),
             ],
         ),
@@ -1135,7 +1219,7 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
             &[
                 ("j k Enter", "choose and open"),
                 ("/", "filter"),
-                ("w", "switch workspace"),
+                ("w f", "switch workspace, factories"),
                 ("p", "add a project"),
                 ("s", "providers and sign-in"),
                 ("a", "show archived tasks"),

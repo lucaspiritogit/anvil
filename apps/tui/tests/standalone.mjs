@@ -165,7 +165,7 @@ try {
     await until('this folder', 'demo')
     key('Enter')
     await until('form', 'What should the agent do?')
-    await until('chosen', (text) => / Task\s+demo/.test(text))
+    await until('chosen', (text) => / Task\s+Single agent\s+demo/.test(text))
     await until('models', 'GPT-5.5')
     type('Say hello')
     key('Enter')

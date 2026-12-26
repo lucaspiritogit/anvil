@@ -1,8 +1,8 @@
-import { setStageModel, setWorkerModel } from '../apps/web/src/components/factory-models'
+import { setStageModel, setWorkerModel } from '../apps/server/src/factory-edits'
 import { expect, test } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { FactoryDocument, FactoryInspection, FactoryLibrary } from '@anvil/protocol/factories'
+import type { FactoryChanged, FactoryDocument, FactoryInspection, FactoryLibrary, FactoryProposal } from '@anvil/protocol/factories'
 import { sessionRequest } from '../apps/server/src/tasks/factory-run'
 import { registerFactoryHandlers } from '../apps/server/src/factories'
 import { createHandlerRegistry } from '../apps/server/src/handler-registry'
@@ -10,11 +10,12 @@ import { createHandlerRegistry } from '../apps/server/src/handler-registry'
 function setup(home = mkdtempSync(join(process.env.ANVIL_TEST_HOME!, 'ofs-'))) {
   const registry = createHandlerRegistry()
   for (const id of ['one', 'two']) mkdirSync(join(home, id), { recursive: true })
-  registerFactoryHandlers(registry, home, id => join(home, id))
+  const changes: FactoryChanged[] = []
+  registerFactoryHandlers(registry, home, id => join(home, id), undefined, { workspaces: () => ['one', 'two'], changed: change => changes.push(change) })
   const invoke = registry.invoke
   const list = (workspace = 'one') => invoke('factories:list', workspace) as FactoryLibrary
   const get = (id: string) => invoke('factories:get', { id }) as FactoryDocument
-  return { invoke, get, list, home, root: join(home, 'factories') }
+  return { invoke, get, list, changes, home, root: join(home, 'factories') }
 }
 
 test('seeds once without replacing user files or activating a factory', () => {
@@ -178,7 +179,7 @@ test('only shares valid routing metadata with Auto and refreshes descriptions af
 
 test('balanced model tiers snapshot the workflow and allow one independent verification retry', async () => {
   const { get, invoke } = setup()
-  const { setModelStrategy, setStageTier } = await import('../apps/web/src/components/factory-models')
+  const { setModelStrategy, setStageTier } = await import('../apps/server/src/factory-edits')
   const { prepareFactory, advanceFactory, factoryReadOnly } = await import('../apps/server/src/tasks/factory-run')
   const document = get('factory')
   const cheap = { agentId: 'codex', model: 'cheap' }
@@ -197,4 +198,38 @@ test('balanced model tiers snapshot the workflow and allow one independent verif
   expect(retry.assignments?.verify).toMatchObject(strong)
   expect(factoryReadOnly(retry)).toBe(true)
   expect(() => advanceFactory(retry, 'ANVIL_ESCALATE 1')).toThrow()
+})
+
+test('edits models, strategy and description for any client without saving', () => {
+  const { get, invoke } = setup()
+  const { files, revision } = get('factory')
+  const model = { agentId: 'claude', model: 'sonnet' }
+  const edit = (changes: unknown[], source = files) => invoke('factories:edit', { files: source, changes }) as FactoryProposal
+  const edited = edit([
+    { kind: 'description', description: 'Large changes' }, { kind: 'stage-model', stage: 'plan', model },
+    { kind: 'worker-model', worker: 'coordinator', model }, { kind: 'strategy', strategy: { profile: 'balanced', strong: model } },
+    { kind: 'stage-tier', stage: 'verify', tier: 'economy' }
+  ])
+  expect(edited).toMatchObject({ errors: [], description: 'Large changes', workerModels: { coordinator: model } })
+  expect(edited.blueprint).toMatchObject({ 'x-anvil-strategy': { profile: 'balanced', strong: model }, stages: { plan: { 'x-anvil-model': model }, verify: { 'x-anvil-tier': 'economy' } } })
+  expect(get('factory').revision).toBe(revision)
+  const cleared = edit([{ kind: 'stage-model', stage: 'plan' }, { kind: 'stage-tier', stage: 'verify' }], edited.files)
+  expect(cleared.blueprint?.stages.plan['x-anvil-model']).toBeUndefined()
+  expect(() => edit([{ kind: 'stage-model', stage: 'missing', model }])).toThrow(/Unknown stage/)
+  expect(() => edit([{ kind: 'worker-model', worker: '../../x', model }])).toThrow(/Missing file/)
+})
+
+test('deletes only the version the client saw, clears active choices and tells clients', () => {
+  const { get, invoke, list, changes, root } = setup()
+  const { revision } = get('builder')
+  for (const workspaceId of ['one', 'two']) invoke('factories:select', { workspaceId, id: workspaceId === 'one' ? 'builder' : 'factory', revision: get(workspaceId === 'one' ? 'builder' : 'factory').revision })
+  expect(changes).toEqual([{ id: 'builder', workspaceId: 'one' }, { id: 'factory', workspaceId: 'two' }])
+  writeFileSync(join(root, 'builder/notes.md'), 'External')
+  expect(() => invoke('factories:delete', { id: 'builder', revision })).toThrow(/changed on disk/)
+  expect(() => invoke('factories:delete', { id: '../one', revision })).toThrow()
+  invoke('factories:delete', { id: 'builder', revision: get('builder').revision })
+  expect(list()).toMatchObject({ active: null, items: [{ id: 'factory' }] })
+  expect(list('two').active).toBe('factory')
+  expect(readdirSync(root).filter(name => name.startsWith('.deleted'))).toEqual([])
+  expect(changes.at(-1)).toEqual({ id: 'builder' })
 })

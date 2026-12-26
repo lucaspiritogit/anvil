@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { checkoutChoices } from '../apps/web/src/components/new-task-checkout'
 import { parse } from 'yaml'
-import { setFactoryDescription } from '../apps/web/src/components/factory-models'
+import { setFactoryDescription } from '../apps/server/src/factory-edits'
 import { composerModeInput, factoryOptionDescription } from '../apps/web/src/components/ComposerMode'
 import { useStore } from '../apps/web/src/state/store'
 

@@ -152,6 +152,10 @@ fn run(app: &mut App, terminal: &mut Terminal, rx: &mpsc::Receiver<Msg>) -> std:
         if app.quit {
             return Ok(());
         }
+        if let Some(edit) = app.edit.take() {
+            let result = terminal.away(|| anvil_tui::editor::edit(&edit))?;
+            app.edited(edit, result);
+        }
         let limit = if urgent { INPUT_FRAME } else { FRAME };
         if app.dirty && drawn.elapsed() >= limit {
             app.dirty = false;

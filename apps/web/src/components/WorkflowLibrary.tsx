@@ -1,6 +1,6 @@
 import { useRef, useState, type JSX } from 'react'
 import {
-  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, crewPresetKey, crewWorkflowFor,
+  AVAILABLE_CREW_PATTERNS, CREW_PATTERN_LABEL, CREW_PATTERN_SUMMARY, crewPresetKey, crewWorkflowFor,
   type CrewDefaults, type CrewPatternChoice, type CrewPreset, type CrewSeat, type CrewWorkflow
 } from '@anvil/protocol/crews'
 import type { AgentDefinition } from '@anvil/protocol/types'
@@ -13,10 +13,6 @@ import { MenuSelect } from './MenuSelect'
 
 const choices: CrewPatternChoice[] = ['auto', ...AVAILABLE_CREW_PATTERNS]
 const workflowLabel = (pattern: CrewPatternChoice): string => pattern === 'auto' ? 'Auto' : CREW_PATTERN_LABEL[pattern]
-const descriptions: Record<CrewPatternChoice, string> = {
-  auto: 'Let Anvil choose', single: 'One builder', 'builder-verifier': 'Build, then check',
-  lanes: 'Split work in parallel', 'best-of-n': 'Compare attempts', council: 'Vote on a plan', 'super-team': 'Plan, build, verify and review'
-}
 function WorkflowMark({ pattern }: { pattern: CrewPatternChoice }): JSX.Element {
   return <Icon icon={CREW_PATTERN_ICON[pattern]} size={16} className="shrink-0 text-accent" />
 }
@@ -36,7 +32,7 @@ function WorkflowList({ defaults, selected, onPick }: {
         active ? 'border-accent bg-ember-950' : 'border-transparent')}>
       <WorkflowMark pattern={pattern} />
       <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
-      <span className="max-w-[44%] truncate text-xs text-dim">{preset ? workflowLabel(pattern) : descriptions[pattern]}</span>
+      <span className="max-w-[44%] truncate text-xs text-dim">{preset ? workflowLabel(pattern) : CREW_PATTERN_SUMMARY[pattern]}</span>
     </button>
   }
   return <div>

@@ -49,6 +49,13 @@ export type FactoryDraft = FactoryVersion & { edits: FactoryFiles }
 export type FactoryCreation = { name: string; source?: FactoryVersion }
 export type FactoryGeneration = { workspaceId: string; prompt: string; agentId: string; model?: string; reasoningEffort?: string }
 export type FactoryProposal = FactoryInspection & { files: FactoryFiles }
+export type FactoryEdit =
+  | { kind: 'description'; description: string }
+  | { kind: 'strategy'; strategy: ModelStrategy }
+  | { kind: 'stage-model'; stage: string; model?: FactoryModel }
+  | { kind: 'stage-tier'; stage: string; tier?: ModelTier }
+  | { kind: 'worker-model'; worker: string; model?: FactoryModel }
+export type FactoryChanged = { id: string; workspaceId?: string }
 
 export function factoryRoutes(to: FactoryRoutes) {
   return typeof to === 'string' ? [{ stage: to, when: '' }] : to

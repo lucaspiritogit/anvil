@@ -1,5 +1,6 @@
 use crate::app::{Action, App, Click, Focus, Modal, Tab};
-use crate::form::{EFFORT, PROMPT};
+use crate::factories::Question;
+use crate::form::{EFFORT, PROMPT, WORKFLOW};
 use crate::status;
 use crate::text::clean;
 use crate::transcript::Transcript;
@@ -53,11 +54,13 @@ impl App {
                         input.push_str(first);
                     }
                 }
+                Modal::Ask(ask) => ask.text.push_str(&text.split_whitespace().collect::<Vec<_>>().join(" ")),
                 _ => {}
             }
         } else if self.filtering {
             self.filter.push_str(text.lines().next().unwrap_or(""));
             self.list_changed();
+        } else if self.factories.shown {
         } else if let Some(open) = &mut self.open {
             self.focus = Focus::Composer;
             open.draft.insert_str_replacing_selection(text);
@@ -81,15 +84,12 @@ impl App {
             KeyCode::F(1) => return self.run(Action::Help),
             KeyCode::Char('p') if control => return self.run(Action::Palette),
             KeyCode::F(2) => return self.run(Action::Workspaces),
+            KeyCode::F(3) => return self.run(Action::Factories),
             KeyCode::Char('n') if control => return self.run(Action::NewTask),
             KeyCode::Char('r') if control && self.can_restart() => return self.run(Action::Restart),
             KeyCode::Char('b') if control => return self.run(Action::Sidebar),
             KeyCode::Char('o') if control => {
-                let next = match self.open.as_ref().map(|open| open.tab) {
-                    Some(Tab::Output) => Tab::Changes,
-                    Some(Tab::Changes) => Tab::Context,
-                    _ => Tab::Output,
-                };
+                let next = self.next_tab();
                 return self.run(Action::Tab(next));
             }
             KeyCode::Char('x') if control && self.open_task().is_some_and(|task| task.running()) => return self.run(Action::Stop),
@@ -101,6 +101,7 @@ impl App {
         }
         match self.focus {
             _ if self.filtering => self.filter_key(key),
+            Focus::Composer | Focus::Output if self.factories.shown => self.factories_key(key),
             Focus::Composer if self.open.is_some() => self.composer_key(key),
             Focus::Composer if self.home() => self.form_key(key),
             Focus::Output if self.open.is_some() => self.output_key(key),
@@ -116,6 +117,9 @@ impl App {
             self.filtering = false;
             self.filter.clear();
             return self.list_changed();
+        }
+        if self.factories.shown {
+            return self.leave_factories();
         }
         if self.open.is_none()
             && let Some(form) = self.form.as_mut().filter(|form| !form.prompt.is_empty())
@@ -228,6 +232,18 @@ impl App {
                     }
                 }
             }
+            Some(Modal::Ask(ask)) => match key.code {
+                KeyCode::Enter => self.ask_enter(),
+                KeyCode::Backspace => {
+                    ask.text.pop();
+                }
+                KeyCode::Char('u') if control => ask.text.clear(),
+                KeyCode::Char('w') if control => {
+                    let end = ask.text.trim_end().rfind(' ').map_or(0, |space| space + 1);
+                    ask.text.truncate(end);
+                }
+                _ => ask.text.extend(text),
+            },
             Some(Modal::Ship(ship)) => match key.code {
                 KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => ship.focus = 1 - ship.focus,
                 KeyCode::Char('p') => self.toggle_push(),
@@ -298,14 +314,60 @@ impl App {
             }
             _ => {}
         }
-        if let Some(form) = &self.form
-            && form.focus == EFFORT
-            && form.efforts().is_empty()
+        let modern = self.modern();
+        if let Some(form) = &mut self.form
+            && (form.focus == EFFORT && form.efforts().is_empty() || form.focus == WORKFLOW && !modern)
         {
             let back = matches!(key.code, KeyCode::Up | KeyCode::BackTab);
-            if let Some(form) = &mut self.form {
-                form.focus = if back { EFFORT - 1 } else { EFFORT + 1 };
-            }
+            form.focus = if back { form.focus - 1 } else { form.focus + 1 };
+        }
+    }
+
+    fn factories_key(&mut self, key: KeyEvent) {
+        let detail = self.factories.open.is_some();
+        let page = self.pane().map_or(10, |(pane, _)| pane.area.height.saturating_sub(2) as isize);
+        let step = |app: &mut App, delta| if detail { app.factories.cards.step(delta) } else { app.factories.list.step(delta) };
+        match key.code {
+            KeyCode::Down => step(self, 1),
+            KeyCode::Up => step(self, -1),
+            KeyCode::PageDown => self.scroll(page),
+            KeyCode::PageUp => self.scroll(-page),
+            KeyCode::Enter | KeyCode::Right => self.factory_enter(),
+            KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::List,
+            KeyCode::Esc | KeyCode::Left => self.leave_factories(),
+            _ => match plain(&key) {
+                Some('j') => step(self, 1),
+                Some('k') => step(self, -1),
+                Some('g') if detail => step(self, -10_000),
+                Some('G') => step(self, 10_000),
+                Some(' ' | 'l') => self.factory_enter(),
+                Some('q' | 'h') => self.leave_factories(),
+                Some('?') => self.run(Action::Help),
+                Some('n') if !detail => self.ask(Question::New),
+                Some('g') => self.ask(Question::Generate),
+                Some(char @ ('a' | 'c' | 'D')) if !self.factories.draft => match char {
+                    'a' => self.activate_factory(),
+                    'c' => self.ask(Question::Duplicate),
+                    _ if self.modern() => self.delete_factory(),
+                    _ => self.fail("This Anvil server is too old to delete a factory."),
+                },
+                _ => {}
+            },
+        }
+    }
+
+    fn crew_key(&mut self, key: KeyEvent, character: Option<char>) {
+        let Some(open) = &mut self.open else { return };
+        match (key.code, character) {
+            (KeyCode::Down, _) | (_, Some('j')) => open.crew.cards.step(1),
+            (KeyCode::Up, _) | (_, Some('k')) => open.crew.cards.step(-1),
+            (_, Some('g')) => open.crew.cards.step(-10_000),
+            (_, Some('G')) => open.crew.cards.step(10_000),
+            (KeyCode::Enter, _) | (_, Some(' ' | 'o')) => self.crew_enter(),
+            (_, Some('b')) => self.send_findings(),
+            (_, Some('x')) => self.dismiss_finding(),
+            (_, Some('p')) => self.pick_pattern(),
+            _ => {}
         }
     }
 
@@ -360,6 +422,7 @@ impl App {
                 Some('p') => self.run(Action::AddProject),
                 Some('s') => self.run(Action::Accounts),
                 Some('w') => self.run(Action::Workspaces),
+                Some('f') => self.run(Action::Factories),
                 Some('?') => self.run(Action::Help),
                 Some('a') => {
                     self.archived = !self.archived;
@@ -396,6 +459,7 @@ impl App {
             Some('1') => return self.run(Action::Tab(Tab::Output)),
             Some('2') => return self.run(Action::Tab(Tab::Changes)),
             Some('3') => return self.run(Action::Tab(Tab::Context)),
+            Some('4') => return self.run(Action::Tab(Tab::Crew)),
             Some('i') => {
                 self.focus = Focus::Composer;
                 return;
@@ -411,6 +475,9 @@ impl App {
             Some('d') => return self.scroll(10),
             Some('u') => return self.scroll(-10),
             _ => {}
+        }
+        if tab == Tab::Crew {
+            return self.crew_key(key, character);
         }
         match (tab, key.code, character) {
             (Tab::Output, KeyCode::Down, _) | (Tab::Output, _, Some('j')) => self.step(true, selectable),
@@ -520,6 +587,11 @@ impl App {
                 self.focus = Focus::List;
                 return;
             }
+            KeyCode::Esc if open.crew.answering.is_some() => {
+                open.crew.answering = None;
+                self.focus = Focus::Output;
+                return;
+            }
             KeyCode::Esc if open.revising => {
                 open.revising = false;
                 return;
@@ -544,8 +616,12 @@ impl App {
     }
 
     fn pane(&mut self) -> Option<(&mut Pane, &mut dyn Source)> {
+        if self.factories.shown {
+            return Some(if self.factories.open.is_some() { self.factories.cards.source() } else { self.factories.list.source() });
+        }
         let open = self.open.as_mut()?;
         Some(match open.tab {
+            Tab::Crew => open.crew.cards.source(),
             Tab::Output => (&mut open.pane, &mut open.transcript),
             Tab::Changes => match &mut open.changes {
                 crate::app::Loaded::Ready(changes) => (&mut open.changes_pane, changes),
@@ -572,7 +648,7 @@ impl App {
                 match &mut self.modal {
                     Some(Modal::Help(scroll)) => *scroll = scroll.saturating_add_signed(delta as i16),
                     Some(Modal::Pick(picker)) => picker.step(delta.signum()),
-                    Some(Modal::Ship(_)) => {}
+                    Some(Modal::Ship(_) | Modal::Ask(_)) => {}
                     None if over_list => self.list_scroll = self.list_scroll.saturating_add_signed(delta).min(self.rows.len().saturating_sub(self.list_height)),
                     Some(Modal::Folder(_)) => self.folder_step(delta.signum()),
                     Some(Modal::Accounts(_)) => {}
@@ -610,6 +686,13 @@ impl App {
     }
 
     fn click_line(&mut self, item: usize, hit: Hit) {
+        if self.factories.shown {
+            let chosen = if self.factories.open.is_some() { self.factories.cards.choose(item) } else { self.factories.list.choose(item) };
+            if chosen {
+                self.factory_enter();
+            }
+            return;
+        }
         let Some(open) = &mut self.open else { return };
         match (open.tab, hit) {
             (Tab::Output, hit) => {
@@ -629,6 +712,7 @@ impl App {
                     }
                 }
             }
+            (Tab::Crew, _) if open.crew.cards.choose(item) => self.crew_enter(),
             (Tab::Context, Hit::Jump(event)) => self.jump_to_event(event),
             _ => {}
         }

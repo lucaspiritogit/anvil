@@ -1,5 +1,5 @@
 import { parseDocument } from 'yaml'
-import type { FactoryModel } from '@anvil/protocol/factories'
+import type { FactoryEdit, FactoryFiles, FactoryModel, ModelStrategy } from '@anvil/protocol/factories'
 
 function render(source: string, document: ReturnType<typeof parseDocument>) {
   const yaml = document.toString({ lineWidth: 0 })
@@ -41,16 +41,38 @@ export function setWorkerModel(source: string, selection?: FactoryModel) {
   return '---' + newline + render(source, document) + '---' + newline + source.slice(header[0].length)
 }
 
-export function setModelStrategy(source: string, strategy: import('@anvil/protocol/factories').ModelStrategy) {
+export function setModelStrategy(source: string, strategy: ModelStrategy) {
   const document = parseDocument(source)
   document.setIn(['blueprint', 'x-anvil-strategy'], strategy)
   return render(source, document)
 }
 
-export function setStageTier(source: string, stage: string, tier: string) {
+export function setStageTier(source: string, stage: string, tier?: string) {
   const document = parseDocument(source)
   const path = ['blueprint', 'stages', stage, 'x-anvil-tier']
   if (tier) document.setIn(path, tier)
   else document.deleteIn(path)
   return render(source, document)
+}
+
+export function editFactory(files: FactoryFiles, changes: FactoryEdit[]): FactoryFiles {
+  const next = { ...files }
+  const source = (path: string): string => {
+    if (!Object.hasOwn(next, path)) throw Error('Missing file · ' + path)
+    return next[path]
+  }
+  for (const change of changes) {
+    if (change.kind === 'worker-model') {
+      const path = 'workers/' + change.worker + '/worker.md'
+      next[path] = setWorkerModel(source(path), change.model)
+      continue
+    }
+    const yaml = source('factory.yaml')
+    if ('stage' in change && !parseDocument(yaml).hasIn(['blueprint', 'stages', change.stage])) throw Error('Unknown stage · ' + change.stage)
+    next['factory.yaml'] = change.kind === 'description' ? setFactoryDescription(yaml, change.description)
+      : change.kind === 'strategy' ? setModelStrategy(yaml, change.strategy)
+        : change.kind === 'stage-model' ? setStageModel(yaml, change.stage, change.model)
+          : setStageTier(yaml, change.stage, change.tier)
+  }
+  return next
 }

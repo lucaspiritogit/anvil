@@ -24,7 +24,8 @@ mod platform {
         let mut signals = Signals::new([SIGHUP, SIGINT, SIGTERM])?;
         let guard = Guard(signals.handle());
         std::thread::spawn(move || {
-            if signals.forever().next().is_some() {
+            let away = || crate::terminal::AWAY.load(std::sync::atomic::Ordering::SeqCst);
+            if signals.forever().any(|signal| signal != SIGINT || !away()) {
                 action();
             }
         });
@@ -145,6 +146,7 @@ mod platform {
 
     unsafe extern "system" fn handle(_: u32) -> i32 {
         match ACTION.lock() {
+            _ if crate::terminal::AWAY.load(std::sync::atomic::Ordering::SeqCst) => 1,
             Ok(action) => action.as_ref().map(|action| action()).is_some().into(),
             Err(_) => 0,
         }

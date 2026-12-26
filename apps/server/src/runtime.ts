@@ -56,6 +56,7 @@ import { CrewToolServer } from './orchestration/tools'
 import { registerCrewEngine, type CrewEngine } from './orchestration/engine'
 import { registerFactoryHandlers } from './factories'
 import { registerCrewHandlers } from './handlers/crews'
+import { registerWorkflowHandlers } from './handlers/workflows'
 import { PortForwardManager } from './port-forwards'
 import { PortToolServer, type PortToolAccess, type PortToolConnection } from './port-tools/server'
 import { ProjectToolServer, type ProjectToolConnection } from './project-tools/server'
@@ -290,7 +291,11 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   crewEngine = crews
   registerFactoryHandlers(ipc, dataDirectory, (id) => store.getWorkspaceDirectory(id), {
     agentProcesses, workspace: (id) => resolveWorkspaceExecution(store, id)
+  }, {
+    workspaces: () => store.getWorkspaces().map((workspace) => workspace.id),
+    changed: (change) => broadcast('factories:changed', change)
   })
+  registerWorkflowHandlers(ipc, store)
   registerCrewHandlers(ipc, crews)
 
   const wallpaperLibraries = new Map<string, WallpaperLibrary>()

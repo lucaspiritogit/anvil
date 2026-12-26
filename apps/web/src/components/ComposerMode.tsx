@@ -31,6 +31,8 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
   const [selection, select] = useState('auto')
   const [library, setLibrary] = useState<FactoryLibrary>()
   const [error, setError] = useState<string>()
+  const [revision, setRevision] = useState(0)
+  useEffect(() => enabled ? window.anvil.factories?.onChanged(() => setRevision(value => value + 1)) : undefined, [enabled])
   useEffect(() => {
     select('auto')
   }, [workspaceId, session])
@@ -52,7 +54,7 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
       setError(failure instanceof Error ? failure.message : String(failure))
     })
     return () => { current = false }
-  }, [workspaceId, enabled, libraryOpen])
+  }, [workspaceId, enabled, libraryOpen, revision])
 
   const active = library?.items.find(item => item.id === library.active)
   const delegation = active && !active.error ? ` Fall back to ${active.name}.` : ''

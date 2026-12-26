@@ -150,8 +150,14 @@ impl Pane {
         if above {
             self.scroll(source, -1);
         } else {
-            let room = (self.area.height as usize).saturating_sub(count + 1);
-            self.scroll(source, -(room as isize));
+            let mut left = (self.area.height as usize).saturating_sub(count + 1);
+            let mut top = Pos { item, line: 0 };
+            while left > 0 && top.item > 0 {
+                let above = source.lines(top.item - 1, self.area.width).len();
+                top = Pos { item: top.item - 1, line: above.saturating_sub(left) };
+                left = left.saturating_sub(above);
+            }
+            self.top = Some(top.min(self.tail(source)));
         }
     }
 

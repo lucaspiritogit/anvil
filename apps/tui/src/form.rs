@@ -2,7 +2,7 @@ use crate::app::{Action, App, Focus, Loaded, Modal, text_area};
 use crate::folder::slashed;
 use crate::net::Wait;
 use crate::picker::{Choice, Picker};
-use crate::protocol::{Branches, GitStatus, Models, Task};
+use crate::protocol::{Branches, GitStatus, Models, Task, Workflow, Workflows};
 use serde_json::json;
 use xai_ratatui_textarea::{TextArea, TextAreaState};
 
@@ -10,12 +10,14 @@ pub const AGENT: usize = 0;
 pub const MODEL: usize = 1;
 pub const EFFORT: usize = 2;
 pub const KIND: usize = 3;
-pub const PROJECT: usize = 4;
-pub const PROMPT: usize = 5;
+pub const WORKFLOW: usize = 4;
+pub const PROJECT: usize = 5;
+pub const PROMPT: usize = 6;
 pub const NO_REPOSITORY: &str = "Not a Git repository yet. Press Ctrl+G to run git init there and start.";
 
 pub struct Form {
     pub session: bool,
+    pub workflow: Option<String>,
     pub project: Option<String>,
     pub agent: String,
     pub model: String,
@@ -46,6 +48,8 @@ impl Form {
     }
 }
 
+pub const FACTORY: &str = "factory:";
+
 fn session_title(prompt: &str) -> String {
     let line = prompt.lines().next().unwrap_or("").trim();
     if line.chars().count() > 60 { format!("{}…", line.chars().take(59).collect::<String>().trim_end()) } else { line.into() }
@@ -62,6 +66,7 @@ impl App {
         }
         let project = self.open_task().and_then(|task| task.project_id.clone());
         self.close_task();
+        self.factories.shown = false;
         self.ready_form();
         let Some(form) = &mut self.form else { return self.fail("This Anvil server offers no agents.") };
         form.project = project.or(form.project.take());
@@ -85,6 +90,7 @@ impl App {
         let Some(agent) = self.agent(preferred).or(self.agents.first()).map(|agent| agent.id.clone()) else { return };
         self.form = Some(Form {
             session: false,
+            workflow: None,
             project,
             agent,
             model: String::new(),
@@ -107,6 +113,46 @@ impl App {
             form.prompt = old.prompt;
             form.prompt_state = old.prompt_state;
         }
+    }
+
+    pub fn load_workflows(&mut self) {
+        let workspace = self.world.workspace.id.clone();
+        self.client.call::<Workflows, _>("workflows:list", Some(json!(workspace)), Wait::Read, move |app, result| {
+            if app.world.workspace.id != workspace {
+                return;
+            }
+            app.dirty = true;
+            app.workflows = result.ok();
+            let known =
+                app.workflows.as_ref().is_some_and(|list| list.options.iter().any(|option| app.form.as_ref().is_some_and(|form| form.workflow.as_ref() == Some(&option.id))));
+            if let Some(form) = app.form.as_mut().filter(|form| !(known || form.session && form.workflow.as_deref() == Some("chat"))) {
+                form.workflow = None;
+            }
+        });
+    }
+
+    pub fn workflow_id(&self) -> String {
+        let form = self.form.as_ref();
+        let fallback = if form.is_some_and(|form| form.session) { Some("auto".into()) } else { self.workflows.as_ref().map(|list| list.selected.clone()) };
+        form.and_then(|form| form.workflow.clone()).or(fallback).unwrap_or_default()
+    }
+
+    pub fn workflow(&self) -> Option<&Workflow> {
+        let id = self.workflow_id();
+        self.workflows.as_ref()?.options.iter().find(|option| option.id == id)
+    }
+
+    fn workflow_choices(&self) -> Vec<Choice> {
+        let (Some(list), Some(form)) = (&self.workflows, &self.form) else { return Vec::new() };
+        let set = |id: &str| Action::Set(WORKFLOW, id.to_string());
+        let mut choices = Vec::new();
+        if form.session {
+            choices.push(Choice::new("Auto", "chooses a factory when it helps", set("auto")));
+            choices.push(Choice::new("Chat", "no factory", set("chat")));
+        }
+        let usable = list.options.iter().filter(|option| option.error.is_none() && (option.kind == "factory" || !form.session));
+        choices.extend(usable.map(|option| Choice::new(&option.label, &option.kind, set(&option.id))));
+        choices
     }
 
     pub fn load_models(&mut self) {
@@ -152,7 +198,11 @@ impl App {
         let Some(form) = &mut self.form else { return };
         form.error = None;
         match field {
-            KIND => form.session = value == "session",
+            KIND if form.session != (value == "session") => {
+                form.session = !form.session;
+                form.workflow = None;
+            }
+            WORKFLOW => form.workflow = Some(value),
             PROJECT => form.project = Some(value).filter(|value| !value.is_empty()),
             AGENT if form.agent != value => {
                 form.agent = value;
@@ -176,6 +226,7 @@ impl App {
         match field {
             KIND => ("Start a", vec![choice("Task", "task"), choice("Session", "session")]),
             PROJECT => ("Project", self.world.projects.iter().map(|project| choice(&project.name, &project.id)).chain([choice("No project", ""), add]).collect()),
+            WORKFLOW => ("Workflow", self.workflow_choices()),
             AGENT => ("Provider", self.agents.iter().map(|agent| choice(&agent.label, &agent.id)).collect()),
             MODEL => match &form.models {
                 Loaded::Ready(models) => ("Model", models.models.iter().map(|id| choice(models.display_by_model.get(id).map_or(id, |display| &display.name), id)).collect()),
@@ -198,9 +249,11 @@ impl App {
     pub fn cycle_field(&mut self, field: usize, delta: isize) {
         let (_, choices) = self.field_choices(field);
         let Some(form) = &self.form else { return };
+        let workflow = self.workflow_id();
         let (none, kind) = (String::new(), if form.session { "session" } else { "task" }.to_string());
         let current = match field {
             KIND => &kind,
+            WORKFLOW => &workflow,
             PROJECT => form.project.as_ref().unwrap_or(&none),
             AGENT => &form.agent,
             MODEL => &form.model,
@@ -265,6 +318,16 @@ impl App {
         if form.session {
             input["kind"] = json!("session");
             input["runTitle"] = json!(session_title(&prompt));
+            match form.workflow.as_deref() {
+                Some("chat") => input["sessionMode"] = json!("chat"),
+                Some(workflow) if workflow.starts_with(FACTORY) => {
+                    input["sessionMode"] = json!("factory");
+                    input["factoryId"] = json!(&workflow[FACTORY.len()..]);
+                }
+                _ => {}
+            }
+        } else if self.workflows.is_some() {
+            input["workflow"] = json!(form.workflow.as_deref().unwrap_or("default"));
         }
         let composer = &mut self.world.preferences.composer;
         composer.agent_id = form.agent.clone();
@@ -301,6 +364,7 @@ impl App {
                         if let Some(form) = &mut app.form {
                             form.sending = false;
                             form.session = false;
+                            form.workflow = None;
                             form.prompt.set_text("");
                         }
                         app.tasks.entry(id.clone()).or_insert(task);

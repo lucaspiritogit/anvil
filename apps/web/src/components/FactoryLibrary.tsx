@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { FactoryDocument, FactoryFiles as Files, FactoryInspection, FactoryLibrary as Library, FactoryProposal } from '@anvil/protocol/factories'
+import type { FactoryChanged, FactoryDocument, FactoryEdit, FactoryFiles as Files, FactoryInspection, FactoryLibrary as Library, FactoryProposal } from '@anvil/protocol/factories'
 import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
@@ -8,9 +8,7 @@ import { useComposerPreferences } from '../state/composer-preferences'
 import { btn, cn, field, modal } from '../ui'
 import { useStore } from '../state/store'
 import { DeleteConfirmationDialog } from './DeleteConfirmationDialog'
-import { setFactoryDescription } from './factory-models'
 import { FactoryStrategy } from './FactoryStrategy'
-import { setModelStrategy } from './factory-models'
 import { FactoryWorkflow } from './FactoryWorkflow'
 import { MenuSelect } from './MenuSelect'
 
@@ -141,11 +139,20 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
   const [generation, setGeneration] = useState(0)
   const [generating, setGenerating] = useState(false)
   const [previousId, setPreviousId] = useState<string>()
+  const [deleting, setDeleting] = useState(false)
+  const [amending, setAmending] = useState(false)
+  const amendments = useRef<FactoryEdit[]>([])
+  const flushing = useRef(false)
+  const draftId = useRef(0)
   const proposed = item?.id === ''
   const edited = Object.keys(edits).length > 0
-  const dirty = proposed || edited
+  const dirty = proposed || edited || amending
   const version = item && !proposed ? { id: item.id, revision: item.revision } : undefined
   const files = { ...item?.files, ...edits }
+  const latestDirty = useRef(dirty)
+  latestDirty.current = dirty
+  const latest = useRef(files)
+  latest.current = files
   const result = edited ? preview : item
   const active = library?.items.find(i => i.id === library.active)
   function guard(action: () => void) {
@@ -172,6 +179,9 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
   }, [dirty])
 
   function reset(next?: FactoryDocument) {
+    draftId.current++
+    amendments.current = []
+    setAmending(false)
     setItem(next)
     setEdits({})
     setPreview(undefined)
@@ -226,8 +236,48 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
     setEdits(next)
   }
 
+  async function flush() {
+    if (flushing.current) return
+    flushing.current = true
+    const draft = draftId.current
+    try {
+      while (amendments.current.length && draft === draftId.current) {
+        const sent = latest.current
+        const next = await api.edit(sent, amendments.current.splice(0))
+        if (draft !== draftId.current) break
+        const changed = Object.entries(next.files).filter(([path, text]) => text !== sent[path])
+        latest.current = { ...latest.current, ...Object.fromEntries(changed) }
+        setEdits(Object.fromEntries(Object.entries(latest.current).filter(([path, text]) => text !== item?.files[path])))
+        setPreview(next)
+      }
+    } catch (cause) {
+      if (draft === draftId.current) setError((cause as Error).message)
+    } finally {
+      flushing.current = false
+      if (amendments.current.length) void flush()
+      else setAmending(false)
+    }
+  }
+
+  function amend(change: FactoryEdit) {
+    amendments.current.push(change)
+    setError('')
+    setAmending(true)
+    void flush()
+  }
+
+  const onChanged = useRef<(change: FactoryChanged) => void>(() => {})
+  onChanged.current = change => {
+    void api.list(workspaceId).then(setLibrary, () => {})
+    if (change.workspaceId || change.id !== item?.id || dirty || busy) return
+    void api.get(change.id).then(next => {
+      if (next.revision !== item.revision && !latestDirty.current) reset(next)
+    }, () => { if (!latestDirty.current) load() })
+  }
+  useEffect(() => api.onChanged(change => onChanged.current(change)), [api])
+
   function save() {
-    if (!dirty || !item || generating || !result || result.errors.length) return
+    if (!dirty || amending || !item || generating || !result || result.errors.length) return
     void run(async () => {
       reset(version ? await api.save({ ...version, edits }) : await api.install(files))
       setLibrary(await api.list(workspaceId))
@@ -311,6 +361,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
             setLibrary(await api.list(workspaceId))
           })}>Set active</button>}
         <button className={cn(btn.ghost, action, 'ml-auto')} disabled={dirty || !item || !!item.errors.length} onClick={() => setOperation('Duplicate factory')}><Icon icon="copy" size={13} />Duplicate</button>
+        <button className={cn(btn.ghost, action)} disabled={dirty || !item} onClick={() => setDeleting(true)}><Icon icon="trash" size={13} />Delete</button>
         <button className={cn(btn.ghost, action)} disabled={dirty} onClick={() => setOperation('New factory')}><Icon icon="plus" size={14} />New factory</button>
         <button title="Reload from disk" aria-label="Reload from disk" className={cn(btn.icon, 'grid place-items-center')} onClick={reload}><Icon icon="reload" size={15} /></button>
       </div>
@@ -336,7 +387,7 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
                 if (proposed && !edited) discardChanges()
                 else guard(discardChanges)
               }}>Discard</button>
-              <button className={btn.primary} disabled={!dirty || !result || !!result.errors.length} onClick={save}>{proposed ? 'Save factory' : 'Save files'}</button>
+              <button className={btn.primary} disabled={!dirty || amending || !result || !!result.errors.length} onClick={save}>{proposed ? 'Save factory' : 'Save files'}</button>
             </>}
           </div>
         </div>
@@ -348,16 +399,16 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
           <textarea key={generation} rows={1} defaultValue={result.description}
             placeholder="Describe the work this factory handles best…"
             className="max-h-24 min-w-0 flex-1 basis-72 resize-none rounded-ui-sm bg-canvas px-2 py-1.5 text-xs text-fg field-sizing-content focus-visible:outline-accent"
-            onChange={event => change('factory.yaml', setFactoryDescription(files['factory.yaml'], event.currentTarget.value))} />
+            onChange={event => amend({ kind: 'description', description: event.currentTarget.value })} />
         </label>}
         {!source && result?.blueprint && <FactoryStrategy key={'strategy-' + (item.id || generation)} value={result.blueprint['x-anvil-strategy']} library={library}
           onChange={strategy => {
-            change('factory.yaml', setModelStrategy(files['factory.yaml'], strategy))
+            amend({ kind: 'strategy', strategy })
             if (result.blueprint) setPreview({ ...result, blueprint: { ...result.blueprint, 'x-anvil-strategy': strategy } })
           }} />}
         {source ? <Suspense fallback={<p className="p-4">Loading editor…</p>}>
           <FactoryFiles key={generation} files={files} edits={edits} {...source} open={edit} change={text => change(source.path, text)} add={() => setOperation('Add file')} />
-        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id || generation} blueprint={result.blueprint} files={files} edit={edit} change={change} defaultModel={result.defaultModel} workerModels={result.workerModels} />}
+        </Suspense> : result?.blueprint && <FactoryWorkflow key={item.id || generation} blueprint={result.blueprint} files={files} edit={edit} amend={amend} defaultModel={result.defaultModel} workerModels={result.workerModels} />}
       </div> : <p className="p-3 text-dim">{busy ? 'Loading factories…' : 'Create a factory or add an existing folder to the library.'}</p>}
       {library && <details className="mt-3 text-xs text-dim">
         <summary className="cursor-pointer hover:text-fg">Use an existing folder</summary>
@@ -367,6 +418,12 @@ export function FactoryLibrary({ workspaceId }: { workspaceId: string }) {
     </section>
     {operation && <NameDialog operation={operation} initial={operation === 'Duplicate factory' ? item?.name + ' copy' : ''}
       submit={create} close={() => setOperation(undefined)} />}
+    {deleting && version && <DeleteConfirmationDialog title="Delete this factory?" name={item?.name ?? version.id} description="Every workspace loses this factory. Tasks that already use it keep their own copy."
+      fileNotice="Its folder and all files in it will be deleted from disk." confirmLabel="Delete factory" onConfirm={async () => {
+        await api.delete(version)
+        setDeleting(false)
+        load()
+      }} onClose={() => setDeleting(false)} />}
     {discard && <DeleteConfirmationDialog title="Discard factory changes?" name="" description="Your unsaved edits and new files will be lost."
       fileNotice="Saved files will stay on disk." confirmLabel="Discard changes" onConfirm={async () => discard()} onClose={() => setDiscard(null)} />}
   </dialog>

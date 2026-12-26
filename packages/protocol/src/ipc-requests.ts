@@ -94,7 +94,7 @@ export interface IpcRequests {
   'tasks:usage-turns': string
   'tasks:pipeline': string
   'tasks:issue-diff': { taskId: string; issueId: string }
-  'tasks:start': import('./factories').SessionRouting & { branchOf?: Pick<import('./types').ConversationOrigin, 'taskId' | 'kind' | 'checkpointId' | 'sequence'>; kind?: TaskKind; parentTaskId?: string; dependsOn?: string[]; expectedFiles?: string[]; runTitle?: string; routingReason?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput }
+  'tasks:start': import('./factories').SessionRouting & { branchOf?: Pick<import('./types').ConversationOrigin, 'taskId' | 'kind' | 'checkpointId' | 'sequence'>; kind?: TaskKind; parentTaskId?: string; dependsOn?: string[]; expectedFiles?: string[]; runTitle?: string; routingReason?: string; checkoutMode?: TaskCheckoutMode; startBase?: string; workspaceId?: string; projectId?: string; agentId: string; prompt: string; model?: string; reasoningEffort?: string; images?: TaskImageAttachment[]; attachments?: TaskFileAttachment[]; fileReferences?: string[]; crew?: import('./crews').CrewStartInput; workflow?: string }
   'crews:get': string
   'crews:message': import('./crews').CrewMessageInput
   'crews:answer': import('./crews').CrewAnswerInput
@@ -102,6 +102,7 @@ export interface IpcRequests {
   'crews:pick': { taskId: string; workerId: string }
   'crews:resolve': import('./crews').CrewResolveInput
   'crews:fix': import('./crews').CrewFixInput
+  'workflows:list': string
   'factories:list': string
   'factories:get': { id: string }
   'factories:create': import('./factories').FactoryCreation
@@ -111,6 +112,8 @@ export interface IpcRequests {
   'factories:generate': import('./factories').FactoryGeneration
   'factories:inspect': { files: import('./factories').FactoryFiles }
   'factories:install': { files: import('./factories').FactoryFiles }
+  'factories:edit': { files: import('./factories').FactoryFiles; changes: import('./factories').FactoryEdit[] }
+  'factories:delete': import('./factories').FactoryVersion
   'crews:skills': undefined
   'tasks:steer': import('./factories').SessionRouting & { sourceTaskId?: string; runTarget?: { parentTaskId: string; stage: string; sessionId: string }; retryStage?: { stage: string; endedAt?: number }; gateOpenedAt?: number; gateDecision?: import('./factories').GateDecision; taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
   'tasks:queue:remove': { taskId: string; id: string }

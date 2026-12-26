@@ -1,3 +1,4 @@
+import type { FactoryEdit, FactoryModel, ModelStrategy } from '@anvil/protocol/factories'
 import { normalizeKeybindings, SHORTCUTS } from '@anvil/protocol/keybindings'
 import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
 import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMENT_LIMITS, TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
@@ -179,6 +180,26 @@ const factoryEdits: Check<Record<string, string>> = (value, field) => {
     [text(1024)(path, field), text(4 * 1024 * 1024, false)(contents, field)]))
 }
 
+const factoryModel = object<FactoryModel>({ agentId: id, model: text(512), reasoningEffort: optional(identifier) })
+const factoryEditKinds = {
+  description: object<Extract<FactoryEdit, { kind: 'description' }>>({ kind: oneOf('description'), description: text(20_000, false) }),
+  strategy: object<Extract<FactoryEdit, { kind: 'strategy' }>>({
+    kind: oneOf('strategy'),
+    strategy: object<ModelStrategy>({
+      profile: oneOf('custom', 'economy', 'balanced', 'quality'),
+      economy: optional(factoryModel), standard: optional(factoryModel), strong: optional(factoryModel), escalate: optional(boolean)
+    })
+  }),
+  'stage-model': object<Extract<FactoryEdit, { kind: 'stage-model' }>>({ kind: oneOf('stage-model'), stage: text(255), model: optional(factoryModel) }),
+  'stage-tier': object<Extract<FactoryEdit, { kind: 'stage-tier' }>>({ kind: oneOf('stage-tier'), stage: text(255), tier: optional(oneOf('economy', 'standard', 'strong')) }),
+  'worker-model': object<Extract<FactoryEdit, { kind: 'worker-model' }>>({ kind: oneOf('worker-model'), worker: text(255), model: optional(factoryModel) })
+}
+const factoryEdit: Check<FactoryEdit> = (value, field) => {
+  const kind = value && typeof value === 'object' ? (value as { kind?: unknown }).kind : undefined
+  if (typeof kind !== 'string' || !Object.hasOwn(factoryEditKinds, kind)) invalid(field, 'must be a factory change')
+  return factoryEditKinds[kind as FactoryEdit['kind']](value, field)
+}
+
 const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'app:machine-name': none,
   'app:caffeine': none,
@@ -321,7 +342,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'tasks:pipeline': id,
   'tasks:issue-diff': object({ taskId: id, issueId: id }),
   'tasks:start': (value, field) => {
-    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, branchOf: optional(object({ taskId: id, kind: oneOf('fork', 'side', 'implementation'), checkpointId: optional(id), sequence: optional(number(1)) })), kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), dependsOn: optional(array(id, 10)), expectedFiles: optional(array(text(1024), 64)), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart) })(value, field)
+    const input = object<IpcRequests['tasks:start']>({ ...sessionRouting, branchOf: optional(object({ taskId: id, kind: oneOf('fork', 'side', 'implementation'), checkpointId: optional(id), sequence: optional(number(1)) })), kind: optional(oneOf('task', 'session')), parentTaskId: optional(id), dependsOn: optional(array(id, 10)), expectedFiles: optional(array(text(1024), 64)), runTitle: optional(text(60, false)), routingReason: optional(text(240, false)), checkoutMode: optional(oneOf('worktree', 'local')), startBase: optional(branch), workspaceId: optional(id), projectId: optional(id), agentId: id, prompt: text(100_000, false), model: optional(text(512, false)), reasoningEffort: optional(identifier), images: optional(parseTaskImages), attachments: optional(parseTaskAttachments), fileReferences: optional(array(text(4096), 1000)), crew: optional(crewStart), workflow: optional(text(270)) })(value, field)
     const combinedCount = (input.images?.length ?? 0) + (input.attachments?.length ?? 0)
     if (combinedCount > TASK_ATTACHMENT_LIMITS.count) invalid(field, `must have at most ${TASK_ATTACHMENT_LIMITS.count} attachments in total`)
     const combinedBytes = [...(input.images ?? []), ...(input.attachments ?? [])].reduce((sum, entry) => sum + entry.bytes.byteLength, 0)
@@ -348,6 +369,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'crews:pick': object({ taskId: id, workerId: id }),
   'crews:resolve': object({ taskId: id, keys: array(text(200), 500), state: oneOf('open', 'dismissed') }),
   'crews:fix': object({ taskId: id, keys: array(text(200), 500) }),
+  'workflows:list': id,
   'factories:list': id,
   'factories:get': object({ id: factoryVersion.id }),
   'factories:create': object({ name: text(100), source: optional(object(factoryVersion)) }),
@@ -357,6 +379,8 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'factories:generate': object({ workspaceId: id, prompt: text(4_000), agentId: id, model: optional(text(512)), reasoningEffort: optional(identifier) }),
   'factories:inspect': object({ files: factoryEdits }),
   'factories:install': object({ files: factoryEdits }),
+  'factories:edit': object({ files: factoryEdits, changes: array(factoryEdit, 200) }),
+  'factories:delete': object(factoryVersion),
   'crews:skills': none,
   'tasks:steer': object({ ...sessionRouting, sourceTaskId: optional(id), runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), retryStage: optional(object({ stage: text(1024), endedAt: optional(number(0)) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),

@@ -33,6 +33,9 @@ const tasks = new Map([
   }),
   task('failed', 'Retry provider setup', { projectId: 'p2', status: 'failed', deliveryStatus: 'agent_failed', error: 'The provider rejected the request: rate limit reached.' }),
   task('big', 'Port the whole test suite', { projectId: 'p2', status: 'running', deliveryStatus: 'working', startedAt: now - 200 * minute, endedAt: null, contextUsed: 150_000, contextSize: 200_000 }),
+  task('crew', 'Add an export button', {
+    crewPattern: 'builder-verifier', filesChanged: 2, additions: 40, deletions: 3, branchName: 'anvil/export', baseBranch: 'main', baseCommit: 'aaa', headCommit: 'ccc'
+  }),
   task('done', 'Polish task cards', { deliveryStatus: 'approved', shippedCommit: 'c1', pushedCommit: 'c1', triage: { seenAt: now } }),
   task('wide', '修复侧边栏 emoji 👩‍💻 对齐', { deliveryStatus: 'no_changes', triage: { seenAt: now } }),
   task('session', 'Plan the 3.1 release', { kind: 'session', checkoutMode: 'local', deliveryStatus: 'no_changes', triage: { seenAt: now } }),
@@ -78,6 +81,41 @@ history.set('review', [
 history.set('gate', [event('gate', 'm', 'message', 'I read the settings code. This is the plan.')])
 history.set('question', [...tool('question', 1, 'WebSearch\ncharts without javascript', 'a\nb'), event('question', 'm', 'message', 'I found three options.')])
 history.set('failed', [event('failed', 'e', 'error', 'HTTP 429 from provider\nretry-after: 30', { stream: 'stderr' })])
+history.set('crew', [
+  { ...event('crew', 'tool-use:c1', 'tool_use', 'Edit\n/work/anvil/src/Export.tsx'), workerId: 'b1' },
+  { ...event('crew', 'tool-result:c1', 'tool_result', 'Edited'), workerId: 'b1' },
+  { ...event('crew', 'tool-use:c2', 'tool_use', 'Bash\nnpm test -- export'), workerId: 'v1' }
+])
+const crew = {
+  crew: { taskId: 'crew', pattern: 'builder-verifier', workflow: { roles: { builder: [{ agentId: 'codex' }], verifier: [{ agentId: 'claude' }] }, maxRounds: 1, maxParallelSessions: 4 }, stage: 'Done', round: 1, status: 'complete', userRequest: 'Add an export button', createdAt: now - 60 * minute, updatedAt: 1 },
+  workers: [
+    { id: 'b1', taskId: 'crew', role: 'builder', label: 'Builder', agentId: 'codex', model: 'gpt-5.5', status: 'succeeded', assignment: { quotes: [], summary: 'Build the export button' }, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 182_000, costUsd: 0.61, createdAt: 1, startedAt: now - 60 * minute, endedAt: now - 51 * minute },
+    { id: 'v1', taskId: 'crew', role: 'verifier', label: 'Verifier', agentId: 'claude', model: 'opus', status: 'succeeded', assignment: { quotes: [] }, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 64_000, costUsd: 0.4, createdAt: 2, startedAt: now - 50 * minute, endedAt: now - 47 * minute }
+  ],
+  messages: [], results: [{ id: 'r1', taskId: 'crew', workerId: 'v1', round: 1, kind: 'verdict', payload: { verdict: 'fail', summary: 'Two problems', findings: [] }, createdAt: 3 }],
+  items: [
+    { id: 'i1', taskId: 'crew', workerId: 'b1', kind: 'done', title: 'Added the button', createdAt: 4 },
+    { id: 'q1', taskId: 'crew', workerId: 'b1', kind: 'question', title: 'Which format should the export use?', options: ['CSV', 'JSON'], createdAt: 5 }
+  ],
+  issues: [
+    { key: 'k1', severity: 'high', body: 'The export drops rows with quotes in them.', file: 'src/export.ts', line: 42, sources: ['Verifier'], workerIds: ['v1'], refs: [], state: 'open' },
+    { key: 'k2', severity: 'low', body: 'The button has no tooltip.', file: 'src/Export.tsx', sources: ['Verifier'], workerIds: ['v1'], refs: [], state: 'open' }
+  ]
+}
+const crewChanged = (patch) => { Object.assign(crew.crew, patch, { updatedAt: crew.crew.updatedAt + 1 }); emit('crew:updated', crew) }
+
+let factoryActive = 'builder'
+const factoryDoc = (id, name, description) => ({
+  id, revision: '1', name, description, errors: [], defaultModel: { agentId: 'codex', model: 'gpt-5.5' }, workerModels: { reviewer: { agentId: 'claude', model: 'opus' } },
+  files: { 'factory.yaml': `name: ${name}\n`, 'workers/lead/worker.md': '---\nname: lead\n---\nPlan and build.\n', 'workers/reviewer/worker.md': '---\nname: reviewer\n---\nCheck it.\n' },
+  blueprint: { 'x-anvil-strategy': { profile: 'custom' }, worker: 'lead', start: { to: 'plan' }, stages: {
+    plan: { worker: 'lead', prompt: 'Plan it.', gates: { approval: { prompt: 'Approve this plan?', outputs: 'x', 'x-anvil-kind': 'approval' } }, to: 'build' },
+    build: { worker: 'lead', prompt: 'Build it.', to: 'verify' },
+    verify: { worker: 'reviewer', prompt: 'Check it.', to: [{ stage: 'build', when: 'The checks failed' }, { stage: 'end', when: 'Everything passes' }] }
+  } }
+})
+const factories = new Map([['builder', factoryDoc('builder', 'Builder', 'Plans, builds and verifies a change.')], ['research', factoryDoc('research', 'Research', 'Reads first, then answers.')]])
+const factorySaved = (doc) => { factories.set(doc.id, doc); emit('factories:changed', { id: doc.id }); return doc }
 history.set('done', [event('done', 'm', 'message', 'Done.')])
 history.set('old', [event('old', 'm', 'message', 'Renamed.')])
 history.set('wide', [
@@ -151,6 +189,7 @@ const account = (agentId, change = {}) => {
 const terminal = { data: '', sequence: 0 }
 const print = (data) => { terminal.data += data; emit('terminals:output', { sessionId: 'pty', data, sequence: ++terminal.sequence }) }
 
+let pendingFactory
 let selected = 'w1'
 const snapshot = () => ({
   workspaces: [{ id: 'w1', name: 'Default', createdAt: 1 }, ...process.env.FAKE_EMPTY ? [] : [{ id: 'w2', name: 'Side', createdAt: 2 }]], workspace: selected === 'w1' ? { id: 'w1', name: 'Default', createdAt: 1 } : { id: 'w2', name: 'Side', createdAt: 2 },
@@ -189,6 +228,43 @@ const handlers = {
   'agents:list': () => agents,
   'agents:models': ({ agentId }) => models[agentId],
   'agents:commands': () => ({ commands: [{ name: '/review', description: 'Review the current changes', source: 'agent', kind: 'command', insertText: '/review' }, { name: '/tests', description: 'Write tests for the changed code', source: 'project', kind: 'command', insertText: '/tests' }] }),
+  'workflows:list': () => ({ selected: 'agent', options: [
+    { id: 'agent', kind: 'agent', label: 'Single agent', description: 'Run a task without a crew or factory.' },
+    { id: 'builder-verifier', kind: 'crew', label: 'Builder + verifier', description: 'One agent builds, then a fresh agent checks the result.', seat: { agentId: 'claude', model: 'opus' } },
+    { id: 'council', kind: 'crew', label: 'Council of models', description: 'Several models plan and vote.' },
+    ...[...factories.values()].map((item) => ({ id: `factory:${item.id}`, kind: 'factory', label: item.name, description: item.description }))
+  ] }),
+  'factories:list': () => ({ root: '/data/factories', active: factoryActive, items: [...factories.values()].map(({ id, name, description, blueprint }) => ({ id, name, description, stages: Object.keys(blueprint.stages).length })) }),
+  'factories:get': ({ id }) => { if (!factories.has(id)) throw new Error('Unknown factory'); return factories.get(id) },
+  'factories:create': ({ name, source }) => factorySaved({ ...structuredClone(factories.get(source?.id ?? 'builder')), id: name.toLowerCase().replaceAll(' ', '-'), name, revision: '1' }),
+  'factories:select': ({ id }) => { factoryActive = id; emit('factories:changed', { id }) },
+  'factories:edit': ({ files, changes }) => {
+    const doc = structuredClone([...factories.values()].find((item) => item.files['factory.yaml'] === files['factory.yaml']))
+    for (const change of changes) {
+      if (change.kind === 'description') doc.description = change.description
+      if (change.kind === 'strategy') doc.blueprint['x-anvil-strategy'] = change.strategy
+      if (change.kind === 'stage-model') doc.blueprint.stages[change.stage]['x-anvil-model'] = change.model
+    }
+    doc.files['factory.yaml'] += '# edited\n'
+    pendingFactory = doc
+    return { files: doc.files, name: doc.name, description: doc.description, blueprint: doc.blueprint, errors: [] }
+  },
+  'factories:save': ({ id, revision, edits }) => {
+    const current = factories.get(id)
+    if (revision !== current.revision) throw new Error('Files changed on disk. Copy your edits before reloading.')
+    if (Object.values(edits).some((text) => text.includes('broken'))) throw new Error('blueprint.start: expected a stage')
+    const next = pendingFactory ?? structuredClone(current)
+    pendingFactory = undefined
+    return factorySaved({ ...next, revision: String(Number(revision) + 1), files: { ...current.files, ...edits } })
+  },
+  'factories:generate': async ({ prompt }) => { await new Promise((ok) => setTimeout(ok, 400)); const { id, revision, ...rest } = factoryDoc('x', 'Written by an agent', prompt); return rest },
+  'factories:install': ({ files }) => factorySaved({ ...factoryDoc('written', 'Written by an agent', 'New'), files }),
+  'factories:delete': ({ id }) => { factories.delete(id); emit('factories:changed', { id }) },
+  'crews:get': () => crew,
+  'crews:answer': ({ answers }) => { const item = crew.items.find((other) => other.id === answers[0].itemId); Object.assign(item, { kind: 'answer', reply: answers[0].reply ?? item.options[answers[0].option] }); crewChanged({}) },
+  'crews:resolve': ({ keys, state }) => { for (const issue of crew.issues) if (keys.includes(issue.key)) issue.state = state; crewChanged({}) },
+  'crews:fix': ({ keys }) => { for (const issue of crew.issues) if (keys.includes(issue.key)) issue.state = 'sent'; crew.workers[0].status = 'running'; crewChanged({ status: 'running', stage: 'Review fix' }) },
+  'crews:choose': ({ pattern }) => crewChanged({ pattern, status: 'running', stage: 'Build' }),
   'tasks:events-page': ({ taskId, limit = 500, before, after }) => {
     const all = history.get(taskId) ?? []
     const kept = before ? all.filter((item) => item.sequence < before.sequence).slice(-limit) : after ? all.filter((item) => item.sequence > after.sequence).slice(0, limit) : all.slice(-limit)
@@ -292,7 +368,7 @@ const server = createServer(async (request, response) => {
   calls.push({ channel, input })
   try {
     if (!handlers[channel]) throw new Error(`No handler for ${channel}`)
-    json(200, handlers[channel](input) ?? null)
+    json(200, await handlers[channel](input) ?? null)
   } catch (error) {
     json(400, { error: error.message })
   }

@@ -2,11 +2,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { validateWorkspaceFolderName } from '@anvil/app-data'
-import type { FactoryDocument, FactoryDraft, FactoryFiles, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
+import type { FactoryChanged, FactoryDocument, FactoryDraft, FactoryFiles, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
 import { parseDocument } from 'yaml'
 import { draftFactory } from './agents/factory-draft'
 import type { AgentProcessManager } from './agents/process-manager'
 import type { WorkspaceExecutionContext } from './agents/workspace-execution'
+import { editFactory } from './factory-edits'
 import { inspectFactory } from './factory-inspection'
 import type { HandlerRegistry } from './handler-registry'
 
@@ -229,27 +230,53 @@ export interface FactoryGenerator {
   workspace: (id: string) => WorkspaceExecutionContext
 }
 
-export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: string, workspaceDirectory: (id: string) => string, generator?: FactoryGenerator): void {
+export interface FactoryLibraryEvents {
+  workspaces: () => string[]
+  changed: (change: FactoryChanged) => void
+}
+
+export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: string, workspaceDirectory: (id: string) => string, generator?: FactoryGenerator, events?: FactoryLibraryEvents): void {
   const root = () => library(dataDirectory)
   const selection = (workspaceId: string): string => {
     const folder = workspaceDirectory(workspaceId)
     directory(dirname(folder))
     return join(directory(folder), '.active-factory')
   }
+  const changed = (document: FactoryDocument): FactoryDocument => {
+    events?.changed({ id: document.id })
+    return document
+  }
   ipc.handle('factories:list', workspaceId => list(root(), selection(workspaceId)))
   ipc.handle('factories:get', ({ id }) => get(root(), id))
-  ipc.handle('factories:create', ({ name, source }) => create(root(), name.trim(), source))
+  ipc.handle('factories:create', ({ name, source }) => changed(create(root(), name.trim(), source)))
   ipc.handle('factories:select', ({ workspaceId, id, revision }) => {
     const item = get(root(), id, revision)
     if (item.errors.length) throw Error(item.errors[0])
     const path = selection(workspaceId)
     if (stat(path)) readText(path, 1024)
     writeFiles(dirname(path), { '.active-factory': id })
+    events?.changed({ id, workspaceId })
   })
   ipc.handle('factories:preview', input => edit(root(), input, false))
-  ipc.handle('factories:save', input => edit(root(), input, true))
+  ipc.handle('factories:save', input => changed(edit(root(), input, true) as FactoryDocument))
   ipc.handle('factories:inspect', ({ files }) => inspect(files))
-  ipc.handle('factories:install', ({ files }) => installFiles(root(), files))
+  ipc.handle('factories:install', ({ files }) => changed(installFiles(root(), files)))
+  ipc.handle('factories:edit', ({ files, changes }): FactoryProposal => {
+    checkFiles(files)
+    const next = editFactory(files, changes)
+    return { files: next, ...inspect(next) }
+  })
+  ipc.handle('factories:delete', ({ id, revision }) => {
+    readVersion(root(), id, revision)
+    const target = join(root(), '.deleted-' + randomUUID())
+    renameSync(join(root(), id), target)
+    for (const workspaceId of events?.workspaces() ?? []) {
+      const path = selection(workspaceId)
+      if (stat(path) && readText(path, 1024) === id) rmSync(path)
+    }
+    rmSync(target, { recursive: true, force: true })
+    events?.changed({ id })
+  })
   ipc.handle('factories:generate', async ({ workspaceId, ...input }): Promise<FactoryProposal> => {
     if (!generator) throw Error('Factory generation is unavailable')
     const taken = list(root(), selection(workspaceId)).items.flatMap(item => [item.id, item.name])

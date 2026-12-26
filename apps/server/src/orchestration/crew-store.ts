@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq } from 'drizzle-orm'
+import { crewIssues } from '@anvil/protocol/crews'
 import type {
   Crew, CrewItem, CrewItemKind, CrewMessage, CrewResult, CrewResultKind, CrewRoute, CrewSnapshot, CrewWorker
 } from '@anvil/protocol/crews'
@@ -228,12 +229,14 @@ export class CrewStore {
   }
 
   snapshot(taskId: string): CrewSnapshot {
+    const results = this.results(taskId)
     return {
       crew: this.require(taskId),
       workers: this.workers(taskId),
       messages: this.messages(taskId),
       items: this.items(taskId),
-      results: this.results(taskId)
+      results,
+      issues: crewIssues(results)
     }
   }
 

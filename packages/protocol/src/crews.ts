@@ -178,6 +178,7 @@ export interface CrewSnapshot {
   messages: CrewMessage[]
   items: CrewItem[]
   results: CrewResult[]
+  issues?: CrewIssue[]
 }
 
 export interface CrewMessageInput {
@@ -423,6 +424,64 @@ export function parseCrewPrefix(prompt: string): { pattern: CrewPattern; prompt:
   const match = /^\s*(\/[a-z-]+)(?=\s|$)/.exec(prompt)
   const pattern = match ? CREW_PROMPT_PREFIXES[match[1]] : undefined
   return pattern ? { pattern, prompt: prompt.slice(match![0].length).trimStart() } : null
+}
+
+export const CREW_PATTERN_SUMMARY: Record<CrewPatternChoice, string> = {
+  auto: 'Let Anvil choose', single: 'One builder', 'builder-verifier': 'Build, then check',
+  lanes: 'Split work in parallel', 'best-of-n': 'Compare attempts', council: 'Vote on a plan', 'super-team': 'Plan, build, verify and review'
+}
+
+export interface CrewRequest {
+  prompt: string
+  /** A pattern or a saved workflow's key. */
+  selection?: string
+  /** The agent and model picked for this task. */
+  seat: CrewSeat
+  defaults: CrewDefaults
+  /** Why this task cannot run a crew. */
+  unavailable?: string
+}
+
+export interface ResolvedCrewRequest {
+  prompt: string
+  /** The seat that leads the task. */
+  seat: CrewSeat
+  /** The workflow brings its own builder, so the picked seat is not used for it. */
+  configured: boolean
+  prefixed: boolean
+  crew?: CrewStartInput
+}
+
+export function resolveCrewRequest({ prompt, selection = 'single', seat, defaults, unavailable }: CrewRequest): ResolvedCrewRequest {
+  if (unavailable) return { prompt, seat, configured: false, prefixed: false }
+  const preset = defaults.presets.find((entry) => crewPresetKey(entry) === selection)
+  const base = preset?.workflow ?? defaults.workflow
+  const prefixed = parseCrewPrefix(prompt)
+  const pattern = prefixed?.pattern ?? preset?.pattern ?? (isCrewPatternChoice(selection) ? selection : 'single')
+  const configured = base.roles.builder?.[0]
+  const builder = configured ?? seat
+  const workflow = crewWorkflowFor(pattern, { ...base, roles: { ...base.roles, builder: [builder] } }, seat)
+  const lead = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
+  return {
+    prompt: prefixed?.prompt ?? prompt, seat: lead, configured: Boolean(configured), prefixed: Boolean(prefixed),
+    ...(pattern === 'single' && !workflow.roles.reviewer?.length ? {} : { crew: { pattern, workflow } })
+  }
+}
+
+/** A way to run a new task. Its id goes into tasks:start as the workflow. */
+export interface WorkflowOption {
+  id: string
+  kind: 'agent' | 'crew' | 'factory'
+  label: string
+  description: string
+  /** The builder this workflow uses in place of the agent picked for the task. */
+  seat?: CrewSeat
+  error?: string
+}
+
+export interface WorkflowOptions {
+  selected: string
+  options: WorkflowOption[]
 }
 
 /** Every role the default workflow may fill, in display order. */

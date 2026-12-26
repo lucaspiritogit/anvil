@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { strategyModel, factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection } from '@anvil/protocol/factories'
+import { strategyModel, factoryRoutes, type FactoryBlueprint, type FactoryEdit, type FactoryFiles, type FactoryInspection, type ModelTier } from '@anvil/protocol/factories'
 import { FactoryModelPicker } from './FactoryModelPicker'
-import { setStageTier, setStageModel, setWorkerModel } from './factory-models'
 import { describeModel } from '../model-options'
 import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
@@ -44,8 +43,8 @@ function layout(blueprint: FactoryBlueprint) {
   return { ids, last, width, height, mid, routes, x }
 }
 
-export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, workerModels }: Pick<FactoryInspection, 'defaultModel' | 'workerModels'> & {
-  change: (path: string, text: string) => void
+export function FactoryWorkflow({ blueprint, files, edit, amend, defaultModel, workerModels }: Pick<FactoryInspection, 'defaultModel' | 'workerModels'> & {
+  amend: (change: FactoryEdit) => void
   blueprint: FactoryBlueprint
   files: FactoryFiles
   edit: (path: string, stage?: string) => void
@@ -76,7 +75,6 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
   const hasGates = Object.values(stages).some(s => Object.keys(s.gates ?? {}).length)
   const prompt = stage?.prompt
   const worker = stage?.worker ?? blueprint.worker
-  const workerPath = 'workers/' + worker + '/worker.md'
   const workerModel = workerModels?.[worker]
   const shared = Object.values(stages).filter(node => node.worker === worker).length
   return <>
@@ -147,14 +145,14 @@ export function FactoryWorkflow({ blueprint, files, edit, change, defaultModel, 
         </button>}
         <div className="space-y-2 rounded-ui-md border border-line bg-canvas p-2.5">
           {stage && blueprint['x-anvil-strategy']?.profile === 'balanced' && <label className="flex justify-between text-xs">Balanced tier
-            <select className="bg-canvas" value={stage['x-anvil-tier'] ?? ''} onChange={event => change('factory.yaml', setStageTier(files['factory.yaml'], current, event.target.value))}>
+            <select className="bg-canvas" value={stage['x-anvil-tier'] ?? ''} onChange={event => amend({ kind: 'stage-tier', stage: current, tier: event.target.value as ModelTier || undefined })}>
               <option value="">Automatic</option><option value="economy">Economy</option><option value="standard">Standard</option><option value="strong">Strong</option>
             </select>
           </label>}
           {stage && <FactoryModelPicker label="This step" value={stage['x-anvil-model']} inherited={strategyModel(blueprint, current) ?? workerModel ?? defaultModel}
-            onChange={selection => change('factory.yaml', setStageModel(files['factory.yaml'], current, selection))} />}
+            onChange={selection => amend({ kind: 'stage-model', stage: current, model: selection })} />}
           <FactoryModelPicker label={title(worker) + ' default'} value={workerModel} inherited={defaultModel}
-            onChange={selection => change(workerPath, setWorkerModel(files[workerPath], selection))} />
+            onChange={selection => amend({ kind: 'worker-model', worker, model: selection })} />
           <p className="text-xs text-dim">{shared > 1 ? title(worker) + ' runs ' + shared + ' steps. ' : ''}Step selections override profiles. Profiles override worker defaults.</p>
         </div>
         <p className="whitespace-pre-wrap text-soft">{typeof prompt === 'object' ? files[prompt.file].trim() : prompt ?? 'Entry routes are checked in order.'}</p>

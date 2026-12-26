@@ -160,7 +160,9 @@ Anvil's data directory. **Use an existing folder** at the bottom of the Factorie
 window shows the full path. Each factory needs a `factory.yaml` with a blueprint
 and a `workers/<name>/worker.md` for each worker. Exactly one worker must have
 `workerRole: foreman`, and the blueprint must name it as its `worker`. To add an
-existing factory, copy its folder there and select **Reload from disk**.
+existing factory, copy its folder there and select **Reload from disk**. **Delete**
+removes a factory and its files for every workspace. Tasks that already use it keep
+their own copy. Changes made in one client show up in the others that are open.
 
 ## Server and remote access
 
@@ -281,11 +283,18 @@ offers each newer version once.
 
 On the first run, add your project and sign in to a provider (`Ctrl+P`, then Providers).
 Then write a message and press `Enter`. `Tab` moves to the provider, model, effort,
-project and the choice between a task and a session. `F2` switches the workspace, for the
+workflow, project and the choice between a task and a session. `F2` switches the workspace, for the
 Anvil app too when it uses the same server. Codex, Claude Code and Antigravity need their own command-line tool, and
 `anvil-tui` tells you when one is missing. Press `F1` for the keys and `Ctrl+P` for all
 commands. One of them opens Anvil in the browser for everything the terminal app does
 not cover.
+
+The workflow runs a task with one agent, a crew or a factory. The crew prefixes, such as
+`/council`, work too. A crew task has a **Crew** view (`4`) with its agents, questions and
+findings. `F3` opens **Factories**, where you can see the steps of each factory, change its
+models, and create, duplicate, generate, activate or delete factories. Prompts and other
+files open in the editor set in `VISUAL` or `EDITOR`, and the server checks them before it
+saves. Workflows, model changes and deleting need a server newer than 3.0.0.
 
 The server shares its tasks with the Anvil app and keeps running after you quit, so
 tasks continue. Check or stop it with:

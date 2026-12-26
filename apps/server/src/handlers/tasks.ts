@@ -27,6 +27,7 @@ import { TaskMediaTokens } from '../task-media-storage'
 import { TASK_IMAGE_LIMITS, type Task, type TaskDiff, type TaskFileAttachment, type TaskImageAttachment, type TaskIssueSnapshot, type TaskEvent, type TaskEventsPage, type TaskMediaEntry, type TaskMediaToken } from '@anvil/protocol/types'
 import { existsSync } from 'node:fs'
 import { cleanWorktree, cleanupDue } from './worktree-manager'
+import { applyWorkflow } from './workflows'
 import { requireProjectCheckoutAvailable, usesManagedWorktree, usesProjectCheckout } from '../tasks/checkout'
 
 function extractVisionImages(attachments: readonly TaskFileAttachment[]): TaskImageAttachment[] {
@@ -329,9 +330,15 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
 
   ipc.handle(
     'tasks:start',
-    async (input) => {
+    async (request) => {
       const workspaceId = store.getActiveWorkspace().id
-      if (input.workspaceId !== undefined && input.workspaceId !== workspaceId) throw new Error('Workspace changed before task creation. Retry.')
+      if (request.workspaceId !== undefined && request.workspaceId !== workspaceId) throw new Error('Workspace changed before task creation. Retry.')
+      const requestProject = request.workflow === undefined ? undefined : store.getProjects(workspaceId).find((project) => project.id === request.projectId)
+      const input = request.workflow === undefined ? request : applyWorkflow(request, {
+        defaults: store.getSettings(workspaceId).crewDefaults,
+        agent: getAgent(request.agentId),
+        isRepository: request.checkoutMode === 'local' && requestProject ? (await gitDelivery.status(requestProject.path)).isRepository : true
+      })
       // Decode before task/Anvil issue tracker/worktree creation. Text-only calls keep their synchronous preparation.
       const explicitImages = input.images?.length ? await validateTaskImages(input.images) : undefined
       const attachments = input.attachments?.length ? parseTaskAttachments(input.attachments) : undefined

@@ -20,7 +20,7 @@ import { ComposerModelPicker } from './ComposerModelPicker'
 import { ProjectBranchSelector } from './ProjectBranchSelector'
 import { ComposerMachinePicker, useComposerMachine } from './ComposerMachinePicker'
 import type { TaskCheckoutMode } from '@anvil/protocol/types'
-import { DEFAULT_CREW_DEFAULTS, crewPresetKey, crewWorkflowFor, isCrewPatternChoice, parseCrewPrefix, type CrewSeat } from '@anvil/protocol/crews'
+import { DEFAULT_CREW_DEFAULTS, resolveCrewRequest, type CrewSeat } from '@anvil/protocol/crews'
 
 const successDuration = 1800
 const stampDuration = 6000
@@ -93,9 +93,6 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const [checkoutMode, setCheckoutModeState] = useState<TaskCheckoutMode>(readCheckoutMode)
   const crewDefaults = useStore((state) => state.settings?.crewDefaults ?? DEFAULT_CREW_DEFAULTS)
   const selection = crewDefaults.defaultWorkflow ?? 'single'
-  const preset = crewDefaults.presets.find((entry) => crewPresetKey(entry) === selection)
-  const crewPattern = preset?.pattern ?? (isCrewPatternChoice(selection) ? selection : 'single')
-  const crewWorkflow = preset?.workflow ?? crewDefaults.workflow
   const setCheckoutMode = (mode: TaskCheckoutMode): void => {
     setCheckoutModeState(mode)
     try { window.localStorage.setItem(CHECKOUT_MODE_KEY, mode) } catch {}
@@ -152,13 +149,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const worktreeUnavailable = isolated && (localOnly || gitStatus?.gitAvailable === false || gitStatus?.pathExists === false)
   const crewUnavailable = session ? 'Sessions start their own crews' : !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
-  const prefixed = crewUnavailable ? null : parseCrewPrefix(prompt)
-  const pattern = crewUnavailable ? 'single' : prefixed?.pattern ?? crewPattern
-  const configured = crewUnavailable ? undefined : crewWorkflow.roles.builder?.[0]
-  const builder = configured ?? builderSeat
-  const workflow = crewWorkflowFor(pattern, { ...crewWorkflow, roles: { ...crewWorkflow.roles, builder: [builder] } }, builderSeat)
-  const primary = workflow.roles.builder?.[0] ?? workflow.roles.orchestrator?.[0] ?? workflow.roles.candidate?.[0] ?? builder
-  const crew = crewUnavailable || (pattern === 'single' && !workflow.roles.reviewer?.length) ? undefined : { pattern, workflow }
+  const { crew, seat: primary, configured, prompt: crewPrompt } = resolveCrewRequest({ prompt, selection, seat: builderSeat, defaults: crewDefaults, unavailable: crewUnavailable })
   const mode = useComposerMode({ session, enabled: !machineId && !crew && !localOnly, disabled: busy })
   const modelPickerShown = primary === builderSeat
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
@@ -200,7 +191,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
     setShowSuccess(false)
     setBusy(true)
     setError(null)
-    const requestPrompt = (prefixed?.prompt ?? prompt).trim()
+    const requestPrompt = crewPrompt.trim()
     try {
       const task = await startTask({
         projectId,

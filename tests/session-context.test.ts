@@ -1,5 +1,5 @@
 import { imageFixture } from './image-fixtures'
-import { setStageModel, setWorkerModel } from '../apps/web/src/components/factory-models'
+import { setStageModel, setWorkerModel } from '../apps/server/src/factory-edits'
 import { sessionRequest } from '../apps/server/src/tasks/factory-run'
 import { registerFactoryHandlers } from '../apps/server/src/factories'
 import type { FactoryDocument, FactoryLibrary, SessionRouting } from '@anvil/protocol/factories'

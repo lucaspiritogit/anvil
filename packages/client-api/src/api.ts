@@ -1,5 +1,5 @@
-import type { FactoryCreation, FactoryDocument, FactoryDraft, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
-import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
+import type { FactoryChanged, FactoryCreation, FactoryDocument, FactoryDraft, FactoryEdit, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
+import type { CrewMessage, CrewSnapshot, WorkflowOptions } from '@anvil/protocol/crews'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
 import { createHttpClient, createMachineRouter, createRpcInvoker, serverReachable, type MachinesHost } from '@anvil/client-runtime'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
@@ -454,7 +454,13 @@ export function createAnvilApi(url: string, host: ClientHost) {
       save: (draft: FactoryDraft): Promise<FactoryDocument> => invoke('factories:save', draft),
       generate: (input: FactoryGeneration): Promise<FactoryProposal> => invoke('factories:generate', input),
       inspect: (files: FactoryFiles): Promise<FactoryInspection> => invoke('factories:inspect', { files }),
-      install: (files: FactoryFiles): Promise<FactoryDocument> => invoke('factories:install', { files })
+      install: (files: FactoryFiles): Promise<FactoryDocument> => invoke('factories:install', { files }),
+      edit: (files: FactoryFiles, changes: FactoryEdit[]): Promise<FactoryProposal> => invoke('factories:edit', { files, changes }),
+      delete: (source: FactoryVersion): Promise<void> => invoke('factories:delete', source),
+      onChanged: (handler: (change: FactoryChanged) => void): (() => void) => subscribe('factories:changed', handler)
+    },
+    workflows: {
+      list: (workspaceId: string): Promise<WorkflowOptions> => invoke('workflows:list', workspaceId)
     },
     crews: {
       get: (taskId: string): Promise<CrewSnapshot> => invoke('crews:get', taskId),

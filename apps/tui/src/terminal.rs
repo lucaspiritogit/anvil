@@ -12,6 +12,7 @@ use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterA
 use crossterm::{cursor, execute, queue};
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, BufWriter, IsTerminal, Stdout, Write};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -21,6 +22,8 @@ use std::time::Instant;
 use xai_grok_markdown::ColorLevel;
 
 static ENTERED: AtomicBool = AtomicBool::new(false);
+pub static AWAY: AtomicBool = AtomicBool::new(false);
+static INPUT: Mutex<()> = Mutex::new(());
 #[cfg(unix)]
 const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1002h\x1b[?1006h";
 #[cfg(unix)]
@@ -49,20 +52,20 @@ impl Terminal {
             default(info);
             std::process::exit(101);
         }));
-        enable_raw_mode()?;
-        ENTERED.store(true, Ordering::SeqCst);
-        let mut out = io::stdout();
-        execute!(out, EnterAlternateScreen)?;
-        #[cfg(unix)]
-        {
-            execute!(out, EnableBracketedPaste, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
-            out.write_all(MOUSE_ON)?;
-        }
-        #[cfg(windows)]
-        execute!(out, event::EnableMouseCapture)?;
-        out.flush()?;
+        begin()?;
         let backend = CrosstermBackend::new(BufWriter::with_capacity(64 * 1024, io::stdout()));
         Ok(Self { inner: ratatui::Terminal::new(backend)? })
+    }
+
+    pub fn away<T>(&mut self, work: impl FnOnce() -> T) -> io::Result<T> {
+        AWAY.store(true, Ordering::SeqCst);
+        let input = INPUT.lock();
+        restore();
+        let result = work();
+        let back = begin().and_then(|()| self.inner.clear());
+        AWAY.store(false, Ordering::SeqCst);
+        drop(input);
+        back.map(|()| result)
     }
 
     pub fn draw(&mut self, app: &mut App) -> io::Result<()> {
@@ -75,6 +78,21 @@ impl Terminal {
         })?;
         execute!(self.inner.backend_mut(), EndSynchronizedUpdate)
     }
+}
+
+fn begin() -> io::Result<()> {
+    enable_raw_mode()?;
+    ENTERED.store(true, Ordering::SeqCst);
+    let mut out = io::stdout();
+    execute!(out, EnterAlternateScreen)?;
+    #[cfg(unix)]
+    {
+        execute!(out, EnableBracketedPaste, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+        out.write_all(MOUSE_ON)?;
+    }
+    #[cfg(windows)]
+    execute!(out, event::EnableMouseCapture)?;
+    out.flush()
 }
 
 pub fn restore() {
@@ -111,7 +129,19 @@ pub fn listen(tx: Sender<Msg>) {
         std::mem::forget(guard);
     }
     thread::spawn(move || {
-        while let Ok(events) = read() {
+        loop {
+            if AWAY.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            let Ok(input) = INPUT.lock() else { break };
+            let events = match event::poll(Duration::from_millis(250)) {
+                Ok(true) => read(),
+                Ok(false) => continue,
+                Err(error) => Err(error),
+            };
+            drop(input);
+            let Ok(events) = events else { break };
             for event in events {
                 if tx.send(Msg::Input(event)).is_err() {
                     return;

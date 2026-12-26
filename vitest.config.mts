@@ -23,6 +23,7 @@ class AnvilReporter extends DefaultReporter {
 
 // Keep new suites in integration until their dependencies are reviewed.
 const unitSuites = [
+  'tests/crew-workflows.test.ts',
   'tests/agent-failure.test.ts',
   'tests/agent-models.test.ts',
   'tests/agent-updates.test.ts',

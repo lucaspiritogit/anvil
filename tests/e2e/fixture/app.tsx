@@ -597,6 +597,7 @@ const fixtureServerUpdate: ServerUpdateState = {
 const unavailableFactory = async (): Promise<never> => { throw new Error('Factories unavailable in fixture') }
 
 window.anvil = {
+  workflows: { list: async () => ({ selected: 'agent', options: [] }) },
   factories: {
     list: async () => ({ items: [{ id: 'builder', name: 'Builder', stages: 1 }], root: '/factories', active: 'builder' }),
     get: async id => ({
@@ -618,6 +619,13 @@ window.anvil = {
       }
     },
     inspect: async files => ({ errors: files['factory.yaml'].includes('Double review') ? [] : ['Missing name'] }),
+    edit: async (files, changes) => ({
+      files: { ...files, 'factory.yaml': files['factory.yaml'] + changes.map(change => '# ' + JSON.stringify(change) + '\n').join('') },
+      name: 'Builder', errors: [],
+      blueprint: { worker: 'builder', start: { to: 'work' }, stages: { work: { worker: 'builder', prompt: 'Build it.', to: 'end' } } }
+    }),
+    delete: async () => {},
+    onChanged: () => () => {},
     install: async files => ({ id: 'double-review', name: 'Double review', revision: '1', errors: [], files,
       blueprint: { worker: 'lead', start: { to: 'triage' }, stages: { triage: { worker: 'lead', prompt: 'Find the cause.', to: 'end' } } } })
   },
