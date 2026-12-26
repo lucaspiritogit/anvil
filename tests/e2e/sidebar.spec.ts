@@ -268,6 +268,11 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
   const row = roadmap.getByRole('button', { name: 'Open session: Roadmap and triage' })
   const actions = roadmap.getByRole('button', { name: 'Actions for Roadmap and triage' })
   const title = row.getByText('Roadmap and triage', { exact: true })
+  const foldBox = (await roadmap.getByRole('button', { name: 'Collapse tasks in Roadmap and triage' }).boundingBox())!
+  const avatarBox = (await row.locator('.size-6').first().boundingBox())!
+  await expect(roadmap.locator('[data-fold]')).toHaveCSS('opacity', '1')
+  expect(foldBox.x + foldBox.width).toBeLessThanOrEqual(avatarBox.x)
+  expect(foldBox.x).toBeGreaterThanOrEqual((await sidebar.boundingBox())!.x)
   await row.hover()
   await expect(actions).toHaveCSS('opacity', '1')
   const titleBox = (await title.boundingBox())!

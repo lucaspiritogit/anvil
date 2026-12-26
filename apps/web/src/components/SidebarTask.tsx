@@ -56,9 +56,9 @@ function RowStatus({ status, label, text = STATUS_TEXT[status], unseen, foldable
   )
 }
 
-function RowAvatar({ project, className }: { project?: Project; className?: string }): JSX.Element {
+function RowAvatar({ project }: { project?: Project }): JSX.Element {
   return (
-    <span className={cn('grid size-6 shrink-0 place-items-center text-dim', className)}>
+    <span className="grid size-6 shrink-0 place-items-center text-dim">
       {project ? <ProjectAvatar project={project} size={24} /> : <Icon icon={FEATURE_ICON.project} size={16} aria-hidden="true" />}
     </span>
   )
@@ -266,16 +266,15 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
           aria-label={`${expanded ? 'Collapse' : 'Expand'} tasks in ${name}`}
           title={expanded ? 'Collapse tasks' : 'Expand tasks'}
           data-fold
-          className="absolute left-2 top-[13px] z-10 grid size-6 place-items-center rounded-ui-sm text-dim opacity-0 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:right-8 [@media(hover:none)]:top-[5px] [@media(hover:none)]:opacity-100"
+          className="absolute -left-2 top-[7px] z-10 flex h-9 w-4 items-center justify-end rounded-ui-sm text-dim hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent [@media(hover:none)]:left-auto [@media(hover:none)]:right-8 [@media(hover:none)]:top-[5px] [@media(hover:none)]:size-6 [@media(hover:none)]:justify-center"
           onClick={() => onToggle(task.id)}
         >
-          <SidebarGlyph icon="expand" size={14} className={cn('transition-transform duration-200 motion-reduce:transition-none', expanded && 'rotate-90')} />
+          <SidebarGlyph icon="expand" size={12} className={cn('transition-transform duration-200 motion-reduce:transition-none', expanded && 'rotate-90')} />
         </button>
       )}
     >
       <span className="flex w-full min-w-0 items-center gap-2.5 py-[7px]">
-        <RowAvatar project={project}
-          className={cn(totalChildren > 0 && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-fold]:focus-visible]:opacity-0')} />
+        <RowAvatar project={project} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex h-5 min-w-0 items-center gap-1">
             <span className="fade-end min-w-0 flex-1 text-[13px] font-medium leading-5 text-fg">
