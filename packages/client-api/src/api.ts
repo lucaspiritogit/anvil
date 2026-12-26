@@ -514,7 +514,16 @@ export function createAnvilApi(url: string, host: ClientHost) {
       updateSessionNotes: (input: IpcRequests['tasks:updateSessionNotes']): Promise<Task> => invoke('tasks:updateSessionNotes', input),
       unarchive: (taskId: string): Promise<Task> => invoke('tasks:unarchive', taskId),
       rebaseDependencies: (taskId: string): Promise<Task> => invoke('tasks:rebase-dependencies', taskId),
-      checkIntegration: (taskIds: string[]): Promise<string[]> => invoke('tasks:check-integration', taskIds),
+      checkIntegration: async (taskIds: string[]): Promise<string[]> => {
+        const groups = new Map<string | undefined, string[]>()
+        for (const taskId of taskIds) {
+          const machineId = router.taskMachine(taskId)
+          groups.set(machineId, [...groups.get(machineId) ?? [], taskId])
+        }
+        const orders = await Promise.all([...groups].map(([machineId, ids]): Promise<string[]> =>
+          machineId ? router.clientFor(machineId).invoke('tasks:check-integration', ids) : invoke('tasks:check-integration', ids)))
+        return orders.flat()
+      },
       mergePreview: (taskId: string): Promise<TaskMergePreview> => invoke('tasks:merge-preview', taskId),
       approve: (input: IpcRequests['tasks:approve']): Promise<Task> => invoke('tasks:approve', input),
       mergeAndPushPreview: (taskId: string): Promise<TaskMergeAndPushPreview> => invoke('tasks:merge-and-push-preview', taskId),
