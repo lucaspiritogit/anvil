@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { BROWSER_TOOLS } from '../apps/desktop/src/main/browser-tools'
+import { BROWSER_TOOLS } from '@anvil/protocol/browser-tools'
 import { COMMIT_MESSAGE_INSTRUCTIONS } from '../apps/server/src/agents/commit-message-draft'
 import { BROWSER_TOOL_INSTRUCTION, localTaskPrompt, PORT_TOOL_INSTRUCTION, PROJECT_TOOL_INSTRUCTION, SESSION_INSTRUCTION, shipPrompt, UI_SCREENSHOT_INSTRUCTION } from '../apps/server/src/agents/task-prompts'
 import { patchContext } from '../apps/server/src/context/patch'

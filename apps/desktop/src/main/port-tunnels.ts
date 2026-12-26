@@ -43,6 +43,11 @@ export class PortTunnels {
     return this.url ? this.tunnels.get(remotePort)?.localPort : remotePort
   }
 
+  remotePort(localPort: number): number | undefined {
+    for (const [remotePort, tunnel] of this.tunnels) if (tunnel.localPort === localPort) return remotePort
+    return undefined
+  }
+
   async forward(remotePort: number, token: string): Promise<number> {
     if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) throw new Error('Port must be between 1 and 65535')
     if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Port forward token is invalid')

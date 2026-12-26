@@ -5,7 +5,7 @@ import { activeAssignment, prepareFactory, validateRouting } from '../tasks/fact
 import { resolveTaskFactory } from '../factories'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { isTaskShipped } from '@anvil/protocol/task-settlement'
-import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
+import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { promptWithFileReferences, validateTaskFileReferences } from '../task-file-references'
 import { validateTaskImages } from '../task-images'
 import { validateImageHeaders } from '@anvil/protocol/image-headers'
@@ -181,7 +181,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     if (!agent || !agentCapabilities(agent).compaction || !task.sessionId) throw new Error('This task has no session that can be compacted')
     const state = store.getTaskExecution(taskId)
     await agentProcesses.compact({
-      taskId, agent, workspace: resolveWorkspaceExecution(store, task.workspaceId),
+      taskId, agent, workspace: resolveTaskWorkspace(store, taskId),
       cwd: task.cwd, model: task.model, reasoningEffort: state?.reasoningEffort,
       issueId: state?.currentIssueId ?? undefined, resumeSessionId: task.sessionId, prompt: '',
       issueTracker: usesManagedWorktree(task) && !task.factoryRun, readOnly: task.origin?.kind === 'side',

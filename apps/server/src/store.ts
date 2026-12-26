@@ -10,6 +10,7 @@ import { normalizeWorkspaceName, readRootConfig, writeRootConfig, type RootConfi
 import { TaskAttachmentStorage } from './task-attachment-storage'
 import { TaskMediaStorage } from './task-media-storage'
 import { TaskImageStorage } from './task-image-storage'
+import { pruneTaskGitConfigs, removeTaskGitConfig } from './git-identity'
 import type { PullRequestMerged } from '@anvil/protocol/github-pull-request-state'
 import { BUILTIN_AGENTS, getAgent } from './agents/registry'
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
@@ -791,6 +792,7 @@ export class Store {
         this.taskImages.remove(task.id)
         this.taskAttachments.remove(task.id)
         this.taskMedia.remove(task.id)
+        removeTaskGitConfig(this.getWorkspaceDirectory(workspaceId), task.id)
       }
     }
     db.delete(projects).where(eq(projects.id, id)).run()
@@ -1147,6 +1149,7 @@ export class Store {
     this.taskImages.remove(taskId)
     this.taskAttachments.remove(taskId)
     this.taskMedia.remove(taskId)
+    removeTaskGitConfig(this.getWorkspaceDirectory(task.workspaceId), taskId)
     db.delete(tasks).where(eq(tasks.id, taskId)).run()
     for (const notice of notices) this.taskResultNoticeChanged({
       workspaceId: notice.workspaceId, projectId: notice.projectId, noticeId: notice.id
@@ -1611,6 +1614,7 @@ export class Store {
       new TaskImageStorage(join(this.getWorkspaceDirectory(workspaceId), 'anvil.db.images')).prune(activeOwners)
       new TaskAttachmentStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-attachments')).prune(activeOwners)
       new TaskMediaStorage(join(this.getWorkspaceDirectory(workspaceId), 'task-media')).prune(new Set(storedTasks.map((task) => task.id)))
+      pruneTaskGitConfigs(this.getWorkspaceDirectory(workspaceId), new Set(storedTasks.map((task) => task.id)))
       connection.db.update(schema.agentRuns).set({ status: 'interrupted', outcome: 'crashed', retryAt: null, endedAt: Date.now(), updatedAt: Date.now() })
         .where(inArray(schema.agentRuns.status, ['running', 'retrying'])).run()
       connection.db.update(schema.crewWorkers).set({ status: 'blocked', error: CREW_WORKER_RESTART_ERROR })

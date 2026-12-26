@@ -104,8 +104,7 @@ function browserViewport(value: unknown): value is BrowserViewportRequest {
 function browserNavigation(value: unknown): value is BrowserNavigationRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const input = value as Partial<BrowserNavigationRequest>
-  if (Object.keys(input).some((key) => !['taskId', 'action', 'url', 'machineId'].includes(key))) return false
-  if (input.machineId !== undefined && (typeof input.machineId !== 'string' || !/^[a-f0-9]{16}$/.test(input.machineId))) return false
+  if (Object.keys(input).some((key) => !['taskId', 'action', 'url'].includes(key))) return false
   if (!text(input.taskId) || !BROWSER_NAVIGATION_ACTIONS.includes(input.action as BrowserNavigationRequest['action'])) return false
   return input.action === 'open' ? text(input.url) : input.url === undefined
 }

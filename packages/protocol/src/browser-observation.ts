@@ -49,7 +49,16 @@ export interface BrowserNavigationRequest {
   taskId: string
   action: BrowserNavigationAction
   url?: string
-  machineId?: string
+}
+
+/** Browsers of tasks on added machines are kept apart from local ones, whatever task ID the machine reports. */
+export function browserKey(taskId: string, machineId?: string): string {
+  return machineId ? `${machineId}/${taskId}` : taskId
+}
+
+export function parseBrowserKey(key: string): { taskId: string; machineId?: string } {
+  const match = /^([a-f0-9]{16})\/([\s\S]*)$/.exec(key)
+  return match ? { machineId: match[1], taskId: match[2] } : { taskId: key }
 }
 
 const SEARCH_URL = 'https://duckduckgo.com/?q='

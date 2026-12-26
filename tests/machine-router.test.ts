@@ -68,7 +68,7 @@ const HOME_ID = 'aaaaaaaaaaaaaaaa'
 const LOCAL_ID = 'bbbbbbbbbbbbbbbb'
 const OTHER_ID = 'cccccccccccccccc'
 
-async function apiWithMachines(): Promise<{ api: ReturnType<typeof import('@anvil/client-api').createAnvilApi>; urls: string[]; change: (list: import('@anvil/protocol/desktop-requests').DesktopMachine[]) => void; portStops: unknown[] }> {
+async function apiWithMachines(): Promise<{ api: ReturnType<typeof import('@anvil/client-api').createAnvilApi>; urls: string[]; change: (list: import('@anvil/protocol/desktop-requests').DesktopMachine[]) => void; portStops: unknown[]; browserCalls: string[]; browserChanged: (state: import('@anvil/protocol/browser-observation').BrowserObservationState) => void }> {
   vi.stubGlobal('window', { addEventListener: vi.fn() })
   const urls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
@@ -87,12 +87,15 @@ async function apiWithMachines(): Promise<{ api: ReturnType<typeof import('@anvi
     { id: OTHER_ID, url: 'https://other.example', label: 'other.example' }
   ]
   const portStops: unknown[] = []
+  const browserCalls: string[] = []
+  let browserChanged: (state: import('@anvil/protocol/browser-observation').BrowserObservationState) => void = () => {}
   const api = createAnvilApi('anvil://app', {
     platform: 'linux', onSettingsOpen: () => () => {}, pickWallpaper: async () => null, pickProjectFolder: async () => null,
     openPath: async () => '', openPullRequest: async () => {}, openLoginUrl: async () => {}, openAnvilUrl: async () => {},
-    browserState: async (taskId) => ({ taskId, open: false, viewport: 'desktop' }),
-    browserLayout: async () => {}, browserViewport: async ({ taskId, viewport }) => ({ taskId, open: false, viewport }),
-    onBrowserChanged: () => () => {},
+    browserState: async (taskId) => { browserCalls.push(taskId); return { taskId, open: false, viewport: 'desktop' } },
+    browserLayout: async ({ taskId }) => { browserCalls.push(taskId) }, browserViewport: async ({ taskId, viewport }) => ({ taskId, open: false, viewport }),
+    browserNavigate: async ({ taskId }) => { browserCalls.push(taskId); return { taskId, open: true, viewport: 'desktop' } },
+    onBrowserChanged: (handler) => { browserChanged = handler; return () => {} },
     machines: {
       list: async () => initial,
       add: async () => initial,
@@ -108,7 +111,7 @@ async function apiWithMachines(): Promise<{ api: ReturnType<typeof import('@anvi
     }
   })
   await new Promise((resolve) => setTimeout(resolve, 0))
-  return { api, urls, change: (list) => notify(list), portStops }
+  return { api, urls, change: (list) => notify(list), portStops, browserCalls, browserChanged: (state) => browserChanged(state) }
 }
 
 test('records of this Mac are dropped so its tasks stay ordinary local tasks', async () => {
@@ -124,6 +127,24 @@ test('records of this Mac are dropped so its tasks stay ordinary local tasks', a
   expect(urls).toEqual(['anvil://app/rpc', 'anvil://app/rpc'])
   expect(api.ports.machine('task-1')).toBeUndefined()
   expect(api.machines?.list().map((machine) => machine.id)).toEqual([HOME_ID])
+})
+
+test('the browser pane follows the machine a task runs on', async () => {
+  const { api, browserCalls, browserChanged } = await apiWithMachines()
+  await api.tasks.startOnMachine(OTHER_ID, 'ws', { agentId: 'claude', prompt: 'hi' } as never)
+  const seen: string[] = []
+  api.browser.onChanged((state) => seen.push(`${state.taskId} ${state.url}`))
+  expect(await api.browser.state('task-1')).toMatchObject({ taskId: 'task-1' })
+  await api.browser.layout({ taskId: 'task-1', visible: false, bounds: { x: 0, y: 0, width: 0, height: 0 } })
+  expect(await api.browser.navigate!({ taskId: 'task-1', action: 'open', url: 'http://localhost:3000/' })).toMatchObject({ taskId: 'task-1' })
+  await api.browser.state('local-task')
+  expect(browserCalls).toEqual([`${OTHER_ID}/task-1`, `${OTHER_ID}/task-1`, `${OTHER_ID}/task-1`, 'local-task'])
+  const state = { open: true, viewport: 'desktop' as const }
+  browserChanged({ ...state, taskId: `${OTHER_ID}/task-1`, url: 'own' })
+  browserChanged({ ...state, taskId: `${LOCAL_ID}/task-1`, url: 'another machine' })
+  browserChanged({ ...state, taskId: 'task-1', url: 'local' })
+  browserChanged({ ...state, taskId: 'local-task', url: 'local' })
+  expect(seen).toEqual(['task-1 own', 'local-task local'])
 })
 
 test('port controls target the session machine', async () => {

@@ -1,3 +1,5 @@
+import type { BrowserToolResult } from './browser-tools'
+
 export interface BrowserToolConnectionData {
   url: string
   headers: Record<string, string>
@@ -24,4 +26,29 @@ export function isBrowserHostResponse(value: unknown): value is BrowserHostRespo
   const response = value as Partial<BrowserHostResponse>
   return response.type === 'anvil-browser-host-response' && typeof response.requestId === 'string' &&
     (response.ok === true || response.ok === false && typeof response.error === 'string')
+}
+
+/** A tool call a server hands to the desktop app that polls it. */
+export interface BrowserHostCall {
+  requestId: string
+  taskId: string
+  title: string
+  name: string
+  arguments: Record<string, unknown>
+}
+
+export interface BrowserHostAnswer {
+  hostId: string
+  requestId: string
+  result: BrowserToolResult
+}
+
+export const BROWSER_HOST_POLL_MS = 25_000
+
+export function isBrowserHostCall(value: unknown): value is BrowserHostCall {
+  if (!value || typeof value !== 'object') return false
+  const call = value as Partial<BrowserHostCall>
+  return typeof call.requestId === 'string' && typeof call.taskId === 'string' && call.taskId !== '' &&
+    typeof call.title === 'string' && typeof call.name === 'string' &&
+    Boolean(call.arguments) && typeof call.arguments === 'object' && !Array.isArray(call.arguments)
 }

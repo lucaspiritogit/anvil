@@ -313,6 +313,7 @@ export class CodexAppServerClient implements AgentExecutor {
         // to every model request.
         config: {
           ...(input.reasoningEffort !== undefined ? { model_reasoning_effort: input.reasoningEffort } : {}),
+          ...(input.workspace.environment.GIT_CONFIG_GLOBAL ? { 'shell_environment_policy.set.GIT_CONFIG_GLOBAL': input.workspace.environment.GIT_CONFIG_GLOBAL } : {}),
           'memories.use_memories': false,
           'memories.generate_memories': false,
           'features.recommended_plugins': false,

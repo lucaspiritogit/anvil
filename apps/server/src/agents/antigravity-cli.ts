@@ -127,7 +127,7 @@ export class AntigravityCliClient implements AgentExecutor {
     input.beforeDispatch?.()
     signal.throwIfAborted()
     const child = spawn(command, args, {
-      cwd: input.cwd, env: antigravityWorkspaceEnvironment(workspace), windowsHide: true,
+      cwd: input.cwd, env: antigravityWorkspaceEnvironment(input.workspace), windowsHide: true,
       detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore']
     })
     const closed = new Promise<number | null>(resolve => child.once('close', resolve))

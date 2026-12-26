@@ -18,6 +18,8 @@ import { connectToServer } from './server-process'
 import { resolveAppDataDirectory } from '@anvil/app-data'
 import { BrowserSessionManager, webUrl } from './browser-sessions'
 import { BrowserToolServer } from './browser-tools'
+import { MachineBrowsers } from './machine-browsers'
+import { parseBrowserKey } from '@anvil/protocol/browser-observation'
 import { pickProjectFolder, readProjectFile, releaseProjectFolder } from './project-folder'
 import { DesktopUpdates, desktopUpdatesSupported } from './desktop-updates'
 import { BackgroundTray, trayAlertBody, trayAlertTitle } from './background-tray'
@@ -111,13 +113,25 @@ const browserSessions = new BrowserSessionManager({
 })
 const browserTools = new BrowserToolServer(browserSessions)
 const portTunnels = new PortTunnels()
-const browserTaskMachines = new Map<string, string>()
-browserSessions.setPortForwarder(async (port, taskId) => {
-  const tunnels = tunnelsFor(taskId ? browserTaskMachines.get(taskId) : undefined)
-  const server = tunnels.server()
-  if (!server) return 'direct'
-  const grant = await exposeServerPort(server, { port, createdBy: 'browser', ...(taskId ? { taskId } : {}) })
-  return tunnels.forward(port, grant.token)
+const machineBrowsers = new MachineBrowsers(browserSessions)
+browserSessions.setNetwork({
+  async forward(port, key) {
+    const { taskId, machineId } = parseBrowserKey(key)
+    if (!machineId) return 'direct'
+    const tunnels = tunnelsFor(machineId)
+    const remotePort = tunnels.remotePort(port) ?? port
+    const grant = await exposeServerPort(tunnels.server()!, { port: remotePort, createdBy: 'browser', taskId })
+    if (machineTunnels.get(machineId) !== tunnels) throw new Error('That machine is no longer connected.')
+    return tunnels.forward(remotePort, grant.token)
+  },
+  isForwarded(localPort, key) {
+    const { machineId } = parseBrowserKey(key)
+    return Boolean(machineId && machineTunnels.get(machineId)?.remotePort(localPort) !== undefined)
+  },
+  machineHost(key) {
+    const url = machineUrls.get(parseBrowserKey(key).machineId ?? '')
+    return url && new URL(url).hostname
+  }
 })
 
 const machineTunnels = new Map<string, PortTunnels>()
@@ -205,6 +219,7 @@ async function machines(): Promise<DesktopMachine[]> {
 async function publishMachines(): Promise<DesktopMachine[]> {
   const list = await machines()
   pruneMachineTunnels()
+  machineBrowsers.sync(machineUrls)
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:machines-changed', list)
   return list
 }
@@ -239,7 +254,14 @@ const connectionManager = new ServerConnectionManager({
     packaged: app.isPackaged,
     browserHost: browserTools
   }),
-  startActivity: (url) => registerCaffeineMode(createServerCaffeineActivity(url, browserTools), powerSaveBlocker),
+  startActivity: (url) => {
+    const stopCaffeine = registerCaffeineMode(createServerCaffeineActivity(url), powerSaveBlocker)
+    const stopBrowser = machineBrowsers.connect(url)
+    return () => {
+      stopBrowser()
+      stopCaffeine()
+    }
+  },
   reportCleanupError: (error) => console.error('Could not clean up the Anvil server connection:', error)
 })
 
@@ -345,10 +367,11 @@ if (ownsInstance) app.whenReady().then(async () => {
     if (!serverUrl) return
     rendererProtocol.setServer(serverUrl)
     await machines()
+    machineBrowsers.sync(machineUrls)
     protocol.handle(RENDERER_SCHEME, (request) => rendererProtocol.handle(request))
     isClosing = registerAppShutdown(app, {
       showClosing: showClosingProcesses,
-      cleanup: [() => browserTools.close(), () => portTunnels.closeAll(), () => { for (const tunnels of machineTunnels.values()) tunnels.closeAll() }, () => connectionManager.close()],
+      cleanup: [() => machineBrowsers.close(), () => browserTools.close(), () => portTunnels.closeAll(), () => { for (const tunnels of machineTunnels.values()) tunnels.closeAll() }, () => connectionManager.close()],
       finalize: () => {},
       reportError: (error) => console.error('Could not stop Anvil server:', error)
     })
@@ -372,11 +395,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:browser-layout', (layout) => browserSessions.layout(layout))
     desktop.handle('desktop:browser-capture', (taskId) => browserSessions.capture(taskId))
     desktop.handle('desktop:browser-viewport', (input) => browserSessions.viewport(input.taskId, input.viewport))
-    desktop.handle('desktop:browser-navigate', (input) => {
-      if (input.machineId) browserTaskMachines.set(input.taskId, input.machineId)
-      else if (input.action === 'open' || input.action === 'close') browserTaskMachines.delete(input.taskId)
-      return browserSessions.navigate(input.taskId, input.action, input.url)
-    })
+    desktop.handle('desktop:browser-navigate', (input) => browserSessions.navigate(input.taskId, input.action, input.url))
     desktop.handle('desktop:port-forward', async (input) => ({ localPort: await tunnelsFor(input.machineId).forward(input.port, input.token) }))
     desktop.handle('desktop:port-stop', (input) => { tunnelsFor(input.machineId).stop(input.port) })
     desktop.handle('desktop:port-open', async (input) => {

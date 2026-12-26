@@ -5,10 +5,36 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { BrowserSessionManager } from '../apps/desktop/src/main/browser-sessions'
 import { BrowserToolServer } from '../apps/desktop/src/main/browser-tools'
+import { MachineBrowsers } from '../apps/desktop/src/main/machine-browsers'
+import type { BrowserNetwork } from '../apps/desktop/src/main/browser-sessions'
+import { parseBrowserKey } from '@anvil/protocol/browser-observation'
+import { RemoteBrowserToolServer } from '../apps/server/src/browser-tool-server'
+import { createHandlerRegistry } from '../apps/server/src/handler-registry'
+import { createAnvilHttpServer } from '../apps/server/src/http'
+import { BROWSER_UNAVAILABLE, RemoteBrowserHosts } from '../apps/server/src/remote-browser-host'
+
+const MACHINE_A = 'aaaaaaaaaaaaaaaa'
+const MACHINE_B = 'bbbbbbbbbbbbbbbb'
+
+function tunnelNetwork(machines: Record<string, Record<number, number>>): BrowserNetwork {
+  const tunnels = (key: string) => machines[parseBrowserKey(key).machineId ?? '']
+  return {
+    forward: async (port, key) => {
+      const ports = tunnels(key)
+      if (!ports) return 'direct'
+      if (!ports[port]) throw new Error(`Nothing is listening on port ${port} on the server.`)
+      return ports[port]
+    },
+    isForwarded: (port, key) => Object.values(tunnels(key) ?? {}).includes(port),
+    machineHost: () => 'debian.test'
+  }
+}
 
 class FakeSession extends EventEmitter {
   setPermissionCheckHandler = vi.fn()
   setPermissionRequestHandler = vi.fn()
+  webRequest = { onBeforeRequest: vi.fn() }
+  resolveHost = vi.fn()
 }
 
 class FakeWebContents extends EventEmitter {
@@ -26,7 +52,7 @@ class FakeWebContents extends EventEmitter {
     goBack: () => { this.index--; this.currentUrl = this.entries[this.index]; this.emit('did-navigate') },
     goForward: () => { this.index++; this.currentUrl = this.entries[this.index]; this.emit('did-navigate') }
   }
-  capturePage = vi.fn(async () => ({ toPNG: () => Buffer.from('png') }))
+  capturePage = vi.fn(async () => ({ isEmpty: () => false, toPNG: () => Buffer.from('png') }))
   currentUrl = ''
   destroyed = false
 
@@ -101,7 +127,7 @@ test('places isolated task browsers inside the renderer-provided output pane', a
   expect(fixture.options[0]).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, focusOnNavigation: false, webSecurity: true })
   expect(fixture.options[0]).not.toHaveProperty('backgroundThrottling')
   expect(fixture.options[0].partition).not.toBe(fixture.options[1].partition)
-  expect(fixture.views[0].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 0, height: 0 })
+  expect(fixture.views[0].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 800 })
   expect(fixture.views[0].setVisible).toHaveBeenCalledWith(false)
   expect(fixture.changes).toContainEqual(expect.objectContaining({ taskId: 'task-a', open: true, viewport: 'desktop', url: 'http://localhost:4173/settings' }))
 
@@ -152,12 +178,40 @@ test('places adaptive and zoomed layouts in the renderer-provided output pane', 
   fixture.manager.closeAll()
 })
 
-test('keeps loopback urls on this computer when the forwarder reports a direct local machine', async () => {
+test('keeps loopback urls on this computer for local tasks and tunnels them for tasks on added machines', async () => {
   const fixture = browserFixture()
-  fixture.manager.setPortForwarder(vi.fn(async (_port: number, taskId: string) => taskId === 'local-task' ? 'direct' as const : undefined))
-  fixture.manager.setRemoteHost('100.64.0.10')
-  expect(await fixture.manager.navigate('local-task', 'open', 'http://localhost:3000/')).toMatchObject({ url: 'http://localhost:3000/' })
-  expect(await fixture.manager.navigate('remote-task', 'open', 'http://localhost:3000/')).toMatchObject({ url: 'http://100.64.0.10:3000/' })
+  fixture.manager.setNetwork(tunnelNetwork({ [MACHINE_A]: { 3000: 13000 }, [MACHINE_B]: { 3000: 23000 } }))
+  expect(await fixture.manager.navigate('task', 'open', 'http://localhost:3000/')).toMatchObject({ url: 'http://localhost:3000/' })
+  expect(await fixture.manager.navigate(`${MACHINE_A}/task`, 'open', 'http://localhost:3000/a?x=1')).toMatchObject({ url: 'http://127.0.0.1:13000/a?x=1' })
+  expect(await fixture.manager.navigate(`${MACHINE_B}/task`, 'open', 'http://[::1]:3000/')).toMatchObject({ url: 'http://127.0.0.1:23000/' })
+  expect(fixture.views).toHaveLength(3)
+  await expect(fixture.manager.open(`${MACHINE_A}/task`, 'Agent', 'http://localhost:9999/')).rejects.toThrow('Nothing is listening on port 9999')
+  expect(fixture.manager.state(`${MACHINE_A}/task`).url).toBe('http://127.0.0.1:13000/a?x=1')
+  fixture.manager.closeMachine(MACHINE_A)
+  expect(fixture.views.map((view) => view.webContents.destroyed)).toEqual([false, true, false])
+  fixture.manager.closeAll()
+})
+
+test('keeps pages of added machines away from services on this computer', async () => {
+  const fixture = browserFixture()
+  fixture.manager.setNetwork(tunnelNetwork({ [MACHINE_A]: { 3000: 13000, 8000: 18000 }, [MACHINE_B]: { 3000: 23000 } }))
+  await fixture.manager.open('local', 'Local', 'http://localhost:3000/')
+  expect(fixture.views[0].webContents.session.webRequest.onBeforeRequest).not.toHaveBeenCalled()
+  await fixture.manager.open(`${MACHINE_A}/task`, 'Agent', 'http://localhost:3000/')
+  const { session } = fixture.views[1].webContents
+  session.resolveHost.mockImplementation(async (host: string) => ({ endpoints: [{ address: host === 'rebind.example' ? '127.0.0.1' : '93.184.216.34' }] }))
+  const filter = session.webRequest.onBeforeRequest.mock.calls[0][0] as (details: { url: string }, callback: (response: unknown) => void) => void
+  const request = (url: string) => new Promise((resolve) => filter({ url }, resolve))
+  expect(await request('http://127.0.0.1:13000/app.js')).toEqual({})
+  expect(await request('ws://127.0.0.1:13000/hmr')).toEqual({})
+  expect(await request('http://localhost:8000/api')).toEqual({ redirectURL: 'http://127.0.0.1:18000/api' })
+  expect(await request('https://example.com/')).toEqual({})
+  expect(await request('http://debian.test:4780/')).toEqual({})
+  expect(await request('data:text/plain,hi')).toEqual({})
+  for (const url of ['http://127.0.0.1:4780/rpc', 'http://127.0.0.1:23000/', 'ws://localhost:8000/', 'http://127.0.0.2:4780/', 'http://0.0.0.0:4780/',
+    'http://[::ffff:127.0.0.1]:4780/', 'http://192.168.1.1/', 'http://rebind.example:4780/', 'file:///etc/passwd']) {
+    expect(await request(url), url).toEqual({ cancel: true })
+  }
   fixture.manager.closeAll()
 })
 
@@ -173,11 +227,10 @@ test('exposes browser actions through a turn-scoped MCP connection', async () =>
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }))
   expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['browser_open', 'browser_viewport']))
 
-  server.setRemoteHost('100.64.0.10')
   const opened = await client.callTool({ name: 'browser_open', arguments: { url: 'http://localhost:4173/' } })
   expect(opened.isError).not.toBe(true)
   expect(fixture.views).toHaveLength(1)
-  expect(fixture.views[0].webContents.currentUrl).toBe('http://100.64.0.10:4173/')
+  expect(fixture.views[0].webContents.currentUrl).toBe('http://localhost:4173/')
   const viewport = await client.callTool({ name: 'browser_viewport', arguments: { viewport: 'mobile' } })
   expect(viewport.isError).not.toBe(true)
   expect(fixture.manager.state('task-a').viewport).toBe('mobile')
@@ -185,7 +238,7 @@ test('exposes browser actions through a turn-scoped MCP connection', async () =>
   server.release('task-a')
   await expect(client.callTool({ name: 'browser_snapshot', arguments: {} })).rejects.toThrow('Streamable HTTP error')
   expect(fixture.views[0].webContents.destroyed).toBe(false)
-  expect(fixture.manager.state('task-a')).toMatchObject({ open: true, url: 'http://100.64.0.10:4173/' })
+  expect(fixture.manager.state('task-a')).toMatchObject({ open: true, url: 'http://localhost:4173/' })
 
   const next = await server.open('task-a', 'Browser task')
   const nextClient = new Client({ name: 'browser-test', version: '1' })
@@ -213,9 +266,6 @@ test('lets the user open and navigate the same task browser the agent uses', asy
   expect(await fixture.manager.navigate('task-a', 'forward')).toMatchObject({ url: 'http://localhost:5173/settings' })
   await fixture.manager.navigate('task-a', 'reload')
   expect(fixture.views[0].webContents.reload).toHaveBeenCalledOnce()
-
-  fixture.manager.setRemoteHost('100.64.0.10')
-  expect(await fixture.manager.navigate('task-a', 'open', 'http://localhost:5173/')).toMatchObject({ url: 'http://100.64.0.10:5173/' })
 
   expect(await fixture.manager.navigate('task-a', 'close')).toMatchObject({ open: false })
   expect(fixture.views[0].webContents.destroyed).toBe(true)
@@ -245,19 +295,97 @@ test('lets the user browse any web URL while the agent stays on local pages', as
   expect(contents.getURL()).toBe('https://example.org/popup')
 })
 
-test('forwards remote loopback ports through the desktop tunnel and falls back to the server host', async () => {
+test('limits open browsers per machine, so a busy machine cannot close local ones', async () => {
   const fixture = browserFixture()
-  const forwarder = vi.fn(async (port: number) => port === 5173 ? 15173 : undefined)
-  fixture.manager.setPortForwarder(forwarder)
-  fixture.manager.setRemoteHost('100.64.0.10')
-  expect(await fixture.manager.open('task-a', 'Agent', 'http://127.0.0.1:5173/app?x=1')).toMatchObject({ url: 'http://localhost:15173/app?x=1' })
-  expect(forwarder).toHaveBeenCalledWith(5173, 'task-a')
-  expect(await fixture.manager.navigate('task-a', 'open', 'http://localhost:3000/')).toMatchObject({ url: 'http://100.64.0.10:3000/' })
-  forwarder.mockRejectedValueOnce(new Error('Nothing is listening on port 5173 on the server.'))
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  expect(await fixture.manager.navigate('task-a', 'open', 'http://localhost:5173/')).toMatchObject({ url: 'http://100.64.0.10:5173/' })
-  warn.mockRestore()
-  expect(await fixture.manager.navigate('task-a', 'open', 'https://example.com/')).toMatchObject({ url: 'https://example.com/' })
-  expect(forwarder).toHaveBeenCalledTimes(3)
+  fixture.manager.setNetwork(tunnelNetwork({ [MACHINE_A]: { 3000: 13000 } }))
+  await fixture.manager.open('local', 'Local', 'http://localhost:4173/')
+  for (let index = 0; index < 9; index++) await fixture.manager.open(`${MACHINE_A}/${index}`, 'Task', 'http://localhost:3000/')
+  expect(fixture.views[0].webContents.destroyed).toBe(false)
+  expect(fixture.views[1].webContents.destroyed).toBe(true)
   fixture.manager.closeAll()
+})
+
+async function machine(options: ConstructorParameters<typeof RemoteBrowserHosts>[0] = {}) {
+  const hosts = new RemoteBrowserHosts(options)
+  const tools = new RemoteBrowserToolServer((...call) => hosts.call(...call))
+  const registry = createHandlerRegistry()
+  const polls = vi.fn()
+  registry.handle('browser-host:poll', ({ hostId }, context) => { polls(hostId); return hosts.poll(hostId, context.signal) })
+  registry.handle('browser-host:answer', (input) => hosts.answer(input))
+  const http = createAnvilHttpServer({ invoke: registry.invoke, subscribeAll: () => () => {} }, { version: 'test' })
+  const url = await http.listen(0)
+  onTestFinished(async () => { hosts.close(); await tools.close(); await http.close() })
+  const agent = async (taskId: string) => {
+    const connection = await tools.open(taskId, 'Task')
+    const client = new Client({ name: 'browser-test', version: '1' })
+    onTestFinished(() => client.close().catch(() => {}))
+    await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }))
+    return { connection, call: async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: args })
+      return { failed: result.isError === true, content: result.content as Array<{ type: string; text?: string }> }
+    } }
+  }
+  return { url, http, hosts, polls, agent }
+}
+
+const connected = (server: { polls: ReturnType<typeof vi.fn> }) => vi.waitFor(() => expect(server.polls).toHaveBeenCalled())
+
+test('serves agents on two machines at once without mixing up tasks that share an ID', async () => {
+  const [a, b] = await Promise.all([machine(), machine()])
+  const fixture = browserFixture()
+  fixture.manager.setNetwork(tunnelNetwork({ [MACHINE_A]: { 3000: 13000 }, [MACHINE_B]: { 3000: 23000 } }))
+  const browsers = new MachineBrowsers(fixture.manager)
+  onTestFinished(() => browsers.close())
+  browsers.sync([[MACHINE_A, a.url], [MACHINE_B, b.url]])
+  await Promise.all([connected(a), connected(b)])
+  await fixture.manager.open('same-id', 'Local', 'http://localhost:3000/')
+  const [agentA, agentB] = await Promise.all([a.agent('same-id'), b.agent('same-id')])
+  const open = { url: 'http://localhost:3000/' }
+  const opened = await Promise.all([agentA.call('browser_open', open), agentB.call('browser_open', open)])
+  expect(opened.map((result) => JSON.parse(result.content[0].text!).url)).toEqual(['http://127.0.0.1:13000/', 'http://127.0.0.1:23000/'])
+  expect((await agentA.call('browser_screenshot')).content.map((part) => part.type)).toEqual(['image', 'text'])
+  expect(fixture.manager.state('same-id').url).toBe('http://localhost:3000/')
+
+  const other = await fetch(agentB.connection.url, { method: 'POST', headers: { ...agentA.connection.headers, 'Content-Type': 'application/json' }, body: '{}' })
+  expect(other.status).toBe(403)
+  expect((await fetch(agentA.connection.url, { method: 'POST', body: '{}' })).status).toBe(403)
+
+  browsers.sync([[MACHINE_B, b.url]])
+  expect(fixture.manager.state(`${MACHINE_A}/same-id`).open).toBe(false)
+  await vi.waitFor(async () => expect((await agentA.call('browser_snapshot')).content[0].text).toBe(BROWSER_UNAVAILABLE))
+  expect((await agentB.call('browser_snapshot')).failed).toBe(false)
+  expect(fixture.manager.state('same-id').open).toBe(true)
+
+  await agentB.connection.close()
+  await expect(agentB.call('browser_snapshot')).rejects.toThrow('Streamable HTTP error')
+  expect(fixture.manager.state(`${MACHINE_B}/same-id`).open).toBe(true)
+})
+
+test('reconnects after a machine restarts and stays quiet with an older server', async () => {
+  const first = await machine()
+  const fixture = browserFixture()
+  fixture.manager.setNetwork(tunnelNetwork({ [MACHINE_A]: { 3000: 13000 } }))
+  const browsers = new MachineBrowsers(fixture.manager)
+  onTestFinished(() => browsers.close())
+  const older = createAnvilHttpServer({ invoke: (channel) => { olderCalls(channel); throw new Error(`Unknown RPC channel: ${channel}`) }, subscribeAll: () => () => {} }, { version: 'old' })
+  const olderCalls = vi.fn()
+  const olderUrl = await older.listen(0)
+  onTestFinished(() => older.close())
+  const logged = [vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')]
+  browsers.sync([[MACHINE_A, first.url], [MACHINE_B, olderUrl]])
+  await connected(first)
+  const closing = performance.now()
+  await first.http.close()
+  expect(performance.now() - closing).toBeLessThan(2_000)
+
+  const registry = createHandlerRegistry()
+  const hosts = new RemoteBrowserHosts()
+  registry.handle('browser-host:poll', ({ hostId }, context) => hosts.poll(hostId, context.signal))
+  registry.handle('browser-host:answer', (input) => hosts.answer(input))
+  const restarted = createAnvilHttpServer({ invoke: registry.invoke, subscribeAll: () => () => {} }, { version: 'test' })
+  await restarted.listen(Number(new URL(first.url).port))
+  onTestFinished(async () => { hosts.close(); await restarted.close() })
+  await vi.waitFor(async () => expect((await hosts.call('task', 'Task', 'browser_open', { url: 'http://localhost:3000/' })).isError).toBeUndefined(), { timeout: 10_000 })
+  expect(olderCalls).toHaveBeenCalledExactlyOnceWith('browser-host:poll')
+  for (const log of logged) expect(log).not.toHaveBeenCalled()
 })

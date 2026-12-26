@@ -119,7 +119,7 @@ export class ClaudeCodeClient implements AgentExecutor {
   async listModels(cwd = this.options.workspace.home, signal?: AbortSignal): Promise<Pick<ProviderModelList, 'models' | 'displayByModel' | 'reasoningByModel' | 'capabilitiesByModel'>> {
     if (this.closed) throw new Error('Claude is shutting down')
     signal?.throwIfAborted()
-    const connection = this.createConnection({ cwd, noSessionPersistence: true, readOnly: true, safeMode: true }, { message: () => {} })
+    const connection = this.createConnection({ workspace: this.options.workspace, cwd, noSessionPersistence: true, readOnly: true, safeMode: true }, { message: () => {} })
     this.probes.add(connection)
     const abort = (): void => { void connection.close().catch(() => {}) }
     signal?.addEventListener('abort', abort, { once: true })
@@ -199,10 +199,10 @@ export class ClaudeCodeClient implements AgentExecutor {
     }
   }
 
-  private createConnection(options: Omit<ClaudeCodeConnectionOptions, 'workspace'>, handlers: ClaudeCodeConnectionHandlers): ClaudeCodeTransport {
+  private createConnection(options: ClaudeCodeConnectionOptions, handlers: ClaudeCodeConnectionHandlers): ClaudeCodeTransport {
     const configured: ClaudeCodeConnectionOptions = {
       command: this.options.command, args: this.options.args, requestTimeoutMs: this.options.requestTimeoutMs,
-      ...options, workspace: this.options.workspace
+      ...options
     }
     return this.options.connection ? this.options.connection(configured, handlers) : new ClaudeCodeConnection(configured, handlers)
   }
@@ -279,7 +279,7 @@ export class ClaudeCodeClient implements AgentExecutor {
         signal.throwIfAborted()
         if (!isAbsolute(input.cwd)) throw new Error('Claude requires an absolute working directory')
         if (input.workspace.workspaceId !== this.options.workspace.workspaceId) throw new Error('Claude execution workspace does not match its owner')
-        connection = this.createConnection({ cwd: input.cwd, model: input.model, reasoningEffort: input.reasoningEffort,
+        connection = this.createConnection({ workspace: input.workspace, cwd: input.cwd, model: input.model, reasoningEffort: input.reasoningEffort,
           resumeSessionId: sessionId, mcpServers: input.mcpServers, readOnly: input.readOnly, compactWindow: input.compactWindow,
           noSessionPersistence: input.readOnly, safeMode: input.readOnly }, {
           message: (message) => {

@@ -8,7 +8,7 @@ import { sessionFactories } from '../factories'
 import { factoryReadOnly, sessionRequest, stagePrompt } from './factory-run'
 import type { Task } from '@anvil/protocol/types'
 import { getAgent } from '../agents/registry'
-import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
+import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { localTaskPrompt, planningPrompt } from '../agents/task-prompts'
 import type { RecordSystemEvent, TaskContext } from './context'
 import type { TaskExecution } from './task-execution'
@@ -79,7 +79,7 @@ export function registerTaskStarts(context: TaskStartContext): (taskId: string) 
         if (state.hasImages && !images) throw new Error('The original task images were cleared')
         const attachments = state.hasAttachments ? store.taskAttachments.read(task.id) : undefined
         if (state.hasAttachments && !attachments) throw new Error('The original task attachments were cleared')
-        const workspace = resolveWorkspaceExecution(store, task.workspaceId)
+        const workspace = resolveTaskWorkspace(store, task.id)
         const { routing, handoff } = task.kind === 'session' || task.origin ? store.getConversationState(task.id) : {}
         const request = promptWithAttachments(handoff ? [handoffPrompt(handoff), 'Current request:', task.prompt].join('\n') : task.prompt, attachments)
         const readOnly = factoryReadOnly(state.factory) || task.kind === 'session' && agentCapabilities(agent).readOnlyLead

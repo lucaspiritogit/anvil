@@ -171,6 +171,14 @@ An offline machine does not hold up Anvil. Its last known open tasks stay in the
 sidebar, marked offline. **Remove** hides a machine's tasks and deletes nothing on
 it. Adding it again brings them back.
 
+While the desktop app is running, agents on added machines can use its built-in browser,
+except Antigravity, which takes no Anvil tools. `localhost` in such a task means the
+machine the task runs on; its pages cannot reach services on your computer or private
+network. If two desktop apps are connected to one machine, a task keeps using the app
+that opened its browser, and new tasks use the app that connected last. Without a
+desktop app, agents are told that the browser is unavailable. The machine needs an
+Anvil version that supports this.
+
 If the desktop app was connected to a remote server before this version, it
 switches to the built-in server and keeps the remote one as an added machine. When
 nothing has been saved yet, the desktop app adds `ANVIL_SERVER_URL` as a machine
