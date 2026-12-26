@@ -59,8 +59,8 @@ export type FactoryLibrary = {
 export type FactoryVersion = { id: string; revision: string }
 export type FactoryDraft = FactoryVersion & { edits: FactoryFiles }
 export type FactoryCreation = { name: string; source?: FactoryVersion }
-export type FactoryGeneration = { workspaceId: string; prompt: string; agentId: string; model?: string; reasoningEffort?: string }
-export type FactoryProposal = FactoryInspection & { files: FactoryFiles }
+export type FactoryGeneration = { workspaceId: string; prompt: string; agentId: string; model?: string; reasoningEffort?: string; files?: FactoryFiles }
+export type FactoryProposal = FactoryInspection & { files: FactoryFiles; summary?: string }
 export type FactoryEdit =
   | { kind: 'description'; description: string }
   | { kind: 'strategy'; strategy: ModelStrategy }

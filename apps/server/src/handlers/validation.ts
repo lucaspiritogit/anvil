@@ -379,7 +379,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'factories:select': object({ workspaceId: id, ...factoryVersion }),
   'factories:preview': object({ ...factoryVersion, edits: factoryEdits }),
   'factories:save': object({ ...factoryVersion, edits: factoryEdits }),
-  'factories:generate': object({ workspaceId: id, prompt: text(4_000), agentId: id, model: optional(text(512)), reasoningEffort: optional(identifier) }),
+  'factories:generate': object({ workspaceId: id, prompt: text(4_000), agentId: id, model: optional(text(512)), reasoningEffort: optional(identifier), files: optional(factoryEdits) }),
   'factories:inspect': object({ files: factoryEdits }),
   'factories:install': object({ files: factoryEdits }),
   'factories:edit': object({ files: factoryEdits, changes: array(factoryEdit, 200) }),

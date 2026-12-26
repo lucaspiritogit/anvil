@@ -66,6 +66,23 @@ test('retries an invalid reply once with its errors and avoids names in use', as
   expect(failed.calls).toHaveLength(2)
 })
 
+test('changes only the files the agent returns and keeps the rest', async () => {
+  const first = setup([JSON.stringify(design)])
+  const { files } = await first.generate()
+  const current = { ...files, 'factory.yaml': '# keep me\n' + files['factory.yaml'] }
+  const yaml = current['factory.yaml'].replace('Fix the cause.', 'Fix the cause and add a test.')
+  const worker = files['workers/fixer/worker.md']
+  const reply = (edits: Record<string, string>) => JSON.stringify({ summary: 'Asks for a test.', files: edits })
+  const { invoke, calls } = setup([reply({ '../escape.md': 'x' }), reply({ 'factory.yaml': yaml })])
+  const change = (input: object) => invoke('factories:generate', { workspaceId: 'one', prompt: 'Add a test', agentId: 'codex', files: current, ...input }) as Promise<FactoryProposal>
+  const proposal = await change({})
+  expect(proposal).toMatchObject({ summary: 'Asks for a test.', errors: [], files: { 'factory.yaml': yaml, 'workers/fixer/worker.md': worker } })
+  expect(Object.keys(proposal.files)).toEqual(Object.keys(current))
+  expect(calls).toHaveLength(2)
+  expect(calls[0].prompt).toContain('# keep me')
+  await expect(change({ files: { '../escape.md': 'x' } })).rejects.toThrow()
+})
+
 test('rejects unsafe or invalid files on install and blank requests', async () => {
   const { invoke, generate } = setup([JSON.stringify(design)])
   const { files } = await generate()

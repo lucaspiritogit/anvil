@@ -643,7 +643,13 @@ window.anvil = {
       blueprint: { worker: 'builder', start: { to: 'work' }, stages: { work: { worker: 'builder', prompt: 'Build it.', to: 'end' } } }
     }),
     create: unavailableFactory, select: unavailableFactory, preview: async () => ({ errors: [] }), save: unavailableFactory,
-    generate: async ({ prompt }) => {
+    generate: async ({ prompt, files }): Promise<import('@anvil/protocol/factories').FactoryProposal> => {
+      if (files && !prompt.includes('fail') && !prompt.includes('slow')) return {
+        summary: 'Added a review after Work.', name: 'Builder', errors: [], files: { ...files, 'factory.yaml': files['factory.yaml'] + '\n# reviewed' },
+        blueprint: { worker: 'builder', start: { to: 'work' }, stages: {
+          work: { worker: 'builder', prompt: 'Build it.', to: 'review' }, review: { worker: 'builder', prompt: 'Review it.', to: 'end' }
+        } }
+      }
       if (prompt.includes('fail')) throw new Error('Codex did not return a valid factory.')
       await new Promise(resolve => setTimeout(resolve, prompt.includes('slow') ? 60_000 : 300))
       return {

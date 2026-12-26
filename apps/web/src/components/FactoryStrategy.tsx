@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { FactoryLibrary, ModelStrategy } from '@anvil/protocol/factories'
+import { field } from '../ui'
 import { FactoryModelPicker } from './FactoryModelPicker'
 
 export function FactoryStrategy({ value = { profile: 'custom' }, library, onChange }: {
@@ -23,9 +24,9 @@ export function FactoryStrategy({ value = { profile: 'custom' }, library, onChan
       setLoading(false)
     }
   }
-  return <details className="border-b border-line px-3 py-2 text-xs text-soft">
-    <summary className="cursor-pointer hover:text-fg">Model strategy · {value.profile === 'custom' ? 'Worker defaults' : value.profile === 'quality' ? 'Maximum quality' : value.profile === 'balanced' ? 'Balanced' : 'Economy'}</summary>
-    <fieldset disabled={loading} className="space-y-3 py-3">
+  return <section aria-label="Model strategy" className="text-xs text-soft">
+    <h3 className={field.label}>Model strategy</h3>
+    <fieldset disabled={loading} className="space-y-3">
       <div className="flex flex-wrap gap-3">
         <select aria-label="Factory model profile" className="rounded-ui-sm bg-canvas p-2" value={value.profile}
           onChange={event => onChange({ ...value, profile: event.target.value as ModelStrategy['profile'] })}>
@@ -56,5 +57,5 @@ export function FactoryStrategy({ value = { profile: 'custom' }, library, onChan
         Allow one independent Strong recheck after failed verification, subject to run limits.
       </label>
     </fieldset>
-  </details>
+  </section>
 }

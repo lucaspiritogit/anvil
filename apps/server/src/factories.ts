@@ -280,8 +280,9 @@ export function registerFactoryHandlers(ipc: HandlerRegistry, dataDirectory: str
   ipc.handle('factories:generate', async ({ workspaceId, ...input }): Promise<FactoryProposal> => {
     if (!generator) throw Error('Factory generation is unavailable')
     const taken = list(root(), selection(workspaceId)).items.flatMap(item => [item.id, item.name])
-    const files = await draftFactory(generator.agentProcesses, generator.workspace(workspaceId), input, taken, draft => inspect(draft).errors)
-    return { files, ...inspectFactory(files) }
+    if (input.files) checkFiles(input.files)
+    const draft = await draftFactory(generator.agentProcesses, generator.workspace(workspaceId), input, taken, files => inspect(files).errors)
+    return { ...draft, ...inspectFactory(draft.files) }
   })
 }
 

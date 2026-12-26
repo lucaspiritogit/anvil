@@ -102,12 +102,13 @@ Anvil installs two factories. **Builder** has one stage. **Factory** triages the
 request, then implements and verifies the change. It asks you to approve a plan
 first when the change spans services or a shared contract.
 
-1. Open **Factories** from the sidebar and choose one. Select **New factory** or
-   **Duplicate** to make your own, or describe the factory you want and select
-   **Generate**. Your current task model drafts it, and you can preview and edit the
-   draft before you select **Save factory**.
-2. Choose models in **Workflow** and edit prompts, stages, and workers in
-   **Files**, then select **Save files**.
+1. Open **Factories** from the sidebar and write what you want in the prompt.
+   **Create new** drafts a factory, and **Change this** changes the open one, for
+   example "add a security review after the build". The model shown in the prompt
+   does the work, and nothing is kept until you save it.
+2. To change details yourself, select a step for its instructions and model. The
+   **⋯** menu has the files, the model strategy, **Duplicate**, **New blank factory**
+   and **Delete**.
 3. In the task composer, open the **Single agent** menu and pick the factory.
 
 In a session, use the **Auto** menu to pick a factory for one message. If you leave
@@ -118,8 +119,7 @@ When a run reaches an approval, choose **Approve plan**, **Request changes**, or
 **Stop**. If a stage fails, use **Retry stage**.
 
 Factories are shared by all workspaces and stored in the `factories` folder of
-Anvil's data directory. **Use an existing folder** at the bottom of the Factories
-window shows the full path. Each factory needs a `factory.yaml` with a blueprint
+Anvil's data directory. **⋯ → Models and description** shows the full path. Each factory needs a `factory.yaml` with a blueprint
 and a `workers/<name>/worker.md` for each worker. Exactly one worker must have
 `workerRole: foreman`, and the blueprint must name it as its `worker`. To add an
 existing factory, copy its folder there and select **Reload from disk**. **Delete**
