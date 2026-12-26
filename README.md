@@ -251,9 +251,7 @@ Anvil app too when it uses the same server. Codex, Claude Code and Antigravity n
 commands. One of them opens Anvil in the browser for everything the terminal app does
 not cover.
 
-The workflow runs a task with one agent, a crew or a factory. The crew prefixes, such as
-`/council`, work too. A crew task has a **Crew** view (`4`) with its agents, questions and
-findings. `F3` opens **Factories**, where you can see the steps of each factory, change its
+The workflow runs a task with one agent or a factory. `F3` opens **Factories**, where you can see the steps of each factory, change its
 models, and create, duplicate, generate, activate or delete factories. Prompts and other
 files open in the editor set in `VISUAL` or `EDITOR`, and the server checks them before it
 saves. Workflows, model changes and deleting need a server newer than 3.0.0.

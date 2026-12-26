@@ -3,7 +3,6 @@ pub mod address;
 pub mod app;
 pub mod cards;
 pub mod context;
-pub mod crew;
 pub mod diff;
 pub mod editor;
 pub mod factories;

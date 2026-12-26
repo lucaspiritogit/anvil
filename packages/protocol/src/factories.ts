@@ -39,6 +39,18 @@ export type FactoryInspection = {
   errors: string[]
 }
 export type FactoryDocument = FactoryInspection & { id: string; revision: string; files: FactoryFiles }
+/** A way to run a new task. Its id goes into tasks:start as the workflow. */
+export interface WorkflowOption {
+  id: string
+  kind: 'agent' | 'factory'
+  label: string
+  description: string
+  error?: string
+}
+export interface WorkflowOptions {
+  selected: string
+  options: WorkflowOption[]
+}
 export type FactoryLibrary = {
   root: string
   active: string | null

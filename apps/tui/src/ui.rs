@@ -1,7 +1,6 @@
 use crate::accounts::{self, Accounts};
 use crate::app::{Action, App, Click, Connection, Focus, ListRow, Loaded, Modal, Ship, Tab, now};
 use crate::context;
-use crate::crew;
 use crate::factories::Ask;
 use crate::folder::Folder;
 use crate::form::{AGENT, EFFORT, KIND, MODEL, PROJECT, PROMPT, WORKFLOW};
@@ -284,8 +283,8 @@ impl App {
         let theme = self.theme;
         let tab = self.open.as_ref().map_or(Tab::Output, |open| open.tab);
         let mut x = area.right();
-        let tabs = [(Tab::Context, "Context"), (Tab::Changes, "Changes"), (Tab::Crew, "Crew"), (Tab::Output, "Output")];
-        for (value, label) in tabs.into_iter().filter(|(value, _)| *value != Tab::Crew || task.crew_pattern.is_some()) {
+        let tabs = [(Tab::Context, "Context"), (Tab::Changes, "Changes"), (Tab::Output, "Output")];
+        for (value, label) in tabs {
             let label = format!(" {label} ");
             x = x.saturating_sub(label.len() as u16);
             let place = Rect { x, width: label.len() as u16, ..area };
@@ -443,17 +442,6 @@ impl App {
                 Loaded::Not if task.running() => message("Changes show here when the task saves its work.", theme.dim, buffer),
                 Loaded::Not => message("This task has no changes to show.", theme.dim, buffer),
             },
-            Tab::Crew => {
-                let facts = crew::Facts { task, agents: &self.agents, events: &open.transcript.history.events, theme: &theme, spin };
-                match &open.crew.state {
-                    Loaded::Ready(_) => {
-                        self.spinning |= open.crew.build(&facts, area.width as usize);
-                        open.crew.cards.draw(buffer, area, &theme, self.focus == Focus::Output, spin);
-                    }
-                    Loaded::Failed(error) => message(&format!("Could not load the crew: {error}"), theme.danger.text, buffer),
-                    _ => message("Loading the crew…", theme.dim, buffer),
-                }
-            }
             Tab::Context => {
                 let stale = open.context_at.is_none_or(|at| at.elapsed() > Duration::from_secs(1));
                 if open.context_width != area.width && (stale || open.context.is_empty()) {
@@ -539,7 +527,6 @@ impl App {
         let placeholder = match (&gate, blocked) {
             (Some(gate), _) if gate.approval => "Say what should change…",
             (Some(_), _) => "Answer the question…",
-            _ if self.open.as_ref().is_some_and(|open| open.crew.answering.is_some()) => "Your answer…",
             (_, Some(reason)) => reason,
             _ if session => "Message the main session about this task…",
             _ if task.is_session() && running => "Message this session while it works…",
@@ -623,7 +610,6 @@ impl App {
             _ if list => &[("Enter", "open"), ("n", "new"), ("w", "workspace"), ("?", "help")],
             (Focus::Composer, None) => &[("Tab", "options"), ("Esc", "list"), ("F2", "workspace"), ("Ctrl+P", "commands"), ("F1", "help")],
             (Focus::Output, Some(Tab::Output)) => &[("j/k", "steps"), ("Enter", "expand"), ("f", "failures"), ("y", "copy"), ("Tab", "write"), ("Esc", "tasks")],
-            (Focus::Output, Some(Tab::Crew)) => &[("j/k", "move"), ("Enter", "choose"), ("b", "send findings"), ("x", "dismiss"), ("Esc", "tasks")],
             (Focus::Output, Some(Tab::Changes)) => &[("j/k", "scroll"), ("f/F", "files"), ("S", "ship"), ("1", "output"), ("Esc", "tasks")],
             (Focus::Output, _) => &[("j/k", "scroll"), ("c", "compact"), ("1", "output"), ("Esc", "tasks")],
             (Focus::List, _) => &[("Enter", "open"), ("/", "filter"), ("w", "workspace"), ("a", "archived"), ("Esc", "back")],
@@ -729,10 +715,7 @@ impl App {
                 vec![span(name, fg(theme.soft)), span("   ←/→ change · Enter list · Esc back to the message", fg(theme.faint))]
             }
             _ if workflow.is_some_and(|option| option.kind != "agent") && !(form.session && form.workflow.as_deref().is_none_or(|id| id == "auto")) => {
-                let option = workflow.map(|option| (first_line(&option.description).to_string(), option.seat.as_ref()));
-                let (about, seat) = option.unwrap_or_default();
-                let builder = seat.and_then(|seat| Some(format!("Builds with {}. ", self.agent(&seat.agent_id)?.label)));
-                vec![span(format!("{}{about}", builder.unwrap_or_default()), fg(theme.faint))]
+                vec![span(workflow.map_or(String::new(), |option| first_line(&option.description).to_string()), fg(theme.faint))]
             }
             _ if form.session && form.workflow.as_deref() == Some("chat") => vec![span("Answers in this chat without choosing a factory.", fg(theme.faint))],
             _ if form.session => vec![span("A session is an ongoing chat that can start its own tasks.", fg(theme.faint))],
@@ -1180,7 +1163,7 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("Ctrl+N", "new task or session"),
                 ("F2", "switch workspace"),
                 ("F3", "factories"),
-                ("Ctrl+O", "output, crew, changes, context"),
+                ("Ctrl+O", "output, changes, context"),
                 ("Ctrl+B", "show or hide the list"),
                 ("Ctrl+R", "start the server, when it stopped"),
                 ("Ctrl+X twice", "stop the agent"),
@@ -1198,7 +1181,6 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("/", "agent commands"),
                 ("Tab Esc", "go to the steps"),
                 ("Tab ← →", "new task: model, workflow, project"),
-                ("/council /lanes …", "start a crew with this message"),
             ],
         ),
         (
@@ -1210,7 +1192,7 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("E C", "expand or collapse every step"),
                 ("g G", "start, latest"),
                 ("y Y", "copy the step, copy the last reply"),
-                ("1 2 3 4", "output, changes, context, crew"),
+                ("1 2 3", "output, changes, context"),
                 ("S", "ship the changes"),
             ],
         ),

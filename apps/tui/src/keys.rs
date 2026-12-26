@@ -356,21 +356,6 @@ impl App {
         }
     }
 
-    fn crew_key(&mut self, key: KeyEvent, character: Option<char>) {
-        let Some(open) = &mut self.open else { return };
-        match (key.code, character) {
-            (KeyCode::Down, _) | (_, Some('j')) => open.crew.cards.step(1),
-            (KeyCode::Up, _) | (_, Some('k')) => open.crew.cards.step(-1),
-            (_, Some('g')) => open.crew.cards.step(-10_000),
-            (_, Some('G')) => open.crew.cards.step(10_000),
-            (KeyCode::Enter, _) | (_, Some(' ' | 'o')) => self.crew_enter(),
-            (_, Some('b')) => self.send_findings(),
-            (_, Some('x')) => self.dismiss_finding(),
-            (_, Some('p')) => self.pick_pattern(),
-            _ => {}
-        }
-    }
-
     fn filter_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => {
@@ -459,7 +444,6 @@ impl App {
             Some('1') => return self.run(Action::Tab(Tab::Output)),
             Some('2') => return self.run(Action::Tab(Tab::Changes)),
             Some('3') => return self.run(Action::Tab(Tab::Context)),
-            Some('4') => return self.run(Action::Tab(Tab::Crew)),
             Some('i') => {
                 self.focus = Focus::Composer;
                 return;
@@ -475,9 +459,6 @@ impl App {
             Some('d') => return self.scroll(10),
             Some('u') => return self.scroll(-10),
             _ => {}
-        }
-        if tab == Tab::Crew {
-            return self.crew_key(key, character);
         }
         match (tab, key.code, character) {
             (Tab::Output, KeyCode::Down, _) | (Tab::Output, _, Some('j')) => self.step(true, selectable),
@@ -587,11 +568,6 @@ impl App {
                 self.focus = Focus::List;
                 return;
             }
-            KeyCode::Esc if open.crew.answering.is_some() => {
-                open.crew.answering = None;
-                self.focus = Focus::Output;
-                return;
-            }
             KeyCode::Esc if open.revising => {
                 open.revising = false;
                 return;
@@ -621,7 +597,6 @@ impl App {
         }
         let open = self.open.as_mut()?;
         Some(match open.tab {
-            Tab::Crew => open.crew.cards.source(),
             Tab::Output => (&mut open.pane, &mut open.transcript),
             Tab::Changes => match &mut open.changes {
                 crate::app::Loaded::Ready(changes) => (&mut open.changes_pane, changes),
@@ -712,7 +687,6 @@ impl App {
                     }
                 }
             }
-            (Tab::Crew, _) if open.crew.cards.choose(item) => self.crew_enter(),
             (Tab::Context, Hit::Jump(event)) => self.jump_to_event(event),
             _ => {}
         }

@@ -43,7 +43,6 @@ pub struct Task {
     pub deletions: u32,
     pub session_id: Option<String>,
     pub factory_run: Option<FactoryRun>,
-    pub crew_pattern: Option<String>,
     pub prompt_queue: Option<Vec<QueuedPrompt>>,
     pub triage: Option<Triage>,
     pub context_used: Option<f64>,
@@ -416,7 +415,6 @@ pub struct Workflow {
     pub label: Text,
     #[serde(default)]
     pub description: Text,
-    pub seat: Option<FactoryModel>,
     pub error: Option<Text>,
 }
 
@@ -474,106 +472,9 @@ pub struct FactoryChange {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct CrewSnapshot {
-    pub crew: CrewState,
-    pub workers: Vec<CrewWorker>,
-    #[serde(default)]
-    pub messages: Vec<CrewMessage>,
-    pub items: Vec<CrewItem>,
-    pub results: Vec<CrewResult>,
-    pub issues: Option<Vec<CrewIssue>>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewState {
-    pub task_id: String,
-    pub pattern: String,
-    pub workflow: Value,
-    pub stage: Text,
-    #[serde(default)]
-    pub round: u32,
-    pub status: String,
-    #[serde(default)]
-    pub updated_at: i64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewWorker {
-    pub id: String,
-    pub role: String,
-    pub label: Text,
-    pub agent_id: String,
-    pub model: Option<Text>,
-    pub status: String,
-    #[serde(default)]
-    pub assignment: CrewAssignment,
-    pub error: Option<Text>,
-    #[serde(default)]
-    pub total_tokens: f64,
-    pub cost_usd: Option<f64>,
-    pub started_at: Option<i64>,
-    pub ended_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct CrewAssignment {
-    pub summary: Option<Text>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewMessage {
-    pub text: Text,
-    pub route: Option<CrewRoute>,
-    pub created_at: i64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct CrewRoute {
-    pub reply: Option<Text>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewItem {
-    pub id: String,
-    pub worker_id: Option<String>,
-    pub kind: String,
-    pub title: Text,
-    pub body: Option<Text>,
-    pub reply: Option<Text>,
-    #[serde(default)]
-    pub options: Vec<Text>,
-    pub created_at: i64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewResult {
-    pub worker_id: Option<String>,
-    pub kind: String,
-    pub payload: Value,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct CrewIssue {
-    pub key: String,
-    pub severity: String,
-    pub body: Text,
-    pub file: Option<Text>,
-    pub line: Option<u32>,
-    #[serde(default)]
-    pub sources: Vec<Text>,
-    pub state: String,
-}
-
 #[derive(Debug)]
 pub enum ServerEvent {
     Factory(FactoryChange),
-    Crew(Box<CrewSnapshot>),
     Account(Account),
     Terminal(TerminalOutput),
     Task(Box<Task>),
@@ -601,7 +502,6 @@ pub fn decode(channel: &str, payload: &str) -> serde_json::Result<Option<ServerE
         "accounts:changed" => ServerEvent::Account(from_str(payload)?),
         "terminals:output" => ServerEvent::Terminal(from_str(payload)?),
         "factories:changed" => ServerEvent::Factory(from_str(payload)?),
-        "crew:updated" => ServerEvent::Crew(from_str(payload)?),
         "agents:models:changed" => ServerEvent::ModelsChanged,
         _ => return Ok(None),
     }))

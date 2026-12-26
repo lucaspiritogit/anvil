@@ -1,5 +1,5 @@
-import type { FactoryChanged, FactoryCreation, FactoryDocument, FactoryDraft, FactoryEdit, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion } from '@anvil/protocol/factories'
-import type { CrewMessage, CrewSnapshot, WorkflowOptions } from '@anvil/protocol/crews'
+import type { FactoryChanged, FactoryCreation, FactoryDocument, FactoryDraft, FactoryEdit, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion, WorkflowOptions } from '@anvil/protocol/factories'
+import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
 import { createHttpClient, createMachineRouter, createRpcInvoker, serverReachable, type MachinesHost } from '@anvil/client-runtime'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'

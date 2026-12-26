@@ -1,5 +1,4 @@
 use crate::accounts::{self, Accounts};
-use crate::crew::Crew;
 use crate::diff::Changes;
 use crate::editor::Edit;
 use crate::factories::{Ask, Choose, Factories};
@@ -33,7 +32,6 @@ pub enum Focus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Output,
-    Crew,
     Changes,
     Context,
 }
@@ -47,7 +45,6 @@ pub enum Action {
     Workspaces,
     Factories,
     Factory(Choose),
-    Pattern(String),
     Field(usize),
     Accounts,
     Web,
@@ -149,7 +146,6 @@ pub struct Open {
     pub context_width: u16,
     pub context_at: Option<Instant>,
     pub context_pane: Pane,
-    pub crew: Crew,
     request: u64,
 }
 
@@ -388,7 +384,6 @@ impl App {
                 if let Some(open) = &mut self.open {
                     open.asked_commands = false;
                     self.load(Direction::Latest);
-                    self.load_crew();
                     self.check_changes();
                 }
             }
@@ -462,7 +457,6 @@ impl App {
                 self.load_workflows();
             }
             ServerEvent::Factory(change) => self.factory_changed(&change.id),
-            ServerEvent::Crew(snapshot) => self.crew_changed(*snapshot),
             ServerEvent::Account(account) => return self.account(account),
             ServerEvent::Terminal(output) => return self.terminal_output(output),
             ServerEvent::ModelsChanged => {
@@ -660,7 +654,6 @@ impl App {
             context_width: 0,
             context_at: None,
             context_pane: Pane::at_start(),
-            crew: Crew::default(),
             request: 0,
         };
         open.rebuild();
@@ -669,8 +662,15 @@ impl App {
         self.list_cursor = Some(id.to_string());
         self.show_list_cursor();
         self.load(Direction::Latest);
-        self.load_crew();
         self.mark_seen();
+    }
+
+    pub fn next_tab(&self) -> Tab {
+        match self.open.as_ref().map(|open| open.tab) {
+            Some(Tab::Output) => Tab::Changes,
+            Some(Tab::Changes) => Tab::Context,
+            _ => Tab::Output,
+        }
     }
 
     pub fn load(&mut self, direction: Direction) {
@@ -891,9 +891,6 @@ impl App {
         if !self.online() {
             return self.fail("Not connected to Anvil. Your message is still here.");
         }
-        if self.send_answer(&message) {
-            return;
-        }
         let Some(open) = &self.open else { return };
         let Some(task) = self.open_task() else { return };
         if let Some(gate) = status::gate(task) {
@@ -1110,9 +1107,6 @@ impl App {
                 add("Stop the agent", "Ctrl+X", Action::Stop);
             }
             add("Show output", "1", Action::Tab(Tab::Output));
-            if task.crew_pattern.is_some() {
-                add("Show the crew", "4", Action::Tab(Tab::Crew));
-            }
             add("Show changes", "2", Action::Tab(Tab::Changes));
             add("Show context", "3", Action::Tab(Tab::Context));
             add("Next failed step", "f", Action::Failure(true));
@@ -1178,7 +1172,6 @@ impl App {
             (Action::Factories, _) if self.factories.shown => {}
             (Action::Factories, _) => self.show_factories(),
             (Action::Factory(choose), _) => self.factory_choose(choose),
-            (Action::Pattern(pattern), Some(_)) => self.choose_pattern(pattern),
             (Action::Workspaces, _) => self.show_workspaces(),
             (Action::Field(field), _) => self.pick_field(field),
             (Action::Accounts, _) => self.show_accounts(),
@@ -1197,7 +1190,6 @@ impl App {
                 self.filtering = true;
             }
             (Action::Open(id), _) => self.show(&id),
-            (Action::Tab(Tab::Crew), Some(_)) if !self.has_crew() => {}
             (Action::Tab(tab), Some(_)) => {
                 if let Some(open) = &mut self.open {
                     open.tab = tab;

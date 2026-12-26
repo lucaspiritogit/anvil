@@ -333,12 +333,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     async (request) => {
       const workspaceId = store.getActiveWorkspace().id
       if (request.workspaceId !== undefined && request.workspaceId !== workspaceId) throw new Error('Workspace changed before task creation. Retry.')
-      const requestProject = request.workflow === undefined ? undefined : store.getProjects(workspaceId).find((project) => project.id === request.projectId)
-      const input = request.workflow === undefined ? request : applyWorkflow(request, {
-        defaults: store.getSettings(workspaceId).crewDefaults,
-        agent: getAgent(request.agentId),
-        isRepository: request.checkoutMode === 'local' && requestProject ? (await gitDelivery.status(requestProject.path)).isRepository : true
-      })
+      const input = applyWorkflow(request)
       // Decode before task/Anvil issue tracker/worktree creation. Text-only calls keep their synchronous preparation.
       const explicitImages = input.images?.length ? await validateTaskImages(input.images) : undefined
       const attachments = input.attachments?.length ? parseTaskAttachments(input.attachments) : undefined

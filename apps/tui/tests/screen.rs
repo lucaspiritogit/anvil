@@ -240,7 +240,7 @@ fn starts_on_a_message_box_that_keeps_its_text() {
 fn workflows(app: &mut App) {
     let options = json!({ "selected": "agent", "options": [
         { "id": "agent", "kind": "agent", "label": "Single agent", "description": "" },
-        { "id": "council", "kind": "crew", "label": "Council of models", "description": "Several models plan." },
+        { "id": "factory:ship", "kind": "factory", "label": "Ship it", "description": "Plans, then builds." },
         { "id": "factory:bad", "kind": "factory", "label": "Broken", "description": "", "error": "No stages" }] });
     app.workflows = Some(serde_json::from_value(options).unwrap());
 }
@@ -259,7 +259,7 @@ fn offers_workflows_only_when_the_server_knows_them() {
     }
     press(&mut app, KeyCode::Right);
     let shown = screen(&mut app, 120, 40).join("\n");
-    assert!(shown.contains("Workflow   ←/→ change") && shown.contains(" Council of models "), "{shown}");
+    assert!(shown.contains("Workflow   ←/→ change") && shown.contains(" Ship it "), "{shown}");
     press(&mut app, KeyCode::Right);
     assert!(screen(&mut app, 120, 40).join("\n").contains(" Single agent "));
 }
@@ -277,27 +277,6 @@ fn draws_a_factory_in_the_order_of_its_file_at_any_size() {
     let place = |part: &str| shown.find(part).unwrap_or_else(|| panic!("{part}\n{shown}"));
     assert!(place("├ Write  Lead  Codex · m  (default)") < place("├ Check  Lead  Codex · big  (strategy)"));
     assert!(shown.contains("→ Write  It failed") && shown.contains("Factories / Ship it") && !shown.contains('\u{1b}'), "{shown}");
-    for width in 1..70 {
-        for height in [1, 5, 8, 13, 30] {
-            screen(&mut app, width, height);
-        }
-    }
-}
-
-#[test]
-fn shows_a_crew_that_waits_for_its_pattern() {
-    let mut app = app();
-    app.tasks.get_mut("one").unwrap().crew_pattern = Some("single".into());
-    app.run(Action::Open("one".into()));
-    app.run(Action::Tab(Tab::Crew));
-    assert!(screen(&mut app, 100, 30).join("\n").contains("Loading the crew…"));
-    let crew = json!({ "crew": { "taskId": "one", "pattern": "single", "workflow": { "auto": true, "roles": {} }, "stage": "Confirm", "round": 0, "status": "waiting", "updatedAt": 1 },
-        "workers": [], "messages": [], "items": [], "results": [{ "kind": "triage", "payload": { "pattern": "lanes", "reasons": ["Two\u{1b}[2J parts"], "complexity": "split" } }] });
-    app.receive(Msg::Server(protocol::decode("crew:updated", &crew.to_string()).unwrap().unwrap()));
-    let shown = screen(&mut app, 100, 30).join("\n");
-    for part in ["Start with split into lanes?", "· Two parts", "? Triage ─ ○ Build", "Choose another pattern…"] {
-        assert!(shown.contains(part), "{part}\n{shown}");
-    }
     for width in 1..70 {
         for height in [1, 5, 8, 13, 30] {
             screen(&mut app, width, height);
