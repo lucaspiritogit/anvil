@@ -58,19 +58,14 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
   const current = pinned && supportsSteering ? liveRunTarget(task) : undefined
   const stale = Boolean(target && !sameRunTarget(target, current))
   const send = async () => {
-    if (!target || stale || !message.trim() || busy) return
-    const taskNow = useStore.getState().tasks.find(candidate => candidate.id === task.id)
-    if (!taskNow || !sameRunTarget(target, liveRunTarget(taskNow))) {
-      setError('The worker changed before sending. Check the target and try again.')
-      return
-    }
+    if (!target || !message.trim() || busy) return
     setBusy(true)
     setError('')
     try {
       await steerTask(task.id, message.trim(), 'steer', { runTarget: target })
       setMessage('')
       setTarget(undefined)
-      showToast({ id: 'steered-' + task.id, title: 'Correction sent', body: title + ' · ' + target.stage })
+      showToast({ id: 'steered-' + task.id, title: 'Message sent', body: title })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -131,13 +126,11 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
             }
           }} />
       </label>
-      {stale && !busy && <p role="status" className="mt-1 text-warn-text">The worker changed. Review your draft before sending it to another worker.</p>}
-      {error && !stale && <p role="alert" className="mt-1 text-danger-text">{error}</p>}
+      {stale && !busy && <p role="status" className="mt-1 text-warn-text">The run moved on{factory ? ' to ' + factory.stage : ''}. Your message goes to its current worker.</p>}
+      {error && <p role="alert" className="mt-1 text-danger-text">{error}</p>}
       <div className="mt-1 flex flex-wrap justify-end gap-2">
         <button type="button" className={btn.ghost} disabled={busy} onClick={() => { setTarget(undefined); setMessage('') }}>Cancel</button>
-        {!busy && stale && current ? <button type="button" className={btn.ghost} disabled={busy}
-          onClick={() => { setError(''); setTarget(current) }}>Target {current.stage}</button>
-          : <button type="submit" className={btn.primary} disabled={busy || stale || !message.trim()}>{busy ? 'Sending…' : 'Send correction'}</button>}
+        <button type="submit" className={btn.primary} disabled={busy || !message.trim()}>{busy ? 'Sending…' : 'Send correction'}</button>
       </div>
     </form>}
     {pinned && question && factory?.gateKind !== 'approval' && <FactoryGate key={task.endedAt} task={task} />}

@@ -23,7 +23,7 @@ interface ResumeOptions {
   prompt: (task: Task, state: TaskExecutionState | undefined) => string
   session?: (task: Task, prompt: string) => SessionTurn | undefined
   gitInstructions?: boolean
-  settings?: { model?: string; reasoningEffort?: string; routing?: SessionRouting; factoryReply?: string; gateDecision?: GateDecision }
+  settings?: { model?: string; reasoningEffort?: string; routing?: SessionRouting; factoryReply?: string; gateDecision?: GateDecision | 'message' }
   resumeExecution?: (taskId: string) => TaskExecutionState
   acceptExecution?: (taskId: string) => void
   rollbackExecution?: (taskId: string, previousState: TaskExecutionState) => void
@@ -59,13 +59,12 @@ export async function resumeTaskTurn(
   }
   const savedState = store.getTaskExecution(task.id)
   const images = savedState?.hasImages ? store.taskImages.read(task.id) : undefined
-  if (savedState?.hasImages && !images && !task.sessionId) {
-    throw new Error('The original task images were cleared. Start a new task and attach the images again.')
-  }
   const attachments = savedState?.hasAttachments ? store.taskAttachments.read(task.id) : undefined
-  if (savedState?.hasAttachments && !attachments && !task.sessionId) {
-    throw new Error('The original task attachments were cleared. Start a new task and attach the original files again.')
-  }
+  const missing = task.sessionId ? [] : [
+    ...(savedState?.hasImages && !images ? ['images'] : []),
+    ...(savedState?.hasAttachments && !attachments ? ['files'] : [])
+  ]
+  const missingNotice = missing.length ? `The original ${missing.join(' and ')} attached to this task are no longer available.` : undefined
   try {
     const cwd = project?.path ?? resolveProjectlessTaskDirectory(store, task)
     if (!project && savedState && savedState.projectPath !== cwd) throw new Error('Task directory does not match its workspace')
@@ -104,7 +103,7 @@ export async function resumeTaskTurn(
     const conversation = settings?.routing ? store.getConversationState(task.id) : undefined
     let providerTurn: ReturnType<typeof beginProviderTurn> | undefined
     let running: Task | undefined
-    const newWorker = settings?.gateDecision !== undefined
+    const newWorker = settings?.gateDecision !== undefined && settings.gateDecision !== 'message'
     let turn: SessionTurn | undefined
     try {
       const resumed = resumeExecution ? resumeExecution(task.id) : previousState
@@ -132,7 +131,8 @@ export async function resumeTaskTurn(
         : prompt(current, state)
       turn = session?.(current, request)
       const rejoining = !turn && !current.sessionId && !state?.factory && current.kind !== 'session'
-      const message = turn?.prompt ?? (rejoining ? [handoffPrompt(buildHandoff(store, current)), 'Current request:', request].join('\n') : request)
+      const conversationPrompt = turn?.prompt ?? (rejoining ? [handoffPrompt(buildHandoff(store, current)), 'Current request:', request].join('\n') : request)
+      const message = missingNotice ? `${conversationPrompt}\n\n${missingNotice} Ask the user to attach them again if you need them.` : conversationPrompt
       providerTurn = beginProviderTurn(current, { newWorker, conversation: !!turn, fresh: !!turn?.fresh })
       const { resumeSessionId, patch } = providerTurn
       const managed = usesManagedWorktree(current) && Boolean(location.branchName ?? current.branchName)
@@ -169,6 +169,7 @@ export async function resumeTaskTurn(
           : undefined
       })
       if (turn?.fresh && current.sessionId) recordSystemEvent?.(task.id, SESSION_CONTEXT_REFRESHED)
+      if (missingNotice) recordSystemEvent?.(task.id, `${missingNotice} The agent continued without them.`)
       acceptExecution?.(task.id)
       send('task:updated', store.getTask(task.id) ?? running)
       return store.getTask(task.id) ?? running

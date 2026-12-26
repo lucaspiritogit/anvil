@@ -123,8 +123,14 @@ test('serializes steering and comments through resume, completion and recovery',
     BUILTIN_AGENTS.splice(BUILTIN_AGENTS.indexOf(legacyAgent), 1)
     store.updateTask('unsupported', { status: 'failed', deliveryStatus: 'agent_failed' })
     store.updateTask(task.id, { deliveryStatus: 'finalizing' })
-    await expect(steer(task.id)).rejects.toThrow(/not finished/)
+    await steer(task.id, 'While finalizing')
+    expect(queued(task.id)).toEqual(['While finalizing'])
     store.updateTask(task.id, { deliveryStatus: 'reviewable' })
+    await tick()
+    expect(agentProcesses.starts.at(-1).prompt).toContain('While finalizing')
+    expect(queued(task.id)).toEqual([])
+    agentProcesses.finishTurn(task.id)
+    await tick()
 
     const originalReopen = gitDelivery.checkoutBranch.bind(gitDelivery)
     let releaseReopen: (() => void) | undefined
@@ -155,7 +161,9 @@ test('serializes steering and comments through resume, completion and recovery',
     } finally {
       clearTimeout(timeout)
     }
-    await expect(steer(task.id)).rejects.toThrow(/already/)
+    await steer(task.id, 'During review')
+    expect(queued(task.id)).toEqual(['During review'])
+    clearQueue(task.id)
     releaseReopen!()
     await reviewSend
     await tick()

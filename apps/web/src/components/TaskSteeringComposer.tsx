@@ -72,9 +72,10 @@ function QueuedModel({ agentId, model }: { agentId: string; model: string }): JS
   return <> · {useModelLabel(agentId, model)}</>
 }
 
-function QueuedPrompts({ task, running, onError }: {
+function QueuedPrompts({ task, running, canSend, onError }: {
   task: Task
   running: boolean
+  canSend: boolean
   onError: (message: string | null) => void
 }): JSX.Element | null {
   const removeQueuedPrompt = useStore((state) => state.removeQueuedPrompt)
@@ -84,6 +85,7 @@ function QueuedPrompts({ task, running, onError }: {
   const [draft, setDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const items = task.promptQueue ?? []
+  const sendLabel = running ? 'Steer now' : 'Send now'
   if (!items.length) return null
   const openIndex = items.findIndex((item) => item.id === openId)
   const open: TaskQueuedPrompt | undefined = items[openIndex]
@@ -113,7 +115,7 @@ function QueuedPrompts({ task, running, onError }: {
   return (
     <section aria-label="Queued messages" className="px-3 pt-3">
       <ul aria-label="Queued for after this turn" className="flex flex-wrap items-center gap-1.5">
-        <li aria-hidden="true" className="text-[12px] text-dim">Queued for after this turn</li>
+        <li aria-hidden="true" className="text-[12px] text-dim">{running ? 'Queued for after this turn' : 'Queued'}</li>
         {items.map((item) => <li key={item.id}
           className={`flex max-w-full min-w-0 items-center gap-1 rounded-ui-md py-1 pr-1 pl-2 text-xs ${item.id === openId ? 'bg-hover' : 'bg-overlay'}`}>
           <button type="button" aria-label={`Open queued message: ${item.message}`} aria-expanded={item.id === openId}
@@ -126,7 +128,7 @@ function QueuedPrompts({ task, running, onError }: {
           </button>
           {item.files?.length ? <span className="shrink-0 text-[12px] text-dim" title={item.files.map((file) => file.filename).join('\n')}>+{item.files.length} file{item.files.length === 1 ? '' : 's'}</span> : null}
           {item.media?.length ? <span className="shrink-0 text-[12px] text-dim" title={`${item.media.length} screenshot${item.media.length === 1 ? '' : 's'} attached`}>+{item.media.length} img</span> : null}
-          {running && <button type="button" aria-label={`Steer now: ${item.message}`} title="Steer now: add it to the running turn"
+          {canSend && <button type="button" aria-label={`${sendLabel}: ${item.message}`} title={running ? 'Steer now: add it to the running turn' : 'Send now'}
             className="grid size-5 shrink-0 place-items-center rounded-ui-sm text-dim hover:bg-hover hover:text-fg" disabled={busy} onClick={() => void steerNow(item)}>
             <Icon icon="p-kret" size={14} aria-hidden="true" className="-scale-x-100" />
           </button>}
@@ -142,7 +144,7 @@ function QueuedPrompts({ task, running, onError }: {
           <span className="flex items-center gap-1">
             {draft === null ? <>
               <button type="button" className={actionClass} disabled={busy} onClick={() => setDraft(open.message)}>edit</button>
-              {running && <button type="button" className={actionClass} disabled={busy} onClick={() => void steerNow(open)}>steer now</button>}
+              {canSend && <button type="button" className={actionClass} disabled={busy} onClick={() => void steerNow(open)}>{sendLabel.toLowerCase()}</button>}
               <button type="button" className={actionClass} disabled={busy} onClick={() => void remove(open)}>remove</button>
               <button type="button" aria-label="Close queued message" className={actionClass} onClick={() => setOpenId(null)}>
                 <Icon icon="p-x" size={14} aria-hidden="true" />
@@ -233,7 +235,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   }, [focusRequest])
   const running = task.status === 'running'
   const canSteer = running && !isSessionTask(task) && Boolean(supported)
-  const unavailable = isTaskSettled(task) || !running && ['preparing', 'finalizing', 'did_not_commit'].includes(task.deliveryStatus)
+  const unavailable = isTaskSettled(task)
   const session = isSessionTask(task)
   const composer = useComposerMode({ session, enabled: session && !task.machineId, disabled: sending || unavailable })
   const hasContent = Boolean(message.trim() || notes.length || hasExtraContent || screenshots.items.length || attachments.ready.length)
@@ -282,11 +284,13 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
       setStopping(false)
     }
   }
+  const question = output.factoryRun?.waitingFor && sessionRunState(output).question
   const placeholder = parent
     ? isTaskSettled(parent) ? 'Unarchive the main session to send messages' : 'Message the main session about this task…'
     : session && !task.prompt && !task.lastMessage && !running ? 'Message this session…'
     : notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
+    : question ? output.factoryRun?.gateKind === 'approval' ? 'Ask about the plan or say what should change…' : 'Answer the question…'
     : running ? `Message this ${session ? 'session' : 'task'} while it runs…` : 'Follow up…'
   const primaryTitle = running && session
     ? 'Queue for the next session turn (↵). To correct a worker immediately, use Steer on its card.'
@@ -334,18 +338,15 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   const primaryButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md bg-fg text-canvas transition-colors hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-hover disabled:text-faint'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
-  const question = output.factoryRun?.waitingFor && sessionRunState(output).question
   const gate = question && output.factoryRun?.gateKind !== 'approval' ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
       <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-xl border border-line-strong bg-raised">
         <p className="px-3 py-2 text-xs font-medium text-warn-text">
           Waiting for you · {output.factoryRun?.name} · {output.factoryRun?.stage}
         </p>
-        <FactoryGate key={output.endedAt} task={output} />
+        <FactoryGate key={output.endedAt} task={output} composer={!parent} />
       </div>
     </div>
     : null
-  if (question && !parent) return <>{gate}</>
-
   return <>
     {gate}
     <form
@@ -372,7 +373,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
           <span className="truncate">{taskName(parent)}</span>
           <span className="ml-auto shrink-0">Open session ↗</span>
         </button>}
-        <QueuedPrompts task={task} running={running && !session} onError={setError} />
+        <QueuedPrompts task={task} running={running} canSend={!running || !session} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 px-3 pt-3">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-md bg-overlay py-1 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>
             <span className="shrink-0 font-mono text-[11px] text-dim">{noteLocation(note)}</span>

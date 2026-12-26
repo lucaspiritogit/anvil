@@ -112,7 +112,7 @@ impl Transcript {
         self.cwd = task.cwd.to_string();
         let last = self.history.events.last();
         let tail = if let Some(Gate { text, .. }) = status::gate(task) {
-            let repeated = last.is_some_and(|entry| entry.kind == Kind::Message && entry.event.text.trim() == text.trim());
+            let repeated = last.is_some_and(|entry| entry.kind == Kind::Message && text.trim().ends_with(entry.event.text.trim()));
             if repeated { Tail::None } else { Tail::Gate(text) }
         } else if running {
             match last {

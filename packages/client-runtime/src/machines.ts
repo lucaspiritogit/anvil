@@ -76,6 +76,7 @@ export function createMachineRouter(baseUrl: string, host: MachinesHost | undefi
       if (!record || record.machineId !== machineId) continue
       record.task = localize(record, task)
       emit('task:updated', record.task)
+      emit('task:rewound', { taskId: task.id })
     }
     save()
   }

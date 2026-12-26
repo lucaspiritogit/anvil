@@ -1,13 +1,18 @@
 import { createSubscriptions } from './subscriptions'
 
+const RECONNECT_DELAY = 2_000
+const CLOSED = 2
+
 export function createConnection(url: string, onReady: () => void, onFailure: (message: string) => void, onBuildChanged: () => void) {
   const subscriptions = createSubscriptions()
   let events: EventSource
   let generation = 0
   let disposed = false
+  let retry: ReturnType<typeof setTimeout> | undefined
   let hasBeenReady = false
   let serverBuild: string | undefined
   const connect = (): void => {
+    clearTimeout(retry)
     events = new EventSource(`${url}/events`)
     const current = events
     events.onopen = () => {
@@ -35,6 +40,10 @@ export function createConnection(url: string, onReady: () => void, onFailure: (m
       if (disposed || events !== current) return
       generation++
       if (hasBeenReady) onFailure('Disconnected from Anvil server. Reconnecting…')
+      if (current.readyState === CLOSED) {
+        clearTimeout(retry)
+        retry = setTimeout(connect, RECONNECT_DELAY)
+      }
     }
     events.onmessage = (event) => {
       if (disposed || events !== current) return
@@ -56,6 +65,7 @@ export function createConnection(url: string, onReady: () => void, onFailure: (m
     close(): void {
       if (disposed) return
       disposed = true
+      clearTimeout(retry)
       events.close()
       subscriptions.clear()
     }

@@ -281,11 +281,12 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
   return { ...factory, history, steps: factory.steps + 1, answered: [], run: { ...factory.run, stage: route.stage, planRevision: undefined } }
 }
 
-export function replyToFactory(factory: FactoryExecution, message: string, decision?: GateDecision): FactoryExecution {
+export function replyToFactory(factory: FactoryExecution, message: string, decision?: GateDecision | 'message'): FactoryExecution {
   const { gate, run, answered, history } = factory
   const cleared = { ...run, waitingFor: undefined, gateKind: undefined, planRevision: undefined }
   if (!gate) return { ...factory, history: [...history, 'User follow-up: ' + message] }
   const updated = { ...factory, gate: undefined, run: cleared }
+  if (decision === 'message') return { ...updated, history: [...history, 'User follow-up: ' + message] }
   if (run.gateKind === 'question') {
     return { ...updated, answered: [...answered, gate], history: [...history, 'Human reply to ' + gate + ': ' + message] }
   }

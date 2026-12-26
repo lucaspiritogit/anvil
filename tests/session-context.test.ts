@@ -714,15 +714,10 @@ test('pins a workspace factory across stages and waits for a direct human reply 
   } })
   await f.finish(task.id, 'Shared change.\nANVIL_ROUTE 1')
   expect(f.store.getTask(task.id)?.factoryRun?.stage).toBe('plan')
-  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Earlier thought', mode: 'queue' })
   await f.finish(task.id, 'Review this plan.\nANVIL_ROUTE 1')
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'pending', factoryRun: { stage: 'plan', waitingFor: 'Review this plan.' } })
   expect(f.agents.isRunning(task.id)).toBe(false)
-  expect(f.store.getTask(task.id)?.promptQueue).toHaveLength(1)
   const gateOpenedAt = f.store.getTask(task.id)!.endedAt!
-  await expect(f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Stale reply', gateOpenedAt: gateOpenedAt - 1 })).rejects.toThrow('question has changed')
-  await expect(f.steer(task.id, 'Approved')).rejects.toThrow('run card')
-  await expect(f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Approved', gateOpenedAt })).rejects.toThrow('Use Approve')
   await expect(f.forward(session.id, task.id)).rejects.toThrow('Only the user')
   await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Include the API test', gateOpenedAt, gateDecision: 'revise' })
   expect(f.agents.starts.at(-1).readOnly).toBe(true)
@@ -740,8 +735,6 @@ test('pins a workspace factory across stages and waits for a direct human reply 
   await f.finish(task.id, 'Changed the API.')
   expect(f.agents.starts.at(-1).prompt).toContain('Independently checks')
   expect(f.agents.starts.at(-1).prompt).toContain('Changed the API.')
-  const queued = f.store.getTask(task.id)!.promptQueue![0]
-  f.registry.invoke('tasks:queue:remove', { taskId: task.id, id: queued.id })
   await f.finish(task.id, 'Verified.')
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', factoryRun: { stage: 'end' } })
 })
@@ -795,11 +788,39 @@ test('uses the latest workspace default for each delegation without changing an 
   expect(f.store.getTask(session.id)?.factoryRun).toBeUndefined()
 })
 
-test('stopping at an approval gate never dispatches the builder or drains old messages', async () => {
+test.each([{}, { mode: 'queue' }, { gateOpenedAt: 1 }, { gateOpenedAt: 1, gateDecision: 'revise' }])('a message sent while a plan is open reaches the agent without approving it %j', async (extra) => {
   const f = fixture()
   const task = await f.start({ factoryId: 'factory', prompt: 'Change the shared API' })
   await f.finish(task.id, 'Shared API.\nANVIL_ROUTE 1')
-  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Approved', mode: 'queue' })
+  await f.finish(task.id, 'Plan')
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Approved', ...extra })
+  expect(f.agents.isRunning(task.id)).toBe(true)
+  expect(f.agents.starts.at(-1)).toMatchObject({ readOnly: true, prompt: expect.stringContaining('Present a new plan for approval: Approved') })
+  await f.finish(task.id, 'Plan again')
+  expect(f.store.getTask(task.id)?.factoryRun).toMatchObject({ stage: 'plan', waitingFor: 'Plan again', gateKind: 'approval' })
+})
+
+test('messages queued before a gate reach the agent without answering or approving it', async () => {
+  const f = fixture()
+  const planned = await f.start({ factoryId: 'factory', prompt: 'Change the shared API' })
+  await f.finish(planned.id, 'Shared API.\nANVIL_ROUTE 1')
+  await f.registry.invoke('tasks:steer', { taskId: planned.id, message: 'Approved', mode: 'queue' })
+  await f.finish(planned.id, 'Plan')
+  await vi.waitFor(() => expect(f.agents.isRunning(planned.id)).toBe(true))
+  expect(f.agents.starts.at(-1)).toMatchObject({ readOnly: true, prompt: expect.stringContaining('Revision requested') })
+  expect(f.store.getTask(planned.id)?.promptQueue).toBeUndefined()
+  const asked = await f.start({ factoryId: 'factory', prompt: 'Fix it' })
+  await f.registry.invoke('tasks:steer', { taskId: asked.id, message: 'Yes', mode: 'queue' })
+  await f.finish(asked.id, 'Delete the old data?\nANVIL_GATE 1')
+  await vi.waitFor(() => expect(f.agents.isRunning(asked.id)).toBe(true))
+  expect(f.agents.starts.at(-1).prompt).toContain('User follow-up: Yes')
+  expect(f.agents.starts.at(-1).prompt).toContain('Gate 1: ')
+})
+
+test('stopping at an approval gate never dispatches the builder', async () => {
+  const f = fixture()
+  const task = await f.start({ factoryId: 'factory', prompt: 'Change the shared API' })
+  await f.finish(task.id, 'Shared API.\nANVIL_ROUTE 1')
   await f.finish(task.id, 'Plan')
   const gateOpenedAt = f.store.getTask(task.id)?.endedAt
   await f.registry.invoke('tasks:steer', { taskId: task.id, gateOpenedAt, gateDecision: 'stop', message: 'Stop' })
@@ -829,7 +850,7 @@ test('forwards only the current user correction to a live worker from this sessi
   await expect(f.forward(session.id, child.id)).rejects.toThrow('no longer running')
 })
 
-test('inline steering sends a correction to the selected worker without queuing it or forwarding it to a later stage', async () => {
+test('inline steering reaches the selected run even after its stage changes, but never another session', async () => {
   const f = fixture()
   const session = await f.session('Manage work', 'Ready.')
   const other = await f.session('Other work', 'Ready.')
@@ -839,9 +860,7 @@ test('inline steering sends a correction to the selected worker without queuing 
   const message = 'Keep support for legacy input'
   const runTarget = { parentTaskId: session.id, stage: 'implement', sessionId: 'worker' }
   const input = { taskId: child.id, message, runTarget }
-  for (const stale of [{ parentTaskId: other.id }, { stage: 'triage' }, { sessionId: 'old-worker' }]) {
-    await expect(f.registry.invoke('tasks:steer', { ...input, runTarget: { ...runTarget, ...stale } })).rejects.toThrow('worker has changed')
-  }
+  await expect(f.registry.invoke('tasks:steer', { ...input, runTarget: { ...runTarget, parentTaskId: other.id } })).rejects.toThrow('does not belong')
   await expect(f.registry.invoke('tasks:steer', { ...input, mode: 'queue' })).rejects.toThrow('live correction')
   await expect(f.registry.invoke('tasks:steer', { ...input, gateDecision: 'approve' })).rejects.toThrow('live correction')
   await f.registry.invoke('tasks:steer', input)
@@ -849,9 +868,10 @@ test('inline steering sends a correction to the selected worker without queuing 
   expect(f.agents.starts.at(-1).prompt).toContain('User correction during implement: ' + message)
   await f.finish(child.id, 'Updated.')
   expect(f.agents.starts.at(-1).prompt).toContain(message)
-  await expect(f.registry.invoke('tasks:steer', input)).rejects.toThrow('worker has changed')
   expect(f.agents.steering).toEqual([{ taskId: child.id, sessionId: 'worker', message }])
-  expect(f.store.getTask(child.id)?.promptQueue ?? []).toEqual([])
+  f.agents.emit('session', { taskId: child.id, sessionId: 'verifier' })
+  await f.registry.invoke('tasks:steer', input)
+  expect(f.agents.steering.at(-1)).toEqual({ taskId: child.id, sessionId: 'verifier', message })
 })
 
 test('a second request arriving during delegation cannot replace the first worker’s user message', async () => {
@@ -1008,10 +1028,13 @@ test('factory budget holds a fresh stage and resumes its own assignment after li
   expect(f.store.getTask(task.id)).toMatchObject({
     status: 'pending', factoryRun: { stage: 'plan', iterations: 1 }, error: expect.stringContaining('iteration limit')
   })
-  await expect(f.steer(task.id, 'Continue')).rejects.toThrow('Budget paused')
-  update(3)
   await f.steer(task.id, 'Continue')
-  expect(f.agents.isRunning(task.id)).toBe(true)
+  await f.tick()
+  expect(f.agents.isRunning(task.id)).toBe(false)
+  expect(f.store.getTask(task.id)?.promptQueue).toMatchObject([{ message: 'Continue' }])
+  update(3)
+  await vi.waitFor(() => expect(f.agents.isRunning(task.id)).toBe(true))
+  expect(f.agents.starts.at(-1).prompt).toContain('Continue')
   await f.finish(task.id, 'Review this.')
   expect(f.store.getTask(task.id)?.factoryRun?.waitingFor).toBe('Review this.')
 })

@@ -876,9 +876,6 @@ impl App {
         if task.settled_at.is_some() {
             return Some(if task.is_session() { "This session is archived. Unarchive it to continue." } else { "This task is archived. Unarchive it to continue." });
         }
-        if !task.running() && matches!(&*task.delivery_status, "preparing" | "finalizing" | "did_not_commit") && status::gate(task).is_none() {
-            return Some(if task.delivery_status == "preparing" { "Anvil is preparing this task." } else { "Anvil is saving this task's changes." });
-        }
         None
     }
 

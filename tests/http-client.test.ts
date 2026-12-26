@@ -41,6 +41,36 @@ test('client gates readiness on health and SSE, reconnects and unsubscribes', as
   expect(events.close).toHaveBeenCalledOnce()
 })
 
+test('client opens a new event stream after the browser gives up on a closed one', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })))
+    const client = createHttpClient('http://127.0.0.1:4780', vi.fn(), vi.fn())
+    const listener = vi.fn()
+    client.subscribe('task:updated', listener)
+    const first = FakeEventSource.current
+    first.readyState = 0
+    first.onerror!()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(FakeEventSource.current).toBe(first)
+    first.readyState = 2
+    first.onerror!()
+    await vi.advanceTimersByTimeAsync(2_000)
+    const second = FakeEventSource.current
+    expect(second).not.toBe(first)
+    second.onmessage!({ data: JSON.stringify({ channel: 'task:updated', payload: { id: 'task' } }) })
+    expect(listener).toHaveBeenCalledWith({ id: 'task' })
+    second.readyState = 2
+    second.onerror!()
+    client.close()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(FakeEventSource.current).toBe(second)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('client asks for a reload when it reconnects to a different server build', async () => {
   vi.stubGlobal('EventSource', FakeEventSource)
   const health = vi.fn(async () => Response.json({ ok: true, build: 'one' }))

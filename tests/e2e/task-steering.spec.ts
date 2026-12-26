@@ -52,6 +52,34 @@ test('reviews a full plan once in chat and submits the decision for that run', a
   await expect(review).toHaveCount(0)
 })
 
+test('shows a plan with an earlier progress message once and keeps the composer open for messages', async ({ page }) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
+  await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
+  await captureSteering(page)
+  await page.evaluate(async () => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    const task = useStore.getState().tasks.find(task => task.id === 'output')!
+    const messages = ['Checking the toolchain first.', '**Plan: build the importer**']
+    const waitingFor = messages.join('\n')
+    useStore.getState().applyTaskUpdate({
+      ...task, status: 'pending', endedAt: 100, deliveryStatus: 'unavailable',
+      factoryRun: { id: 'factory', name: 'Factory', revision: 'v1', stage: 'plan', waitingFor, gateKind: 'approval' }
+    })
+    for (const [id, category, text] of [['progress', 'message', messages[0]], ['plan', 'message', messages[1]], ['wait', 'system', 'Waiting for your reply: ' + waitingFor]]) {
+      window.dispatchEvent(new CustomEvent('fixture:output', { detail: {
+        taskId: task.id, id, text, category, ts: Date.now(), stream: 'stdout', kind: 'output'
+      } }))
+    }
+  })
+  await expect(page.getByRole('region', { name: 'Review plan' }).getByRole('button', { name: 'Approve plan' })).toBeVisible()
+  await expect(page.getByText('Plan: build the importer')).toHaveCount(1)
+  const input = page.getByRole('form', { name: 'Steer task' }).getByRole('textbox', { name: 'Message to agent' })
+  await expect(input).toHaveAttribute('placeholder', 'Ask about the plan or say what should change…')
+  await input.fill('Why SQLite?')
+  await input.press('Enter')
+  await expect.poll(() => steeringRequests(page)).toEqual([{ taskId: 'output', message: 'Why SQLite?' }])
+})
+
 test('keeps session plan feedback inside the conversation and targets the child run', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&sessions&steering=1&task=session-roadmap')
   const log = page.getByRole('log', { name: 'Task output' })

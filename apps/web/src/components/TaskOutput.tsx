@@ -203,7 +203,12 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     if (conversation) return buildRows(sessionConversation(events ?? [], task.id, tasks ?? []))
     if (!task.factoryRun || mode === 'raw') return buildRows(events)
     const output = planText ? events?.filter(event => event.category !== 'system' || event.text !== 'Waiting for your reply: ' + planText) : events
+    let lastMessage = ''
     return buildRows(output?.map(event => {
+      if (event.category === 'message') lastMessage = factoryMessage(event.text).trim()
+      if (event.category === 'system' && event.text.startsWith('Waiting for your reply: ') && lastMessage && event.text.trim().endsWith(lastMessage)) {
+        return { ...event, text: 'Waiting for your reply' }
+      }
       if (event.category !== 'message') return event
       const text = factoryMessage(event.text)
       return text === event.text ? event : { ...event, text }
@@ -274,7 +279,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const displayedRows = useMemo(() => items.flatMap((item) => item.type === 'row' ? [item.row] : []), [items])
   const resultId = useMemo(() => finalResultId(matchedRows, running), [matchedRows, running])
   const planIndex = planText && resultId ? items.findIndex(item => item.type === 'row' && item.row.kind === 'event' &&
-    item.row.event.id === resultId && item.row.event.text.trim() === planText.trim()) : -1
+    item.row.event.id === resultId && planText.trim().endsWith(item.row.event.text.trim())) : -1
   const raw = useMemo(() => mode === 'raw' ? rawLines(matchedRows.flatMap((row) => row.kind === 'tool' ? [row.use, row.result] : [row.event])) : [], [mode, matchedRows])
   const toggleFold = useCallback((key: string): void => {
     setFolding(key)

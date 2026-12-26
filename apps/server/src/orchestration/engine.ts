@@ -132,6 +132,7 @@ export interface CrewEngine {
   cancel(taskId: string): boolean
   callTool(owner: CrewToolOwner, name: string, args: Record<string, unknown>): unknown
   isCrewTask(taskId: string): boolean
+  holdReason(taskId: string): string | undefined
   resumeInterrupted(taskId: string, workerIds: string[], prompt: string): void
 }
 
@@ -1372,6 +1373,11 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     else settleIdle(taskId)
   }
 
+  const holdReason: CrewEngine['holdReason'] = (taskId) => {
+    if (finishing.has(taskId) || store.getTask(taskId)?.deliveryStatus === 'finalizing') return 'The crew is finishing'
+    if (crews.require(taskId).stage === 'Confirm') return 'The crew is waiting for you to accept or change the triage choice in the Crew panel'
+  }
+
   const message: CrewEngine['message'] = async ({ taskId, text, targets = [] }) => {
     const task = store.getTask(taskId)
     if (!task) throw new Error('Task not found')
@@ -1379,8 +1385,8 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     const crew = crews.require(taskId)
     const workers = crews.workers(taskId)
     for (const target of targets) if (!workers.some((worker) => worker.id === target)) throw new Error('Unknown crew worker')
-    if (finishing.has(taskId) || task.deliveryStatus === 'finalizing') throw new Error('The crew is finishing. Wait and try again.')
-    if (crew.stage === 'Confirm') throw new Error('Accept or change the triage choice in the Crew panel first.')
+    const reason = holdReason(taskId)
+    if (reason) throw new Error(reason)
     const saved = crews.addMessage(taskId, text, targets)
     recordSystemEvent(taskId, `You${targets.length ? ` (to ${targets.map((id) => workers.find((worker) => worker.id === id)!.label).join(', ')})` : ''}:\n${text}`)
     const idle = crew.status !== 'running' || idleStates.has(taskId)
@@ -1531,6 +1537,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     cancel,
     callTool,
     isCrewTask: (taskId) => Boolean(store.getTask(taskId)?.crewPattern),
+    holdReason,
     resumeInterrupted
   }
 }

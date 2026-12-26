@@ -1102,7 +1102,9 @@ test('resumes interrupted planning with original images and clears them on cance
   call('tasks:cancel', task.id)
   await tick()
   expect(store.taskImages.read(task.id)).toBeUndefined()
-  await expect(call('tasks:steer', { taskId: task.id, message: 'Continue' })).rejects.toThrow(/original task images were cleared/)
+  await call('tasks:steer', { taskId: task.id, message: 'Continue' })
+  expect(agentProcesses.starts.at(-1).images).toBeUndefined()
+  expect(agentProcesses.starts.at(-1).prompt).toContain('The original images attached to this task are no longer available.')
 })
 
 

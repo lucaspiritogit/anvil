@@ -51,7 +51,7 @@ function PlanPreview({ task }: { task: Task }) {
   </>
 }
 
-export function FactoryGate({ task }: { task: Task }) {
+export function FactoryGate({ task, composer = false }: { task: Task; composer?: boolean }) {
   const steer = useStore(state => state.steerTask)
   const [reply, setReply] = useState('')
   const [revising, setRevising] = useState(false)
@@ -77,7 +77,7 @@ export function FactoryGate({ task }: { task: Task }) {
       <button type="button" className={btn.primary} disabled={busy} onClick={() => void send('approve')}>Approve plan</button>
       <button type="button" className={btn.ghost} disabled={busy} onClick={() => setRevising(true)}>Request changes</button>
       <button type="button" className={cn(btn.danger, 'ml-auto')} disabled={busy} onClick={() => void send('stop')}>Stop</button>
-    </div> : <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); submit() }}>
+    </div> : composer ? null : <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); submit() }}>
       <textarea className="max-h-28 min-w-36 flex-1 resize-none rounded-ui-sm bg-canvas px-2 py-1.5 text-sm text-fg field-sizing-content"
         rows={1} autoFocus={revising} aria-label={revising ? 'Revision feedback' : 'Reply to factory'}
         placeholder={revising ? 'What should change?' : 'Reply to this run…'} value={reply} disabled={busy}
