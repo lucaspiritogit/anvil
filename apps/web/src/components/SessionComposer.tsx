@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { taskActivityAt } from '@anvil/protocol/task-review'
 import { taskRiskFlags } from '@anvil/protocol/task-risk'
+import type { SessionQuestion } from '@anvil/protocol/task-sessions'
 import type { Task } from '@anvil/protocol/types'
 import { Icon, type IconName } from '../icons'
 import { useStore } from '../state/store'
@@ -9,6 +10,7 @@ import { useTaskComposerDraft } from '../state/task-composer-drafts'
 import { taskName } from '../task-name'
 import { btn, cn } from '../ui'
 import { FactoryGate } from './FactoryGate'
+import { MessageMarkdown } from './MessageMarkdown'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { canRetryStage, retryStage } from './retry-stage'
 import { BudgetPause } from './RunBudget'
@@ -20,7 +22,7 @@ import { StatusGlyph } from './StatusGlyph'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 
 const KIND_LABEL: Record<SessionRequest['kind'], string> = {
-  approval: 'Approve the plan', question: 'Has a question', failed: 'Failed', held: 'On hold', ship: 'Ready to ship'
+  decision: 'Needs a decision', approval: 'Approve the plan', question: 'Has a question', failed: 'Failed', held: 'On hold', ship: 'Ready to ship'
 }
 
 interface ReviewState {
@@ -59,6 +61,30 @@ function ShipRequest({ task, reviewing, reviewed, onReview, onRequestChanges }: 
   </div>
 }
 
+function DecisionRequest({ session, decision, busy, onAnswer }: {
+  session: Task
+  decision: SessionQuestion
+  busy: boolean
+  onAnswer: (answer: string) => void
+}): JSX.Element {
+  return <div className="max-h-[40vh] overflow-y-auto px-4 pb-3">
+    {decision.context && <div className="mb-2 text-[13px] leading-relaxed text-soft [overflow-wrap:anywhere]"><MessageMarkdown text={decision.context} cwd={session.cwd} /></div>}
+    {decision.options && <ol aria-label="Options" className="-mx-2 flex flex-col">
+      {decision.options.map((option, index) => <li key={option.label}>
+        <button type="button" disabled={busy} onClick={() => onAnswer(option.label)}
+          className="flex w-full items-baseline gap-2.5 rounded-ui-md px-2 py-1.5 text-left text-[13px] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-60">
+          <span className="shrink-0 tabular-nums text-dim">{index + 1}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <span className="font-medium text-fg">{option.label}</span>
+            {decision.recommended === index && <span className="ml-2 text-xs text-ok-text">Recommended</span>}
+            {option.description && <span className="block text-xs text-dim">{option.description}</span>}
+          </span>
+        </button>
+      </li>)}
+    </ol>}
+  </div>
+}
+
 function snoozeUntilTomorrow(task: Task): Promise<unknown> {
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)
@@ -73,7 +99,7 @@ function HeaderButton({ icon, label, onClick, disabled }: { icon: IconName; labe
   </button>
 }
 
-function RequestCard({ request: { task, kind }, position, count, onMove, onClose, review }: {
+function RequestCard({ request: { task, kind, decision }, position, count, onMove, onClose, review }: {
   request: SessionRequest
   review: ReviewState
   position: number
@@ -82,7 +108,9 @@ function RequestCard({ request: { task, kind }, position, count, onMove, onClose
   onClose: () => void
 }): JSX.Element {
   const openTask = useStore((state) => state.openTask)
-  const project = useStore((state) => state.projects.find((entry) => entry.id === task.projectId)?.name)
+  const steerTask = useStore((state) => state.steerTask)
+  const subject = useStore((state) => decision ? state.tasks.find((entry) => entry.id === decision.taskId) : task)
+  const project = useStore((state) => state.projects.find((entry) => entry.id === subject?.projectId)?.name)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const act = async (action: () => Promise<unknown>): Promise<void> => {
@@ -106,17 +134,22 @@ function RequestCard({ request: { task, kind }, position, count, onMove, onClose
           <HeaderButton icon="chevron-left" label="Previous request" onClick={() => onMove(-1)} />
           <HeaderButton icon="chevron-right" label="Next request" onClick={() => onMove(1)} />
         </>}
-        <HeaderButton icon="alarm-clock" label="Snooze until tomorrow" disabled={busy} onClick={() => void act(() => snoozeUntilTomorrow(task))} />
+        {decision
+          ? <button type="button" disabled={busy} className="h-7 shrink-0 rounded-ui-sm px-2 hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+            onClick={() => void act(() => window.anvil.tasks.dismissQuestion({ taskId: task.id, questionId: decision.id }))}>Dismiss</button>
+          : <HeaderButton icon="alarm-clock" label="Snooze until tomorrow" disabled={busy} onClick={() => void act(() => snoozeUntilTomorrow(task))} />}
         <HeaderButton icon="p-x" label="Close requests" onClick={onClose} />
       </div>
       <div className="flex min-w-0 items-center gap-2 px-4 pb-2 text-[13px]">
-        <StatusGlyph glyph={style.glyph} className={style.text} />
-        <h2 className="min-w-0 truncate font-medium text-fg" title={taskName(task)}>{taskName(task)}</h2>
-        <span className="min-w-0 shrink-[2] truncate text-xs text-dim">{[KIND_LABEL[kind], project].filter(Boolean).join(' · ')}</span>
-        <button type="button" onClick={() => void openTask(task.id)}
-          className="ml-auto shrink-0 rounded-ui-sm text-xs text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">Open full task</button>
+        <StatusGlyph glyph={decision ? 'warn' : style.glyph} className={decision ? 'text-warn-text' : style.text} />
+        <h2 className={cn('min-w-0 font-medium text-fg', decision ? '[overflow-wrap:anywhere]' : 'truncate')} title={decision?.title ?? taskName(task)}>{decision?.title ?? taskName(task)}</h2>
+        <span className="min-w-0 shrink-[2] truncate text-xs text-dim">{[decision ? subject && taskName(subject) : KIND_LABEL[kind], project].filter(Boolean).join(' · ')}</span>
+        {subject && <button type="button" onClick={() => void openTask(subject.id)}
+          className="ml-auto shrink-0 rounded-ui-sm text-xs text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">Open full task</button>}
       </div>
-      {kind === 'ship' ? <ShipRequest task={task} {...review} /> : <div className={cn('max-h-[40vh] overflow-y-auto rounded-b-ui-xl', kind === 'approval' ? 'px-4' : kind === 'question' && 'px-1')}>
+      {decision ? <DecisionRequest session={task} decision={decision} busy={busy}
+        onAnswer={(answer) => void act(() => steerTask(task.id, answer, task.status === 'running' ? 'queue' : undefined, { questionId: decision.id }))} />
+        : kind === 'ship' ? <ShipRequest task={task} {...review} /> : <div className={cn('max-h-[40vh] overflow-y-auto rounded-b-ui-xl', kind === 'approval' ? 'px-4' : kind === 'question' && 'px-1')}>
         {kind === 'approval' || kind === 'question'
           ? <FactoryGate key={task.endedAt} task={task} composer />
           : <div className="px-4 pb-3">
@@ -133,33 +166,39 @@ function RequestCard({ request: { task, kind }, position, count, onMove, onClose
 
 const reviewKey = (task: Task): string => `${task.id}:${task.headCommit ?? task.endedAt}`
 
-export function SessionComposer({ reviewing, onReview, ...props }: ComponentProps<typeof TaskSteeringComposer> & {
+export function SessionComposer({ reviewing, onReview, requested, ...props }: ComponentProps<typeof TaskSteeringComposer> & {
   reviewing?: string
   onReview: (taskId: string | undefined) => void
+  requested?: { id: string }
 }): JSX.Element {
   const { task: session } = props
   const tasks = useStore((state) => state.tasks)
-  const requests = sessionRequests(session.id, tasks)
+  const requests = sessionRequests(session, tasks)
   const { prompt } = useTaskComposerDraft(`steer:${session.id}`)
   const root = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string>()
   const [changing, setChanging] = useState<string>()
   const [reviewed, setReviewed] = useState<readonly string[]>([])
-  const index = Math.max(0, requests.findIndex((request) => request.task.id === selected))
+  const index = Math.max(0, requests.findIndex((request) => request.id === selected))
   const current = requests.at(index)
-  if (current?.task.id !== selected) setSelected(current?.task.id)
+  if (current?.id !== selected) setSelected(current?.id)
   const waiting = requests.length > 0
   const composing = (): boolean => Boolean(prompt) || Boolean(root.current?.contains(document.activeElement))
   useLayoutEffect(() => {
     setOpen(waiting && !composing())
   }, [waiting])
+  useLayoutEffect(() => {
+    if (!requested) return
+    setSelected(requested.id)
+    setOpen(true)
+  }, [requested])
   const comments = useStore((state) => current ? state.commentsByTask[current.task.id] : undefined)
   const loadComments = useStore((state) => state.loadComments)
   const removeComment = useStore((state) => state.removeComment)
   const notes = useMemo(() => comments?.filter((comment) => comment.sentAt === null) ?? [], [comments])
   const shipId = current?.kind === 'ship' ? current.task.id : undefined
-  const blocker = requests.find((request) => request.kind !== 'ship')?.task.id
+  const blocker = requests.find((request) => request.kind !== 'ship')?.id
   useLayoutEffect(() => {
     if (blocker && shipId && reviewing !== shipId && changing !== shipId && !composing()) setSelected(blocker)
   }, [blocker])
@@ -175,7 +214,7 @@ export function SessionComposer({ reviewing, onReview, ...props }: ComponentProp
   }
   const move = (step: number): void => {
     const next = requests[(index + step + requests.length) % requests.length]
-    setSelected(next.task.id)
+    setSelected(next.id)
     if (reviewing) review(next.task, next.kind === 'ship')
   }
   const close = (): void => setOpen(false)
@@ -183,7 +222,7 @@ export function SessionComposer({ reviewing, onReview, ...props }: ComponentProp
 
   return <div ref={root} className="contents">
     {current && (open
-      ? <RequestCard key={`request-${current.task.id}`} request={current} position={index + 1} count={requests.length} onMove={move} onClose={close}
+      ? <RequestCard key={`request-${current.id}`} request={current} position={index + 1} count={requests.length} onMove={move} onClose={close}
         review={{
           reviewing: reviewing === current.task.id, reviewed: reviewed.includes(reviewKey(current.task)),
           onReview: (show) => review(current.task, show), onRequestChanges: () => setChanging(current.task.id)
@@ -192,10 +231,12 @@ export function SessionComposer({ reviewing, onReview, ...props }: ComponentProp
         <button type="button" onClick={() => setOpen(true)}
           className="pointer-events-auto flex h-8 min-w-0 max-w-full items-center gap-2 rounded-full border border-line-strong bg-overlay px-3 text-[12.5px] text-soft hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
           <span className="shrink-0 font-medium text-warn-text">{requests.length} {requests.length === 1 ? 'needs' : 'need'} you</span>
-          <span className="truncate">{taskName(current.task)}</span>
+          <span className="truncate">{current.decision?.title ?? taskName(current.task)}</span>
         </button>
       </div>)}
-    {answering
+    {answering && current?.decision
+      ? <TaskSteeringComposer key={current.id} task={answering} decision={current.decision} onLeave={close} />
+      : answering
       ? <TaskSteeringComposer key={answering.id} task={answering} onLeave={shipId ? () => setChanging(undefined) : close}
         notes={notes} onRemoveNote={(id) => void removeComment(answering.id, id)} onSent={() => { setChanging(undefined); void loadComments(answering.id) }} />
       : <TaskSteeringComposer key={session.id} {...props} />}

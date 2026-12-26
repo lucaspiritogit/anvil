@@ -1218,7 +1218,8 @@ window.anvil = {
       window.dispatchEvent(new CustomEvent('fixture:steering', { detail: input }))
       await new Promise((resolve) => setTimeout(resolve, 200))
       if (query.has('steerFailure')) throw new Error('The agent rejected steering')
-      const task = tasks.find((task) => task.id === input.taskId)!
+      const found = tasks.find((task) => task.id === input.taskId)!
+      const task = input.questionId ? { ...found, sessionQuestions: found.sessionQuestions?.map((entry) => entry.id === input.questionId ? { ...entry, answer: input.message, closedAt: Date.now() } : entry) } : found
       if (task.status === 'running' && input.mode === 'queue') {
         update({ ...task, promptQueue: [...(task.promptQueue ?? []), {
           id: `queued-${Date.now()}`, message: input.message, queuedAt: Date.now(),
@@ -1423,6 +1424,10 @@ window.anvil = {
     updateBudget: async ({ taskId, budget }) => {
       const task = tasks.find(item => item.id === taskId)!
       return update({ ...task, budget })
+    },
+    dismissQuestion: async ({ taskId, questionId }) => {
+      const task = tasks.find((entry) => entry.id === taskId)!
+      return update({ ...task, sessionQuestions: task.sessionQuestions?.map((entry) => entry.id === questionId ? { ...entry, closedAt: Date.now() } : entry) })
     },
     updateSessionNotes: async ({ taskId, previousNotes, notes }) => {
       const task = tasks.find((entry) => entry.id === taskId)

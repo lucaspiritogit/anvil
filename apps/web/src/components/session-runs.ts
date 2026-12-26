@@ -1,6 +1,7 @@
 import { canRetryStage, type GateDecision } from '@anvil/protocol/factories'
 import { hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
 import { isTaskWorking, taskActivityAt } from '@anvil/protocol/task-review'
+import { openSessionQuestions, type SessionQuestion } from '@anvil/protocol/task-sessions'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { formatDurationMs } from '../format'
 import { rowHead, type StreamItem } from './output-steps'
@@ -91,8 +92,10 @@ export function activeSessionRuns(sessionId: string, tasks: readonly Task[]) {
 }
 
 export interface SessionRequest {
+  id: string
   task: Task
-  kind: 'approval' | 'question' | 'failed' | 'held' | 'ship'
+  decision?: SessionQuestion
+  kind: 'decision' | 'approval' | 'question' | 'failed' | 'held' | 'ship'
 }
 
 function sessionRequestKind(task: Task, now: number): SessionRequest['kind'] | undefined {
@@ -107,13 +110,15 @@ function sessionRequestKind(task: Task, now: number): SessionRequest['kind'] | u
   if (task.status === 'succeeded' && task.deliveryStatus === 'reviewable') return 'ship'
 }
 
-const REQUEST_ORDER: readonly SessionRequest['kind'][] = ['question', 'approval', 'failed', 'held', 'ship']
+const REQUEST_ORDER: readonly SessionRequest['kind'][] = ['decision', 'question', 'approval', 'failed', 'held', 'ship']
 
-export function sessionRequests(sessionId: string, tasks: readonly Task[], now = Date.now()): SessionRequest[] {
-  return tasks.flatMap((task) => {
-    const kind = task.parentTaskId === sessionId ? sessionRequestKind(task, now) : undefined
-    return kind ? [{ task, kind }] : []
-  }).sort((a, b) => REQUEST_ORDER.indexOf(a.kind) - REQUEST_ORDER.indexOf(b.kind) || taskActivityAt(a.task) - taskActivityAt(b.task))
+export function sessionRequests(session: Task, tasks: readonly Task[], now = Date.now()): SessionRequest[] {
+  const decisions = openSessionQuestions(session).map((decision): SessionRequest => ({ id: decision.id, task: session, decision, kind: 'decision' }))
+  const requests = tasks.flatMap((task): SessionRequest[] => {
+    const kind = task.parentTaskId === session.id ? sessionRequestKind(task, now) : undefined
+    return kind ? [{ id: task.id, task, kind }] : []
+  })
+  return [...decisions, ...requests].sort((a, b) => REQUEST_ORDER.indexOf(a.kind) - REQUEST_ORDER.indexOf(b.kind) || taskActivityAt(a.task) - taskActivityAt(b.task))
 }
 
 export function factoryGateReply(task: Task, text: string, decision?: GateDecision) {

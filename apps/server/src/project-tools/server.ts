@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
+import { MAX_SESSION_NOTES_LENGTH, type SessionQuestion } from '@anvil/protocol/task-sessions'
 
 export interface ProjectToolConnection {
   url: string
@@ -27,6 +27,7 @@ export type ProjectToolCall =
   | { name: 'anvil_steer_task'; taskId: string }
   | { name: 'anvil_get_task_report'; taskId: string }
   | { name: 'anvil_mark_task_shipped'; taskId: string; landedCommit?: string }
+  | { name: 'anvil_ask_user' } & Pick<SessionQuestion, 'title' | 'context' | 'options' | 'recommended' | 'taskId'>
 
 export type ProjectToolHandler = (taskId: string, call: ProjectToolCall) => Promise<unknown>
 
@@ -130,6 +131,24 @@ export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS.map(withFactoryChoice), {
     required: ['task_id'],
     additionalProperties: false
   }
+}, {
+  name: 'anvil_ask_user',
+  description: 'Show the user one decision as a card they can answer. The answer arrives later as a user message, so end your turn after asking. Returns no answer.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', minLength: 1, maxLength: 160, description: 'The decision in one line.' },
+      context: { type: 'string', maxLength: 4000, description: 'Short Markdown with the facts needed to decide and why you recommend an option.' },
+      options: {
+        type: 'array', minItems: 2, maxItems: 6,
+        items: { type: 'object', properties: { label: { type: 'string', maxLength: 120 }, description: { type: 'string', maxLength: 300 } }, required: ['label'], additionalProperties: false }
+      },
+      recommended: { type: 'integer', minimum: 1, description: 'Number of the option you recommend, counted from 1.' },
+      task_id: { type: 'string', description: 'The task of this session the decision is about.' }
+    },
+    required: ['title'],
+    additionalProperties: false
+  }
 }]
 
 function record(input: unknown, allowed: string[]): Record<string, unknown> {
@@ -188,6 +207,26 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
       throw new Error('landed_commit must be a commit hash of 7 to 64 characters')
     }
     return { name, taskId: text(args.task_id, 'task_id', 200), ...(args.landed_commit === undefined ? {} : { landedCommit: args.landed_commit }) }
+  }
+  if (name === 'anvil_ask_user') {
+    const args = record(input, ['title', 'context', 'options', 'recommended', 'task_id'])
+    if (args.options !== undefined && (!Array.isArray(args.options) || args.options.length < 2 || args.options.length > 6)) throw new Error('options must list 2 to 6 choices')
+    const options = (args.options as unknown[] | undefined)?.map((value) => {
+      const option = record(value, ['label', 'description'])
+      return { label: text(option.label, 'label', 120), ...(option.description === undefined ? {} : { description: text(option.description, 'description', 300) }) }
+    })
+    if (options && new Set(options.map((option) => option.label)).size < options.length) throw new Error('Each option needs a different label')
+    const recommended = args.recommended
+    if (recommended !== undefined && !(Number.isInteger(recommended) && Number(recommended) >= 1 && Number(recommended) <= (options?.length ?? 0))) {
+      throw new Error('recommended must be the number of one of the options')
+    }
+    return {
+      name, title: text(args.title, 'title', 160),
+      ...(args.context === undefined ? {} : { context: text(args.context, 'context', 4000) }),
+      ...(options ? { options } : {}),
+      ...(recommended === undefined ? {} : { recommended: Number(recommended) - 1 }),
+      ...(args.task_id === undefined ? {} : { taskId: text(args.task_id, 'task_id', 200) })
+    }
   }
   if (name === 'anvil_write_notes') {
     const args = record(input, ['notes'])

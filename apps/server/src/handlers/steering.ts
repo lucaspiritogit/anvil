@@ -12,9 +12,10 @@ import { getAgent } from '../agents/registry'
 import { taskFollowupPrompt, withDiffNotes } from '../agents/task-prompts'
 import type { RecordSystemEvent, TaskContext } from '../tasks/context'
 import type { TaskExecution } from '../tasks/task-execution'
+import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { Task, TaskQueuedPrompt, TaskSteerFile } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
-import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { isSessionTask, type SessionQuestion } from '@anvil/protocol/task-sessions'
 import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 import type { CrewEngine } from '../orchestration/engine'
 import { promptWithScreenshots, type TaskMediaFile } from '../task-media-storage'
@@ -255,7 +256,28 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     if (updated.promptQueue?.length) scheduleDrain(taskId)
     return updated
   })
+  const updateQuestion = (taskId: string, id: string, change: Partial<SessionQuestion>): void => {
+    const questions = store.getTask(taskId)?.sessionQuestions
+    const task = questions && store.updateTask(taskId, { sessionQuestions: questions.map((entry) => entry.id === id ? { ...entry, ...change } : entry) })
+    if (task) send('task:updated', task)
+  }
+
   ipc.handle('tasks:steer', async (request): Promise<void> => {
+    const { questionId, ...input } = request
+    if (questionId === undefined) return steer(input)
+    const question = requireOpenTask(input.taskId).sessionQuestions?.find((entry) => entry.id === questionId)
+    if (!question || question.closedAt !== undefined) throw new Error('This question was already answered or dismissed')
+    const answer = input.message.trim()
+    updateQuestion(input.taskId, questionId, { answer, closedAt: Date.now() })
+    try {
+      await steer({ ...input, message: `Answer to “${question.title}”:\n${answer}` })
+    } catch (error) {
+      updateQuestion(input.taskId, questionId, { answer: undefined, closedAt: undefined })
+      throw error
+    }
+  })
+
+  const steer = async (request: IpcRequests['tasks:steer']): Promise<void> => {
     let input = request
     const { taskId, mode = 'steer' } = input
     const task = requireOpenTask(taskId)
@@ -354,7 +376,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     } finally {
       if (queueOf(taskId).length) scheduleDrain(taskId)
     }
-  })
+  }
 
   ipc.handle('tasks:queue:remove', ({ taskId, id }): void => {
     if (!store.getTask(taskId)) throw new Error('Task not found')

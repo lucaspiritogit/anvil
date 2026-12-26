@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { Project, Task } from '@anvil/protocol/types'
-import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { isSessionTask, MAX_OPEN_SESSION_QUESTIONS, MAX_SESSION_QUESTIONS, openSessionQuestions } from '@anvil/protocol/task-sessions'
 import { appendSessionQuote, delegationPrompt, latestUserMessage } from '../tasks/session-context'
 import type { MarkShippedResult } from '../tasks/landed-detection'
 import type { Store } from '../store'
@@ -15,7 +16,7 @@ export interface ProjectToolDependencies {
   initRepository(path: string): Promise<unknown>
   steerWorker(sessionId: string, childId: string, message: string): Promise<void>
   markShipped(taskId: string, commit?: string): Promise<MarkShippedResult>
-  onNotesChanged?(task: Task): void
+  onSessionChanged?(task: Task): void
   recordSystemEvent(taskId: string, text: string): void
 }
 
@@ -98,7 +99,7 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
       if (!isSessionTask(task)) throw new Error('Only sessions keep notes')
       const sessionNotes = appendSessionQuote(task, call.notes, latestUserMessage(deps.store, task))
       const updated = deps.store.updateTask(task.id, { sessionNotes })
-      if (updated) deps.onNotesChanged?.(updated)
+      if (updated) deps.onSessionChanged?.(updated)
       return { ok: true, characters: sessionNotes.length }
     }
     if (call.name === 'anvil_get_task_report') {
@@ -115,6 +116,18 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
       if (result.status === 'already_shipped') return { status: result.status, title: child.title }
       const { targetBranch, origin, landedCommit } = result.landed
       return { status: result.status, title: child.title, branch: targetBranch, commit: landedCommit ?? child.headCommit, pushed: origin }
+    }
+    if (call.name === 'anvil_ask_user') {
+      if (!isSessionTask(task)) throw new Error('Only sessions can ask the user this way')
+      const { name: _, ...question } = call
+      if (question.taskId && deps.store.getTask(question.taskId)?.parentTaskId !== task.id) throw new Error('Task not found among the tasks this session started')
+      const open = openSessionQuestions(task)
+      if (open.some((entry) => entry.title === question.title)) throw new Error('This question is already waiting for the user')
+      if (open.length >= MAX_OPEN_SESSION_QUESTIONS) throw new Error(`${MAX_OPEN_SESSION_QUESTIONS} questions are already waiting for the user`)
+      const closed = (task.sessionQuestions ?? []).filter((entry) => entry.closedAt !== undefined).slice(open.length + 1 - MAX_SESSION_QUESTIONS)
+      const updated = deps.store.updateTask(task.id, { sessionQuestions: [...closed, ...open, { id: randomUUID(), askedAt: Date.now(), ...question }] })
+      if (updated) deps.onSessionChanged?.(updated)
+      return { status: 'waiting_for_user', next: 'End your turn. The answer arrives as a user message.' }
     }
     if (task.factoryRun) throw Error('Factory workers cannot create projects or delegate tasks')
     if (isSessionTask(task) && deps.store.getConversationState(task.id).routing?.sessionMode === 'chat') {

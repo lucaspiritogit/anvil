@@ -11,7 +11,7 @@ import { ComposerModelPicker } from './ComposerModelPicker'
 import { StatusGlyph } from './StatusGlyph'
 import { taskName } from '../task-name'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
-import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { isSessionTask, type SessionQuestion } from '@anvil/protocol/task-sessions'
 import { clearComposerScreenshots, removeComposerScreenshot, setComposerScreenshotTarget, useComposerScreenshotDraft, useComposerScreenshots, type ComposerScreenshot } from '../state/composer-screenshots'
 import { useTaskMediaUrl } from './media/use-task-media-url'
 import { Icon } from '../icons'
@@ -179,7 +179,7 @@ function QueuedPrompts({ task, running, canSend, onError }: {
   )
 }
 
-export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers, onLeave }: {
+export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers, onLeave, decision }: {
   task: Task
   workers?: CrewWorker[]
   notes?: TaskComment[]
@@ -188,6 +188,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   decorate?: (message: string) => string
   hasExtraContent?: boolean
   onLeave?: () => void
+  decision?: SessionQuestion
 }): JSX.Element {
   const parent = useStore(state => !onLeave && output.parentTaskId
     ? state.tasks.find(candidate => candidate.id === output.parentTaskId && candidate.workspaceId === output.workspaceId && isSessionTask(candidate))
@@ -209,7 +210,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
     ?? reasoningOptions.find((option) => option.id === capabilities?.default)?.id
     ?? reasoningOptions[0]?.id
   const cancelTask = useStore((state) => state.cancelTask)
-  const draftKey = `${onLeave ? 'reply' : 'steer'}:${output.id}`
+  const draftKey = decision ? `answer:${decision.id}` : `${onLeave ? 'reply' : 'steer'}:${output.id}`
   const draft = useTaskComposerDraft(draftKey)
   const message = draft.prompt
   const setMessage = draft.setPrompt
@@ -253,6 +254,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
       await steerTask(task.id, withTerminalContext(prompt, draft.terminal), mode, {
         ...(task.origin?.kind === 'side' ? { sessionMode: 'chat' as const } : session ? composer.input : {}),
         ...(parent ? { sourceTaskId: output.id } : {}),
+        ...(decision ? { questionId: decision.id } : {}),
         ...(changed && model && model !== task.model ? { model } : {}),
         ...(changed && reasoningEffort && reasoningEffort !== task.reasoningEffort ? { reasoningEffort } : {}),
         ...(screenshots.items.length ? { media: screenshots.items.map((item) => item.media.id) } : {}),
@@ -288,6 +290,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   const question = output.factoryRun?.waitingFor && sessionRunState(output).question
   const placeholder = parent
     ? isTaskSettled(parent) ? 'Unarchive the main session to send messages' : 'Message the main session about this task…'
+    : decision ? decision.options ? 'Or type your own answer…' : 'Type your answer…'
     : session && !task.prompt && !task.lastMessage && !running ? 'Message this session…'
     : notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
@@ -352,7 +355,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   return <>
     {gate}
     <form
-      aria-label={parent ? 'Message main session' : onLeave ? 'Reply to task' : 'Steer task'}
+      aria-label={parent ? 'Message main session' : decision ? 'Answer question' : onLeave ? 'Reply to task' : 'Steer task'}
       className="px-5 pb-3.5 @max-[760px]:px-2.5 @max-[760px]:pb-2.5"
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files') || unavailable) return
@@ -376,8 +379,8 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
           <span className="ml-auto shrink-0">Open session ↗</span>
         </button>}
         {onLeave && <div className="flex items-center gap-2 px-3.5 pt-2.5 text-xs text-dim">
-          <span className="shrink-0 font-medium text-soft">To task</span>
-          <span className="truncate">{taskName(output)}</span>
+          <span className="shrink-0 font-medium text-soft">{decision ? 'Answering' : 'To task'}</span>
+          <span className="truncate">{decision?.title ?? taskName(output)}</span>
           <button type="button" onClick={onLeave} className="ml-auto shrink-0 rounded-ui-sm hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">Message session instead</button>
         </div>}
         <QueuedPrompts task={task} running={running} canSend={!running || !session} onError={setError} />
@@ -474,7 +477,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
             />
           </span> : <span className="min-w-0 truncate px-2">{task.agentLabel}{modelLabel && <> · {modelLabel}</>}</span>}
           {session && (task.origin?.kind === 'side' ? <span className="text-xs text-dim">Read only</span> : composer.picker)}
-          {session && task.origin?.kind !== 'side' && !parent && composer.input.sessionMode !== 'chat' && <button
+          {session && task.origin?.kind !== 'side' && !parent && !decision && composer.input.sessionMode !== 'chat' && <button
             type="button"
             title={directUnavailable ? 'Send through the session to include notes and screenshots' : 'Start a task directly with this message and attached files'}
             className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-ui-md px-2 text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:text-faint disabled:hover:bg-transparent"

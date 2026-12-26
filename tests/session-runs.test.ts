@@ -5,6 +5,7 @@ import { RunSummary } from '../apps/web/src/components/RunSummary'
 import { expect, test } from 'vitest'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { buildRows, foldStream } from '../apps/web/src/components/output-steps'
+import { sessionReplyMarks } from '../apps/web/src/components/session-conversation'
 import { activeSessionRuns, currentSessionRuns, factoryGateReply, factorySelectionLabel, liveRunTarget, sameRunTarget, sessionRequests, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
 
 const run = (startedAt: number, patch: Partial<Task> = {}): Task => ({
@@ -72,7 +73,7 @@ test('lists what needs the user, questions first and oldest first, without snooz
   const tasks = [budget, stalled, failed, gate, question, run(5), run(6, { status: 'pending' }), run(7, { status: 'succeeded', deliveryStatus: 'reviewable' }),
     { ...failed, id: 'other', parentTaskId: 'other' }, { ...failed, id: 'settled', settledAt: 9 }, { ...gate, id: 'cancelled', status: 'cancelled' as const },
     { ...failed, id: 'snoozed', triage: { snoozedUntil: 200 } }]
-  const kinds = (now: number) => sessionRequests('session', tasks, now).map(({ task, kind }) => [task.id, kind])
+  const kinds = (now: number) => sessionRequests(run(0, { id: 'session', kind: 'session', parentTaskId: undefined }), tasks, now).map(({ task, kind }) => [task.id, kind])
   expect(kinds(100)).toEqual([['question', 'question'], ['1', 'approval'], ['2', 'failed'], ['3', 'failed'], ['4', 'held'], ['7', 'ship']])
   expect(kinds(300)).toContainEqual(['snoozed', 'failed'])
 })
@@ -167,4 +168,16 @@ test('subtask output preserves direct, duplicated, nested, and malformed request
     expect(parseDelegationPrompt(text)).toEqual({ message: text })
   }
   expect(parseDelegationPrompt(delegationPrompt(prompt, 'Next suggestion'))).toEqual({ message: prompt, brief: 'Next suggestion' })
+})
+
+test('marks each reply with the tasks it reported on and the questions it asked', () => {
+  const session = run(0, { id: 'session', kind: 'session', parentTaskId: undefined, sessionQuestions: [{ id: 'q', title: 'Which?', askedAt: 45 }] })
+  const delivery = (ts: number, text: string): TaskEvent => ({ id: String(ts), taskId: 'session', ts, stream: 'system', kind: 'delivery', category: 'system', text })
+  const update = 'Anvil (task update):\nTask "Build" (task 1) ended. Its report:\nDone\n\nTask "Other" (task 99) ended. Its report:\nDone'
+  const events = [message(10), delivery(20, update), message(30), message(35), delivery(40, 'You:\nNext'), message(50)]
+  const all = { hasOlder: false, hasNewer: false }
+  expect([...sessionReplyMarks(events, session, [run(1)], all)]).toEqual([
+    ['35', { questionIds: [], taskIds: ['1'] }], ['50', { questionIds: ['q'], taskIds: [] }]
+  ])
+  expect([...sessionReplyMarks(events.slice(0, 2), session, [run(1)], { hasOlder: false, hasNewer: true })]).toEqual([])
 })

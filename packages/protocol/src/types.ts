@@ -650,6 +650,7 @@ export interface Task {
   /** Agent session to resume, so review follow-ups keep the original context. */
   sessionId?: string
   sessionNotes?: string
+  sessionQuestions?: import('./task-sessions').SessionQuestion[]
   sessionTurns?: number
 }
 

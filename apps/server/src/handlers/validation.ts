@@ -392,7 +392,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   'factories:edit': object({ files: factoryEdits, changes: array(factoryEdit, 200) }),
   'factories:delete': object(factoryVersion),
   'crews:skills': none,
-  'tasks:steer': object({ ...sessionRouting, sourceTaskId: optional(id), runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), retryStage: optional(object({ stage: text(1024), endedAt: optional(number(0)) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
+  'tasks:steer': object({ ...sessionRouting, questionId: optional(id), sourceTaskId: optional(id), runTarget: optional(object({ parentTaskId: id, stage: text(1024), sessionId: text(1024) })), retryStage: optional(object({ stage: text(1024), endedAt: optional(number(0)) })), gateOpenedAt: optional(number(0)), gateDecision: optional(oneOf('approve', 'revise', 'stop')), taskId: id, message: text(100_000), mode: optional(oneOf('steer', 'queue')), model: optional(text(512)), reasoningEffort: optional(identifier), media: optional(array(text(64, true, /^[a-f0-9]{64}$/), TASK_IMAGE_LIMITS.count)), attachments: optional(parseTaskAttachments), targets: optional(array(id, 64)) }),
   'tasks:queue:remove': object({ taskId: id, id }),
   'tasks:queue:edit': object({ taskId: id, id, message: text(100_000) }),
   'tasks:queue:steer': object({ taskId: id, id }),
@@ -413,6 +413,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
       maxUsd: optional(number(0.000001, 1e9, false)), usdPerMillion: optional(number(0.000001, 1e9, false))
     })
   }),
+  'tasks:dismissQuestion': object({ taskId: id, questionId: id }),
   'tasks:updateSessionNotes': object({
     taskId: id,
     previousNotes: text(MAX_SESSION_NOTES_LENGTH, false),

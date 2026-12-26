@@ -168,3 +168,12 @@ test('marks only this session’s own tasks as shipped', async () => {
   expect(f.markShipped).toHaveBeenCalledTimes(2)
   expect(() => projectToolCall('anvil_mark_task_shipped', { task_id: 'mine', landed_commit: '--all' })).toThrow('commit hash')
 })
+
+test('rejects questions the user could not answer clearly', () => {
+  const ask = (input: Record<string, unknown>) => () => projectToolCall('anvil_ask_user', { title: 'Which one?', ...input })
+  expect(ask({ options: [{ label: 'Only' }] })).toThrow('2 to 6')
+  expect(ask({ options: [{ label: 'Same' }, { label: 'Same' }] })).toThrow('different label')
+  expect(ask({ options: [{ label: 'A' }, { label: 'B' }], recommended: 3 })).toThrow('recommended')
+  expect(ask({ recommended: 1 })).toThrow('recommended')
+  expect(ask({ title: ' ' })).toThrow('title')
+})

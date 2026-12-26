@@ -495,6 +495,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       restore: (input: IpcRequests['tasks:restore']): Promise<Task> => invoke('tasks:restore', input),
       settle: (taskId: string): Promise<Task> => invoke('tasks:settle', taskId),
       updateBudget: (input: IpcRequests['tasks:updateBudget']): Promise<Task> => invoke('tasks:updateBudget', input),
+      dismissQuestion: (input: IpcRequests['tasks:dismissQuestion']): Promise<Task> => invoke('tasks:dismissQuestion', input),
       updateSessionNotes: (input: IpcRequests['tasks:updateSessionNotes']): Promise<Task> => invoke('tasks:updateSessionNotes', input),
       unarchive: (taskId: string): Promise<Task> => invoke('tasks:unarchive', taskId),
       viewing: (input: IpcRequests['tasks:viewing']): Promise<void> => invoke('tasks:viewing', input),

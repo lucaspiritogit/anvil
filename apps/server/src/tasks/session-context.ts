@@ -1,6 +1,6 @@
 import { formatMemory, appendQuote } from '@anvil/protocol/session-memory'
 import type { Project, Task, TaskEvent } from '@anvil/protocol/types'
-import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
+import { MAX_SESSION_NOTES_LENGTH, openSessionQuestions } from '@anvil/protocol/task-sessions'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { ORCHESTRATOR_BRIEFING_BUDGET, orchestratorSession } from '../orchestration/orchestrator-context'
 import { boundary } from '../orchestration/verbatim'
@@ -189,10 +189,14 @@ export function sessionTurn(
 ): SessionTurn {
   const events = store.readConversation(task.id, SESSION_HISTORY_EVENTS)
   const complete = events.length < SESSION_HISTORY_EVENTS
-  const tasks = sessionTaskLines(
-    store.getTasks(task.workspaceId).filter((child) => child.parentTaskId === task.id),
-    store.getProjects(task.workspaceId), store
-  )
+  const questions = openSessionQuestions(task)
+  const tasks = [
+    ...sessionTaskLines(
+      store.getTasks(task.workspaceId).filter((child) => child.parentTaskId === task.id),
+      store.getProjects(task.workspaceId), store
+    ),
+    ...(questions.length ? ['', '## Your questions still waiting for the user', ...questions.map((question) => `- ${JSON.stringify(question.title)}`)] : [])
+  ]
   const earlier = complete ? [] : sessionExchanges(task, store.readEarlierSessionMessages(task.id, events[0].sequence), true)
   const exchanges = [...earlier, ...sessionExchanges(task, events, complete)]
   const inherited = task.origin ? store.getConversationState(task.id).handoff : undefined

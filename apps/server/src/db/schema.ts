@@ -174,6 +174,7 @@ export const tasks = sqliteTable(
     sessionId: text('session_id'),
     origin: text('conversation_origin', { mode: 'json' }).$type<import('@anvil/protocol/types').ConversationOrigin>(),
     sessionNotes: text('session_notes'),
+    sessionQuestions: text('session_questions', { mode: 'json' }).$type<import('@anvil/protocol/task-sessions').SessionQuestion[]>(),
     sessionTurns: integer('session_turns').notNull().default(0)
   },
   (table) => [

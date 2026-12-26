@@ -12,7 +12,8 @@ import { activityLabel, FinishWaitingButton, TaskActivity } from './TaskActivity
 import { FOLLOW_THRESHOLD, atBottom, followReceived, followScrolled, initialFollow, jumpLabel, pauseFollow, resumeFollow } from './output-follow'
 import { factoryMessage } from '@anvil/protocol/factories'
 import { SessionRunCard } from './SessionRunCard'
-import { sessionConversation } from './session-conversation'
+import { sessionConversation, sessionReplyMarks } from './session-conversation'
+import { SessionPills } from './SessionPills'
 import { FactoryGate } from './FactoryGate'
 import { sessionRunPositions, sessionRunState } from './session-runs'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
@@ -54,6 +55,7 @@ interface TaskOutputProps {
   visible: boolean
   presentation: ReturnType<typeof taskIssuePresentation>
   onOpenChanges?: () => void
+  onOpenRequest?: (requestId: string) => void
   crew?: CrewOutputFilter
   plan?: OutputPlan | null
   /** Shown inside another surface, such as a dialog: no tab panel id and no worker picker. */
@@ -73,13 +75,13 @@ export interface CrewOutputFilter {
   onChange: (workerId: string | null) => void
 }
 
-export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, crew, plan, embedded, bottomInset }: TaskOutputProps): JSX.Element {
+export const TaskOutput = memo(function TaskOutput({ task, visible, presentation, onOpenChanges, onOpenRequest, crew, plan, embedded, bottomInset }: TaskOutputProps): JSX.Element {
   const frozenEvents = useRef<TaskEvent[] | undefined>(undefined)
   const events = useStore(useCallback((state) => visible ? state.eventsByTask[task.id] : frozenEvents.current, [task.id, visible]))
   useLayoutEffect(() => {
     if (visible) frozenEvents.current = events
   }, [events, visible])
-  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} crew={crew} plan={plan} embedded={embedded} bottomInset={bottomInset} />
+  return <TaskOutputHistory task={task} visible={visible} presentation={presentation} events={events} onOpenChanges={onOpenChanges} onOpenRequest={onOpenRequest} crew={crew} plan={plan} embedded={embedded} bottomInset={bottomInset} />
 }, (previous, next) => previous.task.id === next.task.id && !previous.visible && !next.visible || sameProps(previous, next))
 
 function sameProps(previous: TaskOutputProps, next: TaskOutputProps): boolean {
@@ -102,7 +104,7 @@ function storedOutputDetails(): { edits: boolean; results: boolean } {
   }
 }
 
-function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, crew, plan, embedded, bottomInset = 0 }: {
+function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges, onOpenRequest, crew, plan, embedded, bottomInset = 0 }: {
   plan?: OutputPlan | null
   bottomInset?: number
   task: Task
@@ -110,6 +112,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   presentation: ReturnType<typeof taskIssuePresentation>
   events: TaskEvent[] | undefined
   onOpenChanges?: () => void
+  onOpenRequest?: (requestId: string) => void
   crew?: CrewOutputFilter
   embedded?: boolean
 }): JSX.Element {
@@ -270,6 +273,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const showRuns = !embedded && !filtering && history?.loaded
   const runs = useMemo(() => showRuns && tasks && history ? sessionRunPositions(task.id, tasks, items, history, events) : null,
     [showRuns, task.id, tasks, items, history, events])
+  const replyMarks = useMemo(() => showRuns && tasks && events && history ? sessionReplyMarks(events, task, tasks, history) : null, [showRuns, tasks, events, history, task])
   const unfolded = useMemo(() => {
     const fold = items.find((item) => item.type === 'fold' && item.key === folding)
     return new Set(fold?.type === 'fold' ? fold.rows.map(rowId) : [])
@@ -837,6 +841,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
                     {!conversation && history?.followingLatest !== false && <TaskActivity task={task} presentation={presentation} event={history?.followingLatest ? events?.at(-1) : undefined}
                       steps={turn.steps.length} partial={!!history?.hasOlder} plan={plan} connected={chained} />}
                   </div>}
+                  {entry?.type === 'row' && replyMarks?.has(entry.key) && onOpenRequest && <SessionPills session={task} marks={replyMarks.get(entry.key)!} onOpen={onOpenRequest} />}
                   {runs?.get(item.index)?.map(run => <SessionRunCard key={run.id} task={run} />)}
                 </div>
               })}

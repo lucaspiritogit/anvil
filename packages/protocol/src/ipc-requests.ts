@@ -117,7 +117,7 @@ export interface IpcRequests {
   'factories:edit': { files: import('./factories').FactoryFiles; changes: import('./factories').FactoryEdit[] }
   'factories:delete': import('./factories').FactoryVersion
   'crews:skills': undefined
-  'tasks:steer': import('./factories').SessionRouting & { sourceTaskId?: string; runTarget?: { parentTaskId: string; stage: string; sessionId: string }; retryStage?: { stage: string; endedAt?: number }; gateOpenedAt?: number; gateDecision?: import('./factories').GateDecision; taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
+  'tasks:steer': import('./factories').SessionRouting & { questionId?: string; sourceTaskId?: string; runTarget?: { parentTaskId: string; stage: string; sessionId: string }; retryStage?: { stage: string; endedAt?: number }; gateOpenedAt?: number; gateDecision?: import('./factories').GateDecision; taskId: string; message: string; mode?: TaskSteerMode; model?: string; reasoningEffort?: string; media?: string[]; attachments?: TaskFileAttachment[]; targets?: string[] }
   'tasks:queue:remove': { taskId: string; id: string }
   'tasks:queue:edit': { taskId: string; id: string; message: string }
   'tasks:queue:steer': { taskId: string; id: string }
@@ -132,6 +132,7 @@ export interface IpcRequests {
   'tasks:restore': { taskId: string; checkpointId: string; mode: 'conversation' | 'files' | 'both' }
   'tasks:settle': string
   'tasks:updateBudget': { taskId: string; budget: import('./budget').RunBudgetSettings }
+  'tasks:dismissQuestion': { taskId: string; questionId: string }
   'tasks:updateSessionNotes': { taskId: string; previousNotes: string; notes: string }
   'tasks:unarchive': string
   'tasks:viewing': { clientId: string; taskId: string; open: boolean }

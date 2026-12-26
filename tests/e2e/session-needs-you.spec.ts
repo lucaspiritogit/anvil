@@ -18,6 +18,14 @@ async function patch(page: Page, id: string, change: Partial<Task>): Promise<voi
   }, { id, change })
 }
 
+async function publish(page: Page, id: string, change: Partial<Task>): Promise<void> {
+  await page.evaluate(async ({ id, change }) => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    const task = useStore.getState().tasks.find((entry) => entry.id === id)!
+    window.dispatchEvent(new CustomEvent('fixture:task-updated', { detail: { ...task, ...change } }))
+  }, { id, change })
+}
+
 async function openWithReady(page: Page, query = ''): Promise<void> {
   await page.goto(url + query)
   await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
@@ -241,4 +249,66 @@ test('a question moves ahead of a ready task unless it is being reviewed', async
   await expect(card(page)).toContainText('Needs you 2 of 2')
   await expect(card(page)).toContainText('Ready to ship')
   await expect(changes(page)).toBeVisible()
+})
+
+const decision = {
+  id: 'db', title: 'Which database should the cache use?', context: 'Both pass the **same** tests.', askedAt: 1, recommended: 0, taskId: 'running',
+  options: [{ label: 'SQLite', description: 'No server to run' }, { label: 'Postgres' }]
+}
+const answerForm = (page: Page) => page.getByRole('form', { name: 'Answer question' })
+const pills = (page: Page) => page.getByRole('list', { name: 'Status of this update' })
+
+test('answers a session question by option or in words, and dismisses one', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  await publish(page, 'session-roadmap', { sessionQuestions: [decision, { id: 'name', title: 'What should it be called?', askedAt: 2 }, { id: 'old', title: 'Keep the old cache?', askedAt: 3 }] })
+  await expect(card(page)).toContainText('Needs you 1 of 3')
+  await expect(card(page).getByRole('listitem').first()).toContainText('Recommended')
+  await expect(answerForm(page).getByRole('textbox')).toHaveAttribute('placeholder', 'Or type your own answer…')
+  await page.screenshot({ path: info.outputPath('decision.png') })
+  await card(page).getByRole('button', { name: /SQLite/ }).click()
+  await expect.poll(() => sent(page)).toEqual([{ taskId: 'session-roadmap', message: 'SQLite', questionId: 'db' }])
+  await expect(card(page)).toContainText('What should it be called?')
+  await answerForm(page).getByRole('textbox').fill('Fern')
+  await answerForm(page).getByRole('textbox').press('Enter')
+  await expect.poll(async () => (await sent(page)).at(-1)).toMatchObject({ taskId: 'session-roadmap', message: 'Fern', questionId: 'name' })
+  await expect(card(page)).toContainText('Keep the old cache?')
+  await card(page).getByRole('button', { name: 'Dismiss' }).click()
+  await expect(card(page)).toHaveCount(0)
+  await expect(sessionInput(page)).toBeVisible()
+})
+
+test('a failed answer keeps the question open', async ({ page }) => {
+  await open(page, '&steerFailure')
+  await patch(page, 'session-roadmap', { sessionQuestions: [decision] })
+  await card(page).getByRole('button', { name: /Postgres/ }).click()
+  await expect(card(page).getByRole('alert')).toContainText('The agent rejected steering')
+  await expect(card(page)).toContainText('Which database')
+})
+
+test('old messages show what happened to their tasks and questions', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await openWithReady(page)
+  await page.evaluate(async () => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    const ts = Date.now()
+    const base = { taskId: 'session-roadmap', ts }
+    useStore.getState().applyEvents([
+      { ...base, id: 'notice', sequence: 9001, stream: 'system', kind: 'delivery', category: 'system', text: 'Anvil (task update):\nTask "Review sidebar changes" (task review) ended. Its report:\nDone' },
+      { ...base, id: 'report', sequence: 9002, ts: ts + 10, stream: 'stdout', kind: 'output', category: 'message', text: 'The sidebar is ready. One choice is open.' }
+    ])
+  })
+  await patch(page, 'session-roadmap', { sessionQuestions: [{ ...decision, askedAt: Date.now() }] })
+  await expect(pills(page)).toContainText('Ready for review')
+  await expect(pills(page)).toContainText('Needs your answer')
+  await card(page).getByRole('button', { name: 'Close requests' }).click()
+  await pills(page).getByRole('button', { name: /Review sidebar changes/ }).click()
+  await expect(card(page)).toContainText('Ready to ship')
+  await page.screenshot({ path: info.outputPath('pills.png') })
+  await patch(page, 'review', { deliveryStatus: 'approved' })
+  await patch(page, 'session-roadmap', { sessionQuestions: [{ ...decision, askedAt: Date.now(), closedAt: Date.now(), answer: 'SQLite' }] })
+  await expect(pills(page)).toContainText('Shipped')
+  await expect(pills(page)).toContainText('SQLite')
+  await expect(pills(page).getByRole('button')).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('settled.png') })
 })

@@ -219,6 +219,17 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     send('task:updated', task)
     return task
   })
+  ipc.handle('tasks:dismissQuestion', ({ taskId, questionId }): Task => {
+    const task = store.getTask(taskId)
+    const question = task?.sessionQuestions?.find((entry) => entry.id === questionId)
+    if (!task || !question) throw new Error('Question not found')
+    if (question.closedAt !== undefined) return task
+    const updated = store.updateTask(taskId, {
+      sessionQuestions: task.sessionQuestions!.map((entry) => entry.id === questionId ? { ...entry, closedAt: Date.now() } : entry)
+    })!
+    send('task:updated', updated)
+    return updated
+  })
   ipc.handle('tasks:updateSessionNotes', ({ taskId, previousNotes, notes }): Task => {
     const task = store.getTask(taskId)
     if (!task || task.workspaceId !== store.getActiveWorkspace().id || task.kind !== 'session') throw new Error('Session not found')

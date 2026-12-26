@@ -2,6 +2,24 @@ import type { Task } from './types'
 
 export const SESSION_PREVIEW_LENGTH = 200
 export const MAX_SESSION_NOTES_LENGTH = 4000
+export const MAX_OPEN_SESSION_QUESTIONS = 10
+export const MAX_SESSION_QUESTIONS = 50
+
+export interface SessionQuestion {
+  id: string
+  title: string
+  context?: string
+  options?: { label: string; description?: string }[]
+  recommended?: number
+  taskId?: string
+  askedAt: number
+  closedAt?: number
+  answer?: string
+}
+
+export function openSessionQuestions(task: Pick<Task, 'sessionQuestions'>): SessionQuestion[] {
+  return (task.sessionQuestions ?? []).filter((question) => question.closedAt === undefined)
+}
 
 export function isSessionTask(task: Pick<Task, 'kind'>): boolean {
   return task.kind === 'session'
@@ -36,7 +54,9 @@ export function sessionPreview(message: string | null | undefined): string | und
   return line.length > SESSION_PREVIEW_LENGTH ? `${line.slice(0, SESSION_PREVIEW_LENGTH - 1).trimEnd()}…` : line
 }
 
-export function sessionAsksQuestion(task: Pick<Task, 'lastMessage'>): boolean {
+export function sessionAsksQuestion(task: Pick<Task, 'lastMessage' | 'sessionQuestions' | 'endedAt'>): boolean {
+  if (openSessionQuestions(task).length) return true
+  if (task.sessionQuestions?.some((question) => question.closedAt! >= (task.endedAt ?? 0))) return false
   const message = task.lastMessage?.trim()
   if (!message?.endsWith('?')) return false
   return !/^(?:(?:hello|hi|hey)[!,. ]+)?(?:how can i help(?: you)?(?: today)?|what can i help you with|what would you like to work on(?: today)?)\?$/i.test(message)

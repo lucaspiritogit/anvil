@@ -294,6 +294,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const [reviewId, setReviewId] = useState<string>()
   const reviewed = useStore((s) => reviewId ? s.tasks.find((entry) => entry.id === reviewId && entry.parentTaskId === task.id
     && entry.deliveryStatus === 'reviewable' && entry.settledAt === undefined) : undefined)
+  const [requested, setRequested] = useState<{ id: string }>()
+  const openRequest = useCallback((id: string) => setRequested({ id }), [])
   const closeReview = useCallback(() => setReviewId(undefined), [])
   useEscape(Boolean(reviewed), closeReview)
   const split = wide && showsDiff && !paneHidden && !reviewed
@@ -433,7 +435,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         {!split && changesSection}
 
         <ChatBrowser.Provider value={{ taskId: task.id, show: () => browser.setShown(true) }}>
-          <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output' && (!reviewed || reviewBeside)} presentation={presentation} onOpenChanges={openChanges}
+          <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output' && (!reviewed || reviewBeside)} presentation={presentation} onOpenChanges={openChanges} onOpenRequest={openRequest}
             crew={outputCrew} plan={plan} bottomInset={floating ? composerHeight : 0} />
         </ChatBrowser.Provider>
 
@@ -446,7 +448,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       {showComposer ? <div ref={composerRef} className={cn('pointer-events-none z-20',
         floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}>
         {session
-          ? <SessionComposer key={`composer-${task.id}`} {...composerProps} reviewing={reviewed?.id} onReview={(id) => { setReviewId(id); if (id) setActivePanel('output') }} />
+          ? <SessionComposer key={`composer-${task.id}`} {...composerProps} requested={requested} reviewing={reviewed?.id} onReview={(id) => { setReviewId(id); if (id) setActivePanel('output') }} />
           : <TaskSteeringComposer key={`composer-${task.id}`} {...composerProps} workers={crewTask ? crew.snapshot?.workers : undefined} />}
       </div> : <ArchivedNotice key={task.id} taskId={task.id} session={session} />}
       </div>

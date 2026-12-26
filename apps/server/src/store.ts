@@ -227,6 +227,7 @@ function toTask(row: TaskRow): Task {
     ...(row.sessionId === null ? {} : { sessionId: row.sessionId }),
     ...(row.origin ? { origin: row.origin } : {}),
     ...(row.sessionNotes === null ? {} : { sessionNotes: row.sessionNotes }),
+    ...(row.sessionQuestions?.length ? { sessionQuestions: row.sessionQuestions } : {}),
     ...(row.sessionTurns ? { sessionTurns: row.sessionTurns } : {})
   }
 }
@@ -379,6 +380,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     sessionId: task.sessionId ?? null,
     origin: task.origin ?? null,
     sessionNotes: task.sessionNotes ?? null,
+    sessionQuestions: task.sessionQuestions?.length ? task.sessionQuestions : null,
     sessionTurns: task.sessionTurns ?? 0,
     promptQueue: task.promptQueue?.length ? task.promptQueue : null
   }

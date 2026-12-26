@@ -14,6 +14,41 @@ function isPayload(text: string) {
   }
 }
 
+export interface ReplyMarks {
+  questionIds: string[]
+  taskIds: string[]
+}
+
+export function sessionReplyMarks(events: readonly TaskEvent[], session: Pick<Task, 'id' | 'sessionQuestions'>, tasks: readonly Pick<Task, 'id' | 'parentTaskId' | 'title'>[], history: { hasOlder: boolean; hasNewer: boolean }) {
+  const marks = new Map<string, ReplyMarks>()
+  const children = new Set(tasks.filter((task) => task.parentTaskId === session.id).map((task) => task.id))
+  const questions = (session.sessionQuestions ?? []).filter((question) =>
+    !(history.hasOlder && question.askedAt < (events[0]?.ts ?? 0)) && !(history.hasNewer && question.askedAt > (events.at(-1)?.ts ?? 0)))
+  const replies = new Set(sessionConversation(events, session.id, tasks).filter((event) => event.kind === 'output').map((event) => event.id))
+  let taskIds = new Set<string>()
+  let asked = 0
+  let reply: string | undefined
+  const close = (until: number): void => {
+    if (!reply) return
+    const from = asked
+    while (asked < questions.length && questions[asked].askedAt <= until) asked++
+    const questionIds = questions.slice(from, asked).map((question) => question.id)
+    if (questionIds.length || taskIds.size) marks.set(reply, { questionIds, taskIds: [...taskIds] })
+    taskIds = new Set()
+    reply = undefined
+  }
+  for (const event of events) {
+    if (event.workerId) continue
+    if (replies.has(event.id)) reply = event.id
+    if (event.kind !== 'delivery') continue
+    close(event.ts)
+    if (!event.text.startsWith('Anvil (task update):\n')) continue
+    for (const [, id] of event.text.matchAll(/\(task ([\w-]+)\) ended\. Its report:/g)) if (children.has(id)) taskIds.add(id)
+  }
+  close(Infinity)
+  return marks
+}
+
 export function sessionConversation(events: readonly TaskEvent[], sessionId: string, tasks: readonly Pick<Task, 'id' | 'parentTaskId' | 'title'>[]) {
   const titles = new Map(tasks.filter(task => task.parentTaskId === sessionId).map(task => [task.id, task.title]))
   const messages: TaskEvent[] = []

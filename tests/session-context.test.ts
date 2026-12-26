@@ -209,7 +209,7 @@ function fixture() {
     const tools = createProjectToolHandler({
       steerWorker,
       markShipped: async () => { throw new Error('Not used') },
-      onNotesChanged: (task) => updates('task:updated', task),
+      onSessionChanged: (task) => updates('task:updated', task),
       store, invoke: (channel, input) => registry.invoke(channel as never, input as never), initRepository: async () => {}, recordSystemEvent: events.recordSystemEvent
     })
     const recovery = createDurableResume({
@@ -268,6 +268,7 @@ function fixture() {
     },
     context: (taskId: string, contextUsed: number | null, contextSize: number | null = 200_000) => live.agents.emit('context', { taskId, contextUsed, contextSize }),
     notes: (taskId: string, notes: string) => live.tools(taskId, projectToolCall('anvil_write_notes', { notes })),
+    ask: (taskId: string, input: Record<string, unknown>) => live.tools(taskId, projectToolCall('anvil_ask_user', input)),
     report: (taskId: string, childId: string) => live.tools(taskId, projectToolCall('anvil_get_task_report', { task_id: childId })),
     refreshes: (taskId: string) => live.store.readEvents(taskId).filter((event) => event.text === SESSION_CONTEXT_REFRESHED).length
   }
@@ -608,7 +609,7 @@ test('offers the notes and report tools only to sessions', async () => {
   }
   expect((await tools('task')).names).toStrictEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task'])
   const session = await tools('session')
-  expect(session.names).toStrictEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task', 'anvil_write_notes', 'anvil_get_task_report', 'anvil_steer_task', 'anvil_mark_task_shipped'])
+  expect(session.names).toStrictEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task', 'anvil_write_notes', 'anvil_get_task_report', 'anvil_steer_task', 'anvil_mark_task_shipped', 'anvil_ask_user'])
   await session.client.callTool({ name: 'anvil_write_notes', arguments: { notes: '- Keep this.' } })
   expect(handle).toHaveBeenCalledWith('session', { name: 'anvil_write_notes', notes: '- Keep this.' })
 })
@@ -1091,4 +1092,36 @@ test('session budget holds and coalesces automatic reports until a limit change 
   expect(turn.prompt).toContain('Parser done.')
   expect(turn.prompt).toContain('Renderer done.')
   expect(f.store.getTask(session.id)?.promptQueue ?? []).toHaveLength(0)
+})
+
+test('asks the user a structured question and sends the answer back as their message', async () => {
+  const f = fixture()
+  const session = await f.session('Plan the release', 'Which database?')
+  const other = await f.session('Another session', 'Ready.')
+  const foreign = await f.start({ parentTaskId: other.id, prompt: 'Unrelated' })
+  const ask = (input: Record<string, unknown>) => f.ask(session.id, input)
+  const questions = () => f.store.getTask(session.id)!.sessionQuestions!
+  await expect(ask({ title: 'Which database?', options: [{ label: 'SQLite' }, { label: 'Postgres', description: 'Needs a server' }], recommended: 1 }))
+    .resolves.toMatchObject({ status: 'waiting_for_user' })
+  await ask({ title: 'Ship on Friday?' })
+  await expect(ask({ title: 'Ship on Friday?' })).rejects.toThrow('already waiting')
+  await expect(ask({ title: 'Foreign', task_id: foreign.id })).rejects.toThrow('Task not found')
+  const [database, friday] = questions()
+  expect(database).toMatchObject({ options: [{ label: 'SQLite' }, { label: 'Postgres', description: 'Needs a server' }], recommended: 0 })
+  expect(f.updates).toHaveBeenCalledWith('task:updated', expect.objectContaining({ id: session.id, sessionQuestions: questions() }))
+
+  const answer = (questionId: string, message: string) => f.registry.invoke('tasks:steer', { taskId: session.id, message, questionId } as never)
+  const start = vi.spyOn(f.agents, 'start').mockImplementation(() => { throw new Error('Provider unavailable') })
+  await expect(answer(database.id, 'SQLite')).rejects.toThrow('Provider unavailable')
+  expect(questions()[0].closedAt).toBeUndefined()
+  expect(questions()[0].answer).toBeUndefined()
+  start.mockRestore()
+  await answer(database.id, ' SQLite ')
+  expect(questions()[0]).toMatchObject({ answer: 'SQLite', closedAt: expect.any(Number) })
+  expect(f.agents.starts.at(-1).prompt).toContain('Answer to “Which database?”:\nSQLite')
+  await expect(answer(database.id, 'Postgres')).rejects.toThrow('already answered')
+
+  await f.registry.invoke('tasks:dismissQuestion', { taskId: session.id, questionId: friday.id } as never)
+  expect(questions()[1].closedAt).toEqual(expect.any(Number))
+  expect(questions()[1].answer).toBeUndefined()
 })

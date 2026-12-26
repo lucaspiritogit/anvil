@@ -174,7 +174,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
       if (result.status === 'shipped') reportLanded(result.landed)
       return result
     },
-    onNotesChanged: (task) => broadcast('task:updated', task),
+    onSessionChanged: (task) => broadcast('task:updated', task),
     recordSystemEvent: (taskId, text) => taskEvents.recordSystemEvent(taskId, text)
   }), (taskId) => {
     const task = store.getTask(taskId)
