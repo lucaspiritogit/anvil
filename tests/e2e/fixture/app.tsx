@@ -357,7 +357,7 @@ declare global {
       reconnects: number
       unreachable: string[]
       release: () => void
-      machineStarts: Array<{ machineId: string; workspaceId: string; prompt: string }>
+      machineStarts: Array<{ machineId: string; workspaceId: string; prompt: string; factoryId?: string }>
     }
     terminalTest: {
       creates: Array<{ input: IpcRequests['terminals:create']; sessionId: string }>
@@ -600,6 +600,7 @@ window.anvil = {
   workflows: { list: async () => ({ selected: 'agent', options: [] }) },
   factories: {
     list: async () => ({ items: [{ id: 'builder', name: 'Builder', stages: 1 }], root: '/factories', active: 'builder' }),
+    listOnMachine: async () => ({ items: [{ id: 'machine-review', name: 'Machine review', stages: 2 }], root: '/factories', active: null }),
     get: async id => ({
       id, name: 'Builder', revision: '1', errors: [], files: { 'factory.yaml': 'name: Builder' },
       blueprint: { worker: 'builder', start: { to: 'work' }, stages: { work: { worker: 'builder', prompt: 'Build it.', to: 'end' } } }
@@ -1148,7 +1149,7 @@ window.anvil = {
     issues: async (taskId: string): Promise<TaskIssueSnapshot | null> => issueSnapshots[taskId] ?? null,
     list: async () => tasks.filter((task) => task.workspaceId === selectedWorkspace),
     startOnMachine: async (machineId: string, workspaceId: string, input: IpcRequests['tasks:start']) => {
-      window.desktopServerTest.machineStarts.push({ machineId, workspaceId, prompt: input.prompt })
+      window.desktopServerTest.machineStarts.push({ machineId, workspaceId, prompt: input.prompt, ...(input.factoryId ? { factoryId: input.factoryId } : {}) })
       const task = await window.anvil.tasks.start(input)
       return { ...task, machineId }
     },

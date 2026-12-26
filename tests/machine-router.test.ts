@@ -151,6 +151,22 @@ test('port controls target the session machine', async () => {
   expect(api.ports.machine('task-1')).toBe(OTHER_ID)
 })
 
+test('factories come from the chosen machine and its own workspace', async () => {
+  const { api } = await apiWithMachines()
+  const requests: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const { channel, input } = JSON.parse(init.body as string) as Call
+    requests.push([url, channel, input])
+    return Response.json(channel === 'workspaces:snapshot' ? { workspace: { id: 'remote-ws' }, tasks: [] } : { items: [], root: '/factories' })
+  })
+  await api.factories.listOnMachine(LOCAL_ID)
+  const rpc = `anvil://app/machines/${LOCAL_ID}/rpc`
+  expect(requests.filter((request) => (request as string[])[1] !== 'tasks:list')).toEqual([
+    [rpc, 'workspaces:snapshot', undefined],
+    [rpc, 'factories:list', 'remote-ws']
+  ])
+})
+
 test('a session on this computer reports local ports', async () => {
   const { api } = await apiWithMachines()
   await api.tasks.startOnMachine(LOCAL_ID, 'ws', { agentId: 'claude', prompt: 'hi' } as never)

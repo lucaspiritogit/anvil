@@ -20,10 +20,11 @@ export function factoryOptionDescription(item: FactoryLibrary['items'][number], 
   return [summary, stages, active ? 'workspace default' : undefined].filter(Boolean).join(' · ')
 }
 
-export function useComposerMode({ session, enabled, disabled, child = false }: {
+export function useComposerMode({ session, enabled, disabled, machineId, child = false }: {
   session: boolean
   enabled: boolean
   disabled: boolean
+  machineId?: string | null
   child?: boolean
 }) {
   const workspaceId = useStore(state => state.activeWorkspaceId)
@@ -32,10 +33,13 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
   const [library, setLibrary] = useState<FactoryLibrary>()
   const [error, setError] = useState<string>()
   const [revision, setRevision] = useState(0)
-  useEffect(() => enabled ? window.anvil.factories?.onChanged(() => setRevision(value => value + 1)) : undefined, [enabled])
+  useEffect(() => enabled ? window.anvil.factories?.onChanged(() => setRevision(value => value + 1), machineId ?? undefined) : undefined, [enabled, machineId])
   useEffect(() => {
     select('auto')
-  }, [workspaceId, session])
+  }, [workspaceId, session, machineId])
+  useEffect(() => {
+    setLibrary(undefined)
+  }, [machineId])
   useEffect(() => {
     if (!enabled) {
       setLibrary(undefined)
@@ -46,7 +50,8 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
     if (!enabled || !workspaceId || libraryOpen || !window.anvil.factories) return
     let current = true
     setError(undefined)
-    window.anvil.factories.list(workspaceId).then(result => {
+    const request = machineId ? window.anvil.factories.listOnMachine(machineId) : window.anvil.factories.list(workspaceId)
+    request.then(result => {
       if (current) setLibrary(result)
     }, failure => {
       if (!current) return
@@ -54,7 +59,7 @@ export function useComposerMode({ session, enabled, disabled, child = false }: {
       setError(failure instanceof Error ? failure.message : String(failure))
     })
     return () => { current = false }
-  }, [workspaceId, enabled, libraryOpen, revision])
+  }, [workspaceId, enabled, machineId, libraryOpen, revision])
 
   const active = library?.items.find(item => item.id === library.active)
   const delegation = active && !active.error ? ` Fall back to ${active.name}.` : ''

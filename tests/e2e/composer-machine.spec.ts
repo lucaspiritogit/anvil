@@ -85,6 +85,34 @@ test('choosing this computer while the home server is remote starts the session 
   await expect.poll(() => page.evaluate(() => window.desktopServerTest.machineStarts.map((start) => start.machineId))).toEqual([localId])
 })
 
+test('a session on another machine offers the factories of that machine', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('fixture:desktop-server-target', JSON.stringify({ mode: 'remote', url: 'https://home.example' }))
+  })
+  await page.goto(`${fixture}?electron`)
+  const trigger = page.getByRole('button', { name: 'Machine', exact: true })
+  const chooseMachine = async (name: RegExp): Promise<void> => {
+    await trigger.click()
+    await page.getByRole('dialog', { name: 'Choose machine' }).getByRole('list', { name: 'Machines' }).getByRole('button', { name }).click()
+  }
+  const composer = page.getByRole('form', { name: 'Start a task' })
+  const mode = composer.getByRole('combobox', { name: 'Message mode' })
+  await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'codex')
+  await composer.getByRole('radio', { name: 'Session' }).click()
+  await mode.click()
+  await page.getByRole('option', { name: /^Builder/ }).click()
+  await expect(mode).toContainText('Builder')
+
+  await chooseMachine(/This computer/)
+  await expect(mode).toContainText('Auto')
+  await mode.click()
+  await expect(page.getByRole('option', { name: /^Builder/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /^Machine review/ }).click()
+  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Run here')
+  await composer.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.desktopServerTest.machineStarts.map((start) => start.factoryId))).toEqual(['machine-review'])
+})
+
 test('board cards identify the execution computer for active and archived tasks', async ({ page }) => {
   await page.goto(`${fixture}?electron&machineNames`)
   await page.getByRole('button', { name: 'Board', exact: true }).click()

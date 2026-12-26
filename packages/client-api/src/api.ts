@@ -447,6 +447,11 @@ export function createAnvilApi(url: string, host: ClientHost) {
     },
     factories: {
       list: (workspaceId: string): Promise<FactoryLibrary> => invoke('factories:list', workspaceId),
+      listOnMachine: async (machineId: string): Promise<FactoryLibrary> => {
+        const remote = router.clientFor(machineId)
+        const { workspace } = await remote.invoke<'workspaces:snapshot', WorkspaceSnapshot>('workspaces:snapshot')
+        return remote.invoke('factories:list', workspace.id)
+      },
       get: (id: string): Promise<FactoryDocument> => invoke('factories:get', { id }),
       create: (input: FactoryCreation): Promise<FactoryDocument> => invoke('factories:create', input),
       select: (workspaceId: string, source: FactoryVersion): Promise<void> => invoke('factories:select', { workspaceId, ...source }),
@@ -457,7 +462,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       install: (files: FactoryFiles): Promise<FactoryDocument> => invoke('factories:install', { files }),
       edit: (files: FactoryFiles, changes: FactoryEdit[]): Promise<FactoryProposal> => invoke('factories:edit', { files, changes }),
       delete: (source: FactoryVersion): Promise<void> => invoke('factories:delete', source),
-      onChanged: (handler: (change: FactoryChanged) => void): (() => void) => subscribe('factories:changed', handler)
+      onChanged: (handler: (change: FactoryChanged) => void, machineId?: string): (() => void) =>
+        machineId ? router.clientFor(machineId).subscribe('factories:changed', handler) : subscribe('factories:changed', handler)
     },
     workflows: {
       list: (workspaceId: string): Promise<WorkflowOptions> => invoke('workflows:list', workspaceId)

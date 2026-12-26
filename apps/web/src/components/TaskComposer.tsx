@@ -150,7 +150,7 @@ function TaskComposerDraft({ projectId, workspaceId, draftKey }: { projectId: st
   const crewUnavailable = session ? 'Sessions start their own crews' : !projectId ? 'Crews need a project' : !isolated && gitStatus?.isRepository === false ? 'Crews need a Git repository' : agent && !agentCapabilities(agent).crew ? `${agent.label} cannot run in a crew` : undefined
   const builderSeat: CrewSeat = { agentId, ...(model.trim() ? { model: model.trim() } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }
   const { crew, seat: primary, configured, prompt: crewPrompt } = resolveCrewRequest({ prompt, selection, seat: builderSeat, defaults: crewDefaults, unavailable: crewUnavailable })
-  const mode = useComposerMode({ session, enabled: !machineId && !crew && !localOnly, disabled: busy })
+  const mode = useComposerMode({ session, enabled: !crew && !localOnly, disabled: busy, machineId })
   const modelPickerShown = primary === builderSeat
   const [modelOpenRequest, setModelOpenRequest] = useState(0)
   const slashSettings: SlashSetting[] = [
