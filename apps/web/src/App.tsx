@@ -320,6 +320,7 @@ export function App(): JSX.Element {
     const offSessionNotifications = useStore.subscribe(notifySessionRuns)
     const offUpdate = window.anvil.tasks.onUpdated(applyTaskUpdate)
     const offRewind = window.anvil.tasks.onRewound(({ taskId }) => useStore.getState().reloadTaskHistory(taskId))
+    const offMachineTasks = window.anvil.tasks.onMachineTasks(useStore.getState().applyMachineTasks)
     const offDelete = window.anvil.tasks.onDeleted(applyTaskDeleted)
     const offResultNotice = window.anvil.taskResultNotices.onChanged(applyTaskResultNoticeChange)
     return () => {
@@ -328,6 +329,7 @@ export function App(): JSX.Element {
       offUpdate()
       offRewind()
       offSessionNotifications()
+      offMachineTasks()
       offDelete()
       offResultNotice()
     }

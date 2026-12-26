@@ -12,8 +12,8 @@ import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import { canSettleTask, isTaskShipped } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
-import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
-import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
+import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
+import { serverAddress } from '@anvil/protocol/server-address'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import { useStore } from '../../../apps/web/src/state/store'
 import '../../../apps/web/src/styles.css'
@@ -364,12 +364,7 @@ declare global {
       failNextRebind: boolean
     }
     desktopServerTest: {
-      calls: ServerTarget[]
-      failNext: boolean
-      holdNext: boolean
-      reconnects: number
       unreachable: string[]
-      release: () => void
       machineStarts: Array<{ machineId: string; workspaceId: string; prompt: string; factoryId?: string }>
     }
     terminalTest: {
@@ -515,27 +510,11 @@ let connectionStatus: ConnectionsStatus = {
   pending: false
 }
 window.connectionsTest = { calls: [], failNextRequest: false, failNextRebind: false }
-let releaseDesktopServer: (() => void) | undefined
 window.desktopServerTest = {
-  calls: [],
-  failNext: false,
-  holdNext: false,
-  reconnects: 0,
   unreachable: JSON.parse(localStorage.getItem('fixture:desktop-unreachable') ?? '[]'),
-  machineStarts: [],
-  release: () => {
-    if (!releaseDesktopServer) throw new Error('No desktop server request is pending')
-    const release = releaseDesktopServer
-    releaseDesktopServer = undefined
-    release()
-  }
+  machineStarts: []
 }
-const savedDesktopTarget = JSON.parse(localStorage.getItem('fixture:desktop-server-target') ?? 'null') as ServerTarget | null
-let desktopServerState: DesktopServerConnectionState = savedDesktopTarget?.mode === 'remote'
-  ? { target: savedDesktopTarget, url: savedDesktopTarget.url }
-  : { target: { mode: 'local' }, url: 'http://127.0.0.1:4780' }
-const desktopRemotes: string[] = JSON.parse(localStorage.getItem('fixture:desktop-remotes') ?? 'null') ?? (savedDesktopTarget?.mode === 'remote' ? [savedDesktopTarget.url] : [])
-desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
+const desktopRemotes: string[] = JSON.parse(localStorage.getItem('fixture:desktop-remotes') ?? '[]')
 const desktopMachine = (url: string): DesktopMachine => ({ id: Array.from(url, (character) => character.charCodeAt(0).toString(16)).join('').padEnd(16, '0').slice(0, 16), url, label: new URL(url).host })
 if (query.has('machineNames')) {
   const url = 'https://build.example.com:4780'
@@ -543,9 +522,7 @@ if (query.has('machineNames')) {
   tasks = tasks.map((task) => ['running', 'settled'].includes(task.id) ? { ...task, machineId: desktopMachine(url).id } : task)
 }
 const machineListeners = new Set<(machines: DesktopMachine[]) => void>()
-const fixtureMachines = (): DesktopMachine[] => desktopServerState.target.mode === 'remote'
-  ? [{ ...desktopMachine('http://127.0.0.1:4780'), label: 'This computer', local: true }, ...desktopRemotes.filter((url) => url !== desktopServerState.url).map(desktopMachine)]
-  : desktopRemotes.map(desktopMachine)
+const fixtureMachines = (): DesktopMachine[] => desktopRemotes.map(desktopMachine)
 if (query.has('settingsLoading')) {
   settings.caffeineMode = true
   // Exercise a Settings modal mounted before the initial settings read finishes.
@@ -694,8 +671,8 @@ window.anvil = {
   platform: query.get('platform') === 'darwin' ? 'darwin' : query.get('platform') === 'win32' ? 'win32' : 'linux',
   app: {
     machineName: async (id?: string) => {
-      if (id) return fixtureMachines().find((machine) => machine.id === id)?.local ? 'Studio' : 'Build-PC'
-      return desktopServerState.target.mode === 'remote' ? 'Home-PC' : 'Studio'
+      if (id && localStorage.getItem('fixture:desktop-nameless')) throw new Error('Could not reach the Anvil server')
+      return id ? 'Build-PC' : 'Studio'
     },
     onReady: (handler: () => void) => subscribeReadiness((value) => { if (value.ok) handler() }),
     onInitFailed: (handler: (message: string) => void) => subscribeReadiness((value) => { if (!value.ok) handler(value.message) }),
@@ -717,30 +694,6 @@ window.anvil = {
     onChanged: () => noop
   },
   ...(query.has('electron') ? {
-    serverConnection: {
-      get: async () => structuredClone(desktopServerState),
-      set: async (target: ServerTarget) => {
-        window.desktopServerTest.calls.push(structuredClone(target))
-        if (window.desktopServerTest.failNext) {
-          window.desktopServerTest.failNext = false
-          throw new Error('Remote server unavailable for testing')
-        }
-        if (window.desktopServerTest.holdNext) {
-          window.desktopServerTest.holdNext = false
-          await new Promise<void>((resolve) => { releaseDesktopServer = resolve })
-        }
-        desktopServerState = target.mode === 'local'
-          ? { target: { mode: 'local' }, url: 'http://127.0.0.1:4780' }
-          : { target: { mode: 'remote', url: serverAddress(target.url) }, url: serverAddress(target.url) }
-        localStorage.setItem('fixture:desktop-server-target', JSON.stringify(desktopServerState.target))
-        if (desktopServerState.target.mode === 'remote' && !desktopRemotes.includes(desktopServerState.target.url)) desktopRemotes.push(desktopServerState.target.url)
-        localStorage.setItem('fixture:desktop-remotes', JSON.stringify(desktopRemotes))
-        desktopServerState = { ...desktopServerState, remotes: [...desktopRemotes] }
-        window.desktopServerTest.reconnects += 1
-        return structuredClone(desktopServerState)
-      },
-      onChanged: () => noop
-    },
     machines: {
       list: fixtureMachines,
       add: async (url: string) => {
@@ -759,7 +712,7 @@ window.anvil = {
         return fixtureMachines()
       },
       reachable: async (id?: string) => {
-        const url = id ? fixtureMachines().find((machine) => machine.id === id)?.url : desktopServerState.url
+        const url = id ? fixtureMachines().find((machine) => machine.id === id)?.url : 'http://127.0.0.1:4780'
         return url !== undefined && !window.desktopServerTest.unreachable.includes(url)
       },
       onChanged: (handler: (machines: DesktopMachine[]) => void) => {
@@ -1443,6 +1396,7 @@ window.anvil = {
     onUpdated: (listener: (task: Task) => void) => { updates.add(listener); return () => updates.delete(listener) },
     onRewound: () => () => undefined,
     onDeleted: () => () => undefined,
+    onMachineTasks: () => () => undefined,
     delete: async (taskId: string) => {
       if (query.has('deleteFailure')) throw new Error('Deletion failed for testing')
       tasks = tasks.filter((task) => task.id !== taskId)

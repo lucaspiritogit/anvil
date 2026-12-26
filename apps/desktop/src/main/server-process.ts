@@ -1,8 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
+import { serverAddress } from '@anvil/protocol/server-address'
 import { isBrowserHostRequest, type BrowserHostResponse } from '@anvil/protocol/browser-host'
-import { resolveServerTarget } from './server-connection-settings'
 
 export interface BrowserHost {
   open(taskId: string, title: string): Promise<{ url: string; headers: Record<string, string> }>
@@ -53,16 +52,8 @@ export async function connectToServer(options: {
   packaged: boolean
   environment?: NodeJS.ProcessEnv
   browserHost?: BrowserHost
-  target?: ServerTarget
 }): Promise<ServerConnection> {
   const environment = options.environment ?? process.env
-  const target = resolveServerTarget(options.target, environment)
-  if (target.mode === 'remote') {
-    const url = target.url
-    const existing = await existingServer(url)
-    if (!existing) throw new Error(`No Anvil server is running at ${url}.`)
-    return existing
-  }
   const url = serverAddress(`http://127.0.0.1:${environment.ANVIL_SERVER_PORT ?? 4780}`)
   const existing = await existingServer(url)
   if (existing) return existing

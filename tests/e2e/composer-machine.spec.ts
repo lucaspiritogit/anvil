@@ -49,8 +49,6 @@ test('the composer machine picker picks where the next session runs without swit
   await url.press('Enter')
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toHaveText('Build-PC')
-  expect(await page.evaluate(() => window.desktopServerTest.calls)).toEqual([])
-  expect(await page.evaluate(() => window.desktopServerTest.reconnects)).toBe(0)
 
   await page.reload()
   await expect(trigger).toHaveText('Build-PC')
@@ -58,36 +56,11 @@ test('the composer machine picker picks where the next session runs without swit
   await expect(machines.getByRole('button', { name: /Build-PC/ })).toHaveAttribute('aria-pressed', 'true')
   await machines.getByRole('button', { name: /This computer/ }).click()
   await expect(trigger).toHaveText('Studio')
-  expect(await page.evaluate(() => window.desktopServerTest.calls)).toEqual([])
-})
-
-test('choosing this computer while the home server is remote starts the session on the local server', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('fixture:desktop-server-target', JSON.stringify({ mode: 'remote', url: 'https://home.example' }))
-  })
-  await page.goto(`${fixture}?electron`)
-  const trigger = page.getByRole('button', { name: 'Machine', exact: true })
-  await expect(trigger).toHaveText('Home-PC')
-
-  await trigger.click()
-  const machines = page.getByRole('dialog', { name: 'Choose machine' }).getByRole('list', { name: 'Machines' })
-  await expect(machines.getByRole('button', { name: /Home-PC/ })).toHaveAttribute('aria-pressed', 'true')
-  await machines.getByRole('button', { name: /This computer/ }).click()
-  await expect(trigger).toHaveText('Studio')
-
-  await page.getByRole('button', { name: 'Project', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Choose project' }).getByRole('button', { name: /^Anvil/ }).first().click()
-  const composer = page.getByRole('form', { name: 'Start a task' })
-  await chooseProvider(composer.getByRole('button', { name: /^(Choose a model|Model:)/ }), 'codex')
-  await composer.getByRole('textbox', { name: 'Task prompt' }).fill('Run here')
-  await composer.getByRole('button', { name: 'Send', exact: true }).click()
-  const localId = Array.from('http://127.0.0.1:4780', (character) => character.charCodeAt(0).toString(16)).join('').slice(0, 16)
-  await expect.poll(() => page.evaluate(() => window.desktopServerTest.machineStarts.map((start) => start.machineId))).toEqual([localId])
 })
 
 test('a session on another machine offers the factories of that machine', async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('fixture:desktop-server-target', JSON.stringify({ mode: 'remote', url: 'https://home.example' }))
+    localStorage.setItem('fixture:desktop-remotes', JSON.stringify(['https://build.example']))
   })
   await page.goto(`${fixture}?electron`)
   const trigger = page.getByRole('button', { name: 'Machine', exact: true })
@@ -103,7 +76,7 @@ test('a session on another machine offers the factories of that machine', async 
   await page.getByRole('option', { name: /^Builder/ }).click()
   await expect(mode).toContainText('Builder')
 
-  await chooseMachine(/This computer/)
+  await chooseMachine(/Build-PC/)
   await expect(mode).toContainText('Auto')
   await mode.click()
   await expect(page.getByRole('option', { name: /^Builder/ })).toHaveCount(0)
@@ -121,4 +94,30 @@ test('board cards identify the execution computer for active and archived tasks'
   await expect(card('Build streaming support')).toContainText('Build-PC')
   await expect(card('Clean up old logs')).toContainText('Build-PC')
   await expect(page.getByRole('main')).not.toContainText('build.example.com')
+})
+
+test('sidebar rows name their machine and say when it is offline', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    localStorage.setItem('fixture:desktop-unreachable', JSON.stringify(['https://build.example.com:4780']))
+  })
+  await page.goto(`${fixture}?electron&machineNames`)
+  const machine = (title: string) => page.getByRole('button', { name: `Open task: ${title}`, exact: true }).locator('[data-row-machine]')
+  await expect(machine('Review sidebar changes')).toHaveText('This computer')
+  await expect(machine('Build streaming support')).toHaveText('Build-PCoffline')
+  await expect(machine('Build streaming support')).toHaveAttribute('title', 'Runs on Build-PC, which is offline')
+  const row = page.getByRole('button', { name: 'Open task: Build streaming support', exact: true })
+  const [bounds, tag, age] = await Promise.all([row.boundingBox(), row.locator('[data-row-machine]').boundingBox(), row.locator('time').boundingBox()])
+  expect(tag!.x + tag!.width).toBeLessThanOrEqual(age!.x)
+  expect(age!.x + age!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width)
+})
+
+test('a machine that cannot answer keeps its last known name', async ({ page }) => {
+  await page.goto(`${fixture}?electron&machineNames`)
+  const machine = page.getByRole('button', { name: 'Open task: Build streaming support', exact: true }).locator('[data-row-machine]')
+  await expect(machine).toHaveText('Build-PC')
+  await page.evaluate(() => { localStorage.setItem('fixture:desktop-nameless', 'true') })
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Machine', exact: true })).toHaveText('Studio')
+  await expect(machine).toHaveText('Build-PC')
 })

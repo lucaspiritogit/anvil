@@ -1,7 +1,7 @@
 import type { FactoryChanged, FactoryCreation, FactoryDocument, FactoryDraft, FactoryEdit, FactoryFiles, FactoryGeneration, FactoryInspection, FactoryLibrary, FactoryProposal, FactoryVersion, WorkflowOptions } from '@anvil/protocol/factories'
 import type { CrewMessage, CrewSnapshot } from '@anvil/protocol/crews'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
-import { createHttpClient, createMachineRouter, createRpcInvoker, serverReachable, type MachinesHost } from '@anvil/client-runtime'
+import { createHttpClient, createMachineRouter, createRpcInvoker, serverReachable, type MachinesHost, type RemoteTasks } from '@anvil/client-runtime'
 import type { TerminalSnapshot, TerminalOutput, TerminalExit } from '@anvil/protocol/terminal'
 import type { WorkspaceAgentAccount } from '@anvil/protocol/types'
 import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
@@ -9,10 +9,9 @@ import { createEventLatch } from '@anvil/protocol/event-latch'
 import type { IpcArgs, IpcInvokeChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { AgentCommandList } from '@anvil/protocol/agent-commands'
 import type { BrowserNavigationRequest, BrowserObservationLayout, BrowserObservationState, BrowserViewportRequest } from '@anvil/protocol/browser-observation'
-import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
+import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
-import type { ServerTarget } from '@anvil/protocol/server-address'
 import type { PortExposeRequest, PortForward, PortForwardGrant } from '@anvil/protocol/ports'
 import type { DesktopPortForward } from '@anvil/protocol/desktop-requests'
 import type { AgentUpdateState, UpdatableAgentId } from '@anvil/protocol/agent-updates'
@@ -76,9 +75,6 @@ export interface ClientHost {
   browserViewport(input: BrowserViewportRequest): Promise<BrowserObservationState>
   browserNavigate?(input: BrowserNavigationRequest): Promise<BrowserObservationState>
   onBrowserChanged(handler: (state: BrowserObservationState) => void): () => void
-  serverTarget?(): Promise<DesktopServerConnectionState>
-  setServerTarget?(target: ServerTarget): Promise<DesktopServerConnectionState>
-  onServerChanged?(handler: (state: DesktopServerConnectionState) => void): () => void
   machines?: MachinesHost
   desktopUpdates?: DesktopUpdatesHost
   ports?: DesktopPortsHost
@@ -151,17 +147,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
     const machineId = router.machineOf(args[0], channel)
     if (!machineId) {
       const result = client.invoke<C, T>(channel, ...args)
-      if (SNAPSHOT_CHANNELS.has(channel)) return result.then((snapshot) => router.withRemoteTasks(snapshot as WorkspaceSnapshot) as T)
-      if (channel === 'terminals:create') {
-        const origin = router.taskOrigin((args[0] as { taskId?: string }).taskId ?? '')
-        if (origin) return result.then((value) => { router.trackSession((value as { sessionId: string }).sessionId, origin); return value })
-        return result
-      }
-      if (typeof args[0] !== 'string' || !router.tracks(args[0])) return result
-      return result.then((value) => {
-        if (channel === 'tasks:delete') router.forget(args[0] as string)
-        return router.adopt(value)
-      })
+      if (SNAPSHOT_CHANNELS.has(channel)) return Promise.all([result, router.ready()]).then(([snapshot]) => router.withRemoteTasks(snapshot as WorkspaceSnapshot) as T)
+      return result
     }
     return router.clientFor(machineId).invoke<C, T>(channel, ...args).then((result) => {
       if (channel === 'terminals:create') router.trackSession((result as { sessionId: string }).sessionId, machineId)
@@ -172,22 +159,23 @@ export function createAnvilApi(url: string, host: ClientHost) {
   const subscribe = <T>(channel: string, listener: (payload: T) => void): (() => void) => {
     const receive = channel === 'workspaces:selected'
       ? (payload: T) => listener(router.withRemoteTasks(payload as WorkspaceSnapshot) as T)
-      : channel === 'task:updated'
-        ? (payload: T) => listener(router.adopt(payload))
-        : channel === 'task:deleted'
-          ? (payload: T) => { if (typeof payload === 'string') router.forget(payload); listener(payload) }
-          : listener
+      : channel === 'task:deleted'
+        ? (payload: T) => { if (typeof payload === 'string') router.forget(payload); listener(payload) }
+        : listener
     const off = client.subscribe<T>(channel, receive)
     if (!router.isForwarded(channel)) return off
     const offRemote = router.subscribe(channel, (payload) => listener(payload as T))
     return () => { off(); offRemote() }
   }
+  client.subscribe<Task>('task:updated', (task) => { router.claim(task.id) })
+  client.subscribe<Workspace[]>('workspaces:changed', router.homeWorkspacesChanged)
+  client.subscribe<Project[]>('projects:changed', router.homeProjectsChanged)
   subscribe<string>('open-url', (value) => {
     void host.openLoginUrl(value).catch((error) => console.error('Could not open sign-in:', error))
   })
   window.addEventListener('unload', () => { client.close(); router.close() })
 
-  let homeMedia = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
+  const homeMedia = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
   const machineMedia = new Map<string, ReturnType<typeof createTaskMediaUrls>>()
   const mediaUrl: ReturnType<typeof createTaskMediaUrls> = (taskId, media, options) => {
     const machineId = router.taskMachine(taskId)
@@ -203,11 +191,6 @@ export function createAnvilApi(url: string, host: ClientHost) {
     const machineId = taskId ? router.taskMachine(taskId) : undefined
     return machineId ? { ...input, machineId } : input
   }
-  host.onServerChanged?.(() => {
-    homeMedia = createTaskMediaUrls(url, (taskId) => invoke('tasks:media-token', taskId))
-    client.reconnect()
-  })
-
   const importProjectFromDisk = async (
     workspaceId: string,
     onProgress: (done: number, total: number) => void
@@ -289,11 +272,6 @@ export function createAnvilApi(url: string, host: ClientHost) {
       } } : {}),
       onChanged: host.onBrowserChanged
     },
-    ...(host.serverTarget && host.setServerTarget ? { serverConnection: {
-      get: host.serverTarget,
-      set: host.setServerTarget,
-      onChanged: (handler: (state: DesktopServerConnectionState) => void): (() => void) => host.onServerChanged?.(handler) ?? (() => {})
-    } } : {}),
     ...(host.machines ? { machines: {
       list: (): DesktopMachine[] => router.machines(),
       add: async (value: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.add(value)),
@@ -306,7 +284,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       machine: (taskId?: string): string | undefined => taskId ? router.taskMachine(taskId) : undefined,
       remote: (taskId?: string): boolean => {
         const machineId = taskId ? router.taskMachine(taskId) : undefined
-        if (machineId) return !router.isLocal(machineId)
+        if (machineId) return true
         return host.ports ? host.ports.remote() : !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)
       },
       list: (taskId?: string): Promise<PortForward[]> => {
@@ -553,6 +531,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
         subscribe<TaskEvent>('task:event', handler),
       onUpdated: (handler: (task: Task) => void): (() => void) => subscribe<Task>('task:updated', handler),
       onRewound: (handler: (input: { taskId: string }) => void): (() => void) => subscribe<{ taskId: string }>('task:rewound', handler),
+      onMachineTasks: (handler: (remote: RemoteTasks) => void): (() => void) => router.onTasksChanged(handler),
       onDeleted: (handler: (taskId: string) => void): (() => void) => subscribe<string>('task:deleted', handler)
     },
     taskResultNotices: {

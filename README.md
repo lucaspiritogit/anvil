@@ -133,7 +133,7 @@ host machine. Remote devices only need a browser.
 
 | Mode | Start | Access |
 | --- | --- | --- |
-| Desktop | Launch Anvil, then open **Settings > Connections** | Built-in local server or a saved remote Anvil server |
+| Desktop | Launch Anvil, then open **Settings > Connections** | Built-in local server, plus tasks on machines you add |
 | Headless local | `npm run serve` | `http://127.0.0.1:4780`, without authentication |
 | Headless Tailscale | `npm run serve:tailscale` | Private HTTPS address managed by Tailscale |
 
@@ -149,18 +149,26 @@ the archive and run:
 
 On Windows, use `anvil-server.cmd`.
 
-An Electron client can instead use **Connect to remote server** in **Settings >
-Connections** to select an Anvil HTTP or HTTPS base URL. Anvil verifies the new
-server before saving it and reloading the client, so a failed connection leaves
-the working server active. The saved desktop choice is restored on future
-launches. It takes precedence over `ANVIL_SERVER_URL`; that environment variable
-is only the initial fallback when no desktop choice has been saved. Choosing
-**Built-in local server** is also saved and intentionally overrides
-`ANVIL_SERVER_URL` until the desktop preference file is removed.
+The desktop app always uses the server built into it. To run tasks on another
+computer as well, add its Anvil server under **Settings > Connections >
+Machines**, or from the machine picker in the composer. Enter the HTTP or HTTPS
+base URL; Anvil checks the server before adding it.
 
-Every remote server you add stays under **Saved servers** in the same section,
-where you can connect to it again or remove it. Servers that Anvil cannot reach
-are gray there and in the machine picker.
+The sidebar shows the sessions and tasks from the active workspace of every added
+machine, next to your local ones. Each row names the computer it runs on. Tasks
+go to your workspace with the same name, or to the open one when no name matches.
+Their projects match by Git remote, or by name when neither has one. Tasks in the
+machine's other workspaces are not shown; Settings names those workspaces, and you
+can open the machine's URL in a browser to see them.
+
+An offline machine does not hold up Anvil. Its last known open tasks stay in the
+sidebar, marked offline. **Remove** hides a machine's tasks and deletes nothing on
+it. Adding it again brings them back.
+
+If the desktop app was connected to a remote server before this version, it
+switches to the built-in server and keeps the remote one as an added machine. When
+nothing has been saved yet, the desktop app adds `ANVIL_SERVER_URL` as a machine
+once, then ignores it.
 
 Enable **Tailscale HTTPS** to access the desktop server from another network.
 Install and connect Tailscale on both devices, then open the HTTPS address shown

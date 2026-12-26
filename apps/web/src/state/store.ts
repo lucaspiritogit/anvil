@@ -221,6 +221,7 @@ interface AnvilState {
   applyTaskUpdate: (task: Task) => void
   reloadTaskHistory: (taskId: string) => void
   applyTaskDeleted: (taskId: string) => void
+  applyMachineTasks: (remote: { workspaceId: string; tasks: Task[] }) => void
 
   saveSettings: (patch: Partial<Settings>, workspaceId?: string) => Promise<void>
   toggleSidebar: () => void
@@ -691,6 +692,16 @@ export const useStore = create<AnvilState>((set, get) => ({
     await window.anvil.tasks.delete(taskId)
     get().applyTaskDeleted(taskId)
   },
+
+  applyMachineTasks: ({ workspaceId, tasks }) => set((state) => {
+    if (state.activeWorkspaceId !== workspaceId) return state
+    const local = state.tasks.filter((task) => !task.machineId)
+    const localIds = new Set(local.map((task) => task.id))
+    const next = [...local, ...tasks.filter((task) => !localIds.has(task.id))]
+    const { view } = state
+    const closed = view.kind === 'task' && !next.some((task) => task.id === view.taskId)
+    return { tasks: next, ...(closed ? { ...evictTaskEvents(), view: { kind: 'home' as const } } : {}) }
+  }),
 
   applyTaskDeleted: (taskId) => {
     deletedTaskIds.add(taskId)

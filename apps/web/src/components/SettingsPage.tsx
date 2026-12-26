@@ -13,7 +13,7 @@ import { GitHubSettings } from './GitHubSettings'
 import { Select } from './Select'
 import { asciiBar } from './AsciiMeter'
 import { DEFAULT_SHIPPED_ARCHIVE_MINUTES } from '@anvil/protocol/task-settlement'
-import { OptionCards, SettingRow, SettingsPanel, ToggleRow } from './settings-controls'
+import { SettingRow, SettingsPanel, ToggleRow } from './settings-controls'
 import { acceleratorFromEvent, IS_MAC } from '../keys'
 import { autosave, retryAutosave, useSettingsAutosave } from '../state/settings-autosave'
 import { useStore } from '../state/store'
@@ -30,12 +30,10 @@ import type { Keybindings, ShortcutDefinition } from '@anvil/protocol/keybinding
 import { DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE, normalizeFontSize } from '@anvil/protocol/appearance'
 import { ThemeSettings } from './ThemeSettings'
 import { DEFAULT_DIFF_THEMES, DIFF_THEME_NAMES, type DiffThemes } from '@anvil/protocol/diff-themes'
-import { serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
-import type { DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ConnectionsStatus, Settings } from '@anvil/protocol/types'
 import { TailscaleEndpoint } from './TailscaleEndpoint'
-import { SavedServers } from './SavedServers'
+import { MachinesSettings } from './MachinesSettings'
 
 const DiffThemePreview = lazy(async () => ({
   default: (await import('./DiffThemePreview')).DiffThemePreview
@@ -120,148 +118,6 @@ function UpdateSettings(): JSX.Element {
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
-}
-
-function DesktopServerConnectionSettings(): JSX.Element | null {
-  const serverConnection = window.anvil.serverConnection
-  const [connection, setConnection] = useState<DesktopServerConnectionState | null>(null)
-  const [mode, setMode] = useState<ServerTarget['mode']>('local')
-  const [remoteUrl, setRemoteUrl] = useState('')
-  const [pending, setPending] = useState(false)
-  const [requestError, setRequestError] = useState('')
-  const [reconnecting, setReconnecting] = useState(false)
-  const [fromSaved, setFromSaved] = useState(false)
-  const requestInFlight = useRef(false)
-
-  useEffect(() => {
-    if (!serverConnection) return
-    let active = true
-    void serverConnection.get().then((state) => {
-      if (!active) return
-      setConnection(state)
-      setMode(state.target.mode)
-      if (state.target.mode === 'remote') setRemoteUrl(state.target.url)
-    }).catch((error) => {
-      if (active) setRequestError(errorMessage(error, 'Could not load the desktop server target.'))
-    })
-    return () => { active = false }
-  }, [serverConnection])
-
-  if (!serverConnection) return null
-
-  const apply = async (target: ServerTarget, saved = false): Promise<void> => {
-    if (requestInFlight.current) return
-    setFromSaved(saved)
-    let normalized = target
-    if (target.mode === 'remote') {
-      try {
-        normalized = { mode: 'remote', url: serverAddress(target.url.trim()) }
-      } catch (error) {
-        setRequestError(errorMessage(error, 'Enter a valid Anvil server URL.'))
-        return
-      }
-    }
-    requestInFlight.current = true
-    setPending(true)
-    setReconnecting(false)
-    setRequestError('')
-    try {
-      const next = await serverConnection.set(normalized)
-      setConnection(next)
-      setMode(next.target.mode)
-      if (next.target.mode === 'remote') setRemoteUrl(next.target.url)
-      setReconnecting(true)
-    } catch (error) {
-      setRequestError(errorMessage(error, 'Could not connect to the Anvil server.'))
-    } finally {
-      requestInFlight.current = false
-      setPending(false)
-    }
-  }
-
-  const feedback = (
-    <>
-      {pending && <p role="status" className="mt-3 text-xs text-dim">Verifying the server before reconnecting…</p>}
-      {reconnecting && <p role="status" className="mt-3 text-xs text-ok">Server ready. Anvil is now using it.</p>}
-      {requestError && <p role="alert" className="mt-3 text-xs text-danger">{requestError}</p>}
-    </>
-  )
-
-  return (
-    <>
-    <section aria-labelledby="desktop-server-target" className="mb-6 border border-line bg-raised">
-      <h3 id="desktop-server-target" className="border-b border-line px-4 py-2.5 text-[13px] font-medium text-soft">Connect to remote server</h3>
-      <div className="px-4 pt-3.5">
-      <p className="mb-4 text-xs text-dim">Choose the server used by this Electron client. Applying a change verifies the server, and saves the choice for future launches. Anvil switches over without reloading the window.</p>
-
-      <div className="mb-1 border border-line-strong bg-canvas p-3 text-xs">
-        <span className="block text-[12.5px] text-dim">Active client target</span>
-        {connection
-          ? <><strong className="mt-1 block">{connection.target.mode === 'local' ? 'Built-in local server' : 'Remote server'}</strong><code className="mt-1 block break-all text-dim">{connection.url}</code></>
-          : <span role="status" className="mt-1 block text-dim">Loading desktop server target…</span>}
-      </div>
-
-      </div>
-      <OptionCards
-        ariaLabel="Electron server target"
-        name="electron-server-target"
-        value={mode}
-        disabled={!connection || pending}
-        onChange={(value) => {
-          setMode(value as ServerTarget['mode'])
-          setRequestError('')
-          setReconnecting(false)
-        }}
-        options={[
-          { value: 'local', label: 'Built-in local server', description: 'Run and connect to the Anvil server on this computer.' },
-          { value: 'remote', label: 'Remote server', description: 'Connect this desktop client to another Anvil HTTP or HTTPS server.' }
-        ]}
-      />
-
-      <div className="px-4 pb-3.5">
-      {mode === 'remote' ? (
-        <form noValidate onSubmit={(event) => { event.preventDefault(); void apply({ mode: 'remote', url: remoteUrl }) }}>
-          <label className={field.wrap}>
-            <span className={field.label}>Remote Anvil URL</span>
-            <input
-              aria-label="Remote Anvil URL"
-              className={field.sized}
-              type="url"
-              inputMode="url"
-              placeholder="https://anvil.example.com"
-              value={remoteUrl}
-              disabled={pending}
-              spellCheck={false}
-              onChange={(event) => {
-                setRemoteUrl(event.target.value)
-                setRequestError('')
-                setReconnecting(false)
-              }}
-            />
-            <small className={field.hint}>Enter the HTTP or HTTPS base address without a path, query, fragment, or credentials.</small>
-          </label>
-          <button className={btn.primary} type="submit" disabled={!connection || pending || remoteUrl.trim().length === 0}>
-            {pending ? 'Connecting…' : 'Connect'}
-          </button>
-        </form>
-      ) : (
-        <button className={btn.primary} type="button" disabled={!connection || pending || connection.target.mode === 'local'} onClick={() => { void apply({ mode: 'local' }) }}>
-          {pending ? 'Connecting…' : 'Use built-in local server'}
-        </button>
-      )}
-
-      {!fromSaved && feedback}
-      </div>
-    </section>
-    <SavedServers
-      homeUrl={connection?.target.mode === 'remote' ? connection.target.url : null}
-      disabled={!connection || pending}
-      onConnect={(url) => { void apply({ mode: 'remote', url }, true) }}
-    >
-      {fromSaved && feedback}
-    </SavedServers>
-    </>
-  )
 }
 
 function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): JSX.Element {
@@ -390,7 +246,7 @@ function ConnectionsSettings({ workspaceId }: { workspaceId: string | null }): J
   const pending = status?.pending ?? false
   return (
     <div>
-      <DesktopServerConnectionSettings />
+      <MachinesSettings />
       <section aria-labelledby="server-access-settings" className="mb-6 border border-line bg-raised">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <h3 id="server-access-settings" className="text-[13px] font-medium text-soft">Remote access</h3>

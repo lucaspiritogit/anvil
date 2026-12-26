@@ -22,35 +22,15 @@ function childProcess() {
   return child
 }
 
-test('attaches to an explicit server without spawning or stopping it', async () => {
-  vi.mocked(spawn).mockClear()
-  const health = vi.fn(async () => Response.json({ ok: true, service: 'anvil', version: 'test', ready: true }))
-  vi.stubGlobal('fetch', health)
-  const connection = await connectToServer({ ...options, target: { mode: 'remote', url: 'https://anvil.example/' } })
-  await connection.close()
-  expect(connection.url).toBe('https://anvil.example')
-  expect(spawn).not.toHaveBeenCalled()
-  expect(health).toHaveBeenCalledWith('https://anvil.example/health', expect.anything())
-})
-
-test('uses ANVIL_SERVER_URL as an attach-only bootstrap target', async () => {
-  vi.mocked(spawn).mockClear()
-  const health = vi.fn(async () => Response.json({ ok: true, service: 'anvil', version: 'test', ready: true }))
-  vi.stubGlobal('fetch', health)
-  const connection = await connectToServer({ ...options, environment: { ANVIL_SERVER_URL: 'http://remote.example:4781/' } })
-  expect(connection.url).toBe('http://remote.example:4781')
-  expect(spawn).not.toHaveBeenCalled()
-})
-
-test('an explicit local target overrides ANVIL_SERVER_URL and retains local ownership rules', async () => {
+test('attaches to a running local server without stopping it and ignores ANVIL_SERVER_URL', async () => {
   vi.mocked(spawn).mockClear()
   const health = vi.fn(async () => Response.json({ ok: true, service: 'anvil', version: 'test', ready: true }))
   vi.stubGlobal('fetch', health)
   const connection = await connectToServer({
     ...options,
-    target: { mode: 'local' },
     environment: { ANVIL_SERVER_URL: 'https://remote.example', ANVIL_SERVER_PORT: '4790' }
   })
+  await connection.close()
   expect(connection.url).toBe('http://127.0.0.1:4790')
   expect(health).toHaveBeenCalledWith('http://127.0.0.1:4790/health', expect.anything())
   expect(spawn).not.toHaveBeenCalled()

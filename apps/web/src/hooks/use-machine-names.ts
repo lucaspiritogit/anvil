@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
+import { IS_MAC } from '../keys'
+
+export const THIS_COMPUTER = IS_MAC ? 'This Mac' : 'This computer'
+
+export interface MachineTag {
+  label: string
+  local: boolean
+  offline: boolean
+}
 
 export function useMachines(): DesktopMachine[] {
   const api = window.anvil.machines
@@ -17,34 +26,44 @@ function browserServer(): string | null {
   return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) ? null : origin
 }
 
-function useHomeServer(): string | null | undefined {
-  const connection = window.anvil.serverConnection
-  const [home, setHome] = useState<string | null | undefined>(() => connection ? undefined : browserServer())
-  useEffect(() => {
-    if (!connection) return
-    let active = true
-    void connection.get().then((state) => {
-      if (active) setHome(state.target.mode === 'remote' ? state.url : null)
-    }, () => { if (active) setHome(null) })
-    const stop = connection.onChanged((state) => setHome(state.target.mode === 'remote' ? state.url : null))
-    return () => { active = false; stop() }
-  }, [connection])
-  return home
+const NAMES_KEY = 'anvil.machine-names'
+const names = new Map<string, Promise<string>>()
+
+function savedNames(): Map<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(NAMES_KEY) ?? '{}')
+    return new Map(value && typeof value === 'object' ? Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string') : [])
+  } catch {
+    return new Map()
+  }
 }
 
-const names = new Map<string, Promise<string>>()
+function saveName(key: string, name: string): void {
+  const saved = savedNames()
+  if (saved.get(key) === name) return
+  try { localStorage.setItem(NAMES_KEY, JSON.stringify(Object.fromEntries(saved.set(key, name)))) } catch {}
+}
 
 function shortHost(url: string): string {
   const host = new URL(url).hostname
   return /^[0-9.]+$/.test(host) || host.includes(':') ? host : host.split('.')[0]
 }
 
+const tags = new Map<string, MachineTag>()
+
+function stableTag(tag: MachineTag): MachineTag {
+  const key = JSON.stringify(tag)
+  const known = tags.get(key)
+  if (known) return known
+  tags.set(key, tag)
+  return tag
+}
+
 export function useMachineNames() {
   const machines = useMachines()
-  const server = useHomeServer()
-  const home = server ?? null
-  const [resolved, setResolved] = useState(new Map<string, string>())
-  const homeKey = server === undefined ? '' : server ?? 'home'
+  const home = window.anvil.machines ? null : browserServer()
+  const [resolved, setResolved] = useState(savedNames)
+  const homeKey = home ?? 'home'
   useEffect(() => {
     let active = true
     const load = (key: string, id?: string): void => {
@@ -54,10 +73,11 @@ export function useMachineNames() {
         names.set(key, request)
       }
       void request.then((name) => {
+        if (name) saveName(key, name)
         if (active && name) setResolved((previous) => previous.get(key) === name ? previous : new Map(previous).set(key, name))
       }, () => names.delete(key))
     }
-    if (homeKey) load(homeKey)
+    load(homeKey)
     for (const machine of machines) load(machine.id, machine.id)
     return () => { active = false }
   }, [homeKey, machines])
@@ -68,5 +88,8 @@ export function useMachineNames() {
     label: resolved.get(machine.id) ?? (machine.local ? 'Local' : shortHost(machine.url))
   }))
   const machineName = (id?: string): string => id ? labeled.find((machine) => machine.id === id)?.label ?? 'Remote' : homeLabel
-  return { home, homeLabel, machines: labeled, machineName }
+  const machineTag = (id: string | undefined, isUnreachable: (id: string) => boolean): MachineTag => stableTag(!id && !home
+    ? { label: THIS_COMPUTER, local: true, offline: false }
+    : { label: machineName(id), local: false, offline: id !== undefined && isUnreachable(id) })
+  return { home, homeLabel, machines: labeled, machineName, machineTag }
 }

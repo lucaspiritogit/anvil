@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { createAnvilApi } from '@anvil/client-api'
 import type { BrowserObservationState } from '@anvil/protocol/browser-observation'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
-import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
+import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 
 // Keep native-menu requests made while React is still loading.
 let settingsOpenPending = false
@@ -12,10 +12,6 @@ ipcRenderer.on('settings:open-requested', () => {
   else settingsOpenPending = true
 })
 
-let localServer = process.argv.includes('--anvil-server-mode=local')
-ipcRenderer.on('desktop:server-changed', (_event, state: DesktopServerConnectionState) => {
-  localServer = state.target.mode === 'local'
-})
 const api = createAnvilApi('anvil://app', {
   platform: process.platform,
   onSettingsOpen(handler) {
@@ -59,18 +55,11 @@ const api = createAnvilApi('anvil://app', {
   browserCapture: (taskId) => ipcRenderer.invoke('desktop:browser-capture', taskId),
   browserViewport: (input) => ipcRenderer.invoke('desktop:browser-viewport', input),
   browserNavigate: (input) => ipcRenderer.invoke('desktop:browser-navigate', input),
-  serverTarget: () => ipcRenderer.invoke('desktop:server-target'),
   ports: {
-    remote: () => !localServer,
+    remote: () => false,
     forward: (input) => ipcRenderer.invoke('desktop:port-forward', input),
     stop: (input) => ipcRenderer.invoke('desktop:port-stop', input),
     openExternal: (input) => ipcRenderer.invoke('desktop:port-open', input)
-  },
-  setServerTarget: (target) => ipcRenderer.invoke('desktop:set-server-target', target),
-  onServerChanged(handler) {
-    const listener = (_event: IpcRendererEvent, state: DesktopServerConnectionState): void => handler(state)
-    ipcRenderer.on('desktop:server-changed', listener)
-    return () => { ipcRenderer.off('desktop:server-changed', listener) }
   },
   machines: {
     list: () => ipcRenderer.invoke('desktop:machines'),
@@ -88,7 +77,7 @@ const api = createAnvilApi('anvil://app', {
     return () => { ipcRenderer.off('desktop:browser-changed', listener) }
   },
   desktopUpdates: {
-    managesServer: () => localServer,
+    managesServer: () => true,
     state: () => ipcRenderer.invoke('desktop:update-state'),
     check: () => ipcRenderer.invoke('desktop:update-check'),
     install: () => ipcRenderer.invoke('desktop:update-install'),

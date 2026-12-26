@@ -36,13 +36,14 @@ function Empty({ children }: { children: string }): JSX.Element {
 
 const ARCHIVED_PAGE = 50
 
-export function SidebarArchivedList({ items, now, view, onNavigate }: {
+export function SidebarArchivedList({ items, isUnreachable, now, view, onNavigate }: {
   items: SidebarTreeTask[]
+  isUnreachable: (machineId: string) => boolean
   now: number
   view: CenterView
   onNavigate?: () => void
 }): JSX.Element | null {
-  const { machineName } = useMachineNames()
+  const { machineName, machineTag } = useMachineNames()
   const [open, setOpen] = useState(false)
   const [shown, setShown] = useState(ARCHIVED_PAGE)
   if (items.length === 0) return null
@@ -62,6 +63,7 @@ export function SidebarArchivedList({ items, now, view, onNavigate }: {
               <SidebarTaskRow
                 item={item}
                 machineName={machineName(item.task.machineId)}
+                machine={machineTag(item.task.machineId, isUnreachable)}
                 now={now}
                 active={view.kind === 'task' && view.taskId === item.task.id}
                 standalone
@@ -78,7 +80,7 @@ export function SidebarArchivedList({ items, now, view, onNavigate }: {
   )
 }
 
-export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapsed, onToggleSession, snapshots, now, view, onNavigate }: {
+export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapsed, onToggleSession, snapshots, isUnreachable, now, view, onNavigate }: {
   tree: SidebarTree
   scope: string
   narrowing: boolean
@@ -86,11 +88,12 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
   collapsed: ReadonlySet<string>
   onToggleSession: (sessionId: string) => void
   snapshots: ReadonlyMap<string, TaskIssueSnapshot | null>
+  isUnreachable: (machineId: string) => boolean
   now: number
   view: CenterView
   onNavigate?: () => void
 }): JSX.Element {
-  const { machineName } = useMachineNames()
+  const { machineName, machineTag } = useMachineNames()
   const branches = useCheckoutBranches(now)
   const listRef = useRef<HTMLDivElement>(null)
   const tasks = useStore(state => state.tasks)
@@ -121,7 +124,8 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
                 group={group}
                 pin={ids.indexOf(group.session.id) + 1}
                 machineName={machineName(group.session.machineId)}
-                checkoutBranch={branches[group.session.projectId ?? '']}
+                machine={machineTag(group.session.machineId, isUnreachable)}
+                checkoutBranch={group.session.machineId ? undefined : branches[group.session.projectId ?? '']}
                 now={now}
                 active={activeId === group.session.id}
                 expanded={expanded(group.session.id)}
@@ -135,7 +139,8 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
                       <SidebarTaskRow
                         item={item}
                         machineName={machineName(item.task.machineId)}
-                        checkoutBranch={branches[item.task.projectId ?? '']}
+                        machine={item.task.machineId === group.session.machineId ? undefined : machineTag(item.task.machineId, isUnreachable)}
+                        checkoutBranch={item.task.machineId ? undefined : branches[item.task.projectId ?? '']}
                         snapshot={snapshots.get(item.task.id)}
                         now={now}
                         active={activeId === item.task.id}
@@ -158,7 +163,8 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
               <SidebarTaskRow
                 item={item}
                 machineName={machineName(item.task.machineId)}
-                checkoutBranch={branches[item.task.projectId ?? '']}
+                machine={machineTag(item.task.machineId, isUnreachable)}
+                checkoutBranch={item.task.machineId ? undefined : branches[item.task.projectId ?? '']}
                 snapshot={snapshots.get(item.task.id)}
                 now={now}
                 active={activeId === item.task.id}

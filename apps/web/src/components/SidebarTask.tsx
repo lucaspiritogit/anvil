@@ -3,6 +3,7 @@ import { memo, useEffect, useState } from 'react'
 import { SidebarGlyph } from './SidebarGlyph'
 import { ProjectAvatar } from './ProjectAvatar'
 import { SelectionDither } from './SessionArt'
+import type { MachineTag } from '../hooks/use-machine-names'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
@@ -64,10 +65,22 @@ function RowAvatar({ project }: { project?: Project }): JSX.Element {
   )
 }
 
-function RowMeta({ task, active, checkoutBranch, now, children }: {
+function RowMachine({ machine }: { machine: MachineTag }): JSX.Element {
+  return (
+    <span data-row-machine title={`Runs on ${machine.label}${machine.offline ? ', which is offline' : ''}`}
+      className={cn('ml-1 flex max-w-[128px] shrink-0 items-center gap-1', machine.offline && 'text-faint')}>
+      <Icon icon={machine.local ? FEATURE_ICON.machine : 'server'} size={12} aria-hidden="true" className="shrink-0" />
+      <span className="min-w-0 truncate">{machine.label}</span>
+      {machine.offline && <span className="shrink-0">offline</span>}
+    </span>
+  )
+}
+
+function RowMeta({ task, active, checkoutBranch, machine, now, children }: {
   task: Task
   active: boolean
   checkoutBranch?: string
+  machine?: MachineTag
   now: number
   children?: ReactNode
 }): JSX.Element {
@@ -78,6 +91,7 @@ function RowMeta({ task, active, checkoutBranch, now, children }: {
     <span className={cn('flex h-4 min-w-0 items-center gap-1 text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
       {task.projectId && <Icon icon={local ? FEATURE_ICON.branch : FEATURE_ICON.worktree} size={12} aria-hidden="true" className="shrink-0" />}
       <span data-row-branch title={`${local ? 'Current checkout' : 'Worktree'}: ${branch}`} className="min-w-0 flex-1 truncate">{branch}</span>
+      {machine && <RowMachine machine={machine} />}
       {children}
       {wake && wake > now
         ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`} className="ml-1 flex shrink-0 items-center gap-1">
@@ -188,9 +202,10 @@ function RowShell({ task, noun, active, machineName, project, details = [], clas
 
 const CHILD_BADGE = 'ml-1 flex shrink-0 items-center gap-1 tabular-nums'
 
-export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, checkoutBranch, snapshot, now, active, standalone = false, onNavigate }: {
+export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, machine, checkoutBranch, snapshot, now, active, standalone = false, onNavigate }: {
   item: SidebarTreeTask
   machineName: string
+  machine?: MachineTag
   checkoutBranch?: string
   snapshot?: TaskIssueSnapshot | null
   now: number
@@ -225,17 +240,18 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
             <RowStatus status={marker} text={badge} unseen={unseen}
               label={`${task.kind === 'session' ? 'Session' : standalone ? 'Standalone task' : 'Task'} · ${badge ?? TASK_STATUS[marker].label}`} />
           </span>
-          <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} now={now} />
+          <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} machine={machine} now={now} />
         </span>
       </span>
     </RowShell>
   )
 })
 
-export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, machineName, checkoutBranch, now, active, expanded, onToggle, onNavigate }: {
+export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, machineName, machine, checkoutBranch, now, active, expanded, onToggle, onNavigate }: {
   pin: number
   group: SidebarTreeSession
   machineName: string
+  machine?: MachineTag
   checkoutBranch?: string
   now: number
   active: boolean
@@ -283,7 +299,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
             {pin > 0 && <span title={`Pinned session ${pin}`} className="shrink-0 text-[12px] tabular-nums text-dim">#{pin}</span>}
             <RowStatus status={shown.status} text={shown.text} label={`Session · ${shown.text ? `${shown.text}${waitingChildren ? ' for you' : ''}` : TASK_STATUS[status].label}`} unseen={unseen} foldable={totalChildren > 0} />
           </span>
-          <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} now={now}>
+          <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} machine={machine} now={now}>
             {!expanded && attention.length > 0 ? (
               <span
                 data-attention-badge

@@ -1,13 +1,9 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
-import {
-  SERVER_CONNECTION_SETTINGS_FILENAME,
-  ServerConnectionSettings,
-  resolveServerTarget
-} from '../apps/desktop/src/main/server-connection-settings'
-import { normalizeServerTarget, serverAddress } from '@anvil/protocol/server-address'
+import { SERVER_CONNECTION_SETTINGS_FILENAME, ServerConnectionSettings } from '../apps/desktop/src/main/server-connection-settings'
+import { serverAddress } from '@anvil/protocol/server-address'
 
 const directories: string[] = []
 
@@ -25,13 +21,10 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
-describe('Anvil server target normalization', () => {
+describe('Anvil server address normalization', () => {
   test('canonicalizes HTTP and HTTPS origins', () => {
     expect(serverAddress('https://Anvil.Example:443/')).toBe('https://anvil.example')
     expect(serverAddress('http://192.168.1.20:4780/')).toBe('http://192.168.1.20:4780')
-    expect(normalizeServerTarget({ mode: 'local' })).toEqual({ mode: 'local' })
-    expect(normalizeServerTarget({ mode: 'remote', url: 'https://anvil.example/' }))
-      .toEqual({ mode: 'remote', url: 'https://anvil.example' })
   })
 
   test.each([
@@ -48,64 +41,72 @@ describe('Anvil server target normalization', () => {
   })
 })
 
-describe('Electron server connection settings', () => {
-  test('atomically saves and replaces explicit remote and local choices', async () => {
+describe('desktop machine settings', () => {
+  const saved = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8'))
+
+  test('a saved remote target becomes an added machine and the app goes back to local', async () => {
     const { directory, path, settings } = await fixture()
-
-    await expect(settings.save({ mode: 'remote', url: 'https://Anvil.Example:443/' }))
-      .resolves.toEqual({ mode: 'remote', url: 'https://anvil.example' })
-    await expect(settings.load()).resolves.toEqual({ mode: 'remote', url: 'https://anvil.example' })
-    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
-      version: 1,
-      target: { mode: 'remote', url: 'https://anvil.example' },
-      remotes: ['https://anvil.example']
-    })
-
-    await expect(settings.save({ mode: 'local' })).resolves.toEqual({ mode: 'local' })
-    await expect(settings.load()).resolves.toEqual({ mode: 'local' })
-    await expect(settings.remotes()).resolves.toEqual(['https://anvil.example'])
-    await settings.save({ mode: 'remote', url: 'http://192.168.1.20:4780/' })
-    await expect(settings.remotes()).resolves.toEqual(['https://anvil.example', 'http://192.168.1.20:4780'])
+    await writeFile(path, JSON.stringify({
+      version: 1, target: { mode: 'remote', url: 'https://debian.example' }, remotes: ['https://other.example', 'https://debian.example']
+    }))
+    await settings.migrate({ ANVIL_SERVER_URL: 'https://ignored.example' })
+    const migrated = { version: 1, target: { mode: 'local' }, remotes: ['https://debian.example', 'https://other.example'] }
+    expect(await saved(path)).toEqual(migrated)
+    await settings.migrate({})
+    expect(await saved(path)).toEqual(migrated)
+    await expect(settings.remotes()).resolves.toEqual(migrated.remotes)
     expect(await readdir(directory)).toEqual([SERVER_CONNECTION_SETTINGS_FILENAME])
   })
 
-  test('tolerates missing and malformed preference data', async () => {
+  test('a target saved before machines existed is kept', async () => {
     const { path, settings } = await fixture()
-    await expect(settings.load()).resolves.toBeUndefined()
-
-    for (const contents of [
-      '{',
-      JSON.stringify({ version: 2, target: { mode: 'local' } }),
-      JSON.stringify({ version: 1, target: { mode: 'remote', url: 'file:///tmp/anvil' } })
-    ]) {
-      await writeFile(path, contents)
-      await expect(settings.load()).resolves.toBeUndefined()
-    }
+    await writeFile(path, JSON.stringify({ version: 1, target: { mode: 'remote', url: 'http://192.168.1.20:4780/' } }))
+    await settings.migrate({})
+    expect(await saved(path)).toEqual({ version: 1, target: { mode: 'local' }, remotes: ['http://192.168.1.20:4780'] })
   })
 
-  test('uses saved choice, environment bootstrap, then the built-in local server', async () => {
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the machine is still listed when the migration cannot be written', async () => {
+    const { directory, path, settings } = await fixture()
+    await writeFile(path, JSON.stringify({ version: 1, target: { mode: 'remote', url: 'https://debian.example' } }))
+    await chmod(directory, 0o500)
+    try {
+      await expect(settings.migrate({})).rejects.toThrow()
+      await expect(settings.remotes()).resolves.toEqual(['https://debian.example'])
+    } finally {
+      await chmod(directory, 0o700)
+    }
+    await settings.removeRemote('https://debian.example')
+    expect(await saved(path)).toEqual({ version: 1, target: { mode: 'local' } })
+  })
+
+  test('ANVIL_SERVER_URL is added once, only when nothing was saved', async () => {
     const { path, settings } = await fixture()
     const environment = { ANVIL_SERVER_URL: 'https://bootstrap.example/' }
-
-    await expect(settings.resolve(environment)).resolves.toEqual({ mode: 'remote', url: 'https://bootstrap.example' })
-    expect(resolveServerTarget(undefined, {})).toEqual({ mode: 'local' })
-
-    await settings.save({ mode: 'local' })
-    await expect(settings.resolve(environment)).resolves.toEqual({ mode: 'local' })
-
-    await settings.save({ mode: 'remote', url: 'https://saved.example/' })
-    await expect(settings.resolve(environment)).resolves.toEqual({ mode: 'remote', url: 'https://saved.example' })
-
-    await writeFile(path, '{')
-    await expect(settings.resolve(environment)).resolves.toEqual({ mode: 'remote', url: 'https://bootstrap.example' })
+    await settings.migrate(environment)
+    await expect(settings.remotes()).resolves.toEqual(['https://bootstrap.example'])
+    await settings.removeRemote('https://bootstrap.example')
+    await settings.migrate(environment)
+    await expect(settings.remotes()).resolves.toEqual([])
+    expect(await saved(path)).toEqual({ version: 1, target: { mode: 'local' } })
   })
 
-  test('rejects an invalid replacement without changing the saved choice', async () => {
+  test('adds and removes machines and rejects an invalid address', async () => {
     const { settings } = await fixture()
-    await settings.save({ mode: 'local' })
+    await expect(settings.remotes()).resolves.toEqual([])
+    await settings.addRemote('https://Anvil.Example:443/')
+    await settings.addRemote('https://anvil.example')
+    await expect(settings.addRemote('http://192.168.1.20:4780/')).resolves.toEqual(['https://anvil.example', 'http://192.168.1.20:4780'])
+    await expect(settings.addRemote('https://anvil.example/workspace')).rejects.toThrow('cannot include a path')
+    await settings.removeRemote('https://anvil.example')
+    await expect(settings.remotes()).resolves.toEqual(['http://192.168.1.20:4780'])
+  })
 
-    await expect(settings.save({ mode: 'remote', url: 'https://anvil.example/workspace' }))
-      .rejects.toThrow('cannot include a path')
-    await expect(settings.load()).resolves.toEqual({ mode: 'local' })
+  test('tolerates malformed data', async () => {
+    const { path, settings } = await fixture()
+    for (const contents of ['{', 'null', '{"target":null}', JSON.stringify({ version: 1, target: { mode: 'remote', url: 'file:///tmp/anvil' } })]) {
+      await writeFile(path, contents)
+      await settings.migrate({})
+      await expect(settings.remotes()).resolves.toEqual([])
+    }
   })
 })

@@ -1,6 +1,6 @@
 import type { JSX, ReactNode } from 'react'
 import { useId } from 'react'
-import { cn, field } from '../ui'
+import { cn } from '../ui'
 
 export function SettingsPanel({ title, aside, tone, className, children }: {
   title: ReactNode
@@ -84,63 +84,5 @@ export function ToggleRow({ title, description, checked, disabled, onChange, chi
       </span>
       <Switch checked={checked} disabled={disabled} onChange={onChange} />
     </label>
-  )
-}
-
-export type OptionCardsOption = {
-  value: string
-  label: string
-  description?: string
-}
-
-/**
- * Radio cards for a choice whose options each carry their own description.
- * Keeps the label and its description as separate lines instead of cramming
- * 'Label — description' into one <option> string.
- */
-export function OptionCards({ options, value, onChange, name, disabled, ariaLabel }: {
-  options: OptionCardsOption[]
-  value: string
-  onChange: (value: string) => void
-  /** Radio group name; one is generated when omitted. */
-  name?: string
-  disabled?: boolean
-  ariaLabel?: string
-}): JSX.Element {
-  const generatedName = useId()
-  const groupName = name ?? generatedName
-  return (
-    <div role="radiogroup" aria-label={ariaLabel} className="grid gap-2 px-4 py-3.5">
-      {options.map((option) => {
-        const selected = option.value === value
-        return (
-          <label
-            key={option.value}
-            className={cn(
-              'relative flex items-start gap-3 border px-3.5 py-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
-              selected ? 'border-accent bg-ember-950' : 'border-line-strong bg-canvas hover:border-dim',
-              disabled ? 'opacity-45' : 'cursor-pointer'
-            )}
-          >
-            <input
-              type="radio"
-              className="absolute inset-0 m-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
-              name={groupName}
-              value={option.value}
-              checked={selected}
-              disabled={disabled}
-              onChange={() => onChange(option.value)}
-            />
-            <span aria-hidden="true" className={cn('mt-[3px] grid size-3.5 flex-none place-items-center border', selected ? 'border-accent' : 'border-faint')}>
-              <span className={cn('size-1.5', selected && 'bg-accent')} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">{option.label}</span>
-              {option.description && <small className={field.hint}>{option.description}</small>}
-            </span>
-          </label>
-        )
-      })}
-    </div>
   )
 }

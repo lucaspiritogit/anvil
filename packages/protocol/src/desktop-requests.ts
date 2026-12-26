@@ -1,12 +1,5 @@
 import { BROWSER_NAVIGATION_ACTIONS, type BrowserNavigationRequest, type BrowserObservationLayout, type BrowserViewportRequest } from './browser-observation'
-import type { ServerTarget } from './server-address'
 import { isAnvilRepositoryUrl } from './external-links'
-
-export interface DesktopServerConnectionState {
-  target: ServerTarget
-  url: string
-  remotes?: string[]
-}
 
 export interface DesktopMachine {
   id: string
@@ -14,6 +7,8 @@ export interface DesktopMachine {
   label: string
   local?: boolean
   home?: boolean
+  workspace?: string
+  otherWorkspaces?: string[]
 }
 
 export interface DesktopRequests {
@@ -31,8 +26,6 @@ export interface DesktopRequests {
   'desktop:browser-capture': string
   'desktop:browser-viewport': BrowserViewportRequest
   'desktop:browser-navigate': BrowserNavigationRequest
-  'desktop:server-target': undefined
-  'desktop:set-server-target': ServerTarget
   'desktop:machines': undefined
   'desktop:add-machine': string
   'desktop:remove-machine': string
@@ -104,14 +97,6 @@ function browserNavigation(value: unknown): value is BrowserNavigationRequest {
   return input.action === 'open' ? text(input.url) : input.url === undefined
 }
 
-function serverTarget(value: unknown): value is ServerTarget {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const input = value as Partial<ServerTarget>
-  const keys = Object.keys(input)
-  if (input.mode === 'local') return keys.length === 1 && keys[0] === 'mode'
-  return input.mode === 'remote' && keys.length === 2 && keys.includes('mode') && keys.includes('url') && text(input.url)
-}
-
 function projectFileRead(value: unknown): value is DesktopRequests['desktop:read-project-file'] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const input = value as Partial<DesktopRequests['desktop:read-project-file']>
@@ -124,7 +109,6 @@ export function isDesktopRequest<C extends keyof DesktopRequests>(channel: C, va
   switch (channel) {
     case 'desktop:pick-wallpaper':
     case 'desktop:pick-project-folder':
-    case 'desktop:server-target':
     case 'desktop:machines':
     case 'desktop:update-state':
     case 'desktop:update-check':
@@ -133,7 +117,6 @@ export function isDesktopRequest<C extends keyof DesktopRequests>(channel: C, va
     case 'desktop:browser-layout': return browserLayout(value)
     case 'desktop:browser-viewport': return browserViewport(value)
     case 'desktop:browser-navigate': return browserNavigation(value)
-    case 'desktop:set-server-target': return serverTarget(value)
     case 'desktop:open-anvil-url': return isAnvilRepositoryUrl(value)
     case 'desktop:port-forward': return portForward(value)
     case 'desktop:port-open': return portForward(value, true)

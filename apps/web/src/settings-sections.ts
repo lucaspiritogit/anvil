@@ -6,7 +6,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'source-control', icon: FEATURE_ICON.sourceControl, label: 'Source control', description: 'Connect GitHub and choose how to handle task branches.' },
   { id: 'worktrees', icon: FEATURE_ICON.worktree, label: 'Worktrees', description: 'See and delete the task worktrees Anvil manages in this workspace.' },
   { id: 'shortcuts', icon: FEATURE_ICON.shortcuts, label: 'Keyboard shortcuts', description: 'Make Anvil work with your keyboard.' },
-  { id: 'connections', icon: FEATURE_ICON.connections, label: 'Connections', description: 'Manage remote access through Tailscale.' },
+  { id: 'connections', icon: FEATURE_ICON.connections, label: 'Connections', description: 'Manage machines and remote access.' },
   { id: 'display', icon: FEATURE_ICON.display, label: 'Display', description: 'Adjust text size and the background of your workspace.' }
 ] as const
 

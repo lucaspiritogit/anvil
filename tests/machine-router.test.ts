@@ -110,14 +110,9 @@ async function apiWithMachines(): Promise<{ api: ReturnType<typeof import('@anvi
   return { api, urls, change: (list) => notify(list), portStops }
 }
 
-test('a session follows its machine when that machine becomes the home server and back', async () => {
+test('records of this Mac are dropped so its tasks stay ordinary local tasks', async () => {
   const { api, urls, change } = await apiWithMachines()
-  expect(api.machines?.list().map((machine) => machine.id)).toEqual([LOCAL_ID, OTHER_ID])
   await api.tasks.startOnMachine(LOCAL_ID, 'ws', { agentId: 'claude', prompt: 'hi' } as never)
-  urls.length = 0
-  await api.tasks.events('task-1')
-  expect(urls).toEqual([`anvil://app/machines/${LOCAL_ID}/rpc`])
-
   change([
     { id: LOCAL_ID, url: 'http://127.0.0.1:4780', label: '127.0.0.1:4780', home: true, local: true },
     { id: HOME_ID, url: 'https://home.example', label: 'home.example' }
@@ -128,14 +123,6 @@ test('a session follows its machine when that machine becomes the home server an
   expect(urls).toEqual(['anvil://app/rpc', 'anvil://app/rpc'])
   expect(api.ports.machine('task-1')).toBeUndefined()
   expect(api.machines?.list().map((machine) => machine.id)).toEqual([HOME_ID])
-
-  change([
-    { id: HOME_ID, url: 'https://home.example', label: 'home.example', home: true },
-    { id: LOCAL_ID, url: 'http://127.0.0.1:4780', label: 'This computer', local: true }
-  ])
-  urls.length = 0
-  await api.tasks.events('task-1')
-  expect(urls).toEqual([`anvil://app/machines/${LOCAL_ID}/rpc`])
 })
 
 test('port controls target the session machine', async () => {
@@ -161,52 +148,10 @@ test('factories come from the chosen machine and its own workspace', async () =>
   })
   await api.factories.listOnMachine(LOCAL_ID)
   const rpc = `anvil://app/machines/${LOCAL_ID}/rpc`
-  expect(requests.filter((request) => (request as string[])[1] !== 'tasks:list')).toEqual([
+  expect(requests).toEqual([
     [rpc, 'workspaces:snapshot', undefined],
     [rpc, 'factories:list', 'remote-ws']
   ])
-})
-
-test('a session on this computer reports local ports', async () => {
-  const { api } = await apiWithMachines()
-  await api.tasks.startOnMachine(LOCAL_ID, 'ws', { agentId: 'claude', prompt: 'hi' } as never)
-  expect(api.ports.remote('task-1')).toBe(false)
-})
-
-const homeEvent = (channel: string, payload: unknown): void => {
-  const source = eventSources.filter((item) => item.url === 'anvil://app/events').at(-1)
-  source?.onmessage?.({ data: JSON.stringify({ channel, payload }) })
-}
-
-const localHome = [
-  { id: LOCAL_ID, url: 'http://127.0.0.1:4780', label: '127.0.0.1:4780', home: true, local: true },
-  { id: HOME_ID, url: 'https://home.example', label: 'home.example' }
-]
-const remoteHome = [
-  { id: HOME_ID, url: 'https://home.example', label: 'home.example', home: true },
-  { id: LOCAL_ID, url: 'http://127.0.0.1:4780', label: 'This computer', local: true }
-]
-
-test('home subscribers see native workspace ids while the session machine is home', async () => {
-  const { api, change } = await apiWithMachines()
-  await api.tasks.startOnMachine(LOCAL_ID, 'ws', { agentId: 'claude', prompt: 'hi' } as never)
-  change(localHome)
-  const updates: Array<{ workspaceId: string }> = []
-  const off = api.tasks.onUpdated((task) => updates.push(task as { workspaceId: string }))
-  homeEvent('task:updated', { id: 'task-1', workspaceId: 'remote-ws' })
-  off()
-  expect(updates.map((task) => task.workspaceId)).toEqual(['remote-ws'])
-})
-
-test('a terminal created while its machine is home follows it after switching back', async () => {
-  const { api, urls, change } = await apiWithMachines()
-  await api.tasks.startOnMachine(LOCAL_ID, 'ws', { agentId: 'claude', prompt: 'hi' } as never)
-  change(localHome)
-  const { sessionId } = await api.terminals.create({ taskId: 'task-1', cols: 80, rows: 24 })
-  change(remoteHome)
-  urls.length = 0
-  await api.terminals.attach(sessionId)
-  expect(urls).toEqual([`anvil://app/machines/${LOCAL_ID}/rpc`])
 })
 
 test('machine updates win over a late initial list and disposal releases the host subscription', async () => {
@@ -257,6 +202,9 @@ async function sessionOnMachine({ session = nativeSession, projectId = 'home-a' 
   const state = {
     tasks: [session] as Array<ReturnType<typeof nativeTask>>,
     listFails: false,
+    remoteWorkspace: { id: 'remote-ws', name: 'Personal' },
+    homeWorkspaces: [{ id: 'ws', name: 'Personal' }, { id: 'elsewhere', name: 'Elsewhere' }],
+    homeTasks: [] as Array<Record<string, unknown>>,
     homeWorkspace: 'ws',
     homeProjects: [{ id: 'home-a', name: 'a' }, { id: 'home-b', name: 'b' }],
     remoteProjects: [{ id: 'remote-a', name: 'a' }, { id: 'remote-b', name: 'b' }, { id: 'remote-c', name: 'c' }],
@@ -268,40 +216,52 @@ async function sessionOnMachine({ session = nativeSession, projectId = 'home-a' 
     task: { ...session, workspaceId: 'ws', machineId: MACHINE, projectId }
   }])]])
   const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } } as unknown as Storage
+  const homeSnapshot = () => ({
+    workspace: state.homeWorkspaces.find((workspace) => workspace.id === state.homeWorkspace), workspaces: state.homeWorkspaces,
+    projects: state.homeProjects, tasks: state.homeTasks
+  })
   vi.stubGlobal('fetch', async (url: string, init?: { body: string }) => {
     if (url.endsWith('/health')) return Response.json({ ok: true })
     const { channel, input } = JSON.parse(init!.body) as Call
     const remote = url.includes('/machines/')
-    if (channel === 'tasks:list') {
-      const listed = [...state.tasks]
+    if (remote && channel === 'workspaces:snapshot') {
+      const tasks = [...state.tasks]
       state.beforeList?.()
-      return state.listFails ? Response.json({ error: 'down' }, { status: 500 }) : Response.json(listed)
+      return state.listFails ? Response.json({ error: 'down' }, { status: 500 })
+        : Response.json({ workspace: state.remoteWorkspace, workspaces: [state.remoteWorkspace, { id: 'side-ws', name: 'Side' }], projects: state.remoteProjects, tasks })
     }
-    return Response.json(channel === 'workspaces:snapshot' ? { workspace: { id: state.homeWorkspace }, projects: state.homeProjects }
+    return Response.json(channel === 'workspaces:snapshot' ? homeSnapshot()
       : channel === 'projects:list' ? (remote ? state.remoteProjects : state.homeProjects)
       : channel === 'projects:origin-url' ? state.origins[input as string] ?? null
       : null)
   })
   const open = async () => {
+    const laptop = { id: MACHINE, label: 'Laptop', url: 'http://laptop' }
+    let change!: (list: DesktopMachine[]) => void
     const router = createMachineRouter('anvil://app', {
-      list: async () => [{ id: MACHINE, label: 'Laptop', url: 'http://laptop' }], add: async () => [], remove: async () => [], onChanged: () => () => {}
+      list: async () => [laptop], add: async () => [], remove: async () => [], onChanged: (handler) => { change = handler; return () => {} }
     }, storage)
     await settle()
-    const source = eventSources.filter((item) => item.url.includes(MACHINE)).at(-1)!
-    source.readyState = 1
+    const source = () => {
+      const current = eventSources.filter((item) => item.url.includes(MACHINE)).at(-1)!
+      current.readyState = 1
+      return current
+    }
     const removed: string[] = []
     router.subscribe<string>('task:deleted', (id) => removed.push(id))
     return {
       router, removed,
-      reconnect: async () => { source.onopen?.(); await settle(); await settle(); await settle() },
-      send: async (channel: string, payload: unknown) => { source.onmessage?.({ data: JSON.stringify({ channel, payload }) }); await settle(); await settle() },
+      setMachine: (present: boolean) => change(present ? [laptop] : []),
+      openHome: () => router.withRemoteTasks(homeSnapshot() as never).tasks.map((task) => task.id).sort(),
+      reconnect: async () => { source().onopen?.(); await settle(); await settle(); await settle() },
+      send: async (channel: string, payload: unknown) => { source().onmessage?.({ data: JSON.stringify({ channel, payload }) }); await settle(); await settle() },
       shown: () => Object.fromEntries(router.tasksFor('ws', []).map((task) => [task.id, task]))
     }
   }
-  return { state, open }
+  return { state, open, stored: () => JSON.parse(values.get('anvil.remote-tasks')!) as Array<{ taskId: string }> }
 }
 
-test('a refresh finds the tasks of a tracked session and nothing else', async () => {
+test('a refresh finds all work in the active workspace of the machine', async () => {
   const { state, open } = await sessionOnMachine()
   state.tasks.unshift(
     nativeTask('child', { parentTaskId: 'session', projectId: 'remote-a', startedAt: 2 }),
@@ -309,11 +269,14 @@ test('a refresh finds the tasks of a tracked session and nothing else', async ()
     nativeTask('other-child', { parentTaskId: 'untracked', projectId: 'remote-a', startedAt: 4 }))
   const machine = await open()
   await machine.reconnect()
-  expect(Object.keys(machine.shown()).sort()).toEqual(['child', 'session'])
+  machine.openHome()
+  expect(Object.keys(machine.shown()).sort()).toEqual(['child', 'other-child', 'session', 'unrelated'])
+  expect(machine.shown().unrelated).toMatchObject({ workspaceId: 'ws', projectId: 'home-a', machineId: MACHINE })
   expect(machine.shown().child).toMatchObject({ workspaceId: 'ws', projectId: 'home-a', machineId: MACHINE, parentTaskId: 'session' })
   expect(machine.router.machineOf('child', 'tasks:diff')).toBe(MACHINE)
   expect(machine.router.machineOf({ taskId: 'child' }, 'tasks:steer')).toBe(MACHINE)
-  expect(Object.keys((await open()).shown()).sort()).toEqual(['child', 'session'])
+  expect((await open()).openHome()).toEqual(['child', 'other-child', 'session', 'unrelated'])
+  expect(machine.router.machines()[0]).toMatchObject({ workspace: 'Personal', otherWorkspaces: ['Side'] })
 })
 
 test('a new child is tracked live before its first event', async () => {
@@ -322,8 +285,10 @@ test('a new child is tracked live before its first event', async () => {
   const seen: unknown[] = []
   machine.router.subscribe<{ id: string }>('task:updated', (task) => seen.push(task.id))
   machine.router.subscribe<{ taskId: string }>('task:event', (event) => seen.push(event))
-  await machine.send('task:updated', nativeTask('unrelated'))
-  await machine.send('task:event', { taskId: 'unrelated' })
+  await machine.reconnect()
+  seen.length = 0
+  await machine.send('task:updated', nativeTask('elsewhere', { workspaceId: 'side-ws' }))
+  await machine.send('task:event', { taskId: 'elsewhere' })
   await machine.send('task:updated', nativeTask('child', { parentTaskId: 'session' }))
   await machine.send('task:event', { taskId: 'child' })
   expect(seen).toEqual(['child', { taskId: 'child' }])
@@ -372,11 +337,13 @@ test('deleted children stay gone and a failed or foreign list removes nothing', 
   await machine.reconnect()
   state.listFails = false
   const listed = state.tasks
-  state.tasks = [nativeTask('foreign', { workspaceId: 'another-ws' })]
+  state.remoteWorkspace = { id: 'another-ws', name: 'Another' }
+  state.tasks = []
   await machine.reconnect()
   expect(Object.keys(machine.shown()).sort()).toEqual(['child', 'live', 'session'])
   expect(machine.removed).toEqual([])
 
+  state.remoteWorkspace = { id: 'remote-ws', name: 'Personal' }
   state.tasks = listed.filter((task) => task.id !== 'child')
   await machine.reconnect()
   expect(machine.removed).toEqual(['child'])
@@ -397,6 +364,93 @@ test('changes that arrive while the task list loads win over it', async () => {
   }
   await machine.reconnect()
   expect(Object.keys(machine.shown()).sort()).toEqual(['new', 'session'])
+})
+
+test('work of a machine lands in the workspace with the same name or in the open one', async () => {
+  const { state, open } = await sessionOnMachine()
+  state.tasks.push(nativeTask('older', { projectId: 'remote-b' }))
+  const machine = await open()
+  await machine.reconnect()
+  state.homeWorkspace = 'elsewhere'
+  expect(machine.openHome()).toEqual([])
+  state.homeWorkspace = 'ws'
+  expect(machine.openHome()).toEqual(['older', 'session'])
+  await vi.waitFor(() => expect(machine.shown().older.projectId).toBe('home-b'))
+
+  state.remoteWorkspace.name = 'Unknown here'
+  await machine.reconnect()
+  state.homeWorkspace = 'elsewhere'
+  expect(machine.openHome()).toEqual(['older'])
+  state.homeWorkspace = 'ws'
+  expect(machine.openHome()).toEqual(['older', 'session'])
+})
+
+test('tasks of the local server win over the same tasks from a machine', async () => {
+  const { state, open } = await sessionOnMachine()
+  state.tasks.push(nativeTask('mine'), nativeTask('late'))
+  const machine = await open()
+  await machine.reconnect()
+  state.homeTasks = [{ id: 'mine', workspaceId: 'ws' }]
+  expect(machine.openHome()).toEqual(['late', 'mine', 'session'])
+  expect(machine.router.taskMachine('mine')).toBeUndefined()
+  machine.router.claim('late')
+  await machine.reconnect()
+  await machine.send('task:updated', nativeTask('mine'))
+  expect(Object.keys(machine.shown())).toEqual(['session'])
+})
+
+test('an offline machine keeps its open tasks across a restart and drops archived ones', async () => {
+  const { state, open } = await sessionOnMachine()
+  state.tasks.push(nativeTask('open'), nativeTask('archived', { settledAt: 5 }))
+  const first = await open()
+  first.openHome()
+  await first.reconnect()
+  expect(Object.keys(first.shown()).sort()).toEqual(['archived', 'open', 'session'])
+  first.router.close()
+  state.listFails = true
+  const second = await open()
+  expect(second.openHome()).toEqual(['open', 'session'])
+  await second.reconnect()
+  expect(second.openHome()).toEqual(['open', 'session'])
+  expect(second.removed).toEqual([])
+})
+
+test('removing a machine hides its work and adding it again brings it back', async () => {
+  const { state, open, stored } = await sessionOnMachine()
+  state.tasks.push(nativeTask('older'))
+  const machine = await open()
+  machine.openHome()
+  await machine.reconnect()
+  const published: string[][] = []
+  machine.router.onTasksChanged(({ tasks }) => published.push(tasks.map((task) => task.id).sort()))
+  machine.setMachine(false)
+  expect(published.at(-1)).toEqual([])
+  expect(machine.openHome()).toEqual([])
+  expect(stored().map((record) => record.taskId)).toEqual(['session'])
+  expect(machine.removed).toEqual([])
+  machine.setMachine(true)
+  await machine.reconnect()
+  expect(published.at(-1)).toEqual(['older', 'session'])
+})
+
+test('a record from another home server moves to a local workspace and project', async () => {
+  const { state, open } = await sessionOnMachine({ projectId: 'project-of-old-home' })
+  state.homeWorkspaces = [{ id: 'local-ws', name: 'Personal' }]
+  state.homeWorkspace = 'local-ws'
+  const machine = await open()
+  expect(machine.openHome()).toEqual(['session'])
+  await machine.reconnect()
+  await vi.waitFor(() => expect(machine.router.tasksFor('local-ws', [])[0].projectId).toBe('home-a'))
+})
+
+test('a removed local project leaves its remote tasks without a project', async () => {
+  const { state, open } = await sessionOnMachine()
+  const machine = await open()
+  machine.openHome()
+  await machine.reconnect()
+  state.homeProjects = state.homeProjects.filter((project) => project.id !== 'home-a')
+  machine.router.homeProjectsChanged(state.homeProjects as never)
+  expect(machine.shown().session.projectId).toBeUndefined()
 })
 
 test('the ship queue checks each machine for its own tasks', async () => {

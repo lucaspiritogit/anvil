@@ -7,6 +7,8 @@ import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
 import { SPRING, SPRING_MS } from '../hooks/use-list-motion'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
+import { useMachines } from '../hooks/use-machine-names'
+import { useUnreachableMachines } from '../hooks/use-unreachable-machines'
 import { SidebarArchivedList, SidebarTreeList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
 import { SIDEBAR_FILTERS, normalizeSidebarQuery, sidebarTree, type SidebarFilter } from './sidebar-grouping'
@@ -132,6 +134,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
   const query = normalizeSidebarQuery(search)
 
   const snapshots = useSidebarIssueSnapshots(false)
+  const { isUnreachable } = useUnreachableMachines(useMachines(), null)
   const tree = useMemo(() => sidebarTree({
     workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt, now
   }), [workspaceId, projects, tasks, query, filter, snapshots, taskSeenAt, now])
@@ -222,11 +225,12 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           collapsed={collapsed}
           onToggleSession={toggleSession}
           snapshots={snapshots}
+          isUnreachable={isUnreachable}
           now={now}
           view={view}
           onNavigate={mobileNavigation ? onNavigate : undefined}
         />
-        <SidebarArchivedList key={workspaceId} items={tree.archived} now={now} view={view} onNavigate={mobileNavigation ? onNavigate : undefined} />
+        <SidebarArchivedList key={workspaceId} items={tree.archived} isUnreachable={isUnreachable} now={now} view={view} onNavigate={mobileNavigation ? onNavigate : undefined} />
       </nav>
 
       <div className="shrink-0 px-2 pt-1">

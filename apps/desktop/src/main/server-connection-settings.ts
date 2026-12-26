@@ -1,47 +1,31 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { normalizeServerTarget, serverAddress, type ServerTarget } from '@anvil/protocol/server-address'
+import { serverAddress } from '@anvil/protocol/server-address'
 
 export const SERVER_CONNECTION_SETTINGS_FILENAME = 'server-connection.json'
 
 interface StoredServerConnectionSettings {
   version: 1
-  target: ServerTarget
+  target: { mode: 'local' }
   remotes?: string[]
 }
 
 function storedRemotes(value: unknown): string[] {
   if (!value || typeof value !== 'object') return []
-  const remotes = (value as Partial<StoredServerConnectionSettings>).remotes
-  if (!Array.isArray(remotes)) return []
+  const record = value as { version?: unknown; target?: { mode?: unknown; url?: unknown } | null; remotes?: unknown }
+  const candidates = [
+    ...(record.version === 1 && record.target?.mode === 'remote' ? [record.target.url] : []),
+    ...(Array.isArray(record.remotes) ? record.remotes : [])
+  ]
   const valid: string[] = []
-  for (const remote of remotes) {
+  for (const remote of candidates) {
     try {
       const url = serverAddress(String(remote))
       if (!valid.includes(url)) valid.push(url)
     } catch {}
   }
   return valid
-}
-
-function storedTarget(value: unknown): ServerTarget | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const record = value as Partial<StoredServerConnectionSettings>
-  if (record.version !== 1) return undefined
-  try {
-    return normalizeServerTarget(record.target)
-  } catch {
-    return undefined
-  }
-}
-
-export function resolveServerTarget(saved: ServerTarget | undefined, environment: NodeJS.ProcessEnv): ServerTarget {
-  if (saved) return normalizeServerTarget(saved)
-  if (environment.ANVIL_SERVER_URL) {
-    return { mode: 'remote', url: serverAddress(environment.ANVIL_SERVER_URL) }
-  }
-  return { mode: 'local' }
 }
 
 export class ServerConnectionSettings {
@@ -51,14 +35,18 @@ export class ServerConnectionSettings {
     this.path = join(profileDirectory, SERVER_CONNECTION_SETTINGS_FILENAME)
   }
 
-  private async read(): Promise<unknown> {
-    let contents: string
+  private async contents(): Promise<string | undefined> {
     try {
-      contents = await readFile(this.path, 'utf8')
+      return await readFile(this.path, 'utf8')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw new Error('Could not read the saved Anvil server target.', { cause: error })
+      throw new Error('Could not read the saved Anvil machines.', { cause: error })
     }
+  }
+
+  private async read(): Promise<unknown> {
+    const contents = await this.contents()
+    if (contents === undefined) return undefined
     try {
       return JSON.parse(contents)
     } catch {
@@ -66,50 +54,35 @@ export class ServerConnectionSettings {
     }
   }
 
-  async load(): Promise<ServerTarget | undefined> {
-    return storedTarget(await this.read())
+  async migrate(environment: NodeJS.ProcessEnv = process.env): Promise<void> {
+    if (await this.contents() === undefined) {
+      if (environment.ANVIL_SERVER_URL) await this.write([serverAddress(environment.ANVIL_SERVER_URL)])
+      return
+    }
+    const record = await this.read() as { target?: { mode?: unknown } | null } | null | undefined
+    if (record?.target?.mode === 'remote') await this.write(storedRemotes(record))
   }
 
   async remotes(): Promise<string[]> {
-    const record = await this.read()
-    const remotes = storedRemotes(record)
-    const target = storedTarget(record)
-    if (target?.mode === 'remote' && !remotes.includes(target.url)) remotes.unshift(target.url)
-    return remotes
-  }
-
-  async resolve(environment: NodeJS.ProcessEnv = process.env): Promise<ServerTarget> {
-    return resolveServerTarget(await this.load(), environment)
-  }
-
-  async save(target: ServerTarget): Promise<ServerTarget> {
-    const normalized = normalizeServerTarget(target)
-    const remotes = await this.remotes().catch((): string[] => [])
-    if (normalized.mode === 'remote' && !remotes.includes(normalized.url)) remotes.push(normalized.url)
-    await this.write(normalized, remotes)
-    return normalized
+    return storedRemotes(await this.read())
   }
 
   async addRemote(url: string): Promise<string[]> {
     const normalized = serverAddress(url)
-    const record = await this.read()
     const remotes = await this.remotes()
     if (!remotes.includes(normalized)) remotes.push(normalized)
-    await this.write(storedTarget(record) ?? { mode: 'local' }, remotes)
+    await this.write(remotes)
     return remotes
   }
 
   async removeRemote(url: string): Promise<string[]> {
-    const record = await this.read()
-    const target = storedTarget(record) ?? { mode: 'local' }
-    if (target.mode === 'remote' && target.url === url) throw new Error('Switch the home server away from this machine before removing it.')
     const remotes = (await this.remotes()).filter((remote) => remote !== url)
-    await this.write(target, remotes)
+    await this.write(remotes)
     return remotes
   }
 
-  private async write(target: ServerTarget, remotes: string[]): Promise<void> {
-    const record: StoredServerConnectionSettings = { version: 1, target, ...(remotes.length ? { remotes } : {}) }
+  private async write(remotes: string[]): Promise<void> {
+    const record: StoredServerConnectionSettings = { version: 1, target: { mode: 'local' }, ...(remotes.length ? { remotes } : {}) }
     await mkdir(this.profileDirectory, { recursive: true, mode: 0o700 })
     const temporary = `${this.path}.${randomUUID()}.tmp`
     try {
@@ -118,9 +91,5 @@ export class ServerConnectionSettings {
     } finally {
       await rm(temporary, { force: true })
     }
-  }
-
-  async clear(): Promise<void> {
-    await rm(this.path, { force: true })
   }
 }

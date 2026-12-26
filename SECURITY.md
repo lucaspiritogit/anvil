@@ -17,19 +17,23 @@ Only run tasks from prompts and repositories you trust. A Git worktree does not 
 Anvil listens on loopback without authentication. Keep that listener private.
 For remote access, enable Tailscale HTTPS and restrict access to trusted tailnet members.
 
-The Electron **Connect to remote server** setting changes which Anvil server the
-desktop client trusts and uses. Only enter addresses for servers you control or
-trust. Plain HTTP can expose credentials and Anvil activity to other devices on
-the network, so reserve HTTP remote targets for trusted LANs. Use HTTPS for
-remote, shared, or untrusted networks and verify that the certificate belongs to
-the intended server. Anvil accepts only an HTTP or HTTPS origin without embedded
+The desktop app always uses the server built into it. Every machine added under
+**Settings > Connections > Machines** is another Anvil server that the app
+connects to, reads tasks from and can run tasks on. Only add servers you control
+or trust. Plain HTTP can expose credentials and Anvil activity to other devices on
+the network, so reserve HTTP addresses for trusted LANs. Use HTTPS for remote,
+shared, or untrusted networks and verify that the certificate belongs to the
+intended server. Anvil accepts only an HTTP or HTTPS origin without embedded
 credentials, a path, query string, or fragment.
 
-The desktop target is stored in the local Electron profile, outside server and
-workspace data. A saved local or remote selection takes precedence over
-`ANVIL_SERVER_URL`; the environment value is used only when no saved selection
-exists. This prevents a later environment change from silently redirecting a
-client whose target was chosen explicitly.
+Added machines are stored in the local Electron profile, outside server and
+workspace data. `ANVIL_SERVER_URL` is added as a machine only when that file does
+not exist yet, so a later environment change cannot add one.
+
+The last known open tasks of each machine, including their prompts, are cached in
+the same profile so they stay visible while the machine is offline. Removing a
+machine clears the tasks Anvil found there. Tasks you started on it from this app
+stay in the cache.
 
 ## Build signing
 
