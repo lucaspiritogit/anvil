@@ -298,7 +298,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
         const stopped = store.transaction(() => {
           store.saveTaskExecution({
             ...state, phase: 'blocked', error: 'Stopped by user',
-            factory: { ...factory, gate: undefined, run: { ...factory.run, waitingFor: undefined, gateKind: undefined, planRevision: undefined },
+            factory: { ...factory, gate: undefined, run: { ...factory.run, waitingFor: undefined, gateKind: undefined, planRevision: undefined, slicePlan: undefined },
               history: [...factory.history, 'Stopped by user before continuing.'] }
           })
           return store.updateTask(task.id, { status: 'cancelled', endedAt: Date.now(), promptQueue: [] })!

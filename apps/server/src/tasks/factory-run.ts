@@ -1,12 +1,13 @@
 import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { parseDelegationPrompt } from '@anvil/protocol/session-delegation'
 import { parse } from 'yaml'
-import { factoryMessage, strategyModel, factoryRoutes, type FactoryLibrary, type FactoryDocument, type FactoryExecution, type FactoryStage, type GateDecision, type SessionRouting } from '@anvil/protocol/factories'
+import { factoryMessage, strategyModel, factoryRoutes, sliceStage, type FactoryLibrary, type FactoryDocument, type FactoryExecution, type FactoryStage, type GateDecision, type SessionRouting } from '@anvil/protocol/factories'
 import type { Project, Task } from '@anvil/protocol/types'
 import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { getAgent, GIT_SYSTEM_PROMPT } from '../agents/registry'
 import { clipMiddle, contextCharacters } from '../context/budget'
+import { approveSlices, followSliceRoute, readSlicePlan, routeStage, sliceAssignment, slicePlanInstructions, unfinishedSlices, MAX_SLICE_FIXES } from './factory-slices'
 
 export function validateRouting(session: boolean, input: SessionRouting): void {
   if (!session && input.sessionMode) throw Error('Only sessions have conversation modes')
@@ -184,6 +185,7 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
     newRecords: factory.history.length - boundary
   } : undefined
   const approval = required && gateType(required) === 'approval'
+  const slicing = approval && sliceStage(factory.blueprint) === factory.run.stage
   const delegated = task.parentTaskId && task.prompt ? parseDelegationPrompt(task.prompt) : undefined
   const brief = delegated?.brief
   const scope = brief ? [
@@ -211,6 +213,7 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
     transition && 'Worker handoff (context only): ' + JSON.stringify(transition),
     handoffs && 'Earlier handoffs and human replies:', handoffs,
     'Current assignment:', stage?.prompt ?? 'Choose the initial route without making changes.',
+    !slicing && sliceAssignment(factory.run),
     stage?.inputs && 'Inputs: ' + stage.inputs,
     stage?.outputs && 'Outputs: ' + stage.outputs,
     'Run commands from the supplied working directory using relative paths. Do not reconstruct the checkout path. Batch related reads in one tool call. Keep the handoff concise.',
@@ -222,17 +225,20 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
     decision && 'Use the human reply already provided to resolve this decision: ' + decision.outputs,
     decision && 'Only if the reply leaves a blocking ambiguity, ask one specific question and end with exactly ANVIL_REASK 1. Never infer approval.',
     ...gates.map(([, gate], i) => 'Gate ' + (i + 1) + ': ' + (gate.when || 'Required') + '. ' + gate.prompt + ' Expected reply: ' + gate.outputs),
-    approval && 'Present a concise plan of up to four bullets, including the validation command. Anvil supplies the decision buttons. Omit confirmation requests and gate labels. Never assume approval.',
+    approval && (slicing ? 'Present a concise plan' : 'Present a concise plan of up to four bullets') + ', including the validation command. Anvil supplies the decision buttons. Omit confirmation requests and gate labels. Never assume approval.',
+    slicing && slicePlanInstructions(factory.run),
     approval && factory.run.planRevision && 'Return the complete revised plan. Apply the feedback and preserve unchanged wording so the user can compare revisions.',
     required && !approval && 'Ask the required question directly in your final response and wait for the answer.',
     !required && gates.some(entry => gateType(entry) === 'question') && 'For scope questions, clarify only choices that remain unresolved after inspection and materially affect the work. Do not reconfirm explicit instructions. Respect every gate condition.',
     !required && gates.length && 'If a gate applies, present the requested question or proposal and end with exactly ANVIL_GATE N where N is the gate number.',
     !required && (routes.some(route => route.when) || gates.length > 0) && [
       'If no gate applies, select the first matching route. Put exactly ANVIL_ROUTE N on the final line, replacing N with the route number.',
-      ...routes.map((route, i) => (i + 1) + '. ' + (route.when || 'Continue') + ' → ' + route.stage)
+      ...routes.map((route, i) => (i + 1) + '. ' + (route.when || 'Continue') + ' → ' + routeStage(factory, route))
     ].join('\n')
   ].filter(Boolean).join('\n')
 }
+
+const stageLimit = 'Factory stopped after 64 stages. Check the blueprint for a loop.'
 
 export function advanceFactory(factory: FactoryExecution, output: string): FactoryExecution {
   if (/(?:^|\n)ANVIL_BLOCKED 1$/.test(output.trim())) {
@@ -262,14 +268,16 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
     ? [previous, factory.blueprint.stages[factory.run.stage].gates![previous]] as const
     : required ?? (directive?.[1] === 'GATE' ? gates[index] : undefined)
   if (directive?.[1] === 'GATE' && !gate) throw Error('The worker selected an unknown factory gate')
-  const summary = output.trim().slice(0, directive?.index).trim()
+  const reply = output.trim().slice(0, directive?.index).trim()
+  const slicing = gate && !reask && gateType(gate) === 'approval' && sliceStage(factory.blueprint) === factory.run.stage
+  const { text: summary, plan: slicePlan } = slicing ? readSlicePlan(reply, factory.run) : { text: reply, plan: undefined }
   const history = [...factory.history, factory.run.stage + ': ' + clipMiddle(summary, contextCharacters.factorySummary)]
   if (gate) {
     const waitingFor = summary || gate[1].prompt
     const gateKind = gateType(gate)
     const answered = reask ? factory.answered.slice(0, -1) : factory.answered
     const planRevision = gateKind === 'approval' && factory.run.planRevision?.gate === gate[0] ? factory.run.planRevision : undefined
-    return { ...factory, history, answered, gate: gate[0], run: { ...factory.run, waitingFor, gateKind, planRevision } }
+    return { ...factory, history, answered, gate: gate[0], run: { ...factory.run, waitingFor, gateKind, planRevision, slicePlan } }
   }
   let route = routes[0]
   if (routes[0].when || gates.length) {
@@ -277,14 +285,15 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
     route = routes[index]
   }
   if (!route) throw Error('The worker did not select a valid factory route. Send a follow-up to retry this stage.')
-  if (factory.steps >= 63 && route.stage !== 'end') throw Error('Factory stopped after 64 stages. Check the blueprint for a loop.')
-  return { ...factory, history, steps: factory.steps + 1, answered: [], run: { ...factory.run, stage: route.stage, planRevision: undefined } }
+  const run = followSliceRoute(factory, route)
+  if (factory.steps >= 63 && run.stage !== 'end') throw Error(stageLimit + unfinishedSlices(run))
+  return { ...factory, history, steps: factory.steps + 1, answered: [], run: { ...run, planRevision: undefined } }
 }
 
 export function replyToFactory(factory: FactoryExecution, message: string, decision?: GateDecision | 'message'): FactoryExecution {
   const { gate, run, answered, history } = factory
-  const cleared = { ...run, waitingFor: undefined, gateKind: undefined, planRevision: undefined }
-  if (!gate) return { ...factory, history: [...history, 'User follow-up: ' + message] }
+  const cleared = { ...run, waitingFor: undefined, gateKind: undefined, planRevision: undefined, slicePlan: undefined }
+  if (!gate) return { ...factory, run: (run.sliceFixes ?? 0) >= MAX_SLICE_FIXES ? { ...run, sliceFixes: undefined } : run, history: [...history, 'User follow-up: ' + message] }
   const updated = { ...factory, gate: undefined, run: cleared }
   if (decision === 'message') return { ...updated, history: [...history, 'User follow-up: ' + message] }
   if (run.gateKind === 'question') {
@@ -301,13 +310,14 @@ export function replyToFactory(factory: FactoryExecution, message: string, decis
     }
   }
   if (decision !== 'approve') throw Error('An explicit approval decision is required')
+  const approvedRun = { ...cleared, slices: approveSlices(run), sliceFixes: undefined }
   const approved = {
-    ...updated, answered: [...answered, gate],
+    ...updated, run: approvedRun, answered: [...answered, gate],
     history: [...history, 'Approved by user on the run card: ' + gate]
   }
   const { routes, gates } = stageDetails(approved)
   const destination = routes.find(route => route['x-anvil-label'] === 'Approved')
   if (gates.length || !destination || destination.stage === 'end') return approved
-  if (factory.steps >= 63) throw Error('Factory stopped after 64 stages. Check the blueprint for a loop.')
-  return { ...approved, run: { ...cleared, stage: destination.stage }, answered: [], steps: factory.steps + 1 }
+  if (factory.steps >= 63) throw Error(stageLimit + unfinishedSlices(approvedRun))
+  return { ...approved, run: { ...approvedRun, stage: destination.stage }, answered: [], steps: factory.steps + 1 }
 }

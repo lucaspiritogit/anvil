@@ -51,6 +51,23 @@ function PlanPreview({ task }: { task: Task }) {
   </>
 }
 
+function SliceCoverage({ task }: { task: Task }) {
+  const plan = task.factoryRun?.slicePlan
+  if (!plan) return null
+  if (plan === 'unstated') return <p className="mb-2 font-medium text-warn-text">Slice coverage not stated</p>
+  const built = task.factoryRun?.slices?.filter(slice => slice.status === 'done').length ?? 0
+  const covered = built + plan.included.length
+  const total = covered + plan.omitted.length
+  if (total === 1) return null
+  return <div className="mb-2 break-words [overflow-wrap:anywhere]">
+    <p className={cn('font-medium', plan.omitted.length ? 'text-warn-text' : 'text-dim')}>
+      {plan.omitted.length ? `Covers ${covered} of ${total} slices` : `Covers all ${total} slices`}
+      {built > 0 && `, ${built} already built`}
+    </p>
+    {plan.omitted.length > 0 && <p className="mt-0.5 text-soft">Left out: {plan.omitted.join(', ')}</p>}
+  </div>
+}
+
 export function FactoryGate({ task, composer = false }: { task: Task; composer?: boolean }) {
   const steer = useStore(state => state.steerTask)
   const [reply, setReply] = useState('')
@@ -72,6 +89,7 @@ export function FactoryGate({ task, composer = false }: { task: Task; composer?:
   }
   const submit = () => void send(revising ? 'revise' : undefined)
   return <section aria-label={approval ? 'Review plan' : 'Factory question'} className={cn('text-xs', approval ? 'font-sans' : 'px-3 pb-2')}>
+    <SliceCoverage task={task} />
     <PlanPreview task={task} />
     {approval && !revising ? <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
       <button type="button" className={btn.primary} disabled={busy} onClick={() => void send('approve')}>Approve plan</button>

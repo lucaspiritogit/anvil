@@ -52,6 +52,37 @@ test('reviews a full plan once in chat and submits the decision for that run', a
   await expect(review).toHaveCount(0)
 })
 
+test('shows how much of the request a plan covers', async ({ page }, info) => {
+  await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
+  await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
+  const review = page.getByRole('region', { name: 'Review plan' })
+  const show = (run: object) => page.evaluate(async run => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    const task = useStore.getState().tasks.find(task => task.id === 'output')!
+    useStore.getState().applyTaskUpdate({
+      ...task, status: 'pending', endedAt: 100, deliveryStatus: 'unavailable',
+      factoryRun: { id: 'factory', name: 'Factory', revision: 'v1', stage: 'plan', gateKind: 'approval',
+        waitingFor: '**Plan: build the importer**\n\n1. Schema and storage\n2. Import API\n3. Upload page\n4. Error reports\n\nValidate with `npm test`.', ...run }
+    })
+  }, run)
+  const capture = (name: string) => review.locator('..').screenshot({ path: info.outputPath(name + '.png') })
+  await show({ slicePlan: { included: ['Schema and storage'], omitted: ['Import API', 'Upload page', 'Error reports'] } })
+  await expect(review).toContainText('Covers 1 of 4 slices')
+  await expect(review).toContainText('Left out: Import API, Upload page, Error reports')
+  await capture('partial')
+  await page.screenshot({ path: info.outputPath('page.png') })
+  await show({ slicePlan: { included: ['Import API', 'Upload page', 'Error reports'], omitted: [] }, slices: [{ title: 'Schema and storage', status: 'done' }] })
+  await expect(review).toContainText('Covers all 4 slices, 1 already built')
+  await expect(review).not.toContainText('Left out')
+  await capture('full')
+  await show({ slicePlan: 'unstated' })
+  await expect(review).toContainText('Slice coverage not stated')
+  await capture('unstated')
+  await show({})
+  await expect(review).toContainText('build the importer')
+  await expect(review).not.toContainText('slice')
+})
+
 test('shows a plan with an earlier progress message once and keeps the composer open for messages', async ({ page }) => {
   await page.goto('/tests/e2e/fixture/?scenario=output&steering=1')
   await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()

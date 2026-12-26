@@ -4,7 +4,7 @@ import Ajv from 'ajv/dist/2020.js'
 import formats from 'ajv-formats'
 import { parse } from 'yaml'
 import { getAgent } from './agents/registry'
-import { factoryRoutes, type FactoryBlueprint, type FactoryFiles, type FactoryInspection, type FactoryModel } from '@anvil/protocol/factories'
+import { factoryRoutes, sliceStage, type FactoryBlueprint, type FactoryFiles, type FactoryInspection, type FactoryModel } from '@anvil/protocol/factories'
 
 type Repository = { owner: string; name: string }
 type ModelSettings = {
@@ -86,6 +86,40 @@ function validateModel(value: unknown, path: string, errors: string[]) {
   }
 }
 
+function sliceErrors(blueprint: FactoryBlueprint): string[] {
+  const stages = Object.entries(blueprint.stages)
+  const marked = stages.filter(([, stage]) => stage['x-anvil-slices'] !== undefined)
+  const invalid = marked.filter(([, stage]) => typeof stage['x-anvil-slices'] !== 'boolean')
+  if (invalid.length) return invalid.map(([id]) => id + ' · x-anvil-slices must be true or false')
+  const planning = sliceStage(blueprint)
+  if (!planning) return []
+  if (marked.filter(([, stage]) => stage['x-anvil-slices']).length > 1) return ['Only one stage can plan slices']
+  const errors: string[] = []
+  const stage = blueprint.stages[planning]
+  const labelled = (id: string, label: string) => factoryRoutes(blueprint.stages[id].to).find(route => route['x-anvil-label'] === label)
+  if (!Object.values(stage.gates ?? {}).some(gate => !gate.when && gate['x-anvil-kind'] !== 'question')) {
+    errors.push(planning + ' · Slices need an approval gate without a condition')
+  }
+  const building = labelled(planning, 'Approved')?.stage
+  if (!building || building === 'end' || building === planning) return [...errors, planning + ' · Slices need a route labelled Approved to a building stage']
+  const checks = stages.filter(([id]) => labelled(id, 'Verified'))
+  if (!checks.length) errors.push(planning + ' · Slices need a later stage with a route labelled Verified')
+  for (const [id] of checks) {
+    if (labelled(id, 'Defects')?.stage !== building) errors.push(id + ' · Add a route labelled Defects to ' + building)
+    if (labelled(id, 'Scope changed')?.stage !== planning) errors.push(id + ' · Add a route labelled Scope changed to ' + planning)
+  }
+  const reached = new Set([building])
+  for (const id of reached) {
+    if (id === planning || !Object.hasOwn(blueprint.stages, id)) continue
+    for (const route of factoryRoutes(blueprint.stages[id].to)) {
+      if (route['x-anvil-label'] === 'Verified') continue
+      if (route.stage === 'end') errors.push(id + ' · Only a route labelled Verified can finish work planned in slices')
+      reached.add(route.stage)
+    }
+  }
+  return errors
+}
+
 export function inspectFactory(files: FactoryFiles): FactoryInspection {
   const errors: string[] = []
   const workers = new Map<string, Worker>()
@@ -156,6 +190,7 @@ export function inspectFactory(files: FactoryFiles): FactoryInspection {
     }
     if (stage.worker && !workers.has(stage.worker)) errors.push(id + ' · Missing local worker ' + stage.worker)
   }
+  errors.push(...sliceErrors(blueprint))
   const routes = new Map([['start', blueprint.start], ...graph] as const)
   for (const [id, stage] of routes) {
     for (const edge of factoryRoutes(stage.to)) {

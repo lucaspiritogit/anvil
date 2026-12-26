@@ -33,9 +33,10 @@ blueprint:
           when: The requester only wants an answer and the answer is ready.
     plan:
       worker: coordinator
-      inputs: Request, triage evidence, clarification and any requested revisions.
-      prompt: Propose the smallest safe change, its affected services and how to verify it.
-      outputs: A reviewable plan with a list of services, risks and checks.
+      x-anvil-slices: true
+      inputs: Request, triage evidence, clarification, finished slices and any requested revisions.
+      prompt: Plan the whole request, its affected services and how to verify it. Split large work into ordered slices and list all of them. Reduce the scope only if the user asks.
+      outputs: A reviewable plan with every slice, a list of services, risks and checks.
       gates:
         signoff:
           prompt: Review this plan before editing. Approve, request revisions or stop.
@@ -59,6 +60,15 @@ blueprint:
     verify:
       worker: checker
       inputs: Request, scope, applicable plan, diff and builder evidence.
-      prompt: Compare the diff with the request. Check the claims and cite any gaps.
+      prompt: Compare the diff with the request and the current slice. Check the claims and cite any gaps.
       outputs: Findings with file and test references, failed checks and unknowns.
-      to: end
+      to:
+        - stage: end
+          x-anvil-label: Verified
+          when: The current slice, or the whole change when there are no slices, meets the request and has no concrete defect.
+        - stage: implement
+          x-anvil-label: Defects
+          when: There is a concrete defect or failed check inside the agreed scope.
+        - stage: plan
+          x-anvil-label: Scope changed
+          when: Finishing needs work outside what the user approved.

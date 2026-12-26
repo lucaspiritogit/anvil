@@ -2,6 +2,7 @@ import { clipMiddle, contextCharacters } from '../context/budget'
 import { factoryMessage } from '@anvil/protocol/factories'
 import type { Issue } from '@anvil/protocol/anvil-issue-tracker'
 import type { Task } from '@anvil/protocol/types'
+import { leftOutSlices } from './factory-slices'
 
 export const MAX_TASK_REPORT_CHARACTERS = contextCharacters.taskReport
 const MAX_LISTED_ISSUES = 3
@@ -25,6 +26,8 @@ function issueLines(issues: Issue[]): string[] {
 
 export function formatTaskReport(task: Task, summary: string | null, issues: Issue[]): string {
   const error = task.status === 'succeeded' ? undefined : task.error
+  const slices = task.factoryRun?.slices
+  const leftOut = task.factoryRun ? leftOutSlices(task.factoryRun) : []
   const facts = [
     `Task ${task.id}: ${field(task.title, 100)}`,
     `Status: ${task.status === 'pending' ? 'paused' : task.status}; delivery ${task.deliveryStatus}`,
@@ -33,6 +36,8 @@ export function formatTaskReport(task: Task, summary: string | null, issues: Iss
     `Changes: ${task.filesChanged} files, +${task.additions}/-${task.deletions}`,
     ...(task.branchName ? [`Branch: ${field(task.branchName, 100)}${task.headCommit ? ` at ${task.headCommit.slice(0, 12)}` : ''}`] : []),
     ...(task.checks ? [`Checks: ${task.checks.status} (${field(task.checks.command, 100)})`] : []),
+    ...(slices ? [`Slices: ${slices.filter(slice => slice.status === 'done').length}/${slices.length} built`] : []),
+    ...(leftOut.length ? [`Left out of the approved plan, not built: ${field(leftOut.join(', '), 240)}`] : []),
     ...issueLines(issues),
     'Last agent message:'
   ].join('\n')

@@ -2,6 +2,7 @@ import { agentCapabilities } from '@anvil/protocol/agent-capabilities'
 import { budgetBlock, requireBudget } from './budget'
 import { captureCheckpoint } from './checkpoints'
 import { resetProviderSession } from './provider-session'
+import { leftOutSlices } from './factory-slices'
 import { activeAssignment, advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
@@ -368,6 +369,8 @@ export function registerTaskExecution(
           })
           return
         }
+        const leftOut = leftOutSlices(factory.run)
+        if (leftOut.length) recordSystemEvent(info.taskId, 'Not built, because the approved plan left it out: ' + leftOut.join(', '))
         await finishTask(info)
         return
       }

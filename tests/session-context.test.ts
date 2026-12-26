@@ -736,8 +736,26 @@ test('pins a workspace factory across stages and waits for a direct human reply 
   await f.finish(task.id, 'Changed the API.')
   expect(f.agents.starts.at(-1).prompt).toContain('Independently checks')
   expect(f.agents.starts.at(-1).prompt).toContain('Changed the API.')
-  await f.finish(task.id, 'Verified.')
+  await f.finish(task.id, 'Verified.\nANVIL_ROUTE 1')
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', factoryRun: { stage: 'end' } })
+})
+
+test('dispatches every approved slice after one approval and reports what was left out', async () => {
+  const f = fixture()
+  const task = await f.start({ factoryId: 'factory', prompt: 'Build the app' })
+  await f.finish(task.id, 'Shared change.\nANVIL_ROUTE 1')
+  await f.finish(task.id, 'Plan.\nANVIL_SLICES {"included":["Schema","API"],"omitted":["Page"]}')
+  const waiting = f.store.getTask(task.id)!
+  expect(waiting.factoryRun).toMatchObject({ waitingFor: 'Plan.', slicePlan: { included: ['Schema', 'API'], omitted: ['Page'] } })
+  await f.registry.invoke('tasks:steer', { taskId: task.id, message: 'Approve', gateOpenedAt: waiting.endedAt, gateDecision: 'approve' })
+  for (const slice of ['Schema', 'API']) {
+    expect(f.store.getTask(task.id)?.factoryRun?.stage).toBe('implement')
+    expect(f.agents.starts.at(-1)).toMatchObject({ readOnly: false, prompt: expect.stringContaining('Work only on the current slice: "' + slice + '"') })
+    await f.finish(task.id, 'Built.')
+    await f.finish(task.id, 'Checked.\nANVIL_ROUTE 1')
+  }
+  expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', factoryRun: { stage: 'end' } })
+  expect(f.store.readEvents(task.id, 100).map(event => event.text)).toContain('Not built, because the approved plan left it out: Page')
 })
 
 test('pauses invalid stage routing and rejects missing explicit selections before creating a task', async () => {
@@ -847,7 +865,7 @@ test('forwards only the current user correction to a live worker from this sessi
   expect(f.agents.steering).toEqual([{ taskId: child.id, sessionId: 'worker', message }])
   await f.finish(child.id, 'Updated.')
   expect(f.agents.starts.at(-1).prompt).toContain(message)
-  await f.finish(child.id, 'Verified.')
+  await f.finish(child.id, 'Verified.\nANVIL_ROUTE 1')
   await expect(f.forward(session.id, child.id)).rejects.toThrow('no longer running')
 })
 

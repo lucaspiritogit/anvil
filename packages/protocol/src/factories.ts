@@ -16,6 +16,7 @@ export interface ModelStrategy {
 export type FactoryStage = {
   'x-anvil-tier'?: ModelTier
   'x-anvil-model'?: FactoryModel
+  'x-anvil-slices'?: boolean
   worker: string
   displayName?: string
   prompt: string | { file: string }
@@ -78,7 +79,16 @@ export interface SessionRouting {
   factoryId?: string
 }
 
+export function sliceStage(blueprint: FactoryBlueprint): string | undefined {
+  return Object.keys(blueprint.stages).find(id => blueprint.stages[id]['x-anvil-slices'] === true)
+}
+
 export type GateDecision = 'approve' | 'revise' | 'stop'
+
+export interface FactorySlice {
+  title: string
+  status: 'approved' | 'done' | 'omitted'
+}
 
 export interface FactoryRun extends FactoryVersion {
   projectName?: string
@@ -96,6 +106,9 @@ export interface FactoryRun extends FactoryVersion {
   waitingFor?: string
   gateKind?: 'approval' | 'question'
   planRevision?: { gate: string; original: string; previous?: string }
+  slicePlan?: { included: string[]; omitted: string[] } | 'unstated'
+  slices?: FactorySlice[]
+  sliceFixes?: number
 }
 
 export interface FactoryExecution {
@@ -112,7 +125,7 @@ export interface FactoryExecution {
 }
 
 export function factoryMessage(text: string): string {
-  return text.replace(/(?:^|\n)ANVIL_(GATE|ROUTE|REASK|ESCALATE|BLOCKED) \d+\s*$/, '')
+  return text.replace(/(?:^|\n)ANVIL_(GATE|ROUTE|REASK|ESCALATE|BLOCKED) \d+\s*$/, '').replace(/(?:^|\n)ANVIL_SLICES [^\n]*\s*$/, '')
 }
 
 export interface FactoryAttempt {
