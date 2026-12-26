@@ -179,7 +179,7 @@ function QueuedPrompts({ task, running, canSend, onError }: {
   )
 }
 
-export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers }: {
+export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, onSent, decorate, hasExtraContent = false, workers, onLeave }: {
   task: Task
   workers?: CrewWorker[]
   notes?: TaskComment[]
@@ -187,8 +187,9 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   onSent?: () => void
   decorate?: (message: string) => string
   hasExtraContent?: boolean
+  onLeave?: () => void
 }): JSX.Element {
-  const parent = useStore(state => output.parentTaskId
+  const parent = useStore(state => !onLeave && output.parentTaskId
     ? state.tasks.find(candidate => candidate.id === output.parentTaskId && candidate.workspaceId === output.workspaceId && isSessionTask(candidate))
     : undefined)
   const task = parent ?? output
@@ -208,7 +209,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
     ?? reasoningOptions.find((option) => option.id === capabilities?.default)?.id
     ?? reasoningOptions[0]?.id
   const cancelTask = useStore((state) => state.cancelTask)
-  const draftKey = `steer:${output.id}`
+  const draftKey = `${onLeave ? 'reply' : 'steer'}:${output.id}`
   const draft = useTaskComposerDraft(draftKey)
   const message = draft.prompt
   const setMessage = draft.setPrompt
@@ -291,6 +292,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
     : notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
     : question ? output.factoryRun?.gateKind === 'approval' ? 'Ask about the plan or say what should change…' : 'Answer the question…'
+    : onLeave ? 'Tell the task how to continue…'
     : running ? `Message this ${session ? 'session' : 'task'} while it runs…` : 'Follow up…'
   const primaryTitle = running && session
     ? 'Queue for the next session turn (↵). To correct a worker immediately, use Steer on its card.'
@@ -338,7 +340,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   const primaryButton = 'grid size-8 shrink-0 place-items-center rounded-ui-md bg-fg text-canvas transition-colors hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-hover disabled:text-faint'
   const sendDisabled = sending || unavailable || !hasContent || attachments.pending
 
-  const gate = question && output.factoryRun?.gateKind !== 'approval' ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
+  const gate = !onLeave && question && output.factoryRun?.gateKind !== 'approval' ? <div className="px-5 pb-3.5 @max-[760px]:px-2.5">
       <div className="pointer-events-auto mx-auto max-h-[45vh] max-w-[832px] overflow-auto rounded-ui-xl border border-line-strong bg-raised">
         <p className="px-3 py-2 text-xs font-medium text-warn-text">
           Waiting for you · {output.factoryRun?.name} · {output.factoryRun?.stage}
@@ -350,7 +352,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
   return <>
     {gate}
     <form
-      aria-label={parent ? 'Message main session' : 'Steer task'}
+      aria-label={parent ? 'Message main session' : onLeave ? 'Reply to task' : 'Steer task'}
       className="px-5 pb-3.5 @max-[760px]:px-2.5 @max-[760px]:pb-2.5"
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files') || unavailable) return
@@ -373,6 +375,11 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
           <span className="truncate">{taskName(parent)}</span>
           <span className="ml-auto shrink-0">Open session ↗</span>
         </button>}
+        {onLeave && <div className="flex items-center gap-2 px-3.5 pt-2.5 text-xs text-dim">
+          <span className="shrink-0 font-medium text-soft">To task</span>
+          <span className="truncate">{taskName(output)}</span>
+          <button type="button" onClick={onLeave} className="ml-auto shrink-0 rounded-ui-sm hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">Message session instead</button>
+        </div>}
         <QueuedPrompts task={task} running={running} canSend={!running || !session} onError={setError} />
         {notes.length > 0 && <ul aria-label="Notes for the agent" className="flex flex-wrap gap-1.5 px-3 pt-3">
           {notes.map((note) => <li key={note.id} className="flex max-w-full min-w-0 items-center gap-1.5 rounded-ui-md bg-overlay py-1 pr-1 pl-2 text-xs" title={note.file ? `${note.file}:${note.lineNumber}\n${note.body}` : note.body}>

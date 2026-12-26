@@ -120,7 +120,7 @@ test('shows a plan with an earlier progress message once and keeps the composer 
   await expect.poll(() => steeringRequests(page)).toEqual([{ taskId: 'output', message: 'Why SQLite?' }])
 })
 
-test('keeps session plan feedback inside the conversation and targets the child run', async ({ page }) => {
+test('takes session plan feedback above the composer and targets the child run', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 720 })
   await page.goto('/tests/e2e/fixture/?scenario=output&sessions&steering=1&task=session-roadmap')
   const log = page.getByRole('log', { name: 'Task output' })
@@ -134,7 +134,8 @@ test('keeps session plan feedback inside the conversation and targets the child 
       factoryRun: { id: 'factory', name: 'Factory', revision: 'v1', stage: 'plan', waitingFor: 'Update the sidebar', gateKind: 'approval' }
     })
   })
-  const review = log.getByRole('region', { name: 'Review plan' })
+  const review = page.getByRole('region', { name: 'Needs you' }).getByRole('region', { name: 'Review plan' })
+  await expect(log.getByRole('region', { name: 'Review plan' })).toHaveCount(0)
   await expect(review).toContainText('Update the sidebar')
   await expect(page.getByRole('region', { name: 'Active runs' })).toHaveCount(0)
   await page.getByRole('button', { name: /^Session overview · / }).click()
@@ -143,10 +144,11 @@ test('keeps session plan feedback inside the conversation and targets the child 
   await expect(runs).not.toContainText('Update the sidebar')
   await page.keyboard.press('Escape')
   await expect(runs).toHaveCount(0)
-  await review.getByRole('button', { name: 'Request changes' }).click()
-  await review.getByRole('textbox', { name: 'Revision feedback' }).fill('Include keyboard navigation')
-  await review.getByRole('button', { name: 'Send feedback' }).click()
-  await expect.poll(() => steeringRequests(page)).toEqual([{ taskId: 'running', message: 'Include keyboard navigation', gateOpenedAt: 101, gateDecision: 'revise' }])
+  const reply = page.getByRole('form', { name: 'Reply to task' }).getByRole('textbox', { name: 'Message to agent' })
+  await expect(reply).toHaveAttribute('placeholder', 'Ask about the plan or say what should change…')
+  await reply.fill('Include keyboard navigation')
+  await reply.press('Enter')
+  await expect.poll(() => steeringRequests(page)).toEqual([{ taskId: 'running', message: 'Include keyboard navigation' }])
 })
 
 for (const running of [false, true]) {

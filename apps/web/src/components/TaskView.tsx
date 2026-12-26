@@ -10,6 +10,7 @@ import { btn, cn, deliveryTone } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { CurrentSessionRuns, SessionRunsButton } from './SessionRunCard'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { SessionComposer } from './SessionComposer'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { ContextButton, ContextPanel, type ContextCompaction } from './ContextPanel'
 import { HeaderToggle, TaskHeader, TaskTabs, type TaskTab } from './TaskHeader'
@@ -342,6 +343,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const closeOverview = useCallback(() => setOverviewOpen(false), [])
   useEscape(overlayOverview, closeOverview)
   const showComposer = !isTaskSettled(task)
+  const Composer = session ? SessionComposer : TaskSteeringComposer
   const floating = showComposer && !browser.shown && !task.parentTaskId
   const composerRef = useRef<HTMLDivElement>(null)
   const [composerHeight, setComposerHeight] = useState(0)
@@ -430,7 +432,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       {showComposer ? <div ref={composerRef} className={cn('pointer-events-none z-20',
         floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}>
-        <TaskSteeringComposer
+        <Composer
           key={`composer-${task.id}`}
           task={task}
           workers={crewTask ? crew.snapshot?.workers : undefined}

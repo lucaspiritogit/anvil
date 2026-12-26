@@ -1,6 +1,6 @@
-import type { GateDecision } from '@anvil/protocol/factories'
+import { canRetryStage, type GateDecision } from '@anvil/protocol/factories'
 import { hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
-import { isTaskWorking } from '@anvil/protocol/task-review'
+import { isTaskWorking, taskActivityAt } from '@anvil/protocol/task-review'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { formatDurationMs } from '../format'
 import { rowHead, type StreamItem } from './output-steps'
@@ -88,6 +88,31 @@ export function activeSessionRuns(sessionId: string, tasks: readonly Task[]) {
   const priority = (task: Task) => isWaitingRun(task) ? 0 : task.deliveryStatus === 'reviewable' ? 1 : 2
   return tasks.filter(task => task.parentTaskId === sessionId && isActiveRun(task))
     .sort((a, b) => priority(a) - priority(b) || b.startedAt - a.startedAt)
+}
+
+export interface SessionRequest {
+  task: Task
+  kind: 'approval' | 'question' | 'failed' | 'held'
+}
+
+function sessionRequestKind(task: Task, now: number): SessionRequest['kind'] | undefined {
+  if (task.settledAt !== undefined || task.status === 'cancelled' || (task.triage?.snoozedUntil ?? 0) > now) return
+  if (task.factoryRun?.waitingFor) {
+    if (task.status !== 'pending') return
+    return task.factoryRun.gateKind === 'approval' ? 'approval' : 'question'
+  }
+  const kind = taskStatusKind(task)
+  if (kind === 'needs-input') return 'held'
+  if (kind === 'failed' || canRetryStage(task)) return 'failed'
+}
+
+const REQUEST_ORDER: readonly SessionRequest['kind'][] = ['question', 'approval', 'failed', 'held']
+
+export function sessionRequests(sessionId: string, tasks: readonly Task[], now = Date.now()): SessionRequest[] {
+  return tasks.flatMap((task) => {
+    const kind = task.parentTaskId === sessionId ? sessionRequestKind(task, now) : undefined
+    return kind ? [{ task, kind }] : []
+  }).sort((a, b) => REQUEST_ORDER.indexOf(a.kind) - REQUEST_ORDER.indexOf(b.kind) || taskActivityAt(a.task) - taskActivityAt(b.task))
 }
 
 export function factoryGateReply(task: Task, text: string, decision?: GateDecision) {

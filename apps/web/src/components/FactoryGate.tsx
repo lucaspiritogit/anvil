@@ -93,9 +93,9 @@ export function FactoryGate({ task, composer = false }: { task: Task; composer?:
   return <section aria-label={approval ? 'Review plan' : 'Factory question'} className={cn('text-xs', approval ? 'font-sans' : 'px-3 pb-2')}>
     <SliceCoverage task={task} />
     <PlanPreview task={task} />
-    {approval && !revising ? <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
+    {approval && !revising ? <div className={cn('mt-3 flex flex-wrap gap-2 border-t border-line pt-3', composer && 'sticky bottom-0 bg-raised pb-3')}>
       <button type="button" className={btn.primary} disabled={busy} onClick={() => void send('approve')}>Approve plan</button>
-      <button type="button" className={btn.ghost} disabled={busy} onClick={() => setRevising(true)}>Request changes</button>
+      {!composer && <button type="button" className={btn.ghost} disabled={busy} onClick={() => setRevising(true)}>Request changes</button>}
       <button type="button" className={cn(btn.danger, 'ml-auto')} disabled={busy} onClick={() => void send('stop')}>Stop</button>
     </div> : composer ? null : <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); submit() }}>
       <textarea className="max-h-28 min-w-36 flex-1 resize-none rounded-ui-sm bg-canvas px-2 py-1.5 text-sm text-fg field-sizing-content"

@@ -14,7 +14,6 @@ import {
   workerActivity, workerProgress, type WorkerActivity
 } from './session-runs'
 import { TaskDependencies } from './TaskDependencies'
-import { FactoryGate } from './FactoryGate'
 import { StatusGlyph } from './StatusGlyph'
 
 function RunProgress({ task }: { task: Task }) {
@@ -46,7 +45,7 @@ function RunProgress({ task }: { task: Task }) {
 export function SessionRunCard({ task, pinned = false, compact = false }: { task: Task; pinned?: boolean; compact?: boolean }) {
   const openTask = useStore(state => state.openTask)
   const project = useStore(state => state.projects.find(project => project.id === task.projectId)?.name)
-  const { question, hasDiff, style, label } = sessionRunState(task)
+  const { hasDiff, style, label } = sessionRunState(task)
   const title = taskName(task)
   const factory = task.factoryRun
   const supportsSteering = useStore(state => agentCapabilities(state.agents.find(agent => agent.id === task.agentId)).steering)
@@ -133,7 +132,6 @@ export function SessionRunCard({ task, pinned = false, compact = false }: { task
         <button type="submit" className={btn.primary} disabled={busy || !message.trim()}>{busy ? 'Sending…' : 'Send correction'}</button>
       </div>
     </form>}
-    {pinned && question && factory?.gateKind !== 'approval' && <FactoryGate key={task.endedAt} task={task} />}
   </article>
 }
 

@@ -5,7 +5,7 @@ import { RunSummary } from '../apps/web/src/components/RunSummary'
 import { expect, test } from 'vitest'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { buildRows, foldStream } from '../apps/web/src/components/output-steps'
-import { activeSessionRuns, currentSessionRuns, factoryGateReply, factorySelectionLabel, liveRunTarget, sameRunTarget, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
+import { activeSessionRuns, currentSessionRuns, factoryGateReply, factorySelectionLabel, liveRunTarget, sameRunTarget, sessionRequests, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
 
 const run = (startedAt: number, patch: Partial<Task> = {}): Task => ({
   id: String(startedAt), parentTaskId: 'session', workspaceId: 'ws', title: 'Build', prompt: 'Do work',
@@ -62,6 +62,19 @@ test('current runs keep finalizing work and leave out runs that finished', () =>
   const tasks = [finalizing, run(5), budget, run(6, { status: 'succeeded', deliveryStatus: 'reviewable' }),
     run(7, { status: 'succeeded', deliveryStatus: 'no_changes' }), run(8, { status: 'failed' })]
   expect(currentSessionRuns('session', tasks)).toEqual([budget, tasks[1], finalizing])
+})
+
+test('lists what needs the user, questions first and oldest first, without snoozed or closed work', () => {
+  const question = { ...gate, id: 'question', endedAt: 30, factoryRun: { ...gate.factoryRun!, gateKind: 'question' as const } }
+  const failed = run(2, { status: 'failed', endedAt: 5, error: 'Tests failed' })
+  const stalled = run(3, { status: 'pending', endedAt: 6, error: 'Agent exited', factoryRun: { ...gate.factoryRun!, waitingFor: undefined } })
+  const budget = run(4, { status: 'pending', error: 'Budget paused · Daily limit' })
+  const tasks = [budget, stalled, failed, gate, question, run(5), run(6, { status: 'pending' }), run(7, { status: 'succeeded', deliveryStatus: 'reviewable' }),
+    { ...failed, id: 'other', parentTaskId: 'other' }, { ...failed, id: 'settled', settledAt: 9 }, { ...gate, id: 'cancelled', status: 'cancelled' as const },
+    { ...failed, id: 'snoozed', triage: { snoozedUntil: 200 } }]
+  const kinds = (now: number) => sessionRequests('session', tasks, now).map(({ task, kind }) => [task.id, kind])
+  expect(kinds(100)).toEqual([['question', 'question'], ['1', 'approval'], ['2', 'failed'], ['3', 'failed'], ['4', 'held']])
+  expect(kinds(300)).toContainEqual(['snoozed', 'failed'])
 })
 
 test('requires explicit decisions and binds each answer to the current gate', () => {

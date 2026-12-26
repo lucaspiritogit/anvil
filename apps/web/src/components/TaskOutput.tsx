@@ -14,7 +14,6 @@ import { factoryMessage } from '@anvil/protocol/factories'
 import { SessionRunCard } from './SessionRunCard'
 import { sessionConversation } from './session-conversation'
 import { FactoryGate } from './FactoryGate'
-import { taskName } from '../task-name'
 import { sessionRunPositions, sessionRunState } from './session-runs'
 import { groupMediaBursts, type MediaGroup } from './media/media-bursts'
 import { MediaGroupView } from './media/MediaGroupView'
@@ -195,10 +194,9 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
   const tasks = useStore(state => task.kind === 'session' && visible && mode !== 'raw' ? state.tasks : null)
   const approvals = useMemo(() => {
     if (embedded || mode === 'raw' || history?.hasNewer) return []
-    const candidates = tasks ? tasks.filter(run => run.parentTaskId === task.id) : [task]
-    return candidates.filter(run => run.factoryRun?.gateKind === 'approval' && sessionRunState(run).question)
-  }, [embedded, mode, history?.hasNewer, tasks, task])
-  const planText = approvals.find(run => run.id === task.id)?.factoryRun?.waitingFor
+    return [task].filter(run => run.factoryRun?.gateKind === 'approval' && sessionRunState(run).question)
+  }, [embedded, mode, history?.hasNewer, task])
+  const planText = approvals[0]?.factoryRun?.waitingFor
   const rows = useMemo(() => {
     if (conversation) return buildRows(sessionConversation(events ?? [], task.id, tasks ?? []))
     if (!task.factoryRun || mode === 'raw') return buildRows(events)
@@ -678,7 +676,7 @@ function TaskOutputHistory({ task, visible, presentation, events, onOpenChanges,
     <div className="mb-2 flex flex-wrap items-center gap-x-2 pr-8 text-xs text-dim">
       <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
       <span className="font-medium text-fg">Approval required</span>
-      <span>{run.id === task.id ? run.factoryRun?.name : taskName(run)}</span>
+      <span>{run.factoryRun?.name}</span>
     </div>
     <FactoryGate task={run} />
     <CopyButton copied={copiedId === eventId} onCopy={() => copyEvent(eventId, run.factoryRun?.waitingFor ?? '')}
