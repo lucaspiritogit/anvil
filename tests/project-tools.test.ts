@@ -22,14 +22,16 @@ function fixture(owner: Task = caller, existing: Task[] = []) {
     return project
   })
   const initRepository = vi.fn(async () => {})
+  const markShipped = vi.fn()
   const handle = createProjectToolHandler({
-    store: { readConversation: () => [], getConversationState: () => ({}), getTask: (id) => id === owner.id ? owner : undefined, getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never, updateTask: () => undefined, getTaskReport: () => undefined },
+    store: { readConversation: () => [], getConversationState: () => ({}), getTask: (id) => id === owner.id ? owner : existing.find((task) => task.id === id), getTasks: () => existing, getProjects: () => projects, getActiveWorkspace: () => ({ id: 'w1' }) as never, updateTask: () => undefined, getTaskReport: () => undefined },
     steerWorker: vi.fn(),
+    markShipped,
     invoke: invoke as never,
     initRepository,
     recordSystemEvent: (taskId, text) => { events.push([taskId, text]) }
   })
-  return { projects, events, invoke, initRepository, handle }
+  return { projects, events, invoke, initRepository, markShipped, handle }
 }
 
 test('parses project tool arguments', () => {
@@ -150,4 +152,19 @@ test('forwards session prerequisite ids and planned paths to managed checkouts',
   expect(f.invoke).toHaveBeenCalledWith('tasks:start', expect.objectContaining({ dependsOn: ['first'], expectedFiles: ['view.ts'] }))
   expect(() => projectToolCall('anvil_start_task', { ...args, depends_on: [] })).toThrow('prerequisite')
   expect(() => projectToolCall('anvil_start_task', { ...args, depends_on: 'first' })).toThrow('depends_on')
+})
+
+test('marks only this session’s own tasks as shipped', async () => {
+  const session = { ...caller, kind: 'session' } as Task
+  const mine = { id: 'mine', workspaceId: 'w1', parentTaskId: 'caller', title: 'Parser', headCommit: 'a'.repeat(40) } as Task
+  const f = fixture(session, [mine, { ...mine, id: 'theirs', parentTaskId: 'another-session' }])
+  const call = projectToolCall('anvil_mark_task_shipped', { task_id: 'mine', landed_commit: 'abcdef1' })
+  f.markShipped.mockResolvedValueOnce({ status: 'shipped', landed: { task: mine, targetBranch: 'main', origin: true, landedCommit: 'b'.repeat(40) } })
+  expect(await f.handle('caller', call)).toEqual({ status: 'shipped', title: 'Parser', branch: 'main', commit: 'b'.repeat(40), pushed: true })
+  expect(f.markShipped).toHaveBeenCalledWith('mine', 'abcdef1')
+  f.markShipped.mockResolvedValueOnce({ status: 'already_shipped', task: mine })
+  expect(await f.handle('caller', { name: 'anvil_mark_task_shipped', taskId: 'mine' })).toEqual({ status: 'already_shipped', title: 'Parser' })
+  await expect(f.handle('caller', { name: 'anvil_mark_task_shipped', taskId: 'theirs' })).rejects.toThrow('Task not found among the tasks this session started')
+  expect(f.markShipped).toHaveBeenCalledTimes(2)
+  expect(() => projectToolCall('anvil_mark_task_shipped', { task_id: 'mine', landed_commit: '--all' })).toThrow('commit hash')
 })

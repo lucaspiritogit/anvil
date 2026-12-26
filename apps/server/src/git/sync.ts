@@ -30,13 +30,9 @@ async function locallyChangedPaths(repoRoot: string): Promise<Set<string>> {
   return new Set([...nulSeparated(tracked.stdout), ...nulSeparated(untracked.stdout)])
 }
 
-export async function getSyncStatus(context: GitContext, projectPath: string): Promise<BranchSyncStatus> {
-  const repoRoot = await repositoryRoot(projectPath)
-  const { branch, localCommit } = await currentBranch(repoRoot)
+async function fetchTrackingBranch(context: GitContext, repoRoot: string, branch: string): Promise<string | null> {
   const remoteUrl = await originPushUrl(repoRoot)
-  if (!await remoteBranchCommit(context, repoRoot, remoteUrl, branch)) {
-    return { branch, localCommit, remoteCommit: null, ahead: 0, behind: 0, overlappingPaths: [] }
-  }
+  if (!await remoteBranchCommit(context, repoRoot, remoteUrl, branch)) return null
   const trackingRef = `refs/remotes/origin/${branch}`
   try {
     await context.remoteGit(
@@ -48,6 +44,21 @@ export async function getSyncStatus(context: GitContext, projectPath: string): P
   } catch (error) {
     throw new Error(`Could not fetch ${branch} from origin: ${error instanceof Error ? error.message : String(error)}`)
   }
+  return trackingRef
+}
+
+export async function refreshOriginBranch(context: GitContext, projectPath: string, branch: string): Promise<boolean> {
+  const repoRoot = await repositoryRoot(projectPath)
+  if (!(await git(repoRoot, ['remote'])).stdout.split(/\r?\n/).includes('origin')) return false
+  if (!await fetchTrackingBranch(context, repoRoot, branch)) throw new Error(`origin has no ${branch} branch`)
+  return true
+}
+
+export async function getSyncStatus(context: GitContext, projectPath: string): Promise<BranchSyncStatus> {
+  const repoRoot = await repositoryRoot(projectPath)
+  const { branch, localCommit } = await currentBranch(repoRoot)
+  const trackingRef = await fetchTrackingBranch(context, repoRoot, branch)
+  if (!trackingRef) return { branch, localCommit, remoteCommit: null, ahead: 0, behind: 0, overlappingPaths: [] }
   const remoteCommit = (await git(repoRoot, ['rev-parse', '--verify', `${trackingRef}^{commit}`])).stdout.trim()
   const [ahead, behind] = (await git(repoRoot, ['rev-list', '--left-right', '--count', `${localCommit}...${remoteCommit}`]))
     .stdout.trim().split(/\s+/).map(Number)

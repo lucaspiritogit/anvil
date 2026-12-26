@@ -24,7 +24,7 @@ import { githubCliAgentEnvironment, githubCliToken, githubRemoteGit } from './gi
 import { setGitIdentityFallback } from './git/command'
 import { WorkspaceGitIdentity } from './git-identity'
 import { GitHubPRPolling } from './github-pr-polling'
-import { detectLandedTasks, LandedTaskDetection, type LandedTask } from './tasks/landed-detection'
+import { detectLandedTasks, LandedTaskDetection, markTaskShipped, type LandedTask } from './tasks/landed-detection'
 import { GitHubClient } from './github-client'
 import { registerProjectHandlers } from './handlers/projects'
 import { registerReviewHandlers } from './handlers/review'
@@ -166,6 +166,11 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     invoke: (channel, input) => ipc.invoke(channel, input),
     initRepository: (path) => gitDelivery.init(path),
     steerWorker: (sessionId, childId, message) => steerWorker(sessionId, childId, message),
+    markShipped: async (taskId, commit) => {
+      const result = await markTaskShipped(store, gitDelivery, taskId, commit)
+      if (result.status === 'shipped') reportLanded(result.landed)
+      return result
+    },
     onNotesChanged: (task) => broadcast('task:updated', task),
     recordSystemEvent: (taskId, text) => taskEvents.recordSystemEvent(taskId, text)
   }), (taskId) => {
@@ -273,8 +278,8 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   let autoShip: (task: Task) => void = () => {}
   const taskChecks = createTaskChecks(context, taskEvents.recordSystemEvent, undefined, (task) => autoShip(task))
   const completeTask = createTaskCompletion(context, taskEvents.recordSystemEvent)
-  const reportLanded = ({ task, targetBranch, origin }: LandedTask): void => {
-    taskEvents.recordSystemEvent(task.id, `${origin ? `origin/${targetBranch}` : targetBranch} already contains ${task.headCommit!.slice(0, 8)}. Task marked as shipped.`)
+  const reportLanded = ({ task, targetBranch, origin, landedCommit }: LandedTask): void => {
+    taskEvents.recordSystemEvent(task.id, `${origin ? `origin/${targetBranch}` : targetBranch} already contains ${landedCommit ? `this task's changes as ${landedCommit.slice(0, 8)}` : task.headCommit!.slice(0, 8)}. Task marked as shipped.`)
     send('task:updated', task)
   }
   const finishTask: TaskCompletion = async (info, options) => {

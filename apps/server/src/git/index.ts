@@ -23,7 +23,8 @@ import { releaseWorktree, prepareBranch, checkoutBranch, taskWorktree, crewCheck
 import { renameTaskBranch, finalizeBranch } from './task-branches'
 import { getPullRequestPreview, pushPullRequestBranch } from './pull-requests'
 import { abortMergeConflict, completeMergeConflict, getMergeConflict, getMergePreview, getPushPreview, landedBranchRefs, merge, push, saveMergeConflictFile, squashMergedCommit, undoShippedCommit, validateMergeConflict } from './merge'
-import { getSyncStatus, pull, type BranchSyncTarget } from './sync'
+import { resolveCommit, unrelatedLandedCommit } from './landed'
+import { getSyncStatus, pull, refreshOriginBranch, type BranchSyncTarget } from './sync'
 import { snapshotCheckout, applyToCheckout, changedPaths, dropCheckoutSnapshots } from './snapshots'
 import { getDiff, getIssueDiff, getWorkingTreeDiff, scopedPaths, workingTreeState } from './diff'
 
@@ -196,6 +197,18 @@ export class GitDeliveryManager {
 
   landedBranchRefs(projectPath: string, commit: string, targetBranch: string): Promise<{ local: boolean; origin: boolean }> {
     return landedBranchRefs(projectPath, commit, targetBranch)
+  }
+
+  refreshOriginBranch(projectPath: string, branch: string): Promise<boolean> {
+    return refreshOriginBranch(this.context, projectPath, branch)
+  }
+
+  resolveCommit(projectPath: string, commit: string): Promise<string | null> {
+    return resolveCommit(projectPath, commit)
+  }
+
+  unrelatedLandedCommit(projectPath: string, task: { baseCommit?: string; headCommit: string }, landedCommit: string): Promise<string | null> {
+    return unrelatedLandedCommit(projectPath, task, landedCommit)
   }
 
   prepareShipCheckout(projectPath: string, taskId: string, targetBranch: string, check: () => void = () => {}): Promise<ShipCheckout> {

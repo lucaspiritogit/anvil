@@ -208,6 +208,7 @@ function fixture() {
     const steerWorker = registerSteeringHandlers(registry, { ...context, ...events, ...execution })
     const tools = createProjectToolHandler({
       steerWorker,
+      markShipped: async () => { throw new Error('Not used') },
       onNotesChanged: (task) => updates('task:updated', task),
       store, invoke: (channel, input) => registry.invoke(channel as never, input as never), initRepository: async () => {}, recordSystemEvent: events.recordSystemEvent
     })
@@ -607,7 +608,7 @@ test('offers the notes and report tools only to sessions', async () => {
   }
   expect((await tools('task')).names).toStrictEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task'])
   const session = await tools('session')
-  expect(session.names).toStrictEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task', 'anvil_write_notes', 'anvil_get_task_report', 'anvil_steer_task'])
+  expect(session.names).toStrictEqual(['anvil_list_projects', 'anvil_create_project', 'anvil_start_task', 'anvil_write_notes', 'anvil_get_task_report', 'anvil_steer_task', 'anvil_mark_task_shipped'])
   await session.client.callTool({ name: 'anvil_write_notes', arguments: { notes: '- Keep this.' } })
   expect(handle).toHaveBeenCalledWith('session', { name: 'anvil_write_notes', notes: '- Keep this.' })
 })

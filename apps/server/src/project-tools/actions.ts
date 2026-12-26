@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path'
 import type { Project, Task } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { appendSessionQuote, delegationPrompt, latestUserMessage } from '../tasks/session-context'
+import type { MarkShippedResult } from '../tasks/landed-detection'
 import type { Store } from '../store'
 import type { FactoryChoice, ProjectSource, ProjectToolHandler } from './server'
 
@@ -13,6 +14,7 @@ export interface ProjectToolDependencies {
   invoke(channel: string, input: unknown): unknown
   initRepository(path: string): Promise<unknown>
   steerWorker(sessionId: string, childId: string, message: string): Promise<void>
+  markShipped(taskId: string, commit?: string): Promise<MarkShippedResult>
   onNotesChanged?(task: Task): void
   recordSystemEvent(taskId: string, text: string): void
 }
@@ -103,6 +105,16 @@ export function createProjectToolHandler(deps: ProjectToolDependencies): Project
       const child = deps.store.getTask(call.taskId)
       if (!isSessionTask(task) || child?.parentTaskId !== task.id) throw new Error('Task not found among the tasks this session started')
       return { report: deps.store.getTaskReport(child.id) ?? `Task ${child.id} is still running.` }
+    }
+    if (call.name === 'anvil_mark_task_shipped') {
+      const child = deps.store.getTask(call.taskId)
+      if (!isSessionTask(task) || child?.parentTaskId !== task.id || child.workspaceId !== task.workspaceId) {
+        throw new Error('Task not found among the tasks this session started on this machine')
+      }
+      const result = await deps.markShipped(child.id, call.landedCommit)
+      if (result.status === 'already_shipped') return { status: result.status, title: child.title }
+      const { targetBranch, origin, landedCommit } = result.landed
+      return { status: result.status, title: child.title, branch: targetBranch, commit: landedCommit ?? child.headCommit, pushed: origin }
     }
     if (task.factoryRun) throw Error('Factory workers cannot create projects or delegate tasks')
     if (isSessionTask(task) && deps.store.getConversationState(task.id).routing?.sessionMode === 'chat') {

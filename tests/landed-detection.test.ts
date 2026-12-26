@@ -5,7 +5,8 @@ import { mkdtemp, rm, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { GitDeliveryManager } from '../apps/server/src/git'
-import { detectLandedTasks, LandedTaskDetection } from '../apps/server/src/tasks/landed-detection'
+import { detectLandedTasks, LandedTaskDetection, markTaskShipped } from '../apps/server/src/tasks/landed-detection'
+import { settlementDeadline } from '@anvil/protocol/task-settlement'
 import type { Store } from '../apps/server/src/store'
 import type { Project, Task } from '@anvil/protocol/types'
 
@@ -104,4 +105,116 @@ test('reruns detection after activity that arrived during the throttle window', 
   } finally {
     vi.useRealTimers()
   }
+})
+
+async function originFixture() {
+  const f = await fixture()
+  const origin = join(f.repo, '..', 'origin.git')
+  const clone = join(f.repo, '..', 'clone')
+  execFileSync('git', ['clone', '-q', '--bare', f.repo, origin], { stdio: 'pipe' })
+  git(f.repo, 'remote', 'add', 'origin', origin)
+  git(f.repo, 'fetch', '-q', 'origin')
+  execFileSync('git', ['clone', '-q', origin, clone], { stdio: 'pipe' })
+  git(clone, 'config', 'user.name', 'Anvil test')
+  git(clone, 'config', 'user.email', 'anvil-test@example.invalid')
+  const land = async (contents: Record<string, string>): Promise<string> => {
+    for (const [name, text] of Object.entries(contents)) await writeFile(join(clone, name), text)
+    git(clone, 'add', '.')
+    git(clone, 'commit', '-qm', 'Land')
+    git(clone, 'push', '-q', 'origin', 'main')
+    return git(clone, 'rev-parse', 'HEAD')
+  }
+  const commitTask = async (contents: Record<string, string>): Promise<string> => {
+    git(f.repo, 'switch', '-q', 'anvil/task')
+    for (const [name, text] of Object.entries(contents)) await writeFile(join(f.repo, name), text)
+    git(f.repo, 'add', '.')
+    git(f.repo, 'commit', '-qm', 'More work')
+    const head = git(f.repo, 'rev-parse', 'HEAD')
+    git(f.repo, 'switch', '-q', 'main')
+    f.tasks.set('task', { ...f.tasks.get('task')!, headCommit: head })
+    return head
+  }
+  const mark = (commit?: string) => markTaskShipped(f.store, f.manager, 'task', commit)
+  const refused = async (commit: string | undefined, reason: string | RegExp) => {
+    await expect(mark(commit)).rejects.toThrow(reason)
+    expect(f.tasks.get('task')!.deliveryStatus).toBe('reviewable')
+  }
+  return { ...f, origin, clone, land, commitTask, mark, refused }
+}
+
+test('marks work pushed from another clone, updating only the tracking ref', async () => {
+  const f = await originFixture()
+  git(f.clone, 'merge', '-q', '--no-ff', '-m', 'Merge', 'origin/anvil/task')
+  git(f.clone, 'push', '-q', 'origin', 'main')
+  await writeFile(join(f.repo, 'file.txt'), 'unsaved\n')
+  const local = git(f.repo, 'for-each-ref', 'refs/heads')
+  const status = git(f.repo, 'status', '--porcelain')
+  expect(await detectLandedTasks(f.store, f.manager, 'workspace')).toEqual([])
+  expect(await f.mark()).toMatchObject({ status: 'shipped', landed: { targetBranch: 'main', origin: true } })
+  expect(f.tasks.get('task')).toMatchObject({ deliveryStatus: 'approved', shippedBranch: 'main', pushedCommit: f.headCommit })
+  expect(git(f.repo, 'rev-parse', 'origin/main')).toBe(git(f.clone, 'rev-parse', 'HEAD'))
+  expect([git(f.repo, 'for-each-ref', 'refs/heads'), git(f.repo, 'status', '--porcelain')]).toEqual([local, status])
+  const reviewedAt = f.tasks.get('task')!.reviewedAt
+  expect(await f.mark()).toMatchObject({ status: 'already_shipped' })
+  expect(f.tasks.get('task')!.reviewedAt).toBe(reviewedAt)
+})
+
+test('marks a squash-landed task only with its commit, recording it as shipped and pushed', async () => {
+  const f = await originFixture()
+  const squash = await f.land({ 'file.txt': 'task\n' })
+  await f.refused(undefined, 'pass that commit as landed_commit')
+  expect(await f.mark(squash.slice(0, 10))).toMatchObject({ status: 'shipped', landed: { origin: true, landedCommit: squash } })
+  expect(f.tasks.get('task')).toMatchObject({ deliveryStatus: 'approved', shippedCommit: squash, pushedCommit: squash, shippedHead: f.headCommit, headCommit: f.headCommit })
+  const shipped = f.tasks.get('task')!
+  expect(settlementDeadline(shipped, 15)).toBe(shipped.reviewedAt! + 15 * 60_000)
+})
+
+test('accepts a conflict-resolved squash and a rebased series, but not part of the work', async () => {
+  const f = await originFixture()
+  await f.commitTask({ 'file.txt': 'one\ntwo\nthree\nfour\n', 'other.txt': 'other work\n' })
+  await f.land({ 'file.txt': 'upstream\n' })
+  const partial = await f.land({ 'file.txt': 'upstream\none\ntwo\nthree\nfour changed\n' })
+  await f.refused(partial, '1 of the 2 files')
+  const last = await f.land({ 'other.txt': 'other work\n' })
+  const later = await f.land({ 'unrelated.txt': 'later\n' })
+  await f.refused(later, "does not contain this task's changes")
+  expect(await f.mark(last)).toMatchObject({ status: 'shipped', landed: { landedCommit: last } })
+})
+
+test('refuses work that is missing, unrelated, unpushed or unreachable', async () => {
+  const f = await originFixture()
+  await f.refused(undefined, 'origin/main does not contain')
+  const unrelated = await f.land({ 'file.txt': 'someone else\n' })
+  await f.refused(unrelated, "does not contain this task's changes")
+  await f.refused(f.headCommit, 'is not on origin/main')
+  await f.refused('0123456789', 'was not found')
+  await writeFile(join(f.repo, 'file.txt'), 'task\n')
+  git(f.repo, 'commit', '-qam', 'Local squash')
+  await f.refused(git(f.repo, 'rev-parse', 'HEAD'), 'is not on origin/main')
+  await rm(f.origin, { recursive: true, force: true })
+  await f.refused(unrelated, /from origin/)
+})
+
+test('refuses tasks that are running, gated, unchanged or archived', async () => {
+  const f = await originFixture()
+  const task = f.tasks.get('task')!
+  const reason = (patch: Partial<Task>) => {
+    f.tasks.set('task', { ...task, ...patch })
+    return expect(f.mark()).rejects
+  }
+  await reason({ status: 'running' }).toThrow('still running')
+  await reason({ status: 'pending', factoryRun: { waitingFor: 'Approve?' } as Task['factoryRun'] }).toThrow('waiting for the user')
+  await reason({ status: 'failed' }).toThrow('did not finish successfully')
+  await reason({ deliveryStatus: 'no_changes' }).toThrow('no code changes')
+  await reason({ settledAt: 1 }).toThrow('archived')
+})
+
+test('marks a squash in a project without an origin, without claiming a push or offering undo', async () => {
+  const f = await fixture()
+  await writeFile(join(f.repo, 'file.txt'), 'task\n')
+  git(f.repo, 'commit', '-qam', 'Local squash')
+  const squash = git(f.repo, 'rev-parse', 'HEAD')
+  expect(await markTaskShipped(f.store, f.manager, 'task', squash)).toMatchObject({ landed: { origin: false, landedCommit: squash } })
+  expect(f.tasks.get('task')).toMatchObject({ deliveryStatus: 'approved', pushedCommit: undefined })
+  expect(f.tasks.get('task')!.shippedCommit).toBeUndefined()
 })

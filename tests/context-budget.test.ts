@@ -57,8 +57,8 @@ test('tracks serialized tool schemas and fixed agent instructions in UTF-8 bytes
       "local": 209,
       "port": 1374,
       "project": 1934,
-      "session": 4239,
-      "sessionLead": 2092,
+      "session": 4845,
+      "sessionLead": 2266,
       "ship": 427,
       "tools": 1151,
     }

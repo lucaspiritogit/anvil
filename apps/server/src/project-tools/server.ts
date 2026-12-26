@@ -26,6 +26,7 @@ export type ProjectToolCall =
   | { name: 'anvil_write_notes'; notes: string }
   | { name: 'anvil_steer_task'; taskId: string }
   | { name: 'anvil_get_task_report'; taskId: string }
+  | { name: 'anvil_mark_task_shipped'; taskId: string; landedCommit?: string }
 
 export type ProjectToolHandler = (taskId: string, call: ProjectToolCall) => Promise<unknown>
 
@@ -117,6 +118,18 @@ export const SESSION_TOOLS: Tool[] = [...PROJECT_TOOLS.map(withFactoryChoice), {
     required: ['task_id'],
     additionalProperties: false
   }
+}, {
+  name: 'anvil_mark_task_shipped',
+  description: 'Move a finished task of this session from review to shipped after its work landed on the project\'s ship target branch outside Anvil. Anvil fetches the branch and checks that the work is there. It never merges or pushes.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      task_id: { type: 'string' },
+      landed_commit: { type: 'string', pattern: '^[0-9a-fA-F]{7,64}$', description: 'Commit on the target branch that carries the work, only when it landed as a different commit (squash, cherry-pick or rebase).' }
+    },
+    required: ['task_id'],
+    additionalProperties: false
+  }
 }]
 
 function record(input: unknown, allowed: string[]): Record<string, unknown> {
@@ -168,6 +181,13 @@ export function projectToolCall(name: string, input: unknown): ProjectToolCall {
   if (name === 'anvil_get_task_report') {
     const args = record(input, ['task_id'])
     return { name, taskId: text(args.task_id, 'task_id', 200) }
+  }
+  if (name === 'anvil_mark_task_shipped') {
+    const args = record(input, ['task_id', 'landed_commit'])
+    if (args.landed_commit !== undefined && (typeof args.landed_commit !== 'string' || !/^[0-9a-f]{7,64}$/i.test(args.landed_commit))) {
+      throw new Error('landed_commit must be a commit hash of 7 to 64 characters')
+    }
+    return { name, taskId: text(args.task_id, 'task_id', 200), ...(args.landed_commit === undefined ? {} : { landedCommit: args.landed_commit }) }
   }
   if (name === 'anvil_write_notes') {
     const args = record(input, ['notes'])
