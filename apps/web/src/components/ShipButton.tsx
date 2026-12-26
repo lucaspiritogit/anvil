@@ -66,10 +66,11 @@ function ShippedAscii({ onDone }: { onDone: () => void }): JSX.Element {
   </span>
 }
 
-export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }: {
+export function ShipButton({ task, disabled, disabledReason, menuAbove = false, onOpenPullRequest }: {
   task: Task
   disabled: boolean
   disabledReason?: string
+  menuAbove?: boolean
   onOpenPullRequest?: () => void
 }): JSX.Element {
   const shipTask = useStore((s) => s.shipTask)
@@ -273,7 +274,7 @@ export function ShipButton({ task, disabled, disabledReason, onOpenPullRequest }
       {open && <div
         role="menu"
         aria-label="Ship actions"
-        className="absolute right-0 top-full z-30 mt-1.5 w-max min-w-full border border-line-strong bg-overlay p-1 shadow-[0_0_0_1px_var(--color-void)]"
+        className={cn('absolute right-0 z-30 w-max min-w-full border border-line-strong bg-overlay p-1 shadow-[0_0_0_1px_var(--color-void)]', menuAbove ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}
       >
         <button ref={firstItemRef} role="menuitem" className={itemClass} onClick={() => select('ship-with-message')}>Ship with message…</button>
         {onOpenPullRequest && <button role="menuitem" className={itemClass} onClick={() => select('open-pr')}>Open pull request…</button>}

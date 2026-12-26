@@ -18,7 +18,7 @@ async function patch(page: Page, id: string, change: Partial<Task>): Promise<voi
   }, { id, change })
 }
 
-async function open(page: Page, query = ''): Promise<void> {
+async function openWithReady(page: Page, query = ''): Promise<void> {
   await page.goto(url + query)
   await expect(page.getByRole('form', { name: 'Steer task' })).toBeVisible()
   await page.evaluate(() => {
@@ -26,6 +26,12 @@ async function open(page: Page, query = ''): Promise<void> {
     Object.assign(window, { steeringRequests: requests })
     window.addEventListener('fixture:steering', (event) => requests.push((event as CustomEvent).detail))
   })
+}
+
+async function open(page: Page, query = ''): Promise<void> {
+  await openWithReady(page, query)
+  await patch(page, 'review', { deliveryStatus: 'approved' })
+  await expect(card(page)).toHaveCount(0)
 }
 
 const sent = (page: Page) => page.evaluate(() => (window as unknown as { steeringRequests: unknown[] }).steeringRequests)
@@ -121,4 +127,118 @@ test('the card fits a narrow window', async ({ page }, info) => {
   await expect(card(page).getByRole('button', { name: 'Approve plan' })).toBeInViewport({ ratio: 1 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   await page.screenshot({ path: info.outputPath('narrow.png') })
+})
+
+const changes = (page: Page) => page.getByRole('complementary', { name: 'Changes in Review sidebar changes' })
+const ship = (page: Page) => card(page).getByRole('button', { name: /^Ship( to |$)/ })
+
+test('reviews a finished task beside the chat, then ships it', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openWithReady(page)
+  await expect(card(page)).toContainText('Ready to ship')
+  await expect(card(page)).toContainText('2 files +3 −1')
+  await expect(sessionInput(page)).toBeVisible()
+  await expect(ship(page)).toBeDisabled()
+  await expect(ship(page)).toHaveAttribute('title', 'Review the changes first')
+  await page.screenshot({ path: info.outputPath('ready.png') })
+  await card(page).getByRole('button', { name: 'Review changes' }).click()
+  await expect(changes(page).getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
+  await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
+  await expect(ship(page)).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('review.png') })
+  await card(page).getByRole('button', { name: 'More ship actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Ship with message…' })).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await ship(page).click({ delay: 1500 })
+  await expect(card(page)).toHaveCount(0)
+  await expect(changes(page)).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1, name: 'Roadmap and triage' })).toBeVisible()
+})
+
+test('passing checks allow shipping without opening the changes, and failed checks do not', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openWithReady(page, '&checks=1&checksDelay=100')
+  await expect(ship(page)).toBeDisabled()
+  await card(page).getByRole('button', { name: 'Run checks' }).click()
+  await expect(ship(page)).toBeEnabled()
+  const failure = { status: 'failed' as const, command: 'npm test', startedAt: 1, finishedAt: 2, exitCode: 1, output: 'sidebar.test.ts failed' }
+  await patch(page, 'review', { checks: failure })
+  await expect(ship(page)).toBeDisabled()
+  await card(page).getByRole('button', { name: 'Checks failed' }).click()
+  const results = page.getByRole('dialog', { name: 'Check results' })
+  await expect(results.getByRole('button', { name: 'Send failure to agent' })).toBeInViewport({ ratio: 1 })
+  await results.getByRole('button', { name: 'Send failure to agent' }).click()
+  await expect.poll(async () => (await sent(page)).at(-1)).toMatchObject({ taskId: 'review' })
+})
+
+test('risky changes need a review even when checks pass', async ({ page }) => {
+  await openWithReady(page, '&checks=1&checksDelay=100&risky=1')
+  await card(page).getByRole('button', { name: 'Run checks' }).click()
+  await expect(card(page).getByRole('button', { name: 'Checks passed' })).toBeVisible()
+  await expect(card(page)).toContainText('Secrets or env file')
+  await expect(ship(page)).toBeDisabled()
+})
+
+test('requesting changes writes to the task and then returns to the session', async ({ page }) => {
+  await openWithReady(page)
+  await sessionInput(page).fill('Later')
+  await card(page).getByRole('button', { name: 'Request changes' }).click()
+  const input = reply(page).getByRole('textbox', { name: 'Message to agent' })
+  await expect(input).toBeFocused()
+  await expect(input).toHaveAttribute('placeholder', 'Say what should change…')
+  await reply(page).getByRole('button', { name: 'Message session instead' }).click()
+  await expect(sessionInput(page)).toHaveValue('Later')
+  await expect(card(page)).toBeVisible()
+  await card(page).getByRole('button', { name: 'Request changes' }).click()
+  await input.fill('Keep the old spacing')
+  await input.press('Enter')
+  await expect.poll(() => sent(page)).toEqual([{ taskId: 'review', message: 'Keep the old spacing' }])
+  await expect(card(page)).toHaveCount(0)
+  await patch(page, 'review', { status: 'succeeded', deliveryStatus: 'reviewable', endedAt: 500 })
+  await expect(page.getByRole('button', { name: /1 needs you/ })).toBeVisible()
+  await expect(sessionInput(page)).toHaveValue('Later')
+})
+
+test('a note on the diff is sent to the task', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openWithReady(page)
+  await card(page).getByRole('button', { name: 'Review changes' }).click()
+  await expect(changes(page).getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
+  await page.evaluate(async () => {
+    const { useStore } = await import('/apps/web/src/state/store.ts')
+    await useStore.getState().addComment({ taskId: 'review', file: 'src/sidebar.ts', side: 'additions', lineNumber: 1, body: 'Rename this' })
+  })
+  await expect(reply(page).getByRole('list', { name: 'Notes for the agent' })).toContainText('Rename this')
+  await reply(page).getByRole('button', { name: 'Send message' }).click()
+  await expect.poll(() => sent(page)).toEqual([{ taskId: 'review', message: 'Address the notes on the diff.' }])
+})
+
+test('a narrow window shows the changes above the card', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await openWithReady(page)
+  await card(page).getByRole('button', { name: 'Review changes' }).click()
+  await expect(changes(page).getByRole('region', { name: 'src/sidebar.ts' })).toBeVisible()
+  await expect(ship(page)).toBeInViewport({ ratio: 1 })
+  await expect(ship(page)).toBeEnabled()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({ path: info.outputPath('narrow-review.png') })
+  await page.keyboard.press('Escape')
+  await expect(changes(page)).toHaveCount(0)
+  await expect(page.getByRole('log', { name: 'Task output' })).toBeVisible()
+})
+
+test('a question moves ahead of a ready task unless it is being reviewed', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openWithReady(page)
+  await expect(card(page)).toContainText('Ready to ship')
+  await patch(page, 'running', question)
+  await expect(card(page)).toContainText('Keep the old cookie name?')
+  await card(page).getByRole('button', { name: 'Next request' }).click()
+  await expect(card(page)).toContainText('Ready to ship')
+  await card(page).getByRole('button', { name: 'Review changes' }).click()
+  await patch(page, 'running', { ...question, status: 'running', factoryRun: undefined })
+  await patch(page, 'approved', failed)
+  await expect(card(page)).toContainText('Needs you 2 of 2')
+  await expect(card(page)).toContainText('Ready to ship')
+  await expect(changes(page)).toBeVisible()
 })

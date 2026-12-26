@@ -32,7 +32,8 @@ export function ShipChecks({ task }: { task: Task }): JSX.Element | null {
       if (!rect) return
       const width = Math.min(560, window.innerWidth - 32)
       const left = Math.max(16, Math.min(rect.right - width, window.innerWidth - 16 - width))
-      setPosition({ position: 'fixed', top: rect.bottom + 6, left, width })
+      const below = window.innerHeight - rect.bottom
+      setPosition({ position: 'fixed', left, width, ...(rect.top > below ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) })
     }
     place()
     const close = (event: PointerEvent): void => {

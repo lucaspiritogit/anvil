@@ -92,7 +92,7 @@ export function activeSessionRuns(sessionId: string, tasks: readonly Task[]) {
 
 export interface SessionRequest {
   task: Task
-  kind: 'approval' | 'question' | 'failed' | 'held'
+  kind: 'approval' | 'question' | 'failed' | 'held' | 'ship'
 }
 
 function sessionRequestKind(task: Task, now: number): SessionRequest['kind'] | undefined {
@@ -104,9 +104,10 @@ function sessionRequestKind(task: Task, now: number): SessionRequest['kind'] | u
   const kind = taskStatusKind(task)
   if (kind === 'needs-input') return 'held'
   if (kind === 'failed' || canRetryStage(task)) return 'failed'
+  if (task.status === 'succeeded' && task.deliveryStatus === 'reviewable') return 'ship'
 }
 
-const REQUEST_ORDER: readonly SessionRequest['kind'][] = ['question', 'approval', 'failed', 'held']
+const REQUEST_ORDER: readonly SessionRequest['kind'][] = ['question', 'approval', 'failed', 'held', 'ship']
 
 export function sessionRequests(sessionId: string, tasks: readonly Task[], now = Date.now()): SessionRequest[] {
   return tasks.flatMap((task) => {

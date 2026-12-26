@@ -292,7 +292,7 @@ export function TaskSteeringComposer({ task: output, notes = [], onRemoveNote, o
     : notes.length
     ? `Add instructions, or send the ${notes.length === 1 ? 'note' : `${notes.length} notes`} as is…`
     : question ? output.factoryRun?.gateKind === 'approval' ? 'Ask about the plan or say what should change…' : 'Answer the question…'
-    : onLeave ? 'Tell the task how to continue…'
+    : onLeave ? output.deliveryStatus === 'reviewable' ? 'Say what should change…' : 'Tell the task how to continue…'
     : running ? `Message this ${session ? 'session' : 'task'} while it runs…` : 'Follow up…'
   const primaryTitle = running && session
     ? 'Queue for the next session turn (↵). To correct a worker immediately, use Steer on its card.'

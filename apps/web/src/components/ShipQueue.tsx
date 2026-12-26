@@ -9,13 +9,13 @@ import { btn, cn } from '../ui'
 import { ShipButton } from './ShipButton'
 import { ShipChecks, checksAreCurrent } from './ShipChecks'
 
-const BLOCKING_RISKS = new Set(['secrets', 'migration', 'ci'])
+export const BLOCKING_RISKS = new Set(['secrets', 'migration', 'ci'])
 
 export function isShipQueueTask(task: Task): boolean {
   return task.status === 'succeeded' && task.deliveryStatus === 'reviewable' && !isTaskSettled(task)
 }
 
-function readyForBatch(task: Task, flags: RiskFlag[] | undefined): boolean {
+export function readyForBatch(task: Task, flags: RiskFlag[] | undefined): boolean {
   if (!flags) return false
   if (flags.some((flag) => BLOCKING_RISKS.has(flag.kind))) return false
   return task.checks?.status === 'passed' && checksAreCurrent(task)

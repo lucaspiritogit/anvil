@@ -11,6 +11,7 @@ import { OpenPullRequestModal } from './OpenPullRequestModal'
 import { CurrentSessionRuns, SessionRunsButton } from './SessionRunCard'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { SessionComposer } from './SessionComposer'
+import { SessionReviewPane } from './SessionReviewPane'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { ContextButton, ContextPanel, type ContextCompaction } from './ContextPanel'
 import { HeaderToggle, TaskHeader, TaskTabs, type TaskTab } from './TaskHeader'
@@ -290,7 +291,12 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const wide = useWideLayout(rootRef)
   const [paneHidden, setPaneHidden] = useState(() => readPreference(CHANGES_PANE_KEY) !== 'shown')
   const [paneWidth, setPaneWidth] = useState(() => Number(readPreference(CHANGES_WIDTH_KEY)) || 0)
-  const split = wide && showsDiff && !paneHidden
+  const [reviewId, setReviewId] = useState<string>()
+  const reviewed = useStore((s) => reviewId ? s.tasks.find((entry) => entry.id === reviewId && entry.parentTaskId === task.id
+    && entry.deliveryStatus === 'reviewable' && entry.settledAt === undefined) : undefined)
+  const closeReview = useCallback(() => setReviewId(undefined), [])
+  useEscape(Boolean(reviewed), closeReview)
+  const split = wide && showsDiff && !paneHidden && !reviewed
   const sidePanel: TaskPanel | null = crewTask ? 'crew' : hasIssues ? 'issues' : null
   const tabs: TaskTab[] = [
     { panel: 'output' },
@@ -331,7 +337,8 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const session = isSessionTask(task)
   const overviewFits = useWideLayout(rootRef, OVERVIEW_DOCK_PX)
   const [overviewHidden, setOverviewHidden] = useState(() => readPreference(OVERVIEW_KEY) === 'hidden')
-  const canDockOverview = session && overviewFits && !openPanel && !browser.shown
+  const reviewBeside = Boolean(reviewed) && overviewFits
+  const canDockOverview = session && overviewFits && !reviewed && !openPanel && !browser.shown
   const showOverview = canDockOverview && !overviewHidden
   const hideOverview = (hidden: boolean): void => {
     setOverviewHidden(hidden)
@@ -343,7 +350,11 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   const closeOverview = useCallback(() => setOverviewOpen(false), [])
   useEscape(overlayOverview, closeOverview)
   const showComposer = !isTaskSettled(task)
-  const Composer = session ? SessionComposer : TaskSteeringComposer
+  const composerProps = {
+    task, notes: pending,
+    onRemoveNote: (id: string) => void removeComment(task.id, id),
+    onSent: () => void loadComments(task.id)
+  }
   const floating = showComposer && !browser.shown && !task.parentTaskId
   const composerRef = useRef<HTMLDivElement>(null)
   const [composerHeight, setComposerHeight] = useState(0)
@@ -386,7 +397,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
             onOpenPullRequest={worktree && !approved ? () => setPullRequestTaskId(task.id) : undefined}
           />
         </> : undefined}
-        tabs={<TaskTabs task={task} tabs={tabs} selected={visiblePanel} onSelect={setActivePanel} />}
+        tabs={<TaskTabs task={task} tabs={tabs} selected={visiblePanel} onSelect={(panel) => { setActivePanel(panel); if (!reviewBeside) closeReview() }} />}
         tools={<>
           {wide && showsDiff && <HeaderToggle icon="columns-2" label={split ? 'Hide changes' : 'Changes beside output'} pressed={split} onClick={togglePane} />}
           {session && !showOverview && <SessionRunsButton sessionId={task.id} open={overviewOpen} onToggle={() => canDockOverview ? hideOverview(false) : setOverviewOpen((open) => !open)} />}
@@ -414,7 +425,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       <div className="relative flex flex-1 min-h-0 min-w-0">
       <div className="flex flex-1 min-h-0 min-w-0 flex-col">
       <div className="relative flex flex-1 min-h-0 min-w-0 flex-col">
-      <div className="relative flex flex-1 min-h-0 min-w-0" style={floating && visiblePanel !== 'output' ? { paddingBottom: composerHeight } : undefined}>
+      <div className="relative flex flex-1 min-h-0 min-w-0" style={floating && (visiblePanel !== 'output' || reviewed && !reviewBeside) ? { paddingBottom: composerHeight } : undefined}>
         {hasIssues && !crewTask && <TaskIssues taskId={task.id} title={taskName(task)} active={visiblePanel === 'issues'} />}
         {crewTask && <CrewPanel task={task} presentation={presentation} snapshot={crew.snapshot} error={crew.error} active={visiblePanel === 'crew'}
           onOpenChanges={showsDiff && !split ? openChanges : undefined} />}
@@ -422,9 +433,11 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         {!split && changesSection}
 
         <ChatBrowser.Provider value={{ taskId: task.id, show: () => browser.setShown(true) }}>
-          <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output'} presentation={presentation} onOpenChanges={openChanges}
+          <TaskOutput key={task.id} task={task} visible={visiblePanel === 'output' && (!reviewed || reviewBeside)} presentation={presentation} onOpenChanges={openChanges}
             crew={outputCrew} plan={plan} bottomInset={floating ? composerHeight : 0} />
         </ChatBrowser.Provider>
+
+        {reviewed && !reviewBeside && <SessionReviewPane key={reviewed.id} task={reviewed} deliveryLabels={DELIVERY_LABEL} className="flex-1" onClose={closeReview} />}
 
         {browser.shown && <BrowserPane state={browser.state} visible onClose={() => browser.setShown(false)}
           hint="The agent shares this browser through anvil_browser." />}
@@ -432,14 +445,9 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
 
       {showComposer ? <div ref={composerRef} className={cn('pointer-events-none z-20',
         floating ? 'absolute inset-x-0 bottom-0' : 'relative shrink-0 pt-3')}>
-        <Composer
-          key={`composer-${task.id}`}
-          task={task}
-          workers={crewTask ? crew.snapshot?.workers : undefined}
-          notes={pending}
-          onRemoveNote={(id) => void removeComment(task.id, id)}
-          onSent={() => void loadComments(task.id)}
-        />
+        {session
+          ? <SessionComposer key={`composer-${task.id}`} {...composerProps} reviewing={reviewed?.id} onReview={(id) => { setReviewId(id); if (id) setActivePanel('output') }} />
+          : <TaskSteeringComposer key={`composer-${task.id}`} {...composerProps} workers={crewTask ? crew.snapshot?.workers : undefined} />}
       </div> : <ArchivedNotice key={task.id} taskId={task.id} session={session} />}
       </div>
       </div>
@@ -454,6 +462,14 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       {openPanel === 'context' && <ContextPanel key={task.id} task={task} compaction={compaction} docked={panelDocked} onClose={closePanel} />}
       </div>
       </div>
+      {reviewed && reviewBeside && <>
+        <ResizeHandle containerRef={rootRef} width={paneWidth} onResize={(width) => {
+          setPaneWidth(width)
+          writePreference(CHANGES_WIDTH_KEY, String(Math.round(width)))
+        }} />
+        <SessionReviewPane key={reviewed.id} task={reviewed} deliveryLabels={DELIVERY_LABEL} className="tile shrink-0" onClose={closeReview}
+          style={{ width: paneWidth ? `${paneWidth}px` : '50%', maxWidth: 'calc(100% - 360px)', minWidth: 360 }} />
+      </>}
       {split && <>
         <ResizeHandle containerRef={rootRef} width={paneWidth} onResize={(width) => {
           setPaneWidth(width)

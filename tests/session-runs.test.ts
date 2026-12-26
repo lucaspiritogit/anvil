@@ -73,7 +73,7 @@ test('lists what needs the user, questions first and oldest first, without snooz
     { ...failed, id: 'other', parentTaskId: 'other' }, { ...failed, id: 'settled', settledAt: 9 }, { ...gate, id: 'cancelled', status: 'cancelled' as const },
     { ...failed, id: 'snoozed', triage: { snoozedUntil: 200 } }]
   const kinds = (now: number) => sessionRequests('session', tasks, now).map(({ task, kind }) => [task.id, kind])
-  expect(kinds(100)).toEqual([['question', 'question'], ['1', 'approval'], ['2', 'failed'], ['3', 'failed'], ['4', 'held']])
+  expect(kinds(100)).toEqual([['question', 'question'], ['1', 'approval'], ['2', 'failed'], ['3', 'failed'], ['4', 'held'], ['7', 'ship']])
   expect(kinds(300)).toContainEqual(['snoozed', 'failed'])
 })
 
