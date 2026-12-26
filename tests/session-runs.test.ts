@@ -5,7 +5,7 @@ import { RunSummary } from '../apps/web/src/components/RunSummary'
 import { expect, test } from 'vitest'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { buildRows, foldStream } from '../apps/web/src/components/output-steps'
-import { activeSessionRuns, factoryGateReply, factorySelectionLabel, liveRunTarget, sameRunTarget, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
+import { activeSessionRuns, currentSessionRuns, factoryGateReply, factorySelectionLabel, liveRunTarget, sameRunTarget, sessionRunPositions, sessionRunState, workerActivity, workerProgress } from '../apps/web/src/components/session-runs'
 
 const run = (startedAt: number, patch: Partial<Task> = {}): Task => ({
   id: String(startedAt), parentTaskId: 'session', workspaceId: 'ws', title: 'Build', prompt: 'Do work',
@@ -54,6 +54,14 @@ test('pins direct runs that need attention before other work, regardless of the 
   const tasks = [run(5), run(6, { status: 'pending' }), gate, review, run(7, { parentTaskId: 'other' }),
     run(8, { status: 'cancelled' }), run(9, { status: 'succeeded', deliveryStatus: 'approved' }), { ...gate, settledAt: 12 }]
   expect(activeSessionRuns('session', tasks)).toEqual([gate, review, tasks[1], tasks[0]])
+})
+
+test('current runs keep finalizing work and leave out runs that finished', () => {
+  const finalizing = run(3, { status: 'succeeded', deliveryStatus: 'finalizing' })
+  const budget = run(4, { status: 'pending', error: 'Budget paused · Daily limit' })
+  const tasks = [finalizing, run(5), budget, run(6, { status: 'succeeded', deliveryStatus: 'reviewable' }),
+    run(7, { status: 'succeeded', deliveryStatus: 'no_changes' }), run(8, { status: 'failed' })]
+  expect(currentSessionRuns('session', tasks)).toEqual([budget, tasks[1], finalizing])
 })
 
 test('requires explicit decisions and binds each answer to the current gate', () => {

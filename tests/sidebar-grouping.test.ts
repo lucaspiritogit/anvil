@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import {
-  formatDiffStat, matchesSidebarFilter, matchesSidebarSearch, relativeAge, sessionChildNeedsYou, sidebarTree, taskRowMeta
+  formatDiffStat, matchesSidebarFilter, matchesSidebarSearch, relativeAge, sessionChildNeedsYou, sidebarSessionStatus, sidebarTree, taskRowMeta
 } from '../apps/web/src/components/sidebar-grouping'
 import { TASK_STATUS, TASK_STATUS_ORDER, taskStatusKind } from '../apps/web/src/components/task-status'
 
@@ -141,6 +141,26 @@ describe('sidebar tree', () => {
     expect(first.runningChildren).toBe(1)
     expect(first.totalChildren).toBe(2)
     expect(sessionChildNeedsYou(second)).toBe(false)
+  })
+
+  test('a session reports running and waiting children, and finished ones leave it quiet', () => {
+    const factoryRun = { id: 'f', revision: '1', name: 'Factory', stage: 'plan' }
+    const running = makeTask('run', { parentTaskId: 's1', status: 'running', deliveryStatus: 'working', startedAt: 900 })
+    const waiting = makeTask('gate', {
+      parentTaskId: 's1', status: 'pending', deliveryStatus: 'unavailable',
+      factoryRun: { ...factoryRun, waitingFor: 'Approve?', gateKind: 'approval' }
+    })
+    const done = makeTask('done', { parentTaskId: 's1', deliveryStatus: 'approved' })
+    const group = (...tasks: Task[]) => tree([session('s1'), ...tasks]).sessions[0]
+    const current = (...tasks: Task[]) => group(...tasks).current.map((item) => item.task.id)
+
+    expect(sidebarSessionStatus(group(running, done))).toEqual({ status: 'running', text: '1 running' })
+    expect(sidebarSessionStatus(group(running, waiting, done))).toEqual({ status: 'needs-input', text: '1 waiting' })
+    expect(current(running, done, waiting)).toEqual(['gate', 'run'])
+    expect(sidebarSessionStatus(group(done))).toEqual({ status: 'idle' })
+    expect(sidebarSessionStatus(group({ ...running, status: 'failed' }))).toEqual({ status: 'idle' })
+    expect(current(done, { ...running, status: 'failed' }, { ...waiting, triage: { snoozedUntil: Date.now() + 60_000 } })).toEqual([])
+    expect(sidebarSessionStatus({ ...group(running), status: 'needs-input' })).toEqual({ status: 'needs-input' })
   })
 
   test('filters by tab and keeps sessions with matching children', () => {

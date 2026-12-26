@@ -10,7 +10,7 @@ import { taskName } from '../task-name'
 import { showToast } from '../state/toasts'
 import { btn, cn } from '../ui'
 import {
-  activeSessionRuns, factorySelectionLabel, isActiveRun, liveRunTarget, sameRunTarget, sessionRunState,
+  activeSessionRuns, currentSessionRuns, factorySelectionLabel, isActiveRun, isWaitingRun, liveRunTarget, sameRunTarget, sessionRunState,
   workerActivity, workerProgress, type WorkerActivity
 } from './session-runs'
 import { TaskDependencies } from './TaskDependencies'
@@ -43,7 +43,7 @@ function RunProgress({ task }: { task: Task }) {
   </span>
 }
 
-export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: boolean }) {
+export function SessionRunCard({ task, pinned = false, compact = false }: { task: Task; pinned?: boolean; compact?: boolean }) {
   const openTask = useStore(state => state.openTask)
   const project = useStore(state => state.projects.find(project => project.id === task.projectId)?.name)
   const { question, hasDiff, style, label } = sessionRunState(task)
@@ -74,13 +74,13 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
   }
   if (!pinned && isActiveRun(task)) {
     return <button type="button" title={title} onClick={() => void openTask(task.id)}
-      className="my-2 flex max-w-full items-center gap-2 rounded-ui-sm px-1 py-1 text-xs text-dim hover:bg-hover hover:text-fg">
+      className={cn('flex max-w-full items-center gap-2 rounded-ui-sm px-1 py-1 text-xs text-dim hover:bg-hover hover:text-fg', compact ? 'w-full' : 'my-2')}>
       <StatusGlyph glyph={style.glyph} className={style.text} />
-      <span className="min-w-0 text-left">
+      <span className={cn('min-w-0 text-left', compact && 'flex-1')}>
         <span className="block truncate text-fg">{title}</span>
-        {factory && <span className="block truncate">{factorySelectionLabel(factory)}</span>}
+        {factory && <span className="block truncate">{[factorySelectionLabel(factory), factory.stage !== 'end' && factory.stage].filter(Boolean).join(' · ')}</span>}
       </span>
-      <span className="shrink-0">{label}</span>
+      <span className={cn('shrink-0', isWaitingRun(task) && style.text)}>{label}</span>
       <Icon icon="chevron-right" size={13} aria-hidden="true" />
     </button>
   }
@@ -140,13 +140,28 @@ export function SessionRunCard({ task, pinned = false }: { task: Task; pinned?: 
 export function SessionRunsButton({ sessionId, open, onToggle }: { sessionId: string; open: boolean; onToggle: () => void }) {
   const tasks = useStore(state => state.tasks)
   const runs = activeSessionRuns(sessionId, tasks)
-  const waiting = runs.filter(run => run.factoryRun?.waitingFor).length
-  return <button type="button" aria-expanded={open} aria-label={'Session overview · ' + runs.length + ' active' + (waiting ? ', ' + waiting + ' waiting for you' : '')}
+  const current = currentSessionRuns(sessionId, tasks).length
+  const waiting = runs.filter(isWaitingRun).length
+  const reviews = runs.length - current
+  return <button type="button" aria-expanded={open} aria-label={'Session overview · ' + current + ' active' + (waiting ? ', ' + waiting + ' waiting for you' : '') + (reviews ? ', ' + reviews + ' to review' : '')}
     title="Show runs, tasks and memory" onClick={onToggle}
     className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded-ui-md px-2 text-[12.5px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent', waiting ? 'text-warn-text' : 'text-soft')}>
     <Icon icon={FEATURE_ICON.sessionOverview} size={15} aria-hidden="true" />
-    {waiting ? waiting + ' waiting' : runs.length ? runs.length + ' active' : 'Overview'}
+    {waiting ? waiting + ' waiting' : current ? current + ' active' : reviews ? reviews + ' to review' : 'Overview'}
   </button>
+}
+
+const STRIP_RUNS = 2
+
+export function CurrentSessionRuns({ sessionId, onShowAll }: { sessionId: string; onShowAll: () => void }) {
+  const tasks = useStore(state => state.tasks)
+  const runs = currentSessionRuns(sessionId, tasks)
+  if (!runs.length) return null
+  return <section aria-label="Current tasks" className="shrink-0 border-b border-line px-3 py-1">
+    {runs.slice(0, STRIP_RUNS).map(task => <SessionRunCard key={task.id} task={task} compact />)}
+    {runs.length > STRIP_RUNS && <button type="button" className="rounded-ui-sm px-1 py-1 text-xs text-dim hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+      onClick={onShowAll}>{runs.length - STRIP_RUNS} more</button>}
+  </section>
 }
 
 export function ActiveSessionRuns({ sessionId }: { sessionId: string }) {

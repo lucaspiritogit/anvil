@@ -1,5 +1,6 @@
 import type { GateDecision } from '@anvil/protocol/factories'
 import { hasRunningTaskDiff } from '@anvil/protocol/task-checkout'
+import { isTaskWorking } from '@anvil/protocol/task-review'
 import type { Task, TaskEvent } from '@anvil/protocol/types'
 import { formatDurationMs } from '../format'
 import { rowHead, type StreamItem } from './output-steps'
@@ -67,12 +68,24 @@ export function sessionRunState(task: Task) {
 
 export function isActiveRun(task: Task) {
   return task.settledAt === undefined && (
-    task.status === 'running' || task.status === 'pending' || (task.status === 'succeeded' && task.deliveryStatus === 'reviewable')
+    isTaskWorking(task) || task.status === 'pending' || (task.status === 'succeeded' && task.deliveryStatus === 'reviewable')
   )
 }
 
+export function isWaitingRun(task: Task) {
+  return taskStatusKind(task) === 'needs-input'
+}
+
+export function isRunningRun(task: Task) {
+  return taskStatusKind(task) === 'running' && !(task.deliveryStatus === 'preparing' && task.deliveryError)
+}
+
+export function currentSessionRuns(sessionId: string, tasks: readonly Task[]) {
+  return activeSessionRuns(sessionId, tasks).filter(task => task.status !== 'succeeded' || task.deliveryStatus !== 'reviewable')
+}
+
 export function activeSessionRuns(sessionId: string, tasks: readonly Task[]) {
-  const priority = (task: Task) => task.factoryRun?.waitingFor ? 0 : task.deliveryStatus === 'reviewable' ? 1 : 2
+  const priority = (task: Task) => isWaitingRun(task) ? 0 : task.deliveryStatus === 'reviewable' ? 1 : 2
   return tasks.filter(task => task.parentTaskId === sessionId && isActiveRun(task))
     .sort((a, b) => priority(a) - priority(b) || b.startedAt - a.startedAt)
 }

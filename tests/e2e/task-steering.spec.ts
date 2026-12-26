@@ -81,6 +81,7 @@ test('shows a plan with an earlier progress message once and keeps the composer 
 })
 
 test('keeps session plan feedback inside the conversation and targets the child run', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 720 })
   await page.goto('/tests/e2e/fixture/?scenario=output&sessions&steering=1&task=session-roadmap')
   const log = page.getByRole('log', { name: 'Task output' })
   await expect(log).toBeVisible()

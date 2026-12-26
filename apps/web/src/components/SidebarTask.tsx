@@ -17,9 +17,10 @@ import { FEATURE_ICON } from '../feature-icons'
 import { Icon } from '../icons'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { StatusGlyph } from './StatusGlyph'
+import { sessionRunState } from './session-runs'
 import { describeModel } from '../model-options'
 import { needsAttention, TASK_STATUS, type TaskStatusKind } from './task-status'
-import { relativeAge, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
+import { relativeAge, sidebarSessionStatus, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
 
 const MARKER_TONE: Partial<Record<TaskStatusKind, string>> = { done: 'text-dim', idle: 'text-faint' }
 
@@ -242,7 +243,10 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
   onToggle: (sessionId: string) => void
   onNavigate?: () => void
 }): JSX.Element {
-  const { session: task, project, status, totalChildren, runningChildren, attention } = group
+  const { session: task, project, status, totalChildren, runningChildren, waitingChildren, current } = group
+  const attention = group.attention.filter((child) => child.status !== 'needs-input')
+  const shown = sidebarSessionStatus(group)
+  const [lead] = expanded ? [] : current
   const asks = task.status !== 'running' && sessionAsksQuestion(task)
   const name = taskName(task)
   const unseen = useUnseen(task, active)
@@ -253,7 +257,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
       active={active}
       machineName={machineName}
       project={project}
-      details={[`${totalChildren || 'No'} ${totalChildren === 1 ? 'task' : 'tasks'}${runningChildren ? `, ${runningChildren} running` : ''}`]}
+      details={[`${totalChildren || 'No'} ${totalChildren === 1 ? 'task' : 'tasks'}${runningChildren ? `, ${runningChildren} running` : ''}${waitingChildren ? `, ${waitingChildren} waiting for you` : ''}`]}
       onNavigate={onNavigate}
       leading={totalChildren > 0 && (
         <button
@@ -278,7 +282,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
               <SessionTitle task={task} />
             </span>
             {pin > 0 && <span title={`Pinned session ${pin}`} className="shrink-0 text-[12px] tabular-nums text-dim">#{pin}</span>}
-            <RowStatus status={status} label={`Session · ${TASK_STATUS[status].label}`} unseen={unseen} foldable={totalChildren > 0} />
+            <RowStatus status={shown.status} text={shown.text} label={`Session · ${shown.text ? `${shown.text}${waitingChildren ? ' for you' : ''}` : TASK_STATUS[status].label}`} unseen={unseen} foldable={totalChildren > 0} />
           </span>
           <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} now={now}>
             {!expanded && attention.length > 0 ? (
@@ -291,7 +295,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
                 <StatusGlyph glyph={TASK_STATUS[attention[0].status].glyph} size={12} className={TASK_STATUS[attention[0].status].text} />
                 {attention.length}
               </span>
-            ) : !expanded && runningChildren > 0 && (
+            ) : !expanded && runningChildren > 0 && shown.status !== 'running' && (
               <span aria-label={`${runningChildren} running`} title={`${runningChildren} running`} className={CHILD_BADGE}>
                 <StatusGlyph glyph="running" size={12} className={TASK_STATUS.running.text} />
                 {runningChildren}
@@ -300,6 +304,14 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
           </RowMeta>
         </span>
       </span>
+      {lead && (
+        <span data-current-task className="-mt-1 flex min-w-0 items-center gap-1.5 pb-2 pl-[34px] text-[12px] leading-4">
+          <StatusGlyph glyph={TASK_STATUS[lead.status].glyph} size={12} className={cn('shrink-0', TASK_STATUS[lead.status].text)} />
+          <span className="min-w-0 truncate text-soft">{taskName(lead.task)}</span>
+          <span className={cn('shrink-0', TASK_STATUS[lead.status].text)}>{sessionRunState(lead.task).label}</span>
+          {current.length > 1 && <span className="ml-auto shrink-0 tabular-nums text-dim">+{current.length - 1}</span>}
+        </span>
+      )}
       {asks && <span data-session-line className="-mt-1 truncate pb-2 pl-[34px] text-[12px] leading-4 text-dim">{task.lastMessage}</span>}
     </RowShell>
   )

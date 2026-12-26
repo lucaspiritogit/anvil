@@ -8,7 +8,7 @@ import { Icon } from '../icons'
 import { useStore, type TaskPanel } from '../state/store'
 import { btn, cn, deliveryTone } from '../ui'
 import { OpenPullRequestModal } from './OpenPullRequestModal'
-import { SessionRunsButton } from './SessionRunCard'
+import { CurrentSessionRuns, SessionRunsButton } from './SessionRunCard'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { TaskSteeringComposer } from './TaskSteeringComposer'
 import { ContextButton, ContextPanel, type ContextCompaction } from './ContextPanel'
@@ -71,6 +71,8 @@ function Notice({ tone = 'danger', children }: { tone?: 'danger' | 'warn'; child
 }
 
 const WIDE_LAYOUT_PX = 1100
+const OVERVIEW_DOCK_PX = 900
+const OVERVIEW_KEY = 'anvil.sessionOverview'
 const CHANGES_PANE_KEY = 'anvil.changesPane'
 const CHANGES_WIDTH_KEY = 'anvil.changesPaneWidth'
 
@@ -109,17 +111,17 @@ function useEscape(active: boolean, close: () => void): void {
   }, [active, close])
 }
 
-function useWideLayout(ref: RefObject<HTMLElement | null>): boolean {
+function useWideLayout(ref: RefObject<HTMLElement | null>, minWidth = WIDE_LAYOUT_PX): boolean {
   const [wide, setWide] = useState(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
-    const measure = (): void => setWide(element.getBoundingClientRect().width >= WIDE_LAYOUT_PX)
+    const measure = (): void => setWide(element.getBoundingClientRect().width >= minWidth)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [ref])
+  }, [ref, minWidth])
   return wide
 }
 
@@ -326,7 +328,15 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
   )
 
   const session = isSessionTask(task)
-  const showOverview = session && wide && !openPanel && !browser.shown
+  const overviewFits = useWideLayout(rootRef, OVERVIEW_DOCK_PX)
+  const [overviewHidden, setOverviewHidden] = useState(() => readPreference(OVERVIEW_KEY) === 'hidden')
+  const canDockOverview = session && overviewFits && !openPanel && !browser.shown
+  const showOverview = canDockOverview && !overviewHidden
+  const hideOverview = (hidden: boolean): void => {
+    setOverviewHidden(hidden)
+    setOverviewOpen(false)
+    writePreference(OVERVIEW_KEY, hidden ? 'hidden' : 'shown')
+  }
   const [overviewOpen, setOverviewOpen] = useState(false)
   const overlayOverview = session && !showOverview && overviewOpen
   const closeOverview = useCallback(() => setOverviewOpen(false), [])
@@ -377,7 +387,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
         tabs={<TaskTabs task={task} tabs={tabs} selected={visiblePanel} onSelect={setActivePanel} />}
         tools={<>
           {wide && showsDiff && <HeaderToggle icon="columns-2" label={split ? 'Hide changes' : 'Changes beside output'} pressed={split} onClick={togglePane} />}
-          {session && !showOverview && <SessionRunsButton sessionId={task.id} open={overviewOpen} onToggle={() => setOverviewOpen((open) => !open)} />}
+          {session && !showOverview && <SessionRunsButton sessionId={task.id} open={overviewOpen} onToggle={() => canDockOverview ? hideOverview(false) : setOverviewOpen((open) => !open)} />}
           <TaskPorts taskId={task.id}
             onOpenBrowser={window.anvil.browser.navigate ? (url) => {
               browser.setShown(true)
@@ -396,6 +406,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       {(task.budget || (task.error || task.deliveryError)?.startsWith('Budget paused')) && <BudgetPause task={task} />}
       {task.contextCompactionError && <Notice>{task.contextCompactionError}</Notice>}
       {reviewable && commentError && <Notice>{commentError}</Notice>}
+      {session && !canDockOverview && <CurrentSessionRuns sessionId={task.id} onShowAll={() => setOverviewOpen(true)} />}
       {task.origin && <ConversationSource task={task} />}
 
       <div className="relative flex flex-1 min-h-0 min-w-0">
@@ -430,10 +441,10 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
       </div> : <ArchivedSession key={task.id} taskId={task.id} />}
       </div>
       </div>
-      {showOverview && <SessionOverview task={task} />}
+      {showOverview && <SessionOverview task={task} docked onClose={() => hideOverview(true)} />}
       {overlayOverview && <>
         <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closeOverview} />
-        <SessionOverview task={task} onClose={closeOverview} />
+        <SessionOverview task={task} docked={false} onClose={closeOverview} />
       </>}
       {openPanel && !panelDocked && <div aria-hidden="true" className="absolute inset-0 z-[25] bg-black/35" onClick={closePanel} />}
       {openPanel === 'details' && <TaskDetails task={task} projectName={project?.name ?? 'No project'} snapshot={snapshot} docked={panelDocked} onClose={closePanel}

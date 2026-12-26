@@ -59,7 +59,7 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
   const expanded = (id: string): boolean => narrowing || !collapsed.has(id)
   const order = [
     ...sessions.map((group) => [
-      group.session.id, sessionAsksQuestion(group.session), ...expanded(group.session.id) ? group.children.map((item) => item.task.id) : []
+      group.session.id, sessionAsksQuestion(group.session), !expanded(group.session.id) && group.current.length > 0, ...expanded(group.session.id) ? group.children.map((item) => item.task.id) : []
     ].join(' ')),
     '',
     ...tree.standalone.map((item) => item.task.id)

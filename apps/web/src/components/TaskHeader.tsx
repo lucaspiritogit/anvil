@@ -1,5 +1,6 @@
 import type { JSX, ReactNode } from 'react'
 import { useState } from 'react'
+import { isSessionTask } from '@anvil/protocol/task-sessions'
 import type { Task } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import { FEATURE_ICON } from '../feature-icons'
@@ -14,6 +15,8 @@ import { MemoryDialog } from './SessionMemory'
 import { SessionTitle } from './SessionTitle'
 import { StatusGlyph } from './StatusGlyph'
 import { openTaskContextMenu } from './TaskContextMenu'
+import { currentSessionRuns, isRunningRun, isWaitingRun } from './session-runs'
+import { sidebarSessionStatus } from './sidebar-grouping'
 import { TASK_STATUS, taskStatusKind } from './task-status'
 import { taskBreadcrumb } from './task-header'
 import { planProgressLabel, type PlanProgress } from './task-details'
@@ -40,14 +43,17 @@ function Breadcrumb({ task, projectName, workspaceName }: { task: Task; projectN
 
 function TaskStatus({ task, status }: { task: Task; status?: ReactNode }): JSX.Element {
   const seenAt = useStore((state) => state.taskSeenAt[task.id])
-  const kind = taskStatusKind(task, seenAt)
+  const session = isSessionTask(task)
+  const waitingChildren = useStore((state) => session ? currentSessionRuns(task.id, state.tasks).filter(isWaitingRun).length : 0)
+  const runningChildren = useStore((state) => session ? currentSessionRuns(task.id, state.tasks).filter(isRunningRun).length : 0)
+  const { status: kind, text } = sidebarSessionStatus({ status: taskStatusKind(task, seenAt), waitingChildren, runningChildren })
   const style = TASK_STATUS[kind]
   return (
-    <span aria-label="Task status" title={style.label} className="flex min-w-4 shrink-[2] items-center gap-1.5 text-[12.5px] whitespace-nowrap text-dim">
+    <span aria-label="Task status" title={text ?? style.label} className="flex min-w-4 shrink-[2] items-center gap-1.5 text-[12.5px] whitespace-nowrap text-dim">
       {kind === 'running'
         ? <StatusGlyph glyph="running" size={13} className={style.text} />
         : <span aria-hidden="true" className={cn('mx-0.5 size-[7px] shrink-0 rounded-full', style.bg)} />}
-      <span className="min-w-0 truncate @max-[620px]:sr-only">{status ?? style.label}</span>
+      <span className="min-w-0 truncate @max-[620px]:sr-only">{status ?? text ?? style.label}</span>
     </span>
   )
 }

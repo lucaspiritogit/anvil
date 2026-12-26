@@ -3,18 +3,19 @@ import './SidePanel.css'
 import { Icon } from '../icons'
 import { cn, toolbar } from '../ui'
 
-export function SidePanel({ id, label, title, docked, closeLabel, onClose, children }: {
+export function SidePanel({ id, label, title, docked, animate = true, closeLabel, onClose, children }: {
   id?: string
   label: string
   title: string
   docked: boolean
+  animate?: boolean
   closeLabel?: string
   onClose?: () => void
   children: ReactNode
 }): JSX.Element {
   return (
     <aside id={id} aria-label={label} className={cn('flex min-h-0 w-[340px] shrink-0 flex-col border-l border-line bg-canvas',
-      onClose && 'session-panel-enter',
+      onClose && animate && 'session-panel-enter',
       docked ? 'relative' : 'absolute inset-y-0 right-0 z-30 max-w-[92%] shadow-[-18px_0_40px_var(--float-shadow)]')}>
       <div className="flex h-11 shrink-0 items-center pr-2 pl-4">
         <h2 className="text-[13px] font-medium text-fg">{title}</h2>

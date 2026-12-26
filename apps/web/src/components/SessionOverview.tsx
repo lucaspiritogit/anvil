@@ -17,7 +17,7 @@ import { TASK_STATUS, taskStatusKind } from './task-status'
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 
-export function SessionOverview({ task, onClose }: { task: Task; onClose?: () => void }): JSX.Element {
+export function SessionOverview({ task, docked, onClose }: { task: Task; docked: boolean; onClose: () => void }): JSX.Element {
   const tasks = useStore((state) => state.tasks)
   const seenAt = useStore((state) => state.taskSeenAt)
   const openTask = useStore((state) => state.openTask)
@@ -37,7 +37,7 @@ export function SessionOverview({ task, onClose }: { task: Task; onClose?: () =>
   const finished = children.filter((child) => taskStatusKind(child, seenAt[child.id]) === 'done').length
 
   return (
-    <SidePanel label="Session overview" title="Overview" docked={!onClose} closeLabel="Close session overview" onClose={onClose}>
+    <SidePanel label="Session overview" title="Overview" docked={docked} animate={!docked} closeLabel="Close session overview" onClose={onClose}>
       {active > 0 && <PanelSection title="Active runs" aside={<>{active}</>}>
         <ActiveSessionRuns sessionId={task.id} />
       </PanelSection>}

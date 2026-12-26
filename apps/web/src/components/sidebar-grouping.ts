@@ -2,6 +2,7 @@ import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { taskActivityAt } from '@anvil/protocol/task-review'
 import { sessionRunAttention } from './session-notifications'
+import { isRunningRun } from './session-runs'
 import { needsAttention, taskStatusKind, type TaskStatusKind } from './task-status'
 
 export type SidebarFilter = 'all' | 'active' | 'needs-you' | 'done' | 'snoozed'
@@ -30,6 +31,8 @@ export interface SidebarTreeSession {
   children: SidebarTreeTask[]
   totalChildren: number
   runningChildren: number
+  waitingChildren: number
+  current: SidebarTreeTask[]
   attention: SidebarTreeTask[]
 }
 
@@ -86,6 +89,16 @@ function byActivity(first: SidebarTreeTask, second: SidebarTreeTask): number {
     taskActivityAt(second.task) - taskActivityAt(first.task)
 }
 
+function byCurrent(first: SidebarTreeTask, second: SidebarTreeTask): number {
+  return Number(second.status === 'needs-input') - Number(first.status === 'needs-input') || byActivity(first, second)
+}
+
+export function sidebarSessionStatus({ status, waitingChildren, runningChildren }: Pick<SidebarTreeSession, 'status' | 'waitingChildren' | 'runningChildren'>): { status: TaskStatusKind; text?: string } {
+  if (waitingChildren > 0) return { status: 'needs-input', text: `${waitingChildren} waiting` }
+  if (runningChildren > 0 && (status === 'idle' || status === 'review' || status === 'done')) return { status: 'running', text: `${runningChildren} running` }
+  return { status }
+}
+
 export function sidebarTree({ workspaceId, projects, tasks, query = '', filter = 'all', taskSeenAt = {}, snapshots, now = Date.now() }: {
   now?: number
   workspaceId: string | null
@@ -118,7 +131,7 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
     const status = taskStatusKind(task, taskSeenAt[task.id])
     tally(task, status)
     sessions.set(task.id, {
-      session: task, project: projectOf(task), status, children: [], totalChildren: 0, runningChildren: 0, attention: [],
+      session: task, project: projectOf(task), status, children: [], totalChildren: 0, runningChildren: 0, waitingChildren: 0, current: [], attention: [],
       matches: passes(task, status)
     })
   }
@@ -138,7 +151,14 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
       continue
     }
     parent.totalChildren += 1
-    if (status === 'running' && !(task.deliveryStatus === 'preparing' && task.deliveryError)) parent.runningChildren += 1
+    if (isRunningRun(task)) {
+      parent.runningChildren += 1
+      parent.current.push(item)
+    }
+    if (status === 'needs-input' && (task.triage?.snoozedUntil ?? 0) <= now) {
+      parent.waitingChildren += 1
+      parent.current.push(item)
+    }
     const attention = sessionRunAttention(task, now)
     if (attention) parent.attention.push({ ...item, status: attention })
     parent.children.push(item)
@@ -148,7 +168,7 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
   for (const { matches, ...group } of sessions.values()) {
     const visible = narrowing ? group.children.filter((child) => passes(child.task, child.status)) : group.children
     if (!matches && visible.length === 0) continue
-    result.push({ ...group, children: [...visible].sort(byActivity), attention: [...group.attention].sort(byActivity) })
+    result.push({ ...group, children: [...visible].sort(byActivity), current: [...group.current].sort(byCurrent), attention: [...group.attention].sort(byActivity) })
   }
 
   result.sort((first, second) => compareReviews(sessionReviewTime(first), sessionReviewTime(second)) ||
