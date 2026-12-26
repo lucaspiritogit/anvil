@@ -8,7 +8,7 @@ import { type AppReadiness } from '@anvil/protocol/app-lifecycle'
 import { createEventLatch } from '@anvil/protocol/event-latch'
 import type { IpcArgs, IpcInvokeChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { AgentCommandList } from '@anvil/protocol/agent-commands'
-import type { BrowserNavigationRequest, BrowserObservationLayout, BrowserObservationState, BrowserViewportRequest } from '@anvil/protocol/browser-observation'
+import { browserKey, parseBrowserKey, type BrowserNavigationRequest, type BrowserObservationLayout, type BrowserObservationState, type BrowserViewportRequest } from '@anvil/protocol/browser-observation'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import type { DesktopUpdateState } from '@anvil/protocol/desktop-updates'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
@@ -238,6 +238,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
     }
   }
 
+  const taskBrowser = (taskId: string): string => browserKey(taskId, router.taskMachine(taskId))
+
   return {
     /** Drives the platform-dependent half of the keyboard shortcuts. */
     platform: host.platform,
@@ -262,15 +264,17 @@ export function createAnvilApi(url: string, host: ClientHost) {
     },
     browser: {
       ...(host.openChatUrl ? { openExternal: host.openChatUrl } : {}),
-      state: host.browserState,
-      layout: host.browserLayout,
-      ...(host.browserCapture ? { capture: host.browserCapture } : {}),
-      viewport: host.browserViewport,
-      ...(host.browserNavigate ? { navigate: (input: BrowserNavigationRequest): Promise<BrowserObservationState> => {
-        const machineId = router.taskMachine(input.taskId)
-        return host.browserNavigate!(machineId ? { ...input, machineId } : input)
-      } } : {}),
-      onChanged: host.onBrowserChanged
+      state: async (taskId: string): Promise<BrowserObservationState> => ({ ...await host.browserState(taskBrowser(taskId)), taskId }),
+      layout: (layout: BrowserObservationLayout): Promise<void> => host.browserLayout({ ...layout, taskId: taskBrowser(layout.taskId) }),
+      ...(host.browserCapture ? { capture: (taskId: string): Promise<string | null> => host.browserCapture!(taskBrowser(taskId)) } : {}),
+      viewport: async (input: BrowserViewportRequest): Promise<BrowserObservationState> =>
+        ({ ...await host.browserViewport({ ...input, taskId: taskBrowser(input.taskId) }), taskId: input.taskId }),
+      ...(host.browserNavigate ? { navigate: async (input: BrowserNavigationRequest): Promise<BrowserObservationState> =>
+        ({ ...await host.browserNavigate!({ ...input, taskId: taskBrowser(input.taskId) }), taskId: input.taskId }) } : {}),
+      onChanged: (handler: (state: BrowserObservationState) => void): (() => void) => host.onBrowserChanged((state) => {
+        const { taskId, machineId } = parseBrowserKey(state.taskId)
+        if (router.taskMachine(taskId) === machineId) handler({ ...state, taskId })
+      })
     },
     ...(host.machines ? { machines: {
       list: (): DesktopMachine[] => router.machines(),

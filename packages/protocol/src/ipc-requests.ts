@@ -1,6 +1,6 @@
 import type { UpdatableAgentId } from './agent-updates'
 import type { AnalyticsRange, TaskEventsRequest, AgentAccountTarget, AgentAccountConnect, AgentAccountCallback, AgentRateLimitTarget, TaskFileAttachment, TaskImageAttachment, WallpaperUpload, PullRequestField, PullRequestPreview, Settings, WorkspacePreferences, TaskComment, TaskMergeAndPushPreview, TaskMergePreview, TaskPushPreview, ConnectionsConfigure, TaskCheckoutMode, TaskKind, TaskSteerMode } from './types'
-import type { BrowserHostResponse } from './browser-host'
+import type { BrowserHostAnswer } from './browser-host'
 import type { PortExposeRequest } from './ports'
 import type { BoardCardPriority, BoardCardStatus } from './board'
 
@@ -12,7 +12,8 @@ export interface IpcRequests {
   'app:update-check': { force?: boolean } | undefined
   'app:update-install': undefined
   'browser-host:register': { addresses: string[] }
-  'browser-host:response': BrowserHostResponse
+  'browser-host:poll': { hostId: string }
+  'browser-host:answer': BrowserHostAnswer
   'ports:list': undefined
   'ports:expose': PortExposeRequest
   'ports:stop': { port: number }

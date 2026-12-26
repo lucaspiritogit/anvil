@@ -9,6 +9,7 @@ export interface HandlerRegistry {
 export interface HandlerContext {
   deferUntilResponse(action: () => void | Promise<void>): void
   remoteAddress?: string
+  signal?: AbortSignal
 }
 
 export function createHandlerRegistry() {

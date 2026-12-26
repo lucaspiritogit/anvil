@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { createAdaptorServer, type HttpBindings, type ServerType } from '@hono/node-server'
 import { Hono } from 'hono'
-import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+import { BROWSER_TOOLS, type BrowserToolResult } from '@anvil/protocol/browser-tools'
 import type { BrowserToolConnectionData } from '@anvil/protocol/browser-host'
 import type { BrowserSessionManager } from './browser-sessions'
 
@@ -11,21 +11,6 @@ interface BrowserToolOwner {
   active: boolean
   turn: number
 }
-
-const selector = { type: 'string', description: 'CSS selector from browser_snapshot.' }
-
-export const BROWSER_TOOLS: Tool[] = [
-  { name: 'browser_open', description: 'Open a loopback HTTP or HTTPS URL in this task\'s browser pane. The user sees the same browser and can navigate it too, and it stays open between turns.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
-  { name: 'browser_snapshot', description: 'Read the current page URL, title, visible text and interactive elements. Call this first to see what the user has open.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'browser_screenshot', description: 'Capture the current visible browser viewport as PNG.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'browser_click', description: 'Click an element by CSS selector or viewport coordinates.', inputSchema: { type: 'object', properties: { selector, x: { type: 'number' }, y: { type: 'number' } }, additionalProperties: false } },
-  { name: 'browser_type', description: 'Replace the value of an input, textarea or contenteditable element.', inputSchema: { type: 'object', properties: { selector, text: { type: 'string' } }, required: ['selector', 'text'], additionalProperties: false } },
-  { name: 'browser_press', description: 'Send one supported key to the current page.', inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'], additionalProperties: false } },
-  { name: 'browser_scroll', description: 'Scroll the current page by pixel deltas.', inputSchema: { type: 'object', properties: { deltaX: { type: 'number' }, deltaY: { type: 'number' } }, required: ['deltaX', 'deltaY'], additionalProperties: false } },
-  { name: 'browser_evaluate', description: 'Evaluate JavaScript in the current page and return a JSON-compatible result.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'], additionalProperties: false } },
-  { name: 'browser_viewport', description: 'Switch the browser between desktop 1280x800 and mobile 390x844.', inputSchema: { type: 'object', properties: { viewport: { type: 'string', enum: ['desktop', 'mobile'] } }, required: ['viewport'], additionalProperties: false } },
-  { name: 'browser_close', description: 'Close this task\'s browser pane for both the agent and the user.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
-]
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected an object')
@@ -85,16 +70,25 @@ export async function callBrowserTool(manager: BrowserSessionManager, owner: Pic
   }
 }
 
+export async function runBrowserTool(manager: BrowserSessionManager, owner: Pick<BrowserToolOwner, 'taskId' | 'title'>, name: string, input: unknown): Promise<BrowserToolResult> {
+  try {
+    const result = await callBrowserTool(manager, owner, name, input)
+    if (name === 'browser_screenshot') {
+      const screenshot = result as Awaited<ReturnType<BrowserSessionManager['screenshot']>>
+      return { content: [{ type: 'image', data: screenshot.data, mimeType: screenshot.mimeType }, { type: 'text', text: JSON.stringify({ url: screenshot.url }) }] }
+    }
+    return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }
+  }
+}
+
 export class BrowserToolServer {
   private readonly owners = new Map<string, BrowserToolOwner>()
   private server?: ServerType
   private starting?: Promise<string>
   private closed = false
   constructor(private readonly manager: BrowserSessionManager) {}
-
-  setRemoteHost(host: string | undefined): void {
-    this.manager.setRemoteHost(host)
-  }
 
   private start(): Promise<string> {
     if (this.closed) return Promise.reject(new Error('Browser tools are closed'))
@@ -131,17 +125,10 @@ export class BrowserToolServer {
       const protocol = new Server({ name: 'anvil_browser', version: '1.0.0' }, { capabilities: { tools: {} } })
       protocol.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: BROWSER_TOOLS }))
       protocol.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-        try {
-          if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) throw new Error('Agent turn has ended')
-          const result = await callBrowserTool(this.manager, owner, params.name, params.arguments ?? {})
-          if (params.name === 'browser_screenshot') {
-            const screenshot = result as Awaited<ReturnType<BrowserSessionManager['screenshot']>>
-            return { content: [{ type: 'image', data: screenshot.data, mimeType: screenshot.mimeType }, { type: 'text', text: JSON.stringify({ url: screenshot.url }) }] }
-          }
-          return { content: [{ type: 'text', text: JSON.stringify(result) }] }
-        } catch (error) {
-          return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }
+        if (this.closed || !owner.active || owner.turn !== turn || this.owners.get(authorization) !== owner) {
+          return { isError: true, content: [{ type: 'text', text: 'Agent turn has ended' }] }
         }
+        return runBrowserTool(this.manager, owner, params.name, params.arguments ?? {})
       })
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       context.env.outgoing.once('close', () => { void protocol.close() })
@@ -153,7 +140,7 @@ export class BrowserToolServer {
     this.server = server
     return new Promise<string>((resolve, reject) => {
       server.once('error', reject)
-      server.listen(0, '0.0.0.0', () => {
+      server.listen(0, '127.0.0.1', () => {
         server.removeListener('error', reject)
         const address = server.address()
         if (!address || typeof address === 'string') {

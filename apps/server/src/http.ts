@@ -126,6 +126,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
   const clients = new Set<EventClient>()
   const tunnels = new Set<Duplex>()
   const encoder = new TextEncoder()
+  const activeRequests = new Set<AbortController>()
   let boundHost: '127.0.0.1' | undefined
   let server: ServerType | undefined
   const unsubscribe = runtime.subscribeAll((channel, payload) => {
@@ -266,10 +267,17 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
         throw new HTTPException(400, { message: 'Expected { channel, input }' })
       }
       const input = decodeRpcInput(body.channel, 'input' in body ? body.input : undefined)
+      const request = new AbortController()
+      activeRequests.add(request)
+      context.env.outgoing.once('close', () => {
+        activeRequests.delete(request)
+        if (!context.env.outgoing.writableFinished) request.abort()
+      })
       const deferred: Array<() => void | Promise<void>> = []
       const result = await runtime.invoke(body.channel, input, {
         deferUntilResponse: (action) => { deferred.push(action) },
-        remoteAddress: getConnInfo(context).remote.address
+        remoteAddress: getConnInfo(context).remote.address,
+        signal: request.signal
       })
       if (deferred.length) {
         context.env.outgoing.once('finish', () => {
@@ -353,6 +361,7 @@ export function createAnvilHttpServer(runtime: HttpRuntime, options: {
     return address.port
   }
   const stop = async (): Promise<void> => {
+    for (const request of activeRequests) request.abort()
     for (const client of [...clients]) client.close()
     for (const tunnel of [...tunnels]) tunnel.destroy()
     const active = server

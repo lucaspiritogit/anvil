@@ -63,14 +63,15 @@ import { ProjectToolServer, type ProjectToolConnection } from './project-tools/s
 import { createProjectToolHandler } from './project-tools/actions'
 import { registerPortHandlers } from './handlers/ports'
 import { PreviewManager } from './previews'
-import { BrowserHostClient, type BrowserCapabilityConnection } from './browser-host-client'
-import { RemoteBrowserHostTransport } from './remote-browser-host'
+import type { BrowserCapabilityConnection } from './browser-host-client'
+import { RemoteBrowserHosts } from './remote-browser-host'
+import { RemoteBrowserToolServer } from './browser-tool-server'
 import { createServerUpdates, type ServerInstaller } from './server-update'
 import { version } from '../package.json'
 
 export interface BrowserCapabilityProvider {
   open(taskId: string, title: string): Promise<BrowserCapabilityConnection>
-  close(): void
+  close(): void | Promise<void>
 }
 
 export interface RuntimeOptions {
@@ -94,10 +95,12 @@ export function createAnvilRuntime(options: RuntimeOptions) {
   const broadcast = (channel: string, payload: unknown): void => {
     events.emit('event', channel, payload)
   }
-  const remoteBrowserTransport = new RemoteBrowserHostTransport((request) => broadcast('browser-host:request', request))
-  const remoteBrowserTools = new BrowserHostClient(remoteBrowserTransport)
-  ipc.handle('browser-host:register', (input, context) => remoteBrowserTransport.register(context.remoteAddress, input.addresses))
-  ipc.handle('browser-host:response', (response, context) => remoteBrowserTransport.receive(response, context.remoteAddress))
+  const remoteBrowserHosts = new RemoteBrowserHosts()
+  const remoteBrowserTools = new RemoteBrowserToolServer((...call) => remoteBrowserHosts.call(...call))
+  // Older desktop apps attached to this server retry their whole event stream when this channel is missing.
+  ipc.handle('browser-host:register', () => null)
+  ipc.handle('browser-host:poll', ({ hostId }, context) => remoteBrowserHosts.poll(hostId, context.signal))
+  ipc.handle('browser-host:answer', (input) => remoteBrowserHosts.answer(input))
   const encryption = options.encryption ?? createCredentialEncryption(join(dataDirectory, 'credentials.key'))
   const store = new Store(join(dataDirectory, 'config.json'), {
     migrationsFolder: options.migrationsDirectory
@@ -137,7 +140,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     tailscale: options.tailscale,
     reservedPorts: (): number[] => [
       ...(options.reservedPorts?.() ?? []),
-      ...[issueTools, crewTools, portTools, projectTools].map((server) => server.port()).filter((port): port is number => port !== undefined)
+      ...[issueTools, crewTools, portTools, projectTools, remoteBrowserTools].map((server) => server.port()).filter((port): port is number => port !== undefined)
     ]
   })
   const previews = new PreviewManager({
@@ -246,6 +249,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
     if (!taskId) return
     if (channel === 'task:deleted') {
       portTools.forgetTask(taskId)
+      remoteBrowserHosts.forgetTask(taskId)
       projectTools.forgetTask(taskId)
     }
     void previews.stopTask(taskId).catch((error: unknown) => console.warn('Could not stop task previews:', error))
@@ -540,7 +544,7 @@ export function createAnvilRuntime(options: RuntimeOptions) {
         Promise.resolve().then(() => portForwards.close()),
         Promise.resolve().then(() => options.browserTools?.close()),
         Promise.resolve().then(() => remoteBrowserTools.close()),
-        Promise.resolve().then(() => remoteBrowserTransport.close()),
+        Promise.resolve().then(() => remoteBrowserHosts.close()),
         Promise.resolve().then(() => githubPolling.close()),
         Promise.resolve().then(() => landedDetection.close())
       ])

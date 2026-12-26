@@ -1,14 +1,33 @@
-import type { MouseInputEvent, Rectangle, WebContents, WebPreferences } from 'electron'
+import type { CallbackResponse, MouseInputEvent, Rectangle, WebContents, WebPreferences } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { BlockList, isIP } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { loopbackPort } from '@anvil/protocol/ports'
-import { BROWSER_VIEWPORTS, clampBrowserZoom, type BrowserNavigationAction, type BrowserObservationLayout, type BrowserObservationState, type BrowserViewport } from '@anvil/protocol/browser-observation'
+import { BROWSER_VIEWPORTS, clampBrowserZoom, parseBrowserKey, type BrowserNavigationAction, type BrowserObservationLayout, type BrowserObservationState, type BrowserViewport } from '@anvil/protocol/browser-observation'
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 const MAX_EXPRESSION_LENGTH = 20_000
 const MAX_RESULT_LENGTH = 100_000
 const MAX_TEXT_LENGTH = 20_000
 const MAX_SESSIONS = 8
-export type BrowserPortForwarder = (port: number, taskId: string) => Promise<number | 'direct' | undefined>
+
+export interface BrowserNetwork {
+  /** Returns the port on this computer that reaches the task's machine, or 'direct' for tasks that run here. */
+  forward(port: number, taskId: string): Promise<number | 'direct'>
+  isForwarded(localPort: number, taskId: string): boolean
+  machineHost(taskId: string): string | undefined
+}
+
+const PRIVATE_ADDRESSES = new BlockList()
+for (const [network, prefix] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16]] as const) {
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv4')
+}
+for (const [network, prefix] of [['::', 127], ['fc00::', 7], ['fe80::', 10]] as const) PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv6')
+
+function privateAddress(address: string): boolean {
+  return PRIVATE_ADDRESSES.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4') ||
+    Object.values(networkInterfaces()).some((entries) => entries?.some((entry) => entry.address === address))
+}
 
 export interface BrowserSessionView {
   webContents: WebContents
@@ -44,7 +63,7 @@ export interface BrowserSnapshot {
   }>
 }
 
-export function browserUrl(value: string, remoteHost?: string): string {
+export function browserUrl(value: string): string {
   if (value.length > 4_096) throw new Error('Browser URL is too long')
   let url: URL
   try {
@@ -52,7 +71,7 @@ export function browserUrl(value: string, remoteHost?: string): string {
   } catch {
     throw new Error('Browser URL is invalid')
   }
-  if (!['http:', 'https:'].includes(url.protocol) || (!LOOPBACK_HOSTS.has(url.hostname) && url.hostname !== remoteHost) || url.username || url.password) {
+  if (!['http:', 'https:'].includes(url.protocol) || !LOOPBACK_HOSTS.has(url.hostname) || url.username || url.password) {
     throw new Error('The task browser only opens localhost HTTP or HTTPS URLs')
   }
   return url.href
@@ -95,20 +114,15 @@ function textResult(value: unknown): unknown {
 
 export class BrowserSessionManager {
   private readonly sessions = new Map<string, BrowserSession>()
-  private remoteHost?: string
-  private forwarder?: BrowserPortForwarder
+  private network?: BrowserNetwork
 
   constructor(
     private readonly host: BrowserSessionViewHost,
     private readonly changed: (state: BrowserObservationState) => void = () => {}
   ) {}
 
-  setRemoteHost(host: string | undefined): void {
-    this.remoteHost = host
-  }
-
-  setPortForwarder(forwarder: BrowserPortForwarder | undefined): void {
-    this.forwarder = forwarder
+  setNetwork(network: BrowserNetwork): void {
+    this.network = network
   }
 
   private session(taskId: string): BrowserSession {
@@ -141,43 +155,48 @@ export class BrowserSessionManager {
   }
 
   async resolveUrl(value: string, taskId = ''): Promise<string> {
-    let url: URL
-    try {
-      url = new URL(value)
-    } catch {
-      return value
-    }
-    if (!LOOPBACK_HOSTS.has(url.hostname)) return value
     const port = loopbackPort(value)
-    if (this.forwarder && port !== undefined) {
-      try {
-        const localPort = await this.forwarder(port, taskId)
-        if (localPort === 'direct') return value
-        if (localPort !== undefined) {
-          url.hostname = 'localhost'
-          url.port = String(localPort)
-          return url.toString()
-        }
-      } catch (error) {
-        console.warn(`Could not forward port ${port} from the Anvil server:`, error instanceof Error ? error.message : error)
-      }
-    }
-    if (!this.remoteHost) return value
-    url.hostname = this.remoteHost.includes(':') ? `[${this.remoteHost}]` : this.remoteHost
+    if (!this.network || port === undefined) return value
+    const localPort = await this.network.forward(port, taskId)
+    if (localPort === 'direct') return value
+    const url = new URL(value)
+    // The tunnel only listens on IPv4. Another program here may own the same port on ::1.
+    url.hostname = '127.0.0.1'
+    url.port = String(localPort)
     return url.toString()
   }
 
-  private evict(): void {
-    if (this.sessions.size < MAX_SESSIONS) return
-    for (const [taskId, session] of this.sessions) {
+  /** Keeps pages of another machine's tasks away from services on this computer and its network. */
+  private async filterRequest(value: string, taskId: string, resolveHost: (host: string) => Promise<string[]>): Promise<CallbackResponse> {
+    const url = new URL(value)
+    if (['data:', 'blob:', 'about:'].includes(url.protocol)) return {}
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return { cancel: true }
+    if (LOOPBACK_HOSTS.has(url.hostname)) {
+      const secure = url.protocol === 'https:' || url.protocol === 'wss:'
+      if (url.hostname === '127.0.0.1' && this.network?.isForwarded(Number(url.port || (secure ? 443 : 80)), taskId)) return {}
+      if (url.protocol.startsWith('ws')) return { cancel: true }
+      return { redirectURL: await this.resolveUrl(value, taskId) }
+    }
+    if (url.hostname === this.network?.machineHost(taskId)) return {}
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    const addresses = isIP(host) ? [host] : await resolveHost(host)
+    return addresses.some(privateAddress) ? { cancel: true } : {}
+  }
+
+  private evict(machineId: string | undefined): void {
+    const owned = [...this.sessions].filter(([taskId]) => parseBrowserKey(taskId).machineId === machineId)
+    let excess = owned.length - MAX_SESSIONS + 1
+    for (const [taskId, session] of owned) {
+      if (excess <= 0) return
       if (session.layout?.visible) continue
       this.close(taskId)
-      if (this.sessions.size < MAX_SESSIONS) return
+      excess--
     }
   }
 
   private create(taskId: string): BrowserSession {
-    this.evict()
+    const { machineId } = parseBrowserKey(taskId)
+    this.evict(machineId)
     const view = this.host.create({
       partition: `anvil-browser-${randomUUID()}`,
       sandbox: true,
@@ -186,7 +205,8 @@ export class BrowserSessionManager {
       focusOnNavigation: false,
       webSecurity: true
     })
-    view.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+    // Agents also work in browsers nobody is looking at, so the page needs a real size before it is placed.
+    view.setBounds({ x: 0, y: 0, ...BROWSER_VIEWPORTS.desktop })
     view.setVisible(false)
     const contents = view.webContents
     const allowedNavigation = (value: string): boolean => {
@@ -199,6 +219,12 @@ export class BrowserSessionManager {
     }
     contents.session.setPermissionCheckHandler(() => false)
     contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    if (machineId) {
+      const resolveHost = async (host: string): Promise<string[]> => (await contents.session.resolveHost(host)).endpoints.map((endpoint) => endpoint.address)
+      contents.session.webRequest.onBeforeRequest((details, callback) => {
+        this.filterRequest(details.url, taskId, resolveHost).then(callback, () => callback({ cancel: true }))
+      })
+    }
     contents.session.on('will-download', (event) => event.preventDefault())
     contents.setWindowOpenHandler(({ url }) => {
       if (allowedNavigation(url)) void contents.loadURL(url).catch(() => {})
@@ -232,7 +258,7 @@ export class BrowserSessionManager {
 
   private async load(taskId: string, urlValue: string, restricted: boolean): Promise<void> {
     const resolved = await this.resolveUrl(urlValue, taskId)
-    const url = restricted ? browserUrl(resolved, this.remoteHost) : webUrl(resolved)
+    const url = restricted ? browserUrl(resolved) : webUrl(resolved)
     let session = this.sessions.get(taskId)
     if (!session || session.view.webContents.isDestroyed()) session = this.create(taskId)
     this.notify(taskId)
@@ -293,6 +319,7 @@ export class BrowserSessionManager {
     if (!BROWSER_VIEWPORTS[viewport]) throw new Error('Browser viewport must be desktop or mobile')
     session.viewport = viewport
     if (session.layout?.visible) this.place(session)
+    else session.view.setBounds({ x: 0, y: 0, ...BROWSER_VIEWPORTS[viewport] })
     const state = this.state(taskId)
     this.changed(state)
     return state
@@ -378,6 +405,7 @@ export class BrowserSessionManager {
   async screenshot(taskId: string): Promise<{ data: string; mimeType: 'image/png'; url: string }> {
     const { view } = this.session(taskId)
     const image = await view.webContents.capturePage()
+    if (image.isEmpty()) throw new Error('The browser has not drawn the page yet. Try again.')
     const png = image.toPNG()
     if (png.byteLength > 8 * 1024 * 1024) throw new Error('Browser screenshot exceeds 8 MiB')
     return { data: png.toString('base64'), mimeType: 'image/png', url: view.webContents.getURL() }
@@ -471,6 +499,10 @@ export class BrowserSessionManager {
     this.host.remove(session.view)
     if (!session.view.webContents.isDestroyed()) session.view.webContents.close()
     this.changed({ taskId, open: false, viewport: session.viewport })
+  }
+
+  closeMachine(machineId: string): void {
+    for (const taskId of [...this.sessions.keys()]) if (parseBrowserKey(taskId).machineId === machineId) this.close(taskId)
   }
 
   closeAll(): void {

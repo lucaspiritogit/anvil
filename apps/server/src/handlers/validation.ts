@@ -8,6 +8,7 @@ import { parseTaskAttachments } from '@anvil/protocol/task-attachments'
 import { hasTaskContent, parseTaskImages } from '@anvil/protocol/task-images'
 import { isDiffThemeName } from '@anvil/protocol/diff-themes'
 import type { IpcChannel, IpcRequests } from '@anvil/protocol/ipc-requests'
+import type { BrowserToolContent, BrowserToolResult } from '@anvil/protocol/browser-tools'
 import { BOARD_CARD_PRIORITIES, BOARD_CARD_STATUSES } from '@anvil/protocol/board'
 import { CREW_PATTERNS, MAX_CREW_QUESTION_OPTIONS, MAX_CREW_QUESTIONS, isCrewRole, normalizeCrewDefaults, type CrewQuestionAnswer, type CrewSeat, type CrewStartInput, type CrewWorkflow } from '@anvil/protocol/crews'
 
@@ -75,6 +76,7 @@ const none: Check<undefined> = (value, field) => {
   return undefined
 }
 const id = text(128, true, /^[A-Za-z0-9][A-Za-z0-9_-]*$/)
+const browserHostId = text(32, true, /^[a-f0-9]{32}$/)
 const identifier = text(512, true, /^\S+$/)
 const sha = text(64, true, /^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/)
 const sha256 = text(64, true, /^[a-fA-F0-9]{64}$/)
@@ -218,14 +220,17 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
   }),
   'ports:stop': object({ port: number(1, 65535) }),
   'browser-host:register': object({ addresses: array(text(64, true, /^[0-9a-f:.]+$/i), 32) }),
-  'browser-host:response': (value, field) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field, 'must be a browser host response')
-    const response = value as Record<string, unknown>
-    const base = { type: oneOf('anvil-browser-host-response'), requestId: id, ok: boolean }
-    return response.ok === true
-      ? object({ ...base, connection: optional(object({ url: text(2048), headers: stringRecord })) })(value, field) as IpcRequests['browser-host:response']
-      : object({ ...base, error: text(4096) })(value, field) as IpcRequests['browser-host:response']
-  },
+  'browser-host:poll': object({ hostId: browserHostId }),
+  'browser-host:answer': object({
+    hostId: browserHostId,
+    requestId: id,
+    result: object<BrowserToolResult>({
+      isError: optional(boolean),
+      content: array((value, field): BrowserToolContent => (value as { type?: unknown } | null)?.type === 'image'
+        ? object({ type: oneOf('image'), data: text(16 * 1024 * 1024), mimeType: oneOf('image/png') })(value, field)
+        : object({ type: oneOf('text'), text: text(1024 * 1024, false) })(value, field), 4)
+    })
+  }),
   'wallpapers:directory': optional(workspaceId),
   'wallpapers:list': optional(workspaceId),
   'wallpapers:import': object({ path: text(4096), workspaceId: optional(workspaceId) }),
