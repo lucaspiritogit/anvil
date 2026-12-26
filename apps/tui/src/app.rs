@@ -1,7 +1,7 @@
 use crate::accounts::{self, Accounts};
 use crate::diff::Changes;
 use crate::folder::Folder;
-use crate::form::Form;
+use crate::form::{AGENT, EFFORT, Form, MODEL, PROJECT, PROMPT};
 use crate::history::{Change, Direction, History, LIMIT, PAGE};
 use crate::local::Local;
 use crate::net::{Client, Link, Wait};
@@ -40,6 +40,8 @@ pub enum Action {
     Help,
     NewTask,
     AddProject,
+    Workspaces,
+    Field(usize),
     Accounts,
     Web,
     Restart,
@@ -143,6 +145,7 @@ pub struct Open {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListRow {
     Gap,
+    Section(&'static str, usize),
     Header(Group, usize),
     Task(String),
 }
@@ -266,7 +269,7 @@ impl App {
             sidebar: true,
             wide: true,
             open: None,
-            focus: Focus::List,
+            focus: Focus::Composer,
             form: None,
             modal: None,
             shipping: HashSet::new(),
@@ -375,6 +378,7 @@ impl App {
     }
 
     fn select_workspace(&mut self, mut snapshot: Snapshot) {
+        let moved = self.loaded && self.world.workspace.id != snapshot.workspace.id;
         let tasks = std::mem::take(&mut snapshot.tasks);
         self.tasks = tasks.into_iter().map(|task| (task.id.clone(), task)).collect();
         self.world = snapshot;
@@ -382,6 +386,11 @@ impl App {
         if self.open.as_ref().is_some_and(|open| !self.tasks.contains_key(&open.id)) {
             self.close_task();
         }
+        if moved {
+            self.move_form();
+            self.say(format!("Workspace: {}", self.world.workspace.name));
+        }
+        self.ready_form();
         self.list_changed();
         self.task_changed();
     }
@@ -421,6 +430,7 @@ impl App {
             ServerEvent::Selected(snapshot) => self.select_workspace(*snapshot),
             ServerEvent::Projects(projects) => {
                 self.world.projects = projects;
+                self.ready_form();
                 self.list_changed();
             }
             ServerEvent::Preferences(change) if change.workspace_id == self.world.workspace.id => self.world.preferences = change.preferences,
@@ -476,23 +486,72 @@ impl App {
         self.client.call::<Value, _>("tasks:triage", Some(input), Wait::Write, |_, _| {});
     }
 
+    fn session_of(&self, task: &Task) -> Option<&Task> {
+        let parent = self.tasks.get(task.parent_task_id.as_ref()?)?;
+        (parent.is_session() && parent.settled_at.is_none() && task.settled_at.is_none() && !task.is_session()).then_some(parent)
+    }
+
+    pub fn nested(&self, task: &Task) -> bool {
+        self.session_of(task).is_some()
+    }
+
+    pub fn children(&self, session: &str) -> usize {
+        self.tasks.values().filter(|task| self.session_of(task).is_some_and(|parent| parent.id == session)).count()
+    }
+
     pub fn list_changed(&mut self) {
         let words: Vec<String> = self.filter.to_lowercase().split_whitespace().map(str::to_string).collect();
-        let mut groups: Vec<(Group, Vec<&Task>)> = Group::ALL.map(|group| (group, Vec::new())).into();
-        for task in self.tasks.values() {
+        let matches = |task: &Task| {
             let project = self.project(task.project_id.as_deref()).map_or("", |project| &*project.name);
             let text = format!("{} {project} {} {}", task.title, task.agent_label, status::label(task)).to_lowercase();
-            if words.iter().all(|word| text.contains(word)) {
+            words.iter().all(|word| text.contains(word))
+        };
+        let recent = |tasks: &mut Vec<&Task>| tasks.sort_by(|first, second| second.activity_at().cmp(&first.activity_at()).then_with(|| first.id.cmp(&second.id)));
+        let current = self.open_task().map(|task| self.session_of(task).unwrap_or(task).id.clone());
+        let mut groups: Vec<(Group, Vec<&Task>)> = Group::ALL.map(|group| (group, Vec::new())).into();
+        let mut sessions: Vec<&Task> = Vec::new();
+        let mut children: HashMap<&str, Vec<&Task>> = HashMap::new();
+        for task in self.tasks.values() {
+            if let Some(session) = self.session_of(task) {
+                children.entry(&session.id).or_default().push(task);
+            } else if task.is_session() && task.settled_at.is_none() {
+                sessions.push(task);
+            } else if matches(task) {
                 groups[status::group(task) as usize].1.push(task);
             }
         }
+        for (session, tasks) in &mut children {
+            let whole = current.as_deref() == Some(*session);
+            tasks.retain(|task| if words.is_empty() { whole || status::group(task) != Group::Done } else { matches(task) });
+            recent(tasks);
+        }
+        sessions.retain(|session| matches(session) || !words.is_empty() && children.get(&*session.id).is_some_and(|tasks| !tasks.is_empty()));
+        recent(&mut sessions);
+        sessions.sort_by_key(|session| {
+            let tasks = children.get(&*session.id).into_iter().flatten();
+            tasks.map(|task| status::group(task)).chain([status::group(session)]).min()
+        });
         let mut rows = Vec::new();
+        if !sessions.is_empty() {
+            rows.push(ListRow::Section("Sessions", sessions.len()));
+            for session in &sessions {
+                rows.push(ListRow::Task(session.id.clone()));
+                rows.extend(children.get(&*session.id).into_iter().flatten().map(|task| ListRow::Task(task.id.clone())));
+            }
+        }
+        let count: usize = groups.iter().filter(|(group, _)| *group != Group::Archived).map(|(_, tasks)| tasks.len()).sum();
+        if count > 0 {
+            if !rows.is_empty() {
+                rows.push(ListRow::Gap);
+            }
+            rows.push(ListRow::Section("Tasks", count));
+        }
         for (group, tasks) in &mut groups {
-            tasks.sort_by(|first, second| second.activity_at().cmp(&first.activity_at()).then_with(|| first.id.cmp(&second.id)));
+            recent(tasks);
             if tasks.is_empty() {
                 continue;
             }
-            if !rows.is_empty() {
+            if matches!(rows.last(), Some(ListRow::Task(_))) || *group == Group::Archived && !rows.is_empty() {
                 rows.push(ListRow::Gap);
             }
             rows.push(ListRow::Header(*group, tasks.len()));
@@ -525,6 +584,7 @@ impl App {
     pub fn close_task(&mut self) {
         if let Some(open) = self.open.take() {
             self.drafts.insert(open.id, open.draft.text().to_string());
+            self.list_changed();
         }
         self.focus = Focus::List;
         if matches!(self.modal, Some(Modal::Ship(_))) {
@@ -575,6 +635,9 @@ impl App {
         };
         open.rebuild();
         self.open = Some(open);
+        self.list_changed();
+        self.list_cursor = Some(id.to_string());
+        self.show_list_cursor();
         self.load(Direction::Latest);
         self.mark_seen();
     }
@@ -780,7 +843,7 @@ impl App {
     pub fn blocked(&self) -> Option<&'static str> {
         let task = self.target()?;
         if task.settled_at.is_some() {
-            return Some("This task is archived. Unarchive it to continue.");
+            return Some(if task.is_session() { "This session is archived. Unarchive it to continue." } else { "This task is archived. Unarchive it to continue." });
         }
         if !task.running() && matches!(&*task.delivery_status, "preparing" | "finalizing" | "did_not_commit") && status::gate(task).is_none() {
             return Some(if task.delivery_status == "preparing" { "Anvil is preparing this task." } else { "Anvil is saving this task's changes." });
@@ -987,8 +1050,22 @@ impl App {
         }
     }
 
+    fn show_workspaces(&mut self) {
+        if !self.online() {
+            return self.fail("Not connected to Anvil.");
+        }
+        let current = |id: &str| id == self.world.workspace.id;
+        let choices = self.world.workspaces.iter().map(|workspace| {
+            let hint = if current(&workspace.id) { "current" } else { "" };
+            Choice::new(&clean(&workspace.name), hint, Action::Workspace(workspace.id.clone()))
+        });
+        let mut picker = Picker::new("Workspace", choices.collect());
+        picker.cursor = self.world.workspaces.iter().position(|workspace| current(&workspace.id)).unwrap_or(0);
+        self.modal = Some(Modal::Pick(picker));
+    }
+
     pub fn palette(&self) -> Picker {
-        let mut choices = vec![Choice::new("New task", "Ctrl+N", Action::NewTask), Choice::new("Filter tasks", "/", Action::Filter)];
+        let mut choices = vec![Choice::new("New task or session", "Ctrl+N", Action::NewTask), Choice::new("Filter tasks", "/", Action::Filter)];
         if self.can_restart() {
             choices.insert(0, Choice::new("Start the Anvil server", "Ctrl+R", Action::Restart));
         }
@@ -1020,26 +1097,30 @@ impl App {
                 add("Remove the last queued message", "", Action::RemoveQueued);
             }
             if task.settled_at.is_some() {
-                add("Unarchive this task", "", Action::Unarchive);
+                add(if task.is_session() { "Unarchive this session" } else { "Unarchive this task" }, "", Action::Unarchive);
             } else if !task.running() && task.status != "pending" {
-                add("Archive this task", "", Action::Archive);
+                add(if task.is_session() { "Archive this session" } else { "Archive this task" }, "", Action::Archive);
             }
         }
+        if self.home() {
+            for (label, field) in [("Choose the provider", AGENT), ("Choose the model", MODEL), ("Choose the effort", EFFORT), ("Choose the project", PROJECT)] {
+                choices.push(Choice::new(label, "", Action::Field(field)));
+            }
+        }
+        choices.push(Choice::new("Switch workspace", "F2", Action::Workspaces));
         choices.push(Choice::new("Add a project", "p", Action::AddProject));
         choices.push(Choice::new("Providers and sign-in", "s", Action::Accounts));
         choices.push(Choice::new("Open Anvil in the browser", "", Action::Web));
         choices.push(Choice::new("Show or hide the task list", "Ctrl+B", Action::Sidebar));
         choices.push(Choice::new(if self.theme.dark { "Use light colours" } else { "Use dark colours" }, "", Action::Theme));
-        for workspace in self.world.workspaces.iter().filter(|workspace| workspace.id != self.world.workspace.id) {
-            choices.push(Choice::new(&format!("Switch to workspace {}", workspace.name), "", Action::Workspace(workspace.id.clone())));
-        }
         choices.push(Choice::new("Help", "F1", Action::Help));
         choices.push(Choice::new("Quit", "Ctrl+C", Action::Quit));
         for row in &self.rows {
             if let ListRow::Task(id) = row
                 && let Some(task) = self.tasks.get(id)
             {
-                choices.push(Choice::new(&format!("Open {}", task.title), status::label(task), Action::Open(id.clone())));
+                let hint = if task.is_session() { format!("Session · {}", status::label(task)) } else { status::label(task).into() };
+                choices.push(Choice::new(&format!("Open {}", task.title), &hint, Action::Open(id.clone())));
             }
         }
         Picker::new("Commands", choices)
@@ -1053,6 +1134,8 @@ impl App {
             (Action::Help, _) => self.modal = Some(Modal::Help(0)),
             (Action::NewTask, _) => self.new_task(),
             (Action::AddProject, _) => self.add_project(),
+            (Action::Workspaces, _) => self.show_workspaces(),
+            (Action::Field(field), _) => self.pick_field(field),
             (Action::Accounts, _) => self.show_accounts(),
             (Action::Web, _) => {
                 let address = self.client.address.clone();
@@ -1146,11 +1229,18 @@ impl App {
                 self.syntect = self.syntect.is_some().then(|| Arc::new(self.theme.syntect()));
                 self.restyle();
             }
+            (Action::Workspace(id), _) if id == self.world.workspace.id => {}
             (Action::Workspace(id), _) => self.client.call::<Snapshot, _>("workspaces:select", Some(json!(id)), Wait::Write, |app, result| match result {
                 Ok(snapshot) => app.select_workspace(snapshot),
                 Err(error) => app.fail(error),
             }),
-            (Action::Set(field, value), _) => self.set_field(field, value),
+            (Action::Set(field, value), _) => {
+                self.set_field(field, value);
+                self.focus = Focus::Composer;
+                if let Some(form) = &mut self.form {
+                    form.focus = PROMPT;
+                }
+            }
             (Action::Quit, _) => self.quit = true,
             (_, None) => {}
         }

@@ -1,19 +1,22 @@
-use crate::app::{Action, App, Loaded, Modal, text_area};
+use crate::app::{Action, App, Focus, Loaded, Modal, text_area};
+use crate::folder::slashed;
 use crate::net::Wait;
 use crate::picker::{Choice, Picker};
 use crate::protocol::{Branches, GitStatus, Models, Task};
 use serde_json::json;
 use xai_ratatui_textarea::{TextArea, TextAreaState};
 
-pub const PROJECT: usize = 0;
-pub const AGENT: usize = 1;
-pub const MODEL: usize = 2;
-pub const EFFORT: usize = 3;
-pub const PROMPT: usize = 4;
+pub const AGENT: usize = 0;
+pub const MODEL: usize = 1;
+pub const EFFORT: usize = 2;
+pub const KIND: usize = 3;
+pub const PROJECT: usize = 4;
+pub const PROMPT: usize = 5;
 pub const NO_REPOSITORY: &str = "Not a Git repository yet. Press Ctrl+G to run git init there and start.";
 
 pub struct Form {
-    pub project: String,
+    pub session: bool,
+    pub project: Option<String>,
     pub agent: String,
     pub model: String,
     pub effort: Option<String>,
@@ -43,33 +46,45 @@ impl Form {
     }
 }
 
+fn session_title(prompt: &str) -> String {
+    let line = prompt.lines().next().unwrap_or("").trim();
+    if line.chars().count() > 60 { format!("{}…", line.chars().take(59).collect::<String>().trim_end()) } else { line.into() }
+}
+
 impl App {
+    pub fn home(&self) -> bool {
+        self.open.is_none() && self.form.is_some() && self.online()
+    }
+
     pub fn new_task(&mut self) {
         if !self.online() {
             return self.fail("Not connected to Anvil.");
         }
-        if self.form.is_some() {
-            return;
-        }
-        if self.world.projects.is_empty() {
-            return self.add_project();
-        }
+        let project = self.open_task().and_then(|task| task.project_id.clone());
+        self.close_task();
+        self.ready_form();
+        let Some(form) = &mut self.form else { return self.fail("This Anvil server offers no agents.") };
+        form.project = project.or(form.project.take());
+        form.focus = PROMPT;
+        self.focus = Focus::Composer;
+    }
+
+    pub fn ready_form(&mut self) {
         let known = |id: &String| self.world.projects.iter().any(|project| project.id == *id);
-        let inside = |path: &str| self.here.as_ref().is_some_and(|(here, _)| here == path);
+        let inside = |path: &str| self.here.as_ref().is_some_and(|(here, _)| *here == slashed(path));
         let here = self.world.projects.iter().find(|project| inside(&project.path)).map(|project| project.id.clone());
-        let project = [self.open_task().and_then(|task| task.project_id.clone()), here, self.world.preferences.last_project_id.clone()]
-            .into_iter()
-            .flatten()
-            .find(known)
-            .or_else(|| self.world.projects.first().map(|project| project.id.clone()));
-        let Some(project) = project else {
+        let first = self.world.projects.first().map(|project| project.id.clone());
+        let project = [here, self.world.preferences.last_project_id.clone(), first].into_iter().flatten().find(known);
+        if let Some(form) = &mut self.form {
+            if form.project.as_ref().is_some_and(|id| !known(id)) {
+                form.project = project;
+            }
             return;
-        };
+        }
         let preferred = &self.world.preferences.composer.agent_id;
-        let Some(agent) = self.agent(preferred).or(self.agents.first()).map(|agent| agent.id.clone()) else {
-            return self.fail("This Anvil server offers no agents.");
-        };
+        let Some(agent) = self.agent(preferred).or(self.agents.first()).map(|agent| agent.id.clone()) else { return };
         self.form = Some(Form {
+            session: false,
             project,
             agent,
             model: String::new(),
@@ -84,13 +99,27 @@ impl App {
         self.load_models();
     }
 
+    pub fn move_form(&mut self) {
+        let Some(old) = self.form.take() else { return };
+        self.ready_form();
+        if let Some(form) = &mut self.form {
+            form.session = old.session;
+            form.prompt = old.prompt;
+            form.prompt_state = old.prompt_state;
+        }
+    }
+
     pub fn load_models(&mut self) {
         let Some(form) = &mut self.form else { return };
         form.models = Loaded::Loading;
         let agent = form.agent.clone();
-        let input = json!({ "agentId": agent, "workspaceId": self.world.workspace.id });
+        let workspace = self.world.workspace.id.clone();
+        let input = json!({ "agentId": agent, "workspaceId": workspace });
         self.client.call::<Models, _>("agents:models", Some(input), Wait::Read, move |app, result| {
             app.dirty = true;
+            if app.world.workspace.id != workspace {
+                return;
+            }
             let preferred = app.world.preferences.composer.models_by_agent.get(&agent).cloned();
             let Some(form) = app.form.as_mut().filter(|form| form.agent == agent) else { return };
             match result {
@@ -123,7 +152,8 @@ impl App {
         let Some(form) = &mut self.form else { return };
         form.error = None;
         match field {
-            PROJECT => form.project = value,
+            KIND => form.session = value == "session",
+            PROJECT => form.project = Some(value).filter(|value| !value.is_empty()),
             AGENT if form.agent != value => {
                 form.agent = value;
                 form.model.clear();
@@ -144,13 +174,14 @@ impl App {
         let add = Choice::new("Add a project…", "", Action::AddProject);
         let choice = |label: &str, id: &str| Choice::new(&crate::text::clean(label), "", Action::Set(field, id.to_string()));
         match field {
-            PROJECT => ("Project", self.world.projects.iter().map(|project| choice(&project.name, &project.id)).chain([add]).collect()),
-            AGENT => ("Agent", self.agents.iter().map(|agent| choice(&agent.label, &agent.id)).collect()),
+            KIND => ("Start a", vec![choice("Task", "task"), choice("Session", "session")]),
+            PROJECT => ("Project", self.world.projects.iter().map(|project| choice(&project.name, &project.id)).chain([choice("No project", ""), add]).collect()),
+            AGENT => ("Provider", self.agents.iter().map(|agent| choice(&agent.label, &agent.id)).collect()),
             MODEL => match &form.models {
                 Loaded::Ready(models) => ("Model", models.models.iter().map(|id| choice(models.display_by_model.get(id).map_or(id, |display| &display.name), id)).collect()),
                 _ => ("Model", Vec::new()),
             },
-            _ => ("Thinking level", form.efforts().iter().map(|effort| choice(effort, effort)).collect()),
+            _ => ("Effort", form.efforts().iter().map(|effort| choice(effort, effort)).collect()),
         }
     }
 
@@ -167,8 +198,10 @@ impl App {
     pub fn cycle_field(&mut self, field: usize, delta: isize) {
         let (_, choices) = self.field_choices(field);
         let Some(form) = &self.form else { return };
+        let (none, kind) = (String::new(), if form.session { "session" } else { "task" }.to_string());
         let current = match field {
-            PROJECT => &form.project,
+            KIND => &kind,
+            PROJECT => form.project.as_ref().unwrap_or(&none),
             AGENT => &form.agent,
             MODEL => &form.model,
             _ => form.effort.as_ref().unwrap_or(&form.model),
@@ -199,14 +232,15 @@ impl App {
 
     pub fn start_task(&mut self) {
         let workspace = self.world.workspace.id.clone();
-        let local = self.form.as_ref().and_then(|form| self.agent(&form.agent)).is_some_and(|agent| agent.execution_protocol.as_deref() == Some("antigravity-cli"));
+        let plain = self.form.as_ref().and_then(|form| self.agent(&form.agent)).is_some_and(|agent| agent.execution_protocol.as_deref() == Some("antigravity-cli"));
         let online = self.online();
         let Some(form) = &mut self.form else { return };
         let prompt = form.prompt.text().trim().to_string();
         form.error = match &form.models {
             _ if form.sending => return,
-            _ if prompt.is_empty() => Some("Write what the agent should do.".into()),
+            _ if prompt.is_empty() => Some("Write a message first.".into()),
             _ if !online => Some("Not connected to Anvil.".into()),
+            _ if plain && form.session => Some("This provider runs tasks only. Choose Task or another provider.".into()),
             Loaded::Loading | Loaded::Not => Some("Wait until the models have loaded.".into()),
             Loaded::Failed(error) => Some(error.clone()),
             Loaded::Ready(_) if form.model.is_empty() => Some("Choose a model.".into()),
@@ -217,17 +251,29 @@ impl App {
         }
         form.sending = true;
         let project = form.project.clone();
+        let local = plain || form.session || project.is_none();
         let mut input = json!({
             "workspaceId": workspace,
-            "projectId": project,
             "agentId": form.agent,
             "prompt": prompt,
             "model": form.model,
             "checkoutMode": if local { "local" } else { "worktree" },
         });
+        if let Some(project) = &project {
+            input["projectId"] = json!(project);
+        }
+        if form.session {
+            input["kind"] = json!("session");
+            input["runTitle"] = json!(session_title(&prompt));
+        }
+        let composer = &mut self.world.preferences.composer;
+        composer.agent_id = form.agent.clone();
+        composer.models_by_agent.insert(form.agent.clone(), form.model.clone());
         if let Some(effort) = &form.effort {
             input["reasoningEffort"] = json!(effort);
+            composer.reasoning_by_agent_model.insert(json!([form.agent, form.model]).to_string(), effort.clone());
         }
+        let preferences = json!({ "workspaceId": workspace, "patch": { "composer": composer } });
         self.client.run(
             move |client| {
                 if !local {
@@ -243,6 +289,7 @@ impl App {
                         input["startBase"] = json!(base.reference);
                     }
                 }
+                let _ = client.request::<serde_json::Value>("workspaces:preferences:set", Some(preferences), Wait::Write);
                 client.request::<Task>("tasks:start", Some(input), Wait::Write)
             },
             |app, result| {
@@ -250,10 +297,17 @@ impl App {
                 match result {
                     Ok(task) => {
                         let id = task.id.clone();
-                        app.form = None;
+                        let home = app.home();
+                        if let Some(form) = &mut app.form {
+                            form.sending = false;
+                            form.session = false;
+                            form.prompt.set_text("");
+                        }
                         app.tasks.entry(id.clone()).or_insert(task);
                         app.list_changed();
-                        app.show(&id);
+                        if home {
+                            app.show(&id);
+                        }
                     }
                     Err(error) => {
                         if let Some(form) = &mut app.form {
@@ -264,5 +318,17 @@ impl App {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_title;
+
+    #[test]
+    fn names_a_session_after_its_first_line() {
+        assert_eq!(session_title(" Plan it \nmore"), "Plan it");
+        let long = session_title(&"é".repeat(80));
+        assert!(long.chars().count() == 60 && long.ends_with('…'));
     }
 }

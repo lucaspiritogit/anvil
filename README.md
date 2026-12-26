@@ -279,8 +279,10 @@ it against `SHA256SUMS.txt` and installs it in `~/.anvil-composer/server`. Serve
 downloads exist for macOS, Linux x64 and Windows x64. When it starts the server again later, it
 offers each newer version once.
 
-On the first run, add your project, press `s` to sign in to a provider and `Ctrl+N` to
-start a task. Codex, Claude Code and Antigravity need their own command-line tool, and
+On the first run, add your project and sign in to a provider (`Ctrl+P`, then Providers).
+Then write a message and press `Enter`. `Tab` moves to the provider, model, effort,
+project and the choice between a task and a session. `F2` switches the workspace, for the
+Anvil app too when it uses the same server. Codex, Claude Code and Antigravity need their own command-line tool, and
 `anvil-tui` tells you when one is missing. Press `F1` for the keys and `Ctrl+P` for all
 commands. One of them opens Anvil in the browser for everything the terminal app does
 not cover.

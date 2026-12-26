@@ -2,7 +2,7 @@ use crate::accounts::{self, Accounts};
 use crate::app::{Action, App, Click, Connection, Focus, ListRow, Loaded, Modal, Ship, Tab, now};
 use crate::context;
 use crate::folder::Folder;
-use crate::form::{AGENT, EFFORT, MODEL, PROJECT, PROMPT};
+use crate::form::{AGENT, EFFORT, KIND, MODEL, PROJECT, PROMPT};
 use crate::picker::Picker;
 use crate::protocol::{Agent, Task};
 use crate::status::{self, Group, Status};
@@ -79,11 +79,10 @@ impl App {
         }
         buffer.set_style(area, Style::new().bg(theme.canvas).fg(theme.fg));
         self.wide = area.width >= WIDE;
-        let empty = self.open.is_none() && (!self.online() || (self.tasks.is_empty() && !self.filtering));
-        let list_only = !self.wide && !empty && (self.open.is_none() || self.focus == Focus::List);
+        let list_only = !self.wide && self.online() && self.focus == Focus::List;
         let side = match (self.wide, self.sidebar) {
             _ if list_only => area.width,
-            (true, true) => SIDEBAR + u16::from(area.width >= 160) * 6,
+            (true, shown) if shown || self.focus == Focus::List => SIDEBAR + u16::from(area.width >= 160) * 6,
             _ => 0,
         };
         if side > 0 {
@@ -92,16 +91,16 @@ impl App {
         let main = Rect { x: area.x + side, width: area.width - side, ..area };
         let mut cursor = None;
         if main.width > 0 {
-            cursor = if self.open.is_some() { self.draw_task(main, buffer) } else { self.draw_welcome(main, buffer) };
-        }
-        if self.form.is_some() {
-            shade(buffer, area, &theme);
-            cursor = self.draw_form(area, buffer);
+            cursor = if self.open.is_some() {
+                self.draw_task(main, buffer)
+            } else if self.home() {
+                self.draw_home(main, buffer)
+            } else {
+                self.draw_welcome(main, buffer)
+            };
         }
         if self.modal.is_some() {
-            if self.form.is_none() {
-                shade(buffer, area, &theme);
-            }
+            shade(buffer, area, &theme);
             cursor = self.draw_modal(area, buffer);
         }
         theme.finish(buffer, self.level);
@@ -115,7 +114,12 @@ impl App {
         let inner = inset(area, 1, 1);
         let head = row(inner, 0);
         let waiting = self.tasks.values().filter(|task| status::group(task) == Group::NeedsYou).count();
-        put(buffer, head, vec![span("▟▙ ", fg(theme.accent)), span("Anvil", fg(theme.fg).bold()), span(format!("  {}", self.world.workspace.name), fg(theme.faint))]);
+        put(
+            buffer,
+            head,
+            vec![span("▟▙ ", fg(theme.accent)), span("Anvil", fg(theme.fg).bold()), span(format!("  {}", self.world.workspace.name), fg(theme.soft)), span(" ▾", fg(theme.faint))],
+        );
+        self.clicks.push((head, Click::Run(Action::Workspaces)));
         if waiting > 0 {
             put_right(buffer, head, vec![span(format!("{waiting} need{} you ", if waiting == 1 { "s" } else { "" }), fg(theme.review.text))]);
         }
@@ -126,7 +130,7 @@ impl App {
             let caret = if self.filtering { "▏" } else { "" };
             put(buffer, search, vec![span(" / ", fg(theme.accent)), span(format!("{}{caret}", self.filter), fg(theme.fg))]);
         } else {
-            put(buffer, search, vec![span(" / Filter tasks", fg(theme.faint))]);
+            put(buffer, search, vec![span(" / Filter", fg(theme.faint))]);
             put_right(buffer, search, vec![span("Ctrl+N new ", fg(theme.faint))]);
         }
         let foot = 2;
@@ -137,8 +141,8 @@ impl App {
         let time = now();
         if self.rows.is_empty() {
             let text = match self.connection {
-                Connection::Online if !self.filter.is_empty() => "No task matches.",
-                Connection::Online => "No tasks yet.",
+                Connection::Online if !self.filter.is_empty() => "Nothing matches.",
+                Connection::Online => "No sessions or tasks yet.",
                 _ => "",
             };
             put(buffer, row(list, 0), vec![span(format!(" {text}"), fg(theme.dim))]);
@@ -147,6 +151,9 @@ impl App {
             let line = row(list, offset as u16);
             match list_row {
                 ListRow::Gap => {}
+                ListRow::Section(title, count) => {
+                    put(buffer, line, vec![span(format!(" {title}"), fg(theme.fg).bold()), span(format!("  {count}"), fg(theme.faint))]);
+                }
                 ListRow::Header(group, count) => {
                     let mut spans = vec![span(format!(" {}", group.label()), fg(theme.dim).bold()), span(format!("  {count}"), fg(theme.faint))];
                     if *group == Group::Archived && !self.archived && self.filter.is_empty() {
@@ -171,12 +178,17 @@ impl App {
                     let used = put_right(buffer, line, vec![span(format!(" {time} "), fg(theme.faint))]);
                     let waits = status::group(task) == Group::NeedsYou;
                     let mut spans = vec![span(format!("{glyph} "), fg(tone).bold())];
-                    if task.parent_task_id.is_some() {
-                        spans.push(span("↳ ", fg(theme.faint)));
+                    if self.nested(task) {
+                        spans.insert(0, span("  ↳ ", fg(theme.faint)));
                     }
                     spans.push(span(task.title.to_string(), fg(if waits || current || cursor { theme.fg } else { theme.soft })));
                     let room = line.width.saturating_sub(used + 1) as usize;
-                    if let Some(project) = self.project(task.project_id.as_deref()).filter(|project| width(&spans) + project.name.width() + 2 <= room) {
+                    let children = if task.is_session() { self.children(id) } else { 0 };
+                    let about = if children > 0 { format!("  {}", plural(children, "task", "tasks")) } else { String::new() };
+                    if width(&spans) + about.width() <= room {
+                        spans.push(span(about, fg(theme.faint)));
+                    }
+                    if let Some(project) = self.project(task.project_id.as_deref()).filter(|project| !self.nested(task) && width(&spans) + project.name.width() + 2 <= room) {
                         spans.push(span(format!("  {}", project.name), fg(theme.faint)));
                     }
                     put(buffer, Rect { x: line.x + 1, width: line.width.saturating_sub(used + 1), ..line }, spans);
@@ -218,30 +230,10 @@ impl App {
                 }
                 text("Trying again on its own.", theme.faint, &mut lines);
             }
-            Connection::Online => {
-                let add = match self.here() {
-                    Some((path, true)) => format!("add {} as a project", path.rsplit('/').next().unwrap_or(path)),
-                    _ => "add a project".into(),
-                };
-                let mut keys =
-                    vec![("p", add, Action::AddProject), ("s", "sign in to a provider".into(), Action::Accounts), ("Ctrl+N", "start a new task".into(), Action::NewTask)];
-                if self.tasks.is_empty() {
-                    text("Add a project, sign in to a provider, then start a task.", theme.soft, &mut lines);
-                    lines.push(Spans::new());
-                } else {
-                    keys.reverse();
-                    keys.push(("/", "filter tasks".into(), Action::Filter));
-                }
-                keys.extend([("Ctrl+P", "all commands".into(), Action::Palette), ("F1", "help".into(), Action::Help)]);
-                for (key, label, action) in keys {
-                    clicks.push((lines.len(), action));
-                    lines.push(vec![span(format!("{key:<8}"), fg(theme.fg)), span(label, fg(theme.dim))]);
-                }
-            }
+            Connection::Online => text("This Anvil server offers no agents.", theme.dim, &mut lines),
         }
         let top = area.y + area.height.saturating_sub(lines.len() as u16) / 2;
-        let left = area.x + area.width.saturating_sub(room.min(48)) / 2;
-        let left = if matches!(self.connection, Connection::Online) { left } else { area.x + (area.width - room) / 2 };
+        let left = area.x + (area.width - room) / 2;
         for (index, line) in lines.into_iter().enumerate() {
             let y = top + index as u16;
             if y < area.bottom() {
@@ -303,6 +295,9 @@ impl App {
         let room = x.saturating_sub(area.x + 1) as usize;
         let title_room = room.saturating_sub(width(&state));
         let mut title = Spans::new();
+        if task.is_session() {
+            title.push(span("Session  ", fg(theme.accent)));
+        }
         if let Some(project) = self.project(task.project_id.as_deref()).filter(|project| project.name.width() + task.title.width() + 3 <= title_room) {
             title.push(span(format!("{} / ", project.name), fg(theme.dim)));
         }
@@ -529,6 +524,8 @@ impl App {
             (Some(_), _) => "Answer the question…",
             (_, Some(reason)) => reason,
             _ if session => "Message the main session about this task…",
+            _ if task.is_session() && running => "Message this session while it works…",
+            _ if task.is_session() => "Message this session…",
             _ if running => "Message this task while it runs…",
             _ => "Follow up…",
         };
@@ -600,11 +597,12 @@ impl App {
             return;
         }
         let hints: &[(&str, &str)] = match (self.focus, self.open.as_ref().map(|open| open.tab)) {
-            _ if list => &[("Enter", "open"), ("n", "new"), ("?", "help")],
+            _ if list => &[("Enter", "open"), ("n", "new"), ("w", "workspace"), ("?", "help")],
+            (Focus::Composer, None) => &[("Tab", "options"), ("Esc", "list"), ("F2", "workspace"), ("Ctrl+P", "commands"), ("F1", "help")],
             (Focus::Output, Some(Tab::Output)) => &[("j/k", "steps"), ("Enter", "expand"), ("f", "failures"), ("y", "copy"), ("Tab", "write"), ("Esc", "tasks")],
             (Focus::Output, Some(Tab::Changes)) => &[("j/k", "scroll"), ("f/F", "files"), ("S", "ship"), ("1", "output"), ("Esc", "tasks")],
             (Focus::Output, _) => &[("j/k", "scroll"), ("c", "compact"), ("1", "output"), ("Esc", "tasks")],
-            (Focus::List, _) => &[("Enter", "open"), ("/", "filter"), ("n", "new"), ("a", "archived"), ("Esc", "back")],
+            (Focus::List, _) => &[("Enter", "open"), ("/", "filter"), ("w", "workspace"), ("a", "archived"), ("Esc", "back")],
             _ => &[("Tab", "steps"), ("Ctrl+O", "views"), ("Ctrl+P", "commands"), ("F1", "help")],
         };
         let mut spans = Spans::new();
@@ -624,58 +622,102 @@ impl App {
         }
     }
 
-    fn draw_form(&mut self, area: Rect, buffer: &mut Buffer) -> Option<Position> {
+    fn draw_chips(&mut self, line: Rect, chips: Vec<(usize, String, Color)>, buffer: &mut Buffer) {
+        let theme = self.theme;
+        let focus = self.form.as_ref().map(|form| form.focus).filter(|_| self.focus == Focus::Composer);
+        let mut x = line.x;
+        for (field, value, tone) in chips {
+            let style = if focus == Some(field) { fg(theme.fg).bg(theme.selected).bold() } else { fg(tone).bg(theme.hover) };
+            let place = Rect { x, width: line.right().saturating_sub(x), ..line };
+            let used = put(buffer, place, vec![span(format!(" {} ", clean(&value)), style)]);
+            self.clicks.push((Rect { width: used, ..place }, Click::Field(field)));
+            x = (x + used + 1).min(line.right());
+        }
+    }
+
+    fn draw_home(&mut self, area: Rect, buffer: &mut Buffer) -> Option<Position> {
         let theme = self.theme;
         let form = self.form.as_ref()?;
-        let inner_width = area.width.saturating_sub(4).min(76);
-        let lines = form.prompt.desired_height(inner_width - 4).clamp(3, (area.height / 3).max(3));
-        let place = dialog(buffer, area, inner_width, lines + 11, "New task", &theme);
-        self.clicks.push((area, Click::Submit));
+        let room = area.width.saturating_sub(4).min(80);
+        let roomy = area.height >= 16;
+        let pad = u16::from(roomy);
+        let lines = form.prompt.desired_height(room.saturating_sub(4)).clamp(1 + 2 * pad, (area.height / 3).max(3));
+        let height = lines + 2 * pad + 1;
+        let offer =
+            self.here().filter(|(_, repository)| *repository && !matches!(form.models, Loaded::Failed(_))).map(|(path, _)| path.rsplit('/').next().unwrap_or(path).to_string());
+        let total = height + 4 + 3 * pad + 2 * u16::from(offer.is_some());
+        let left = area.x + (area.width - room) / 2;
+        let top = area.y + area.height.saturating_sub(total + 1) * 2 / 5;
+        let page = Rect { x: left, y: top, width: room, height: area.bottom().saturating_sub(top + 1) };
+        if roomy {
+            let head = row(page, 0);
+            let used = put(
+                buffer,
+                head,
+                vec![
+                    span("▟█▙", fg(theme.accent)),
+                    span("  Anvil", fg(theme.fg).bold()),
+                    span(format!("  {}", self.world.workspace.name), fg(theme.soft)),
+                    span(" ▾", fg(theme.faint)),
+                ],
+            );
+            self.clicks.push((Rect { width: used, ..head }, Click::Run(Action::Workspaces)));
+        }
+        let place = Rect { y: page.y + 2 * pad, height, ..page }.intersection(page);
+        let writing = self.focus == Focus::Composer;
+        let bar = if writing && form.focus == PROMPT { theme.accent } else { theme.line_strong };
+        buffer.set_style(Rect { x: place.x + 1, width: place.width - 1, ..place }, Style::new().bg(theme.raised));
+        for y in place.y..place.bottom() {
+            put(buffer, Rect { y, height: 1, ..place }, vec![span("┃", fg(bar))]);
+        }
         let agent = self.agent(&form.agent).map_or(String::new(), |agent| agent.label.to_string());
-        let project = self.project(Some(&form.project)).map_or(String::new(), |project| project.name.to_string());
-        let (model, model_tone) = match &form.models {
-            Loaded::Ready(_) if !form.model.is_empty() => (form.model_name(), theme.fg),
+        let (model, tone) = match &form.models {
+            Loaded::Ready(_) if !form.model.is_empty() => (form.model_name(), theme.soft),
             Loaded::Ready(_) => ("Choose a model".into(), theme.dim),
-            Loaded::Failed(error) => (first_line(error).to_string(), theme.danger.text),
+            Loaded::Failed(_) => ("No models".into(), theme.danger.text),
             _ => ("Loading models…".into(), theme.dim),
         };
-        let efforts = form.efforts();
-        let effort = match &form.effort {
-            _ if efforts.is_empty() => ("Set by the model".to_string(), theme.faint),
-            Some(effort) => (effort.clone(), theme.fg),
-            None => ("Default".into(), theme.fg),
-        };
-        for (field, label, (value, tone)) in
-            [(PROJECT, "Project", (project, theme.fg)), (AGENT, "Agent", (agent, theme.fg)), (MODEL, "Model", (model, model_tone)), (EFFORT, "Thinking", effort)]
-        {
-            let line = row(place, field as u16);
-            if form.focus == field {
-                buffer.set_style(line, Style::new().bg(theme.selected));
-            }
-            let mark = if form.focus == field { "▎" } else { " " };
-            put(buffer, line, vec![span(mark, fg(theme.accent)), span(format!("{label:<10}"), fg(theme.dim)), span(crate::text::clean(&value).into_owned(), fg(tone))]);
-            if form.focus == field {
-                let failed = field == MODEL && matches!(form.models, Loaded::Failed(_));
-                put_right(buffer, line, vec![span(if failed { " Enter sign in " } else { " ←/→ change · Enter list " }, fg(theme.faint).bg(theme.selected))]);
-            }
-            self.clicks.push((line, Click::Field(field)));
+        let mut about = vec![(AGENT, agent, theme.soft), (MODEL, model, tone)];
+        if !form.efforts().is_empty() {
+            about.push((EFFORT, format!("{} effort", form.effort.as_deref().unwrap_or("default")), theme.soft));
         }
-        let box_area = Rect { y: place.y + 5, height: lines, ..place };
-        let bar = if form.focus == PROMPT { theme.accent } else { theme.line_strong };
-        for y in box_area.y..box_area.bottom().min(area.bottom()) {
-            put(buffer, Rect { y, height: 1, ..box_area }, vec![span("┃", fg(bar))]);
-        }
-        let foot = row(place, 6 + lines);
-        let spans = match &form.error {
-            Some(error) => vec![span(format!("✗ {}", first_line(error)), fg(theme.danger.text))],
-            None if form.sending => vec![span("Starting…", fg(theme.dim))],
-            None => vec![span("Enter start · Shift+Enter or Ctrl+J new line · Esc close", fg(theme.faint))],
+        let project = self.project(form.project.as_deref()).map(|project| project.name.to_string());
+        let kind = if form.session { "Session" } else { "Task" };
+        let failed = matches!(form.models, Loaded::Failed(_));
+        let place_chips = vec![(KIND, kind.to_string(), theme.soft), (PROJECT, project.unwrap_or("No project".into()), theme.soft)];
+        let placeholder = if form.session { "What should this session work towards?" } else { "What should the agent do?" };
+        let note = match (&form.error, &form.models) {
+            (Some(error), _) => vec![span(format!("✗ {}", first_line(error)), fg(theme.danger.text))],
+            _ if form.sending => vec![span("Starting…", fg(theme.dim))],
+            (_, Loaded::Failed(error)) => vec![span(format!("✗ {}", first_line(error)), fg(theme.danger.text))],
+            _ if writing && form.focus != PROMPT => {
+                let name = ["Provider", "Model", "Effort", "Task or session", "Project"][form.focus];
+                vec![span(name, fg(theme.soft)), span("   ←/→ change · Enter list · Esc back to the message", fg(theme.faint))]
+            }
+            _ if form.session => vec![span("A session is an ongoing chat that can start its own tasks.", fg(theme.faint))],
+            _ if form.project.is_none() => vec![span("Runs without a project folder.", fg(theme.faint))],
+            _ => vec![span("Enter start · Ctrl+J new line", fg(theme.faint))],
         };
-        put(buffer, foot, spans);
-        let form = self.form.as_mut()?;
-        let text = Rect { x: box_area.x + 2, width: box_area.width.saturating_sub(2), ..box_area }.intersection(area);
+        let inner = Rect { x: place.x + 2, width: place.width.saturating_sub(4), ..place };
+        self.draw_chips(row(inner, height - 1), about, buffer);
+        let below = Rect { y: place.bottom(), height: page.bottom().saturating_sub(place.bottom()), ..page };
+        self.draw_chips(row(below, pad), place_chips, buffer);
+        put(buffer, row(below, 1 + 2 * pad), note);
+        if failed {
+            let line = row(below, 2 + 2 * pad);
+            let used = put(buffer, line, vec![span("Sign in under Providers", fg(theme.fg)), span("   Enter on the model, or click here", fg(theme.faint))]);
+            self.clicks.push((Rect { width: used, ..line }, Click::Run(Action::Accounts)));
+        }
+        if let Some(name) = offer {
+            let line = row(below, 3 + 2 * pad);
+            let used = put(buffer, line, vec![span("+ ", fg(theme.accent)), span(format!("add {name} as a project"), fg(theme.dim))]);
+            self.clicks.push((Rect { width: used, ..line }, Click::Run(Action::AddProject)));
+        }
+        self.draw_hints(inset(row(area, area.height - 1), 2, 0), buffer, false);
+        let text = Rect { y: inner.y + pad, height: lines, ..inner }.intersection(place);
         self.clicks.push((text, Click::Field(PROMPT)));
-        draw_text(&form.prompt, &mut form.prompt_state, text, "What should the agent do?", buffer, &theme).filter(|_| form.focus == PROMPT)
+        let form = self.form.as_mut()?;
+        draw_text(&form.prompt, &mut form.prompt_state, text, placeholder, buffer, &theme).filter(|_| writing && form.focus == PROMPT)
     }
 
     fn draw_modal(&mut self, area: Rect, buffer: &mut Buffer) -> Option<Position> {
@@ -1052,10 +1094,11 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
         (
             "Anywhere",
             &[
-                ("Ctrl+P", "commands, tasks and workspaces"),
-                ("Ctrl+N", "new task"),
+                ("Ctrl+P", "commands, sessions and tasks"),
+                ("Ctrl+N", "new task or session"),
+                ("F2", "switch workspace"),
                 ("Ctrl+O", "output, changes, context"),
-                ("Ctrl+B", "show or hide the task list"),
+                ("Ctrl+B", "show or hide the list"),
                 ("Ctrl+R", "start the server, when it stopped"),
                 ("Ctrl+X twice", "stop the agent"),
                 ("PgUp PgDn", "scroll"),
@@ -1071,6 +1114,7 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
                 ("Up Down", "earlier messages, when empty"),
                 ("/", "agent commands"),
                 ("Tab Esc", "go to the steps"),
+                ("Tab ← →", "new task: provider, model, effort"),
             ],
         ),
         (
@@ -1087,10 +1131,11 @@ fn help(theme: &Theme, wide: bool) -> Vec<Spans> {
             ],
         ),
         (
-            "Tasks",
+            "Sessions and tasks",
             &[
                 ("j k Enter", "choose and open"),
                 ("/", "filter"),
+                ("w", "switch workspace"),
                 ("p", "add a project"),
                 ("s", "providers and sign-in"),
                 ("a", "show archived tasks"),

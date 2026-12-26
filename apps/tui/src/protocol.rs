@@ -200,7 +200,7 @@ pub struct Preferences {
     pub last_project_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ComposerPreferences {
     pub agent_id: String,

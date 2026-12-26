@@ -1,4 +1,4 @@
-use anvil_tui::app::{Action, App, Tab};
+use anvil_tui::app::{Action, App, ListRow, Tab};
 use anvil_tui::net::{Client, Link};
 use anvil_tui::{Msg, protocol, theme};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -51,13 +51,16 @@ fn press(app: &mut App, code: KeyCode) {
 
 #[test]
 fn lists_tasks_by_what_they_need() {
-    let lines = screen(&mut app(), 60, 13);
+    let mut app = app();
+    press(&mut app, KeyCode::Esc);
+    let lines = screen(&mut app, 60, 14);
     let expected = [
         "",
-        " ▟▙ Anvil  Default",
+        " ▟▙ Anvil  Default ▾",
         "",
-        "  / Filter tasks",
+        "  / Filter",
         "",
+        "  Tasks  2",
         "  Needs you  1",
         "  ? Pick a library  Anvil",
         "",
@@ -148,6 +151,7 @@ fn draws_at_any_size() {
 fn masks_an_api_key_and_leaves_it_out_of_the_composer() {
     let mut app = app();
     app.agents[0].id = "openrouter".into();
+    press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('s'));
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Enter);
@@ -171,10 +175,56 @@ fn guides_the_first_run_at_every_size() {
         screen(&mut app, width, height);
     }
     assert!(screen(&mut app, 80, 24).join("\n").contains("add site as a project"));
-    press(&mut app, KeyCode::Char('n'));
+    app.run(Action::AddProject);
     let shown = screen(&mut app, 80, 24).join("\n");
     assert!(shown.contains("Add this folder as a project?") && shown.contains("/work/site"), "{shown}");
     for (width, height) in [(30, 8), (31, 9), (200, 50)] {
         screen(&mut app, width, height);
     }
+}
+
+#[test]
+fn keeps_sessions_and_their_tasks_apart_from_other_tasks() {
+    let mut app = app();
+    for (id, title, status, delivery, kind, parent) in [
+        ("s", "Plan the release", "succeeded", "no_changes", "session", None),
+        ("busy", "Write the notes", "running", "working", "task", Some("s")),
+        ("quiet", "Check the links", "succeeded", "approved", "task", Some("s")),
+        ("orphan", "Lost its session", "succeeded", "approved", "task", Some("gone")),
+    ] {
+        let mut value = task(id, title, status, delivery);
+        value["kind"] = json!(kind);
+        value["parentTaskId"] = json!(parent);
+        app.tasks.insert(id.into(), serde_json::from_value(value).unwrap());
+    }
+    app.list_changed();
+    let row = |id: &str| ListRow::Task(id.into());
+    assert_eq!(app.rows[..5], [ListRow::Section("Sessions", 1), row("s"), row("busy"), ListRow::Gap, ListRow::Section("Tasks", 3)]);
+    assert!(app.rows.contains(&row("orphan")) && !app.rows.contains(&row("quiet")));
+    app.run(Action::Open("s".into()));
+    assert_eq!(app.rows.iter().filter(|other| [row("busy"), row("quiet")].contains(other)).count(), 2);
+    assert!(screen(&mut app, 120, 40).join("\n").contains("Session  Anvil / Plan the release"));
+    app.run(Action::NewTask);
+    app.filter = "links".into();
+    app.list_changed();
+    assert_eq!(app.rows, [ListRow::Section("Sessions", 1), row("s"), row("quiet")]);
+}
+
+#[test]
+fn starts_on_a_message_box_that_keeps_its_text() {
+    let mut app = app();
+    for char in "sway".chars() {
+        press(&mut app, KeyCode::Char(char));
+    }
+    let shown = screen(&mut app, 120, 40).join("\n");
+    for part in ["sway", " Codex ", " Task ", " Anvil "] {
+        assert!(shown.contains(part), "{part}\n{shown}");
+    }
+    app.run(Action::Open("one".into()));
+    app.run(Action::NewTask);
+    assert!(screen(&mut app, 120, 40).join("\n").contains("sway"));
+    press(&mut app, KeyCode::Tab);
+    assert!(screen(&mut app, 120, 40).join("\n").contains("←/→ change"));
+    press(&mut app, KeyCode::Char('!'));
+    assert!(screen(&mut app, 120, 40).join("\n").contains("sway!"));
 }

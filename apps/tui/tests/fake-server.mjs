@@ -35,6 +35,10 @@ const tasks = new Map([
   task('big', 'Port the whole test suite', { projectId: 'p2', status: 'running', deliveryStatus: 'working', startedAt: now - 200 * minute, endedAt: null, contextUsed: 150_000, contextSize: 200_000 }),
   task('done', 'Polish task cards', { deliveryStatus: 'approved', shippedCommit: 'c1', pushedCommit: 'c1', triage: { seenAt: now } }),
   task('wide', '修复侧边栏 emoji 👩‍💻 对齐', { deliveryStatus: 'no_changes', triage: { seenAt: now } }),
+  task('session', 'Plan the 3.1 release', { kind: 'session', checkoutMode: 'local', deliveryStatus: 'no_changes', triage: { seenAt: now } }),
+  task('child', 'Write the release notes', { parentTaskId: 'session', status: 'running', deliveryStatus: 'working', startedAt: now - 4 * minute, endedAt: null }),
+  task('finished', 'Check the changelog', { parentTaskId: 'session', deliveryStatus: 'approved', triage: { seenAt: now } }),
+  task('chat', 'Explain the event stream', { kind: 'session', checkoutMode: 'local', deliveryStatus: 'no_changes', triage: { seenAt: now } }),
   task('old', 'Rename the workspace menu', { deliveryStatus: 'approved', settledAt: now - 20 * minute })
 ].map((item) => [item.id, item]))
 
@@ -147,12 +151,13 @@ const account = (agentId, change = {}) => {
 const terminal = { data: '', sequence: 0 }
 const print = (data) => { terminal.data += data; emit('terminals:output', { sessionId: 'pty', data, sequence: ++terminal.sequence }) }
 
+let selected = 'w1'
 const snapshot = () => ({
-  workspaces: [{ id: 'w1', name: 'Default', createdAt: 1 }, ...process.env.FAKE_EMPTY ? [] : [{ id: 'w2', name: 'Side', createdAt: 2 }]], workspace: { id: 'w1', name: 'Default', createdAt: 1 },
+  workspaces: [{ id: 'w1', name: 'Default', createdAt: 1 }, ...process.env.FAKE_EMPTY ? [] : [{ id: 'w2', name: 'Side', createdAt: 2 }]], workspace: selected === 'w1' ? { id: 'w1', name: 'Default', createdAt: 1 } : { id: 'w2', name: 'Side', createdAt: 2 },
   settings: { autoCompactContext: true, contextCompactionThreshold: 75 },
   preferences: { composer: { agentId: 'codex', modelsByAgent: { codex: 'gpt-5.5' }, reasoningByAgentModel: { '["codex","gpt-5.5"]': 'high' } }, lastProjectId: 'p1' },
-  projects,
-  tasks: [...tasks.values()], taskResultNotices: []
+  projects: selected === 'w1' ? projects : [],
+  tasks: selected === 'w1' ? [...tasks.values()] : [], taskResultNotices: []
 })
 
 const emit = (channel, payload) => { for (const stream of streams) stream.write(`data: ${JSON.stringify({ channel, payload })}\n\n`) }
@@ -192,6 +197,8 @@ const handlers = {
   },
   'tasks:triage': ({ taskId, activityAt }) => update(taskId, { triage: { seenAt: activityAt } }),
   'tasks:diff': () => ({ patch, commits: [{ sha: 'bbb1234567', subject: 'Group the sidebar by need' }] }),
+  'workspaces:select': (id) => { selected = id; emit('workspaces:selected', snapshot()); return snapshot() },
+  'workspaces:preferences:set': () => ({}),
   'tasks:cancel': (id) => update(id, { status: 'cancelled', deliveryStatus: 'unavailable', endedAt: Date.now(), workingStartedAt: null }),
   'tasks:settle': (id) => update(id, { settledAt: Date.now() }),
   'tasks:unarchive': (id) => update(id, { settledAt: null }),

@@ -55,9 +55,6 @@ impl App {
                 }
                 _ => {}
             }
-        } else if let Some(form) = &mut self.form {
-            form.focus = PROMPT;
-            form.prompt.insert_str_replacing_selection(text);
         } else if self.filtering {
             self.filter.push_str(text.lines().next().unwrap_or(""));
             self.list_changed();
@@ -65,6 +62,10 @@ impl App {
             self.focus = Focus::Composer;
             open.draft.insert_str_replacing_selection(text);
             self.draft_changed();
+        } else if let Some(form) = &mut self.form {
+            self.focus = Focus::Composer;
+            form.focus = PROMPT;
+            form.prompt.insert_str_replacing_selection(text);
         }
     }
 
@@ -79,12 +80,7 @@ impl App {
         match key.code {
             KeyCode::F(1) => return self.run(Action::Help),
             KeyCode::Char('p') if control => return self.run(Action::Palette),
-            _ => {}
-        }
-        if self.form.is_some() {
-            return self.form_key(key);
-        }
-        match key.code {
+            KeyCode::F(2) => return self.run(Action::Workspaces),
             KeyCode::Char('n') if control => return self.run(Action::NewTask),
             KeyCode::Char('r') if control && self.can_restart() => return self.run(Action::Restart),
             KeyCode::Char('b') if control => return self.run(Action::Sidebar),
@@ -106,6 +102,7 @@ impl App {
         match self.focus {
             _ if self.filtering => self.filter_key(key),
             Focus::Composer if self.open.is_some() => self.composer_key(key),
+            Focus::Composer if self.home() => self.form_key(key),
             Focus::Output if self.open.is_some() => self.output_key(key),
             _ => self.list_key(key),
         }
@@ -115,18 +112,16 @@ impl App {
         if self.modal.take().is_some() {
             return;
         }
-        if let Some(form) = &mut self.form {
-            if form.prompt.is_empty() {
-                self.form = None;
-            } else {
-                form.prompt.set_text("");
-            }
-            return;
-        }
         if self.filtering || !self.filter.is_empty() {
             self.filtering = false;
             self.filter.clear();
             return self.list_changed();
+        }
+        if self.open.is_none()
+            && let Some(form) = self.form.as_mut().filter(|form| !form.prompt.is_empty())
+        {
+            form.prompt.set_text("");
+            return;
         }
         match self.open.as_mut().filter(|open| !open.draft.is_empty()) {
             Some(open) => {
@@ -265,10 +260,11 @@ impl App {
         let field = form.focus;
         match key.code {
             KeyCode::Char('g') if key.modifiers == KeyModifiers::CONTROL => return self.git_init(),
-            KeyCode::Esc => {
-                self.form = None;
+            KeyCode::Esc if field == PROMPT => {
+                self.focus = Focus::List;
                 return;
             }
+            KeyCode::Esc => form.focus = PROMPT,
             KeyCode::Tab => form.focus = (field + 1) % (PROMPT + 1),
             KeyCode::BackTab => form.focus = (field + PROMPT) % (PROMPT + 1),
             _ if field == PROMPT => {
@@ -277,18 +273,29 @@ impl App {
                 } else if key.code == KeyCode::Enter {
                     self.start_task();
                 } else if key.code == KeyCode::Up && form.prompt.is_empty() {
-                    form.focus = EFFORT;
+                    self.focus = Focus::List;
+                } else if key.code == KeyCode::Down && form.prompt.is_empty() {
+                    form.focus = 0;
+                } else if key.code == KeyCode::Char('?') && form.prompt.is_empty() {
+                    self.run(Action::Help);
                 } else {
                     form.prompt.input(key);
                     form.error = None;
+                    if let Some(text) = form.prompt.take_clipboard() {
+                        self.copy(text);
+                    }
                 }
                 return;
             }
             KeyCode::Down => form.focus += 1,
-            KeyCode::Up => form.focus = field.saturating_sub(1),
+            KeyCode::Up => form.focus = field.checked_sub(1).unwrap_or(PROMPT),
             KeyCode::Left => self.cycle_field(field, -1),
             KeyCode::Right => self.cycle_field(field, 1),
             KeyCode::Enter | KeyCode::Char(' ') => self.pick_field(field),
+            _ if plain(&key).is_some() => {
+                form.focus = PROMPT;
+                form.prompt.input(key);
+            }
             _ => {}
         }
         if let Some(form) = &self.form
@@ -297,7 +304,7 @@ impl App {
         {
             let back = matches!(key.code, KeyCode::Up | KeyCode::BackTab);
             if let Some(form) = &mut self.form {
-                form.focus = if back { EFFORT - 1 } else { PROMPT };
+                form.focus = if back { EFFORT - 1 } else { EFFORT + 1 };
             }
         }
     }
@@ -337,11 +344,11 @@ impl App {
             KeyCode::PageDown => self.move_list(10),
             KeyCode::PageUp => self.move_list(-10),
             KeyCode::Enter | KeyCode::Right => self.open_cursor(),
-            KeyCode::Tab | KeyCode::Esc if self.open.is_some() => self.focus = Focus::Composer,
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.filter.clear();
                 self.list_changed();
             }
+            KeyCode::Tab | KeyCode::Esc => self.focus = Focus::Composer,
             _ => match plain(&key) {
                 Some('j') => self.move_list(1),
                 Some('k') => self.move_list(-1),
@@ -352,6 +359,7 @@ impl App {
                 Some('n') => self.run(Action::NewTask),
                 Some('p') => self.run(Action::AddProject),
                 Some('s') => self.run(Action::Accounts),
+                Some('w') => self.run(Action::Workspaces),
                 Some('?') => self.run(Action::Help),
                 Some('a') => {
                     self.archived = !self.archived;
@@ -565,7 +573,6 @@ impl App {
                     Some(Modal::Help(scroll)) => *scroll = scroll.saturating_add_signed(delta as i16),
                     Some(Modal::Pick(picker)) => picker.step(delta.signum()),
                     Some(Modal::Ship(_)) => {}
-                    None if self.form.is_some() => {}
                     None if over_list => self.list_scroll = self.list_scroll.saturating_add_signed(delta).min(self.rows.len().saturating_sub(self.list_height)),
                     Some(Modal::Folder(_)) => self.folder_step(delta.signum()),
                     Some(Modal::Accounts(_)) => {}
@@ -635,8 +642,8 @@ impl App {
             text.take_clipboard()
         };
         let copied = match (&mut self.form, &mut self.open) {
-            (Some(form), _) => field.and_then(|area| forward(&mut form.prompt, form.prompt_state, area)),
-            (None, Some(open)) => composer.and_then(|area| forward(&mut open.draft, open.draft_state, area)),
+            (Some(form), None) => field.and_then(|area| forward(&mut form.prompt, form.prompt_state, area)),
+            (_, Some(open)) => composer.and_then(|area| forward(&mut open.draft, open.draft_state, area)),
             _ => None,
         };
         if let Some(text) = copied.filter(|text| !text.is_empty()) {
@@ -682,6 +689,7 @@ impl App {
                 }
             }
             Some(Click::Field(field)) => {
+                self.focus = Focus::Composer;
                 if let Some(form) = &mut self.form {
                     form.focus = field;
                 }
