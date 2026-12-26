@@ -294,6 +294,72 @@ test('Electron Connections adds and removes machines without a way to switch ser
   await expect(machines.last()).toContainText('https://builder.example')
 })
 
+const openTailscale = async (page: Page, tailscale: unknown, probes: Record<string, string | null> = {}, remotes: string[] = []) => {
+  await page.addInitScript(([discovery, results, added]) => {
+    localStorage.setItem('fixture:tailscale', discovery)
+    localStorage.setItem('fixture:tailscale-probes', results)
+    localStorage.setItem('fixture:desktop-remotes', added)
+  }, [tailscale, probes, remotes].map((value) => JSON.stringify(value)))
+  await page.goto(`${fixture}?electron`)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  expect(await page.evaluate(() => window.desktopServerTest.probed)).toEqual([])
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Connections', exact: true }).click()
+  return page.getByRole('group', { name: 'Found on Tailscale' })
+}
+const tailscaleDevice = (name: string, online = true) => {
+  const dnsName = `${name}.example.ts.net`
+  return { dnsName, name, hosts: [dnsName, name], online }
+}
+
+test('Electron Connections adds only the Tailscale devices the user selects', async ({ page }, testInfo) => {
+  const names = ['build-box', 'linux-pc', 'studio', 'gone', 'phone', 'slow-nas']
+  const group = await openTailscale(page, { status: 'ready', devices: [...names.map((name) => tailscaleDevice(name)), tailscaleDevice('old-laptop', false)] }, {
+    'build-box.example.ts.net': 'https://build-box.example.ts.net',
+    'linux-pc.example.ts.net': 'https://linux-pc.example.ts.net:8443',
+    'gone.example.ts.net': 'https://gone.invalid',
+    'slow-nas.example.ts.net': 'slow'
+  }, ['https://studio.example.ts.net:9443'])
+  const machines = page.getByRole('region', { name: 'Machines' }).getByRole('list', { name: 'Machines' }).getByRole('listitem')
+
+  await expect(group.getByRole('checkbox')).toHaveCount(3)
+  await expect(group.getByRole('listitem').filter({ hasText: 'studio' })).toContainText('Added')
+  await expect(group.getByRole('status')).toHaveText('Checking slow-nas for Anvil…')
+  await expect(group).toContainText('Anvil not found on phone.')
+  await expect(group).toContainText('Offline: old-laptop')
+  await expect(group.getByRole('button', { name: 'Add selected' })).toBeDisabled()
+  await expect(machines).toHaveCount(2)
+  expect(await page.evaluate(() => window.desktopServerTest.probed)).not.toContain('old-laptop.example.ts.net')
+
+  for (const name of ['build-box', 'linux-pc', 'gone']) await group.getByRole('checkbox', { name }).check()
+  await page.screenshot({ path: testInfo.outputPath('tailscale-found.png') })
+  await group.getByRole('button', { name: 'Add 3 selected' }).click()
+  await expect(group.getByRole('alert')).toContainText('Could not add gone.')
+  await expect(machines).toHaveCount(4)
+  await expect(machines.last()).toContainText('https://linux-pc.example.ts.net:8443')
+  await expect(group.getByRole('checkbox')).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('tailscale-added.png') })
+
+  await page.getByRole('button', { name: 'Remove https://build-box.example.ts.net' }).click()
+  await expect(group.getByRole('checkbox', { name: 'build-box' })).not.toBeChecked()
+})
+
+test('Electron Connections explains when Tailscale is unavailable and recovers on refresh', async ({ page }, testInfo) => {
+  const group = await openTailscale(page, { status: 'signed-out' })
+  await expect(group.getByRole('status')).toContainText('Tailscale is signed out on this computer.')
+  await expect(group.getByRole('checkbox')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('tailscale-unavailable.png') })
+  await page.getByLabel('Add a machine by address').fill('https://builder.example')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Remove https://builder.example' })).toBeVisible()
+
+  await page.evaluate(() => {
+    window.desktopServerTest.tailscale = { status: 'ready', devices: [{ dnsName: 'nas.example.ts.net', name: 'nas', hosts: ['nas.example.ts.net'], online: true }] }
+    window.desktopServerTest.probes = { 'nas.example.ts.net': 'https://nas.example.ts.net' }
+  })
+  await group.getByRole('button', { name: 'Refresh' }).click()
+  await expect(group.getByRole('checkbox', { name: 'nas' })).not.toBeChecked()
+})
+
 test('Connections reflects a failed rebind and recovers on retry', async ({ page }) => {
   await page.goto(fixture)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()

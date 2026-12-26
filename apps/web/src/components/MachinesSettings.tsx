@@ -5,6 +5,7 @@ import { THIS_COMPUTER, useMachineNames } from '../hooks/use-machine-names'
 import { useUnreachableMachines } from '../hooks/use-unreachable-machines'
 import { Icon } from '../icons'
 import { btn, cn, field } from '../ui'
+import { TailscaleMachines } from './TailscaleMachines'
 
 function failure(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
@@ -92,8 +93,9 @@ export function MachinesSettings(): JSX.Element | null {
           )
         })}
       </ul>
+      <TailscaleMachines api={api} machines={machines} disabled={pending !== null} onBusy={(busy) => setPending(busy ? 'tailscale' : null)} />
       <form noValidate className="px-4 py-3.5" onSubmit={(event) => { void add(event) }}>
-        <label htmlFor="machine-url" className={field.label}>Add a machine</label>
+        <label htmlFor="machine-url" className={field.label}>Add a machine by address</label>
         <div className="flex flex-wrap items-center gap-2">
           <input
             id="machine-url"

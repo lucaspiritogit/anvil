@@ -11,6 +11,17 @@ export interface DesktopMachine {
   otherWorkspaces?: string[]
 }
 
+export interface TailscaleDevice {
+  dnsName: string
+  name: string
+  hosts: string[]
+  online: boolean
+}
+
+export type TailscaleDiscovery =
+  | { status: 'ready'; devices: TailscaleDevice[] }
+  | { status: 'missing' | 'stopped' | 'signed-out' | 'unapproved' | 'unavailable' }
+
 export interface DesktopRequests {
   'desktop:pick-wallpaper': undefined
   'desktop:pick-project-folder': undefined
@@ -29,6 +40,8 @@ export interface DesktopRequests {
   'desktop:machines': undefined
   'desktop:add-machine': string
   'desktop:remove-machine': string
+  'desktop:tailscale-devices': undefined
+  'desktop:tailscale-probe': string
   'desktop:update-state': undefined
   'desktop:update-check': undefined
   'desktop:update-install': undefined
@@ -110,6 +123,7 @@ export function isDesktopRequest<C extends keyof DesktopRequests>(channel: C, va
     case 'desktop:pick-wallpaper':
     case 'desktop:pick-project-folder':
     case 'desktop:machines':
+    case 'desktop:tailscale-devices':
     case 'desktop:update-state':
     case 'desktop:update-check':
     case 'desktop:update-install': return value === undefined

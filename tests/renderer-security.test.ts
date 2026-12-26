@@ -196,3 +196,10 @@ test('task browser navigation accepts only a well-formed machine id', () => {
   expect(isDesktopRequest('desktop:browser-navigate', { taskId: 't', action: 'reload', machineId: '0123456789abcdef' })).toBe(true)
   expect(isDesktopRequest('desktop:browser-navigate', { taskId: 't', action: 'open', url: 'http://localhost:3000', machineId: '../home' })).toBe(false)
 })
+
+test('desktop Tailscale requests take no input for the list and one name for a probe', () => {
+  expect(isDesktopRequest('desktop:tailscale-devices', undefined)).toBe(true)
+  expect(isDesktopRequest('desktop:tailscale-devices', 'host')).toBe(false)
+  expect(isDesktopRequest('desktop:tailscale-probe', 'host.example.ts.net')).toBe(true)
+  expect(isDesktopRequest('desktop:tailscale-probe', { host: 'host' })).toBe(false)
+})

@@ -276,6 +276,8 @@ export function createAnvilApi(url: string, host: ClientHost) {
       list: (): DesktopMachine[] => router.machines(),
       add: async (value: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.add(value)),
       remove: async (id: string): Promise<DesktopMachine[]> => router.visible(await host.machines!.remove(id)),
+      tailscaleDevices: () => host.machines!.tailscaleDevices(),
+      probeTailscale: (dnsName: string) => host.machines!.probeTailscale(dnsName),
       reachable: (id?: string): Promise<boolean> => serverReachable(id ? `${url}/machines/${id}` : url),
       onChanged: (handler: (machines: DesktopMachine[]) => void): (() => void) => router.onMachinesChanged(handler)
     } } : {}),

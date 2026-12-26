@@ -97,6 +97,7 @@ async function apiWithMachines(): Promise<{ api: ReturnType<typeof import('@anvi
       list: async () => initial,
       add: async () => initial,
       remove: async () => initial,
+      tailscaleDevices: async () => ({ status: 'missing' }), probeTailscale: async () => null,
       onChanged: (handler) => { notify = handler; return () => {} }
     },
     ports: {
@@ -161,6 +162,7 @@ test('machine updates win over a late initial list and disposal releases the hos
   const initial = new Promise<DesktopMachine[]>(done => { resolve = done })
   const router = createMachineRouter('anvil://app', {
     list: () => initial, add: async () => [], remove: async () => [],
+    tailscaleDevices: async () => ({ status: 'missing' }), probeTailscale: async () => null,
     onChanged: listener => { update = listener; return off }
   }, undefined)
   const live = [{ id: 'm', label: 'Current', url: 'https://example.test' }]
@@ -239,7 +241,9 @@ async function sessionOnMachine({ session = nativeSession, projectId = 'home-a' 
     const laptop = { id: MACHINE, label: 'Laptop', url: 'http://laptop' }
     let change!: (list: DesktopMachine[]) => void
     const router = createMachineRouter('anvil://app', {
-      list: async () => [laptop], add: async () => [], remove: async () => [], onChanged: (handler) => { change = handler; return () => {} }
+      list: async () => [laptop], add: async () => [], remove: async () => [],
+      tailscaleDevices: async () => ({ status: 'missing' }), probeTailscale: async () => null,
+      onChanged: (handler) => { change = handler; return () => {} }
     }, storage)
     await settle()
     const source = () => {

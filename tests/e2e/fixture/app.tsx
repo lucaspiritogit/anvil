@@ -12,7 +12,7 @@ import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
 import { canSettleTask, isTaskShipped } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
-import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
+import type { DesktopMachine, TailscaleDiscovery } from '@anvil/protocol/desktop-requests'
 import { serverAddress } from '@anvil/protocol/server-address'
 import type { ServerUpdateState } from '@anvil/protocol/server-updates'
 import { useStore } from '../../../apps/web/src/state/store'
@@ -365,6 +365,9 @@ declare global {
     }
     desktopServerTest: {
       unreachable: string[]
+      tailscale: TailscaleDiscovery
+      probes: Record<string, string | null | 'slow'>
+      probed: string[]
       machineStarts: Array<{ machineId: string; workspaceId: string; prompt: string; factoryId?: string }>
     }
     terminalTest: {
@@ -512,10 +515,13 @@ let connectionStatus: ConnectionsStatus = {
 window.connectionsTest = { calls: [], failNextRequest: false, failNextRebind: false }
 window.desktopServerTest = {
   unreachable: JSON.parse(localStorage.getItem('fixture:desktop-unreachable') ?? '[]'),
+  tailscale: JSON.parse(localStorage.getItem('fixture:tailscale') ?? '{"status":"ready","devices":[]}'),
+  probes: JSON.parse(localStorage.getItem('fixture:tailscale-probes') ?? '{}'),
+  probed: [],
   machineStarts: []
 }
 const desktopRemotes: string[] = JSON.parse(localStorage.getItem('fixture:desktop-remotes') ?? '[]')
-const desktopMachine = (url: string): DesktopMachine => ({ id: Array.from(url, (character) => character.charCodeAt(0).toString(16)).join('').padEnd(16, '0').slice(0, 16), url, label: new URL(url).host })
+const desktopMachine = (url: string): DesktopMachine => ({ id: Array.from(url).reduce((hash, character) => (hash * 31n + BigInt(character.charCodeAt(0))) & 0xffffffffffffffffn, 0n).toString(16).padStart(16, '0'), url, label: new URL(url).host })
 if (query.has('machineNames')) {
   const url = 'https://build.example.com:4780'
   desktopRemotes.push(url)
@@ -710,6 +716,12 @@ window.anvil = {
         localStorage.setItem('fixture:desktop-remotes', JSON.stringify(desktopRemotes))
         for (const listener of machineListeners) listener(fixtureMachines())
         return fixtureMachines()
+      },
+      tailscaleDevices: async () => window.desktopServerTest.tailscale,
+      probeTailscale: async (dnsName: string) => {
+        window.desktopServerTest.probed.push(dnsName)
+        const result = window.desktopServerTest.probes[dnsName]
+        return result === 'slow' ? new Promise<null>(() => {}) : result ?? null
       },
       reachable: async (id?: string) => {
         const url = id ? fixtureMachines().find((machine) => machine.id === id)?.url : 'http://127.0.0.1:4780'

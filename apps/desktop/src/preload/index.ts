@@ -65,6 +65,8 @@ const api = createAnvilApi('anvil://app', {
     list: () => ipcRenderer.invoke('desktop:machines'),
     add: (url) => ipcRenderer.invoke('desktop:add-machine', url),
     remove: (id) => ipcRenderer.invoke('desktop:remove-machine', id),
+    tailscaleDevices: () => ipcRenderer.invoke('desktop:tailscale-devices'),
+    probeTailscale: (dnsName) => ipcRenderer.invoke('desktop:tailscale-probe', dnsName),
     onChanged(handler) {
       const listener = (_event: IpcRendererEvent, machines: DesktopMachine[]): void => handler(machines)
       ipcRenderer.on('desktop:machines-changed', listener)

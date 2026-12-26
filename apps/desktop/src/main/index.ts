@@ -13,6 +13,7 @@ import { ServerConnectionSettings } from './server-connection-settings'
 import { machineId, RENDERER_SCHEME, RENDERER_URL, RendererProtocol } from './renderer-protocol'
 import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
 import { serverAddress } from '@anvil/protocol/server-address'
+import { TailscaleDiscoverer } from './tailscale-discovery'
 import { connectToServer } from './server-process'
 import { resolveAppDataDirectory } from '@anvil/app-data'
 import { BrowserSessionManager, webUrl } from './browser-sessions'
@@ -227,6 +228,7 @@ async function removeMachine(id: string): Promise<DesktopMachine[]> {
   return publishMachines()
 }
 
+const tailscaleDiscoverer = new TailscaleDiscoverer()
 const connectionSettings = new ServerConnectionSettings(app.getPath('userData'))
 const connectionManager = new ServerConnectionManager({
   connect: () => connectToServer({
@@ -385,6 +387,8 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop.handle('desktop:machines', () => machines())
     desktop.handle('desktop:add-machine', addMachine)
     desktop.handle('desktop:remove-machine', removeMachine)
+    desktop.handle('desktop:tailscale-devices', () => tailscaleDiscoverer.devices())
+    desktop.handle('desktop:tailscale-probe', (dnsName) => tailscaleDiscoverer.probe(dnsName))
     desktop.handle('desktop:update-state', () => desktopUpdates.state())
     desktop.handle('desktop:update-check', () => desktopUpdates.check())
     desktop.handle('desktop:update-install', () => desktopUpdates.install())

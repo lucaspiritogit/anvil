@@ -45,6 +45,7 @@ const unitSuites = [
   'tests/output-steps.test.ts',
   'tests/output-follow.test.ts',
   'tests/transcript-stream.test.ts',
+  'tests/tailscale-discovery.test.ts',
   'tests/task-details.test.ts',
   'tests/task-duration.test.ts',
   'tests/task-header.test.ts',

@@ -26,6 +26,11 @@ shared, or untrusted networks and verify that the certificate belongs to the
 intended server. Anvil accepts only an HTTP or HTTPS origin without embedded
 credentials, a path, query string, or fragment.
 
+Opening **Settings > Connections** in the desktop app reads your Tailscale device list
+and requests `/health` over HTTPS from the devices that are online. These requests carry
+no credentials and do not follow redirects. Anvil adds only the devices you select.
+The Anvil server does not offer this lookup to its own remote clients.
+
 Added machines are stored in the local Electron profile, outside server and
 workspace data. `ANVIL_SERVER_URL` is added as a machine only when that file does
 not exist yet, so a later environment change cannot add one.

@@ -1,6 +1,6 @@
 import { createSubscriptions } from './subscriptions'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
-import type { DesktopMachine } from '@anvil/protocol/desktop-requests'
+import type { DesktopMachine, TailscaleDiscovery } from '@anvil/protocol/desktop-requests'
 import type { Project, Task, Workspace, WorkspaceSnapshot } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
 import { createHttpClient, createRpcInvoker } from './http-client'
@@ -11,6 +11,8 @@ export interface MachinesHost {
   list(): Promise<DesktopMachine[]>
   add(url: string): Promise<DesktopMachine[]>
   remove(id: string): Promise<DesktopMachine[]>
+  tailscaleDevices(): Promise<TailscaleDiscovery>
+  probeTailscale(dnsName: string): Promise<string | null>
   onChanged(handler: (machines: DesktopMachine[]) => void): () => void
 }
 

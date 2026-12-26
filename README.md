@@ -154,6 +154,12 @@ computer as well, add its Anvil server under **Settings > Connections >
 Machines**, or from the machine picker in the composer. Enter the HTTP or HTTPS
 base URL; Anvil checks the server before adding it.
 
+When Tailscale is connected on this computer, **Machines** also lists the devices on
+your tailnet that run Anvil, so you can select the ones to add. A device shows up when
+Anvil runs there with **Tailscale HTTPS** turned on. Anvil looks when you open the
+section or click **Refresh**, on ports 443, 8443 and 10000. For any other port, enter
+the address.
+
 The sidebar shows the sessions and tasks from the active workspace of every added
 machine, next to your local ones. Each row names the computer it runs on. Tasks
 go to your workspace with the same name, or to the open one when no name matches.
