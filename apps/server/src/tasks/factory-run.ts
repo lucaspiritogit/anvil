@@ -7,7 +7,7 @@ import { startsWithAgentInvocation } from '@anvil/protocol/agent-commands'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { getAgent, GIT_SYSTEM_PROMPT } from '../agents/registry'
 import { clipMiddle, contextCharacters } from '../context/budget'
-import { approveSlices, followSliceRoute, readSlicePlan, routeStage, sliceAssignment, slicePlanInstructions, unfinishedSlices, MAX_SLICE_FIXES } from './factory-slices'
+import { approveSlices, currentSlice, followSliceRoute, planHandoff, readSlicePlan, routeStage, sliceAssignment, slicePlanInstructions, unfinishedSlices, MAX_SLICE_FIXES } from './factory-slices'
 
 export function validateRouting(session: boolean, input: SessionRouting): void {
   if (!session && input.sessionMode) throw Error('Only sessions have conversation modes')
@@ -111,8 +111,14 @@ export function factoryReadOnly(factory?: FactoryExecution): boolean {
 const revisionRequest = 'Revision requested. Present a new plan for approval: '
 
 export function factoryHandoffs(factory: FactoryExecution): string {
+  const planning = sliceStage(factory.blueprint)
+  const planned = planning ? factory.history.reduce((latest, entry, index) => entry.startsWith(planning + ': ') &&
+    factory.history[index + 1]?.startsWith('Approved by user on the run card: ') ? index : latest, -1) : -1
   const summaries = factory.history.map((entry, index) => {
-    if (factory.history[index + 1]?.startsWith('Approved by user on the run card: ')) return entry
+    if (index === planned) return planning + ': ' + planHandoff(factory.run, entry.slice(planning!.length + 2))
+    if (factory.history[index + 1]?.startsWith('Approved by user on the run card: ')) {
+      return index < planned ? clipMiddle(entry, contextCharacters.factorySummary) : entry
+    }
     const separator = entry.indexOf(': ')
     if (separator < 0 || index >= factory.history.length - 2) return entry
     const stage = entry.slice(0, separator)
@@ -122,7 +128,13 @@ export function factoryHandoffs(factory: FactoryExecution): string {
     }
     return clipMiddle(entry, contextCharacters.olderSummary)
   })
-  return clipMiddle(summaries.join('\n\n'), contextCharacters.factoryHistory)
+  if (!planning) return clipMiddle(summaries.join('\n\n'), contextCharacters.factoryHistory)
+  const before = clipMiddle(summaries.slice(0, Math.max(planned, 0)).join('\n\n'), contextCharacters.factoryHistory / 2)
+  const after = clipMiddle(summaries.slice(planned + 1).join('\n\n'), contextCharacters.factoryHistory - before.length)
+  const text = [before, summaries[planned], after].filter(Boolean).join('\n\n')
+  return text.includes('[…]')
+    ? text + '\n\nAnvil shortened the text above wherever […] appears. Check the worktree for missing facts and report any you could not confirm.'
+    : text
 }
 
 type StageGate = NonNullable<FactoryStage['gates']>[string]
@@ -238,7 +250,13 @@ export function stagePrompt(task: Task, factory: FactoryExecution, request: stri
   ].filter(Boolean).join('\n')
 }
 
-const stageLimit = 'Factory stopped after 64 stages. Check the blueprint for a loop.'
+const MAX_STAGES = 64
+
+function stageLimit(factory: FactoryExecution): Error {
+  return Error(sliceStage(factory.blueprint)
+    ? 'Factory paused after ' + MAX_STAGES + ' stages without finishing a slice. Review the progress, then reply to continue.' + unfinishedSlices(factory.run)
+    : 'Factory stopped after ' + MAX_STAGES + ' stages. Check the blueprint for a loop.')
+}
 
 export function advanceFactory(factory: FactoryExecution, output: string): FactoryExecution {
   if (/(?:^|\n)ANVIL_BLOCKED 1$/.test(output.trim())) {
@@ -271,7 +289,7 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
   const reply = output.trim().slice(0, directive?.index).trim()
   const slicing = gate && !reask && gateType(gate) === 'approval' && sliceStage(factory.blueprint) === factory.run.stage
   const { text: summary, plan: slicePlan } = slicing ? readSlicePlan(reply, factory.run) : { text: reply, plan: undefined }
-  const history = [...factory.history, factory.run.stage + ': ' + clipMiddle(summary, contextCharacters.factorySummary)]
+  const history = [...factory.history, factory.run.stage + ': ' + (slicing ? summary : clipMiddle(summary, contextCharacters.factorySummary))]
   if (gate) {
     const waitingFor = summary || gate[1].prompt
     const gateKind = gateType(gate)
@@ -286,14 +304,17 @@ export function advanceFactory(factory: FactoryExecution, output: string): Facto
   }
   if (!route) throw Error('The worker did not select a valid factory route. Send a follow-up to retry this stage.')
   const run = followSliceRoute(factory, route)
-  if (factory.steps >= 63 && run.stage !== 'end') throw Error(stageLimit + unfinishedSlices(run))
-  return { ...factory, history, steps: factory.steps + 1, answered: [], run: { ...run, planRevision: undefined } }
+  const finishedSlice = currentSlice(factory.run) !== undefined && currentSlice(run)?.title !== currentSlice(factory.run)?.title
+  const steps = finishedSlice ? 0 : factory.steps + 1
+  if (steps >= MAX_STAGES && run.stage !== 'end') throw stageLimit({ ...factory, run })
+  return { ...factory, history, steps, answered: [], run: { ...run, planRevision: undefined } }
 }
 
 export function replyToFactory(factory: FactoryExecution, message: string, decision?: GateDecision | 'message'): FactoryExecution {
   const { gate, run, answered, history } = factory
   const cleared = { ...run, waitingFor: undefined, gateKind: undefined, planRevision: undefined, slicePlan: undefined }
-  if (!gate) return { ...factory, run: (run.sliceFixes ?? 0) >= MAX_SLICE_FIXES ? { ...run, sliceFixes: undefined } : run, history: [...history, 'User follow-up: ' + message] }
+  const sliced = sliceStage(factory.blueprint) !== undefined
+  if (!gate) return { ...factory, steps: sliced && factory.steps >= MAX_STAGES - 1 ? 0 : factory.steps, run: (run.sliceFixes ?? 0) >= MAX_SLICE_FIXES ? { ...run, sliceFixes: undefined } : run, history: [...history, 'User follow-up: ' + message] }
   const updated = { ...factory, gate: undefined, run: cleared }
   if (decision === 'message') return { ...updated, history: [...history, 'User follow-up: ' + message] }
   if (run.gateKind === 'question') {
@@ -318,6 +339,7 @@ export function replyToFactory(factory: FactoryExecution, message: string, decis
   const { routes, gates } = stageDetails(approved)
   const destination = routes.find(route => route['x-anvil-label'] === 'Approved')
   if (gates.length || !destination || destination.stage === 'end') return approved
-  if (factory.steps >= 63) throw Error(stageLimit + unfinishedSlices(approvedRun))
-  return { ...approved, run: { ...approvedRun, stage: destination.stage }, answered: [], steps: factory.steps + 1 }
+  const steps = sliced ? 0 : factory.steps + 1
+  if (steps >= MAX_STAGES) throw stageLimit(approved)
+  return { ...approved, run: { ...approvedRun, stage: destination.stage }, answered: [], steps }
 }

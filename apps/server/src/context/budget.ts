@@ -7,6 +7,7 @@ export const contextCharacters = {
   orchestratorBriefing: 60_000,
   factoryHistory: 32_000,
   factorySummary: 8_000,
+  factoryPlan: 24_000,
   olderSummary: 1_200,
   draftTask: 12_000,
   draftTitle: 256,

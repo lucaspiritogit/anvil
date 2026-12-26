@@ -4,6 +4,7 @@ import { captureCheckpoint } from './checkpoints'
 import { resetProviderSession } from './provider-session'
 import { leftOutSlices } from './factory-slices'
 import { activeAssignment, advanceFactory, factoryReadOnly, stagePrompt } from './factory-run'
+import { leftOutOfPlan } from '@anvil/protocol/factories'
 import { shouldCompactContext } from '@anvil/protocol/task-context'
 import { resolveProjectlessTaskDirectory, resolveTaskWorkspace } from '../agents/workspace-execution'
 import { GIT_SYSTEM_PROMPT, getAgent } from '../agents/registry'
@@ -335,6 +336,8 @@ export function registerTaskExecution(
         const reasoningEffort = assignment ? assignment.reasoningEffort : state.reasoningEffort
         store.saveTaskExecution({ ...state, factory, phase, reasoningEffort })
         if (factory.run.waitingFor) {
+          const leftOut = leftOutOfPlan(factory.run)
+          if (leftOut.length) recordSystemEvent(info.taskId, 'Left out of this plan: ' + leftOut.join(', '))
           recordSystemEvent(info.taskId, 'Waiting for your reply: ' + factory.run.waitingFor)
           store.updateTask(info.taskId, { status: 'pending', endedAt: Date.now(), deliveryStatus: 'unavailable' })
           return

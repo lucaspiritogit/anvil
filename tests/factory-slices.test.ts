@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { factoryMessage, type FactoryExecution, type FactoryFiles } from '@anvil/protocol/factories'
+import { factoryMessage, leftOutOfPlan, type FactoryExecution, type FactoryFiles } from '@anvil/protocol/factories'
 import type { Task } from '@anvil/protocol/types'
 import { inspectFactory } from '../apps/server/src/factory-inspection'
 import { advanceFactory, factoryReadOnly, prepareFactory, replyToFactory, stagePrompt } from '../apps/server/src/tasks/factory-run'
@@ -72,13 +72,124 @@ test('leaves read-only escalated verification when work returns to implement', (
   }
 })
 
-test('stops at 64 stages and names the unfinished slices', () => {
+test('pauses after 64 stages without a finished slice and continues on a reply', () => {
   const run = build(approved(['Schema', 'API']))
   run.steps = 63
-  expect(() => advanceFactory(run, 'Checked.\nANVIL_ROUTE 1')).toThrow(/stopped after 64 stages.*Unfinished slices: API\./)
+  expect(() => advanceFactory(run, 'Checked.\nANVIL_ROUTE 2')).toThrow(/paused after 64 stages without finishing a slice.*reply to continue.*Unfinished slices: Schema, API\./)
+  expect(advanceFactory(run, 'Checked.\nANVIL_ROUTE 1')).toMatchObject({ steps: 0, run: { stage: 'implement' } })
+  const resumed = replyToFactory(run, 'Continue')
+  expect(advanceFactory(resumed, 'Checked.\nANVIL_ROUTE 2').run).toMatchObject({ stage: 'implement', sliceFixes: 1 })
   const last = build(approved(['Schema']))
   last.steps = 63
   expect(advanceFactory(last, 'Checked.\nANVIL_ROUTE 1').run.stage).toBe('end')
+})
+
+test('finishes 30 slices that each need three fixes', () => {
+  let run = approved(Array.from({ length: 30 }, (_, index) => 'Slice ' + index))
+  for (let slice = 0; slice < 30; slice += 1) {
+    for (let fix = 0; fix < 3; fix += 1) run = verify(run, 2)
+    run = verify(run, 1)
+  }
+  expect(run.run.stage).toBe('end')
+  expect(run.run.iterations).toBeGreaterThan(240)
+  expect(run.run.slices?.every(slice => slice.status === 'done')).toBe(true)
+})
+
+test('keeps the stage limit for factories without slices, even after a reply', () => {
+  const blueprint = structuredClone(inspect().blueprint!)
+  delete blueprint.stages.plan['x-anvil-slices']
+  const run = build(replyToFactory(advanceFactory(planning(blueprint), 'Plan.'), 'Approved', 'approve'))
+  run.steps = 63
+  const limit = 'Factory stopped after 64 stages. Check the blueprint for a loop.'
+  expect(() => advanceFactory(run, 'Checked.\nANVIL_ROUTE 2')).toThrow(limit)
+  expect(() => advanceFactory(replyToFactory(run, 'Continue'), 'Checked.\nANVIL_ROUTE 2')).toThrow(limit)
+})
+
+const replanning = () => verify(verify(approved(['Schema', 'API'], ['Page']), 1), 3)
+
+test('shows slices that a new plan drops as left out and keeps them in the report', () => {
+  const waiting = advanceFactory(replanning(), 'Plan.' + line(['Storage']))
+  expect(leftOutOfPlan(waiting.run)).toEqual(['API', 'Page'])
+  let run = replyToFactory(waiting, 'Approved', 'approve')
+  expect(statuses(run)).toEqual(['Schema:done', 'Storage:approved', 'API:omitted', 'Page:omitted'])
+  run = verify(run, 1)
+  expect(run.run.stage).toBe('end')
+  const report = formatTaskReport({ ...task, id: '1', title: 'App', factoryRun: run.run } as Task, 'Checked.', [])
+  expect(report).toContain('Slices: 2/4 built')
+  expect(report).toContain('not built: API, Page')
+})
+
+test('accepts renamed, split and merged slices that the new plan accounts for', () => {
+  const ending = (replaced: unknown) => 'Plan.\nANVIL_SLICES ' + JSON.stringify({ included: ['Import API', 'Export API'], omitted: ['Site'], replaced })
+  const waiting = advanceFactory(replanning(), ending({ api: ['Import API', 'export api'], Page: ['Site'] }))
+  expect(leftOutOfPlan(waiting.run)).toEqual(['Site'])
+  expect(waiting.run.slicePlan).toMatchObject({ replaced: [{ title: 'API', by: ['Import API', 'Export API'] }, { title: 'Page', by: ['Site'] }] })
+  expect(statuses(replyToFactory(waiting, 'Approved', 'approve')))
+    .toEqual(['Schema:done', 'Import API:approved', 'Export API:approved', 'Site:omitted'])
+  for (const [replaced, reason] of [
+    [{ Schema: ['Import API'] }, 'not an unfinished slice'],
+    [{ API: ['Search'] }, 'must list the new slices'],
+    [{ API: [] }, 'must list the new slices'],
+    [['API'], 'must map']
+  ] as const) expect(() => advanceFactory(replanning(), ending(replaced))).toThrow(reason)
+})
+
+test('rejects a new plan without a slice line while slices are unfinished', () => {
+  expect(() => advanceFactory(replanning(), 'Plan.')).toThrow(/no ANVIL_SLICES line.*API, Page.*Retry the stage/)
+  const saved = replanning()
+  saved.gate = 'signoff'
+  Object.assign(saved.run, { waitingFor: 'Plan.', gateKind: 'approval', slicePlan: 'unstated' })
+  expect(leftOutOfPlan(saved.run)).toEqual(['API', 'Page'])
+  expect(statuses(replyToFactory(saved, 'Approved', 'approve'))).toEqual(['Schema:done', 'API:omitted', 'Page:omitted'])
+})
+
+const names = Array.from({ length: 10 }, (_, index) => 'Part ' + (index + 1))
+const describe = (title: string, length: number) => '### ' + title + '\nStart of ' + title + '. ' + 'x'.repeat(length) + ' End of ' + title + '.'
+const longPlan = (length: number) => 'Overview.\n\n' + names.map(title => describe(title, length)).join('\n\n') + '\n\n### Shared constraints\nKeep the API stable.'
+const longRun = (length: number) => replyToFactory(advanceFactory(planning(), longPlan(length) + line(names)), 'Approved', 'approve')
+
+test('gives the builder and the verifier a plan over 10,000 characters in full', () => {
+  const plan = longPlan(1000)
+  expect(plan.length).toBeGreaterThan(10_000)
+  let run = longRun(1000)
+  for (let slice = 0; slice < names.length; slice += 1) {
+    expect(stagePrompt(task, run, 'Build the app')).toContain(plan)
+    run = build(run)
+    expect(stagePrompt(task, run, 'Build the app')).toContain(plan)
+    run = advanceFactory(run, 'Checked.\nANVIL_ROUTE 1')
+  }
+  expect(run.run.stage).toBe('end')
+})
+
+test('keeps the current slice and shared text when a very long plan is cut, and says so', () => {
+  let run = longRun(5000)
+  for (const title of names) {
+    for (const prompt of [stagePrompt(task, run, 'Build the app'), stagePrompt(task, build(run), 'Build the app')]) {
+      expect(prompt).toContain(describe(title, 5000))
+      expect(prompt).toContain('Keep the API stable.')
+      expect(prompt).toContain('Anvil left out the descriptions of other slices')
+      for (const other of names) expect(prompt).toContain(JSON.stringify(other))
+      expect(prompt.length).toBeLessThan(40_000)
+    }
+    run = verify(run, 1)
+  }
+})
+
+test('finds slices under numbered headings and ignores headings inside code', () => {
+  const text = '## Slice 1: `Schema`\n```sh\n# API\n' + 'a'.repeat(15_000) + '\n```\n#### API\nSchema detail\n## 2. API - import\nAPI detail ' + 'b'.repeat(15_000) + '\n## Risks\nShared risk'
+  const run = replyToFactory(advanceFactory(planning(), text + line(['Schema', 'API'])), 'Approved', 'approve')
+  const first = stagePrompt(task, run, 'Build the app')
+  expect(first).toContain('Schema detail')
+  expect(first).toContain('Shared risk')
+  expect(first).not.toContain('API detail')
+  const second = stagePrompt(task, verify(run, 1), 'Build the app')
+  expect(second).toContain('API detail')
+  expect(second).not.toContain('Schema detail')
+})
+
+test('rejects a very long plan when a slice could not be passed on in full', () => {
+  expect(() => advanceFactory(planning(), 'x'.repeat(25_000) + line(['Schema']))).toThrow(/too long to pass on.*"Schema"/)
+  expect(() => advanceFactory(planning(), describe('Schema', 25_000) + line(['Schema']))).toThrow('too long to pass on')
 })
 
 test('asks for a new approval when the scope changes and keeps finished slices', () => {

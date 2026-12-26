@@ -755,6 +755,7 @@ test('dispatches every approved slice after one approval and reports what was le
     await f.finish(task.id, 'Checked.\nANVIL_ROUTE 1')
   }
   expect(f.store.getTask(task.id)).toMatchObject({ status: 'succeeded', factoryRun: { stage: 'end' } })
+  expect(f.store.readEvents(task.id, 100).map(event => event.text)).toContain('Left out of this plan: Page')
   expect(f.store.readEvents(task.id, 100).map(event => event.text)).toContain('Not built, because the approved plan left it out: Page')
 })
 

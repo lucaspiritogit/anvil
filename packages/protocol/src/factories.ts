@@ -90,6 +90,12 @@ export interface FactorySlice {
   status: 'approved' | 'done' | 'omitted'
 }
 
+export interface SlicePlan {
+  included: string[]
+  omitted: string[]
+  replaced?: { title: string; by: string[] }[]
+}
+
 export interface FactoryRun extends FactoryVersion {
   projectName?: string
   dependsOn?: string[]
@@ -106,9 +112,18 @@ export interface FactoryRun extends FactoryVersion {
   waitingFor?: string
   gateKind?: 'approval' | 'question'
   planRevision?: { gate: string; original: string; previous?: string }
-  slicePlan?: { included: string[]; omitted: string[] } | 'unstated'
+  slicePlan?: SlicePlan | 'unstated'
   slices?: FactorySlice[]
   sliceFixes?: number
+}
+
+export function leftOutOfPlan(run: Pick<FactoryRun, 'slicePlan' | 'slices'>): string[] {
+  const plan = run.slicePlan
+  if (!plan) return []
+  const { included, omitted, replaced = [] }: SlicePlan = plan === 'unstated' ? { included: [], omitted: [] } : plan
+  const stated = new Set([...included, ...omitted, ...replaced.map(entry => entry.title)].map(title => title.toLowerCase()))
+  const missing = run.slices?.filter(slice => slice.status !== 'done' && !stated.has(slice.title.toLowerCase())) ?? []
+  return [...omitted, ...missing.map(slice => slice.title)]
 }
 
 export interface FactoryExecution {

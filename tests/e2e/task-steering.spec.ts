@@ -75,6 +75,15 @@ test('shows how much of the request a plan covers', async ({ page }, info) => {
   await expect(review).toContainText('Covers all 4 slices, 1 already built')
   await expect(review).not.toContainText('Left out')
   await capture('full')
+  await show({
+    slicePlan: { included: ['Storage', 'Upload form'], omitted: ['Error reports'], replaced: [{ title: 'Upload page', by: ['Upload form'] }] },
+    slices: [{ title: 'Schema', status: 'done' }, { title: 'Import API', status: 'approved' }, { title: 'Upload page', status: 'approved' }]
+  })
+  await expect(review).toContainText('Covers 3 of 5 slices, 1 already built')
+  await expect(review).toContainText('Left out: Error reports, Import API')
+  await expect(review).toContainText('Replaced: Upload page → Upload form')
+  await capture('replanned')
+  await page.screenshot({ path: info.outputPath('replanned-page.png') })
   await show({ slicePlan: 'unstated' })
   await expect(review).toContainText('Slice coverage not stated')
   await capture('unstated')

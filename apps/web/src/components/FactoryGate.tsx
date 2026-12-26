@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Task } from '@anvil/protocol/types'
 import { useStore } from '../state/store'
 import { btn, cn } from '../ui'
-import type { GateDecision } from '@anvil/protocol/factories'
+import { leftOutOfPlan, type GateDecision } from '@anvil/protocol/factories'
 import { MessageMarkdown } from './MessageMarkdown'
 import { planChanges } from './plan-changes'
 import { factoryGateReply } from './session-runs'
@@ -54,17 +54,19 @@ function PlanPreview({ task }: { task: Task }) {
 function SliceCoverage({ task }: { task: Task }) {
   const plan = task.factoryRun?.slicePlan
   if (!plan) return null
-  if (plan === 'unstated') return <p className="mb-2 font-medium text-warn-text">Slice coverage not stated</p>
   const built = task.factoryRun?.slices?.filter(slice => slice.status === 'done').length ?? 0
-  const covered = built + plan.included.length
-  const total = covered + plan.omitted.length
-  if (total === 1) return null
+  const leftOut = leftOutOfPlan(task.factoryRun!)
+  const replaced = plan === 'unstated' ? undefined : plan.replaced
+  const covered = built + (plan === 'unstated' ? 0 : plan.included.length)
+  const total = covered + leftOut.length
+  if (plan !== 'unstated' && total === 1 && !replaced) return null
   return <div className="mb-2 break-words [overflow-wrap:anywhere]">
-    <p className={cn('font-medium', plan.omitted.length ? 'text-warn-text' : 'text-dim')}>
-      {plan.omitted.length ? `Covers ${covered} of ${total} slices` : `Covers all ${total} slices`}
-      {built > 0 && `, ${built} already built`}
+    <p className={cn('font-medium', leftOut.length || plan === 'unstated' ? 'text-warn-text' : 'text-dim')}>
+      {plan === 'unstated' ? 'Slice coverage not stated' : leftOut.length ? `Covers ${covered} of ${total} slices` : total === 1 ? 'Covers 1 slice' : `Covers all ${total} slices`}
+      {plan !== 'unstated' && built > 0 && `, ${built} already built`}
     </p>
-    {plan.omitted.length > 0 && <p className="mt-0.5 text-soft">Left out: {plan.omitted.join(', ')}</p>}
+    {leftOut.length > 0 && <p className="mt-0.5 text-soft">Left out: {leftOut.join(', ')}</p>}
+    {replaced?.map(entry => <p key={entry.title} className="mt-0.5 text-soft">Replaced: {entry.title} → {entry.by.join(', ')}</p>)}
   </div>
 }
 
