@@ -184,13 +184,31 @@ test('tool mistakes return to the model instead of ending the turn', async () =>
   expect(readFileSync(join(f.directory, 'a.txt'), 'utf8')).toBe('x x')
 })
 
+test('codemode filters parallel reads inside the read-only tool set', async () => {
+  const f = clientFixture('openrouter-code', [
+    call('codemode', { code: `
+      const files = await Promise.all(['a', 'b'].map(path => tools.read_file({path})))
+      text(files.map(file => file.text.length))
+      return [typeof process, typeof fetch, typeof tools.write_file, describeTool('read_file').parameters.required]
+    ` }),
+    call('codemode', { code: 'await tools.read_file({path:"missing"})' }),
+    say('Done.')
+  ])
+  for (const path of ['a', 'b']) writeFileSync(join(f.directory, path), 'private payload')
+  expect((await f.run({ readOnly: true })).status).toBe('succeeded')
+  const messages = f.bodies[2].messages
+  expect(JSON.stringify(messages)).not.toContain('private payload')
+  expect(messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content))
+    .toEqual(['[17,17]\n["undefined","undefined","undefined",["path"]]', expect.stringContaining('missing')])
+})
+
 test('read-only turns only get tools that inspect files', async () => {
   const f = clientFixture('openrouter-read-only', [
     call('write_file', { path: 'new.txt', content: 'x' }), call('search_files', { pattern: 'need.e' }), call('list_files', {}), call('read_file', { path: 'a.txt', offset: 2 }), say('Found.')
   ])
   writeFileSync(join(f.directory, 'a.txt'), 'first\nneedle\n')
   expect((await f.run({ readOnly: true })).status).toBe('succeeded')
-  expect(f.bodies[0].tools.map((tool: any) => tool.function.name)).toEqual(['read_file', 'list_files', 'search_files'])
+  expect(f.bodies[0].tools.map((tool: any) => tool.function.name)).toEqual(['read_file', 'list_files', 'search_files', 'codemode'])
   expect(f.bodies.at(-1)!.messages.filter((message: any) => message.role === 'tool').map((message: any) => message.content.trim()))
     .toEqual(['Unknown tool: write_file', 'a.txt:2:needle', 'a.txt', '2\tneedle'])
   expect(existsSync(join(f.directory, 'new.txt'))).toBe(false)
@@ -293,10 +311,11 @@ test('Anvil tools are available over MCP and their images reach the model', asyn
     server.close()
   })
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`
-  const f = clientFixture('openrouter-mcp', [call('anvil_browser__snap', {}), say('Seen.')])
+  const f = clientFixture('openrouter-mcp', [call('codemode', { code: 'return (await tools.anvil_browser__snap()).text' }), say('Seen.')])
   const servers = [{ name: 'anvil_browser', url, headers: { authorization: 'Bearer tools' }, required: true }]
   expect((await f.run({ mcpServers: servers })).status).toBe('succeeded')
-  expect(f.output('tool_use')[0].text).toContain('anvil_browser/snap')
+  expect(JSON.stringify(f.bodies[0].tools)).not.toContain('Take a picture')
+  expect(f.output('tool_use')[1].text).toContain('anvil_browser/snap')
   expect(f.bodies[1].messages.slice(-2)).toEqual([
     { role: 'tool', tool_call_id: 'call-1', content: 'Snapped' },
     { role: 'user', content: [{ type: 'text', text: 'Images returned by the tools above:' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }] }

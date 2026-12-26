@@ -6,6 +6,7 @@ import type { TaskEventCategory, TaskUsage } from '@anvil/protocol/types'
 import type { AgentExecutor, TaskEvent, TaskInput, TaskResult, TaskSteeringInput } from './agent-executor'
 import { retryableAgentFailure } from './agent-failure'
 import { openRouterDirectory, openRouterModels, readOpenRouterKey, replaceFile, streamChat, type OpenRouterModel } from './openrouter'
+import { codemodeTool } from './codemode'
 import { localTools, openMcpTools, type AgentTool, type ToolImage, type ToolResult } from './openrouter-tools'
 import { StreamingTextOutput } from './streaming-text-output'
 import { ToolOutput, toolInputDescription, toolInputTitle } from './tool-output'
@@ -155,6 +156,7 @@ class OpenRouterTurn {
   private model!: OpenRouterModel
   private system = ''
   private tools: AgentTool[] = []
+  private advertised: AgentTool[] = []
   private contextUsed = 0
   private requests = 0
   private accepted = false
@@ -192,7 +194,12 @@ class OpenRouterTurn {
       const prompt = await this.openSession()
       const connected = await openMcpTools(input.mcpServers, this.signal, (message) => this.line(message, 'system'))
       closeTools = connected.close
-      this.tools = [...localTools(input), ...connected.tools]
+      const local = localTools(input)
+      const available = [...local, ...connected.tools]
+      const codemode = codemodeTool(available, (name, args, signal) =>
+        this.runTool({ id: randomUUID(), type: 'function', function: { name, arguments: args } }, signal))
+      this.advertised = [...local, codemode]
+      this.tools = [...available, codemode]
       this.system = await systemPrompt(input)
       this.signal.throwIfAborted()
       input.beforeDispatch?.()
@@ -306,7 +313,7 @@ class OpenRouterTurn {
     const body = {
       model: this.model.id, session_id: this.sessionId,
       messages: [{ role: 'system', content: this.system }, ...messages],
-      tools: this.tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })),
+      tools: this.advertised.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })),
       ...(summary ? { tool_choice: 'none' } : {}),
       ...(this.input.reasoningEffort ? { reasoning: { effort: this.input.reasoningEffort } } : {}),
       ...(this.model.id.replace(/^~/, '').startsWith('anthropic/') ? { cache_control: { type: 'ephemeral' } } : {})
@@ -389,7 +396,7 @@ class OpenRouterTurn {
     this.signal.throwIfAborted()
   }
 
-  private async runTool(call: ToolCall): Promise<ToolResult> {
+  private async runTool(call: ToolCall, signal = this.signal): Promise<ToolResult> {
     const outputId = `${this.requests}:${call.id}`
     const tool = this.tools.find((entry) => entry.name === call.function.name)
     let args: unknown
@@ -402,7 +409,7 @@ class OpenRouterTurn {
     try {
       if (!tool) throw new Error(`Unknown tool: ${call.function.name}`)
       if (!valid) throw new Error('The tool arguments are not a valid JSON object')
-      result = await tool.run(args as JsonObject, this.signal)
+      result = await tool.run(args as JsonObject, signal)
     } catch (failure) {
       result = { text: this.signal.aborted ? 'Cancelled.' : failure instanceof Error ? failure.message : String(failure), failed: true }
     }

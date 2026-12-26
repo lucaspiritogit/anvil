@@ -26,6 +26,7 @@ export interface ToolImage {
 export interface ToolResult {
   text: string
   failed?: boolean
+  structuredContent?: unknown
   images?: ToolImage[]
   edit?: { path: string; change: TaskEventEdit }
 }
@@ -237,7 +238,7 @@ function mcpResult(value: unknown): ToolResult {
     return [typeof part.text === 'string' ? part.text : JSON.stringify(part)]
   })
   if (!parts.length && result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent))
-  return { text: truncate(parts.join('\n')) || (images.length ? 'Image attached.' : 'Done.'), failed: result.isError === true, ...(images.length ? { images } : {}) }
+  return { structuredContent: result.structuredContent, text: truncate(parts.join('\n')) || (images.length ? 'Image attached.' : 'Done.'), failed: result.isError === true, ...(images.length ? { images } : {}) }
 }
 
 export async function openMcpTools(
