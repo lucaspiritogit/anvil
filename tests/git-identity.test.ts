@@ -1,10 +1,12 @@
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WorkspaceGitIdentity } from '../apps/server/src/git-identity'
 import { onTestCleanup } from './test-cleanup'
+
+beforeEach(() => { vi.stubEnv('GIT_CONFIG_GLOBAL', join(tmpdir(), 'anvil-missing-gitconfig')) })
 
 function workspace() {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'anvil-git-identity-')))
@@ -16,7 +18,7 @@ function workspace() {
   const identity = vi.fn(async () => ({ name: 'Octo Cat', email: '1+octocat@users.noreply.github.com' }))
   const token = vi.fn(async () => 'token')
   const resolver = new WorkspaceGitIdentity({ workspaces: () => [{ id: 'default', directory, projectPaths: [project] }], token, identity })
-  const read = (key: string): string => execFileSync('git', ['config', '--file', join(directory, 'home', '.gitconfig'), '--get', key], { encoding: 'utf8' }).trim()
+  const read = (key: string): string => execFileSync('git', ['config', '--file', join(directory, 'git-identity'), '--get', key], { encoding: 'utf8' }).trim()
   return { directory, project, identity, token, resolver, read }
 }
 
@@ -28,6 +30,7 @@ test('resolves the GitHub identity for project paths and fills an empty agent ho
   expect(identity).toHaveBeenCalledTimes(1)
   expect(read('user.name')).toBe('Octo Cat')
   expect(read('user.email')).toBe('1+octocat@users.noreply.github.com')
+  expect(readFileSync(join(directory, 'home', '.gitconfig'), 'utf8')).toContain('Octo Cat')
 })
 
 test('keeps an identity the agent home already has and retries after a missing token', async () => {

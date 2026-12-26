@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Store } from '../store'
+import { resetTaskGitConfig, seedWorkspaceGitIdentity } from '../git-identity'
 import type { Task } from '@anvil/protocol/types'
 
 /** Main-owned paths and environment, captured before any asynchronous preparation. */
@@ -26,26 +26,6 @@ export function setWorkspaceCredentialEnvironment(provider: ((workspaceId: strin
   credentialEnvironment = provider ?? (() => ({}))
 }
 
-function seedGitIdentity(home: string, inherited: NodeJS.ProcessEnv): void {
-  const path = join(home, '.gitconfig')
-  if (existsSync(path)) return
-  const lines = ['[user]']
-  for (const field of ['name', 'email']) {
-    try {
-      const value = execFileSync('git', ['config', '--global', '--get', `user.${field}`], {
-        env: inherited, encoding: 'utf8', timeout: 2_000, maxBuffer: 16_384,
-        stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true
-      }).trim()
-      if (value) lines.push(`\t${field} = ${JSON.stringify(value)}`)
-    } catch {
-      // Missing global identity is normal; project Git config still takes precedence.
-    }
-  }
-  // Copy only commit attribution. Includes, helpers, signing commands and other
-  // global Git configuration must not become credential fallback paths.
-  writeFileSync(path, lines.join('\n') + '\n', { flag: 'wx', mode: 0o600 })
-}
-
 export function claudeWorkspaceProfile(directory: string, workspaceId: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) throw new Error('Invalid workspace identifier')
   return join(dirname(dirname(directory)), 'agent-profiles', workspaceId, 'claude')
@@ -54,7 +34,8 @@ export function claudeWorkspaceProfile(directory: string, workspaceId: string): 
 export function resolveWorkspaceExecution(
   store: Pick<Store, 'getWorkspaceDirectory'>,
   workspaceId: string,
-  inherited: NodeJS.ProcessEnv = process.env
+  inherited: NodeJS.ProcessEnv = process.env,
+  taskId?: string
 ): WorkspaceExecutionContext {
   const directory = store.getWorkspaceDirectory(workspaceId)
   const home = join(directory, 'home')
@@ -80,7 +61,8 @@ export function resolveWorkspaceExecution(
   for (const path of [home, codexHome, claudeHome, environment.XDG_CONFIG_HOME!, environment.XDG_DATA_HOME!, environment.XDG_CACHE_HOME!, environment.XDG_STATE_HOME!]) {
     mkdirSync(path, { recursive: true, mode: 0o700 })
   }
-  seedGitIdentity(home, inherited)
+  seedWorkspaceGitIdentity(directory, inherited)
+  if (taskId !== undefined) environment.GIT_CONFIG_GLOBAL = resetTaskGitConfig(directory, taskId)
   return Object.freeze({ workspaceId, directory, home, codexHome, claudeHome, environment: Object.freeze(environment) })
 }
 
@@ -101,7 +83,7 @@ export function sharedToolCaches(inherited: NodeJS.ProcessEnv, platform: NodeJS.
 export function resolveTaskWorkspace(store: Store, taskId: string): WorkspaceExecutionContext {
   const task = store.getTask(taskId)
   if (!task) throw new Error('Task not found')
-  return resolveWorkspaceExecution(store, task.workspaceId)
+  return resolveWorkspaceExecution(store, task.workspaceId, process.env, task.id)
 }
 
 export function resolveProjectlessTaskDirectory(

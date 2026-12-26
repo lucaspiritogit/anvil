@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { resolveCommand } from './resolve'
 import { closeAgentServer } from './agent-server-process'
@@ -51,7 +52,7 @@ export class CodexAppServerConnection implements CodexAppServerProtocol {
     this.child = spawn(resolved.command, [...resolved.prefixArgs, ...(options.args ?? ['app-server', '--listen', 'stdio://']), '-c', 'cli_auth_credentials_store="file"'], {
       cwd, shell: resolved.viaShell, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...options.workspace.environment, CODEX_HOME: options.workspace.codexHome, PWD: cwd, NO_COLOR: '1', FORCE_COLOR: '0' }
+      env: { ...options.workspace.environment, CODEX_HOME: options.workspace.codexHome, GIT_CONFIG_GLOBAL: join(options.workspace.home, '.gitconfig'), PWD: cwd, NO_COLOR: '1', FORCE_COLOR: '0' }
     })
     this.closed = new Promise<void>((resolve) => { this.child.once('close', () => resolve()) })
     for (const stream of [this.child, this.child.stdin, this.child.stdout, this.child.stderr]) {

@@ -11,7 +11,7 @@ import type { Task, TaskUsage } from '@anvil/protocol/types'
 import { isTaskSettled } from '@anvil/protocol/task-settlement'
 import { isLocalTask } from '@anvil/protocol/task-checkout'
 import { getAgent } from '../agents/registry'
-import { resolveWorkspaceExecution } from '../agents/workspace-execution'
+import { resolveTaskWorkspace } from '../agents/workspace-execution'
 import type { ExitInfo, SessionInfo, UsageInfo, WorkerContextInfo } from '../agents/process-manager'
 import type { FinalizedCheckout } from '../git'
 import type { TaskMergeResult } from '../git/worktrees'
@@ -322,7 +322,7 @@ export function registerCrewEngine(deps: CrewEngineDependencies): CrewEngine {
     })
     try {
       agentProcesses.start({
-        workspace: resolveWorkspaceExecution(store, task.workspaceId),
+        workspace: resolveTaskWorkspace(store, taskId),
         taskId,
         workerId: worker.id,
         agent,
