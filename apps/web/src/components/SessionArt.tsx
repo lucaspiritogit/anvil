@@ -73,3 +73,30 @@ export function SessionCover({ id, className }: { id: string; className?: string
   }, [look])
   return <canvas ref={ref} aria-hidden="true" className={cn('block w-full [image-rendering:pixelated]', className)} />
 }
+
+export function SelectionDither({ id }: { id: string }): JSX.Element {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvas = ref.current
+    if (!canvas) return
+    const { seed, colors } = sessionLook(id)
+    const draw = (): void => {
+      canvas.width = Math.round(canvas.clientWidth / CELL)
+      canvas.height = Math.round(canvas.clientHeight / CELL)
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.fillStyle = `rgb(${colors[2].join(' ')})`
+      for (let y = 0; y < canvas.height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+          const level = (x / canvas.width) ** 1.4 * (0.25 + 0.9 * noise(x / 14, y / 9, seed))
+          if (level > BAYER[y & 3][x & 3]) context.fillRect(x, y, 1, 1)
+        }
+      }
+    }
+    draw()
+    const observer = new ResizeObserver(draw)
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [id])
+  return <canvas ref={ref} aria-hidden="true" className="block size-full opacity-25 [image-rendering:pixelated]" />
+}

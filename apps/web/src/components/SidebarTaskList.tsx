@@ -8,6 +8,7 @@ import { useRef } from 'react'
 import type { SidebarTree } from './sidebar-grouping'
 import { SidebarGlyph } from './SidebarGlyph'
 import { useMachineNames } from '../hooks/use-machine-names'
+import { useCheckoutBranches } from '../hooks/use-checkout-branches'
 import { useListMotion } from '../hooks/use-list-motion'
 import { cn } from '../ui'
 import { SidebarSessionRow, SidebarTaskRow } from './SidebarTask'
@@ -46,6 +47,7 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
   onNavigate?: () => void
 }): JSX.Element {
   const { machineName } = useMachineNames()
+  const branches = useCheckoutBranches(now)
   const listRef = useRef<HTMLDivElement>(null)
   const tasks = useStore(state => state.tasks)
   const workspace = useStore(state => state.activeWorkspaceId)
@@ -75,6 +77,7 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
                 group={group}
                 pin={ids.indexOf(group.session.id) + 1}
                 machineName={machineName(group.session.machineId)}
+                checkoutBranch={branches[group.session.projectId ?? '']}
                 now={now}
                 active={activeId === group.session.id}
                 expanded={expanded(group.session.id)}
@@ -88,6 +91,7 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
                       <SidebarTaskRow
                         item={item}
                         machineName={machineName(item.task.machineId)}
+                        checkoutBranch={branches[item.task.projectId ?? '']}
                         snapshot={snapshots.get(item.task.id)}
                         now={now}
                         active={activeId === item.task.id}
@@ -110,6 +114,7 @@ export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapse
               <SidebarTaskRow
                 item={item}
                 machineName={machineName(item.task.machineId)}
+                checkoutBranch={branches[item.task.projectId ?? '']}
                 snapshot={snapshots.get(item.task.id)}
                 now={now}
                 active={activeId === item.task.id}

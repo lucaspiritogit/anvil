@@ -250,6 +250,12 @@ test('sessions nest their tasks, collapse with a needs-you badge, and scope the 
   const roadmap = sessions.locator('li[data-task-id="session-roadmap"]')
   await expect(roadmap.getByRole('button', { name: 'Open session: Roadmap and triage', exact: true })).toBeVisible()
   await expect(roadmap.locator('[data-session-line]')).toHaveText('Collapse the Done group by default?')
+  await expect(roadmap.locator('[data-row-branch]').first()).toHaveText('main')
+  await expect(roadmap.locator('time').first()).toHaveText('3h')
+  const running = roadmap.locator('li[data-task-id="running"]')
+  await expect(running.locator('[data-row-branch]')).toHaveText('anvil/running')
+  await expect(running.getByRole('img', { name: 'Task · Running' })).toHaveText('Working')
+  await expect(running.locator('[data-project-avatar]')).toBeVisible()
   await expect(sessions.getByRole('button', { name: 'Open session: Release notes helper' })).toHaveAttribute('title', /No tasks/)
   const children = roadmap.getByRole('list', { name: 'Tasks in Roadmap and triage' })
   for (const title of ['Polish task cards', 'Review sidebar changes', 'Build streaming support']) {

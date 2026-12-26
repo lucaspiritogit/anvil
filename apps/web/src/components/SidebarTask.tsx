@@ -1,6 +1,8 @@
 import type { JSX, MouseEvent, ReactNode } from 'react'
 import { memo, useEffect, useState } from 'react'
 import { SidebarGlyph } from './SidebarGlyph'
+import { ProjectAvatar } from './ProjectAvatar'
+import { SelectionDither } from './SessionArt'
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { taskIssuePresentation } from '@anvil/protocol/task-issue-presentation'
 import { isTaskFinishedUnseen } from '@anvil/protocol/task-review'
@@ -11,11 +13,13 @@ import { taskName } from '../task-name'
 import { SessionTitle } from './SessionTitle'
 import { IS_MAC } from '../keys'
 import { cn } from '../ui'
+import { FEATURE_ICON } from '../feature-icons'
+import { Icon } from '../icons'
 import { openTaskContextMenu } from './TaskContextMenu'
 import { StatusGlyph } from './StatusGlyph'
 import { describeModel } from '../model-options'
 import { needsAttention, TASK_STATUS, type TaskStatusKind } from './task-status'
-import { taskRelativeTime, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
+import { relativeAge, taskRowMeta, type SidebarTreeSession, type SidebarTreeTask } from './sidebar-grouping'
 
 const MARKER_TONE: Partial<Record<TaskStatusKind, string>> = { done: 'text-dim', idle: 'text-faint' }
 
@@ -28,12 +32,66 @@ function taskBadge(task: Task, shipping: boolean, snapshot?: TaskIssueSnapshot |
   return undefined
 }
 
-function StatusMarker({ status, label, className }: { status: TaskStatusKind; label: string; className?: string }): JSX.Element {
+const STATUS_TEXT: Partial<Record<TaskStatusKind, string>> = {
+  running: 'Working', 'needs-input': 'Needs input', review: 'Review', failed: 'Failed'
+}
+
+function RowStatus({ status, label, text = STATUS_TEXT[status], unseen, foldable }: {
+  status: TaskStatusKind
+  label: string
+  text?: string
+  unseen: boolean
+  foldable?: boolean
+}): JSX.Element {
   return (
-    <span role="img" aria-label={label} title={label} className={cn('grid size-4 shrink-0 place-items-center', className)}>
-      <StatusGlyph glyph={TASK_STATUS[status].glyph} size={14} className={MARKER_TONE[status] ?? TASK_STATUS[status].text} />
+    <span className={cn('flex min-w-6 shrink-0 items-center justify-end gap-1.5 text-[12px] transition-opacity duration-100 [@media(hover:hover)]:group-hover:opacity-0 group-has-focus-visible:opacity-0',
+      foldable ? '[@media(hover:none)]:mr-14' : '[@media(hover:none)]:mr-7', MARKER_TONE[status] ?? TASK_STATUS[status].text)}>
+      {unseen && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />}
+      <span role="img" aria-label={label} title={label} className="flex items-center gap-1">
+        <StatusGlyph glyph={TASK_STATUS[status].glyph} size={13} />
+        {text}
+      </span>
     </span>
   )
+}
+
+function RowAvatar({ project, className }: { project?: Project; className?: string }): JSX.Element {
+  return (
+    <span className={cn('grid size-6 shrink-0 place-items-center text-dim', className)}>
+      {project ? <ProjectAvatar project={project} size={24} /> : <Icon icon={FEATURE_ICON.project} size={16} aria-hidden="true" />}
+    </span>
+  )
+}
+
+function RowMeta({ task, active, checkoutBranch, now, children }: {
+  task: Task
+  active: boolean
+  checkoutBranch?: string
+  now: number
+  children?: ReactNode
+}): JSX.Element {
+  const local = task.checkoutMode === 'local' || !task.projectId
+  const branch = !task.projectId ? 'No project' : local ? checkoutBranch || 'Current checkout' : task.branchName ?? 'Worktree'
+  const wake = task.triage?.snoozedUntil
+  return (
+    <span className={cn('flex h-4 min-w-0 items-center gap-1 text-[12px] leading-4', active ? 'text-soft' : 'text-dim')}>
+      {task.projectId && <Icon icon={local ? FEATURE_ICON.branch : FEATURE_ICON.worktree} size={12} aria-hidden="true" className="shrink-0" />}
+      <span data-row-branch title={`${local ? 'Current checkout' : 'Worktree'}: ${branch}`} className="min-w-0 flex-1 truncate">{branch}</span>
+      {children}
+      {wake && wake > now
+        ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`} className="ml-1 flex shrink-0 items-center gap-1">
+          <SidebarGlyph icon="snoozed" size={12} />{new Date(wake).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        </span>
+        : <time dateTime={new Date(task.startedAt).toISOString()} title={`Created ${new Date(task.startedAt).toLocaleString()}`} className="ml-1 shrink-0 tabular-nums">
+          {relativeAge(task.startedAt, now)}
+        </time>}
+    </span>
+  )
+}
+
+function useUnseen(task: Task, active: boolean): boolean {
+  const seenAt = useStore((state) => state.taskSeenAt[task.id])
+  return isTaskFinishedUnseen(task, seenAt) && (!active || task.triage?.seenAt === 0)
 }
 
 function RowShell({ task, noun, active, machineName, project, details = [], className = 'pl-2', leading, onNavigate, children }: {
@@ -88,7 +146,7 @@ function RowShell({ task, noun, active, machineName, project, details = [], clas
       data-unseen={finishedUnseen && !active ? '' : undefined}
       className={cn('group relative rounded-ui-sm', !active && 'hover:bg-selected/50', menuOpen && !active && 'bg-selected/50')}
     >
-      {active && <span data-motion-active aria-hidden="true" className="absolute inset-0 -z-10 rounded-ui-sm bg-selected" />}
+      {active && <span data-motion-active aria-hidden="true" className="absolute inset-0 -z-10 overflow-hidden rounded-ui-sm bg-selected"><SelectionDither id={task.id} /></span>}
       {leading}
       <button
         aria-label={`Open ${noun}: ${taskName(task)}`}
@@ -111,7 +169,7 @@ function RowShell({ task, noun, active, machineName, project, details = [], clas
         aria-expanded={menuOpen}
         data-row-actions
         className={cn(
-          'absolute right-1 top-[3px] grid size-6 place-items-center rounded-ui-sm text-dim transition-opacity duration-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 group-has-focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+          'absolute right-1 top-[5px] grid size-6 place-items-center rounded-ui-sm text-dim transition-opacity duration-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 group-has-focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
           menuOpen ? 'bg-hover text-fg opacity-100' : 'opacity-0'
         )}
         onClick={(event) => openTaskContextMenu(event, task.id, onNavigate)}
@@ -127,27 +185,12 @@ function RowShell({ task, noun, active, machineName, project, details = [], clas
   )
 }
 
-const TRAILING = 'flex min-w-6 shrink-0 items-center justify-end gap-1.5 text-[12px] tabular-nums text-dim transition-opacity duration-100 group-hover:opacity-0 group-has-focus-visible:opacity-0 [@media(hover:none)]:opacity-0'
+const CHILD_BADGE = 'ml-1 flex shrink-0 items-center gap-1 tabular-nums'
 
-function RowTime({ task, now, active }: { task: Task; now: number; active: boolean }): JSX.Element {
-  const seenAt = useStore((state) => state.taskSeenAt[task.id])
-  const unseen = isTaskFinishedUnseen(task, seenAt) && (!active || task.triage?.seenAt === 0)
-  const wake = task.triage?.snoozedUntil
-  return (
-    <span className={TRAILING}>
-      {unseen && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />}
-      {wake && wake > now
-        ? <span title={`Snoozed until ${new Date(wake).toLocaleString()}`} className="flex items-center gap-1">
-          <SidebarGlyph icon="snoozed" size={12} />{new Date(wake).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-        </span>
-        : taskRelativeTime(task, now)}
-    </span>
-  )
-}
-
-export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, snapshot, now, active, standalone = false, onNavigate }: {
+export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, checkoutBranch, snapshot, now, active, standalone = false, onNavigate }: {
   item: SidebarTreeTask
   machineName: string
+  checkoutBranch?: string
   snapshot?: TaskIssueSnapshot | null
   now: number
   active: boolean
@@ -159,6 +202,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
   const meta = taskRowMeta(task, snapshot?.children.length)
   const badge = taskBadge(task, shipping, snapshot)
   const marker = shipping ? 'running' : status
+  const unseen = useUnseen(task, active)
   return (
     <RowShell
       task={task}
@@ -170,24 +214,28 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
       onNavigate={onNavigate}
       className={standalone ? undefined : 'pl-6'}
     >
-      <span className="flex h-[30px] w-full min-w-0 items-center gap-2">
-        <StatusMarker status={marker} label={`${standalone ? 'Standalone task' : 'Task'} · ${badge ?? TASK_STATUS[marker].label}`} />
-        <span className="flex h-5 min-w-0 flex-1 flex-wrap overflow-hidden text-[13px] leading-5">
-          <span className={cn('fade-end max-w-full', active || needsAttention(status) || status === 'running' ? 'text-fg' : 'text-soft group-hover:text-fg')}>
-            <SessionTitle task={task} />
+      <span className="flex w-full min-w-0 items-center gap-2.5 py-[7px]">
+        <RowAvatar project={project} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex h-5 min-w-0 items-center gap-1">
+            <span className={cn('fade-end min-w-0 flex-1 text-[13px] leading-5', active || needsAttention(status) || status === 'running' ? 'text-fg' : 'text-soft group-hover:text-fg')}>
+              <SessionTitle task={task} />
+            </span>
+            <RowStatus status={marker} text={badge} unseen={unseen}
+              label={`${standalone ? 'Standalone task' : 'Task'} · ${badge ?? TASK_STATUS[marker].label}`} />
           </span>
-          {standalone && project && <span className="-ml-2 max-w-24 truncate text-[12px] text-faint">{project.name}</span>}
+          <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} now={now} />
         </span>
-        {badge && badge !== 'Shipped' ? <span className={TRAILING}>{badge}</span> : <RowTime task={task} now={now} active={active} />}
       </span>
     </RowShell>
   )
 })
 
-export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, machineName, now, active, expanded, onToggle, onNavigate }: {
+export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, machineName, checkoutBranch, now, active, expanded, onToggle, onNavigate }: {
   pin: number
   group: SidebarTreeSession
   machineName: string
+  checkoutBranch?: string
   now: number
   active: boolean
   expanded: boolean
@@ -197,6 +245,7 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
   const { session: task, project, status, totalChildren, runningChildren, attention } = group
   const asks = task.status !== 'running' && sessionAsksQuestion(task)
   const name = taskName(task)
+  const unseen = useUnseen(task, active)
   return (
     <RowShell
       task={task}
@@ -213,38 +262,45 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({ pin, group, m
           aria-label={`${expanded ? 'Collapse' : 'Expand'} tasks in ${name}`}
           title={expanded ? 'Collapse tasks' : 'Expand tasks'}
           data-fold
-          className="absolute left-1 top-[3px] z-10 grid size-6 place-items-center rounded-ui-sm text-dim opacity-0 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:right-8 [@media(hover:none)]:opacity-100"
+          className="absolute left-2 top-[13px] z-10 grid size-6 place-items-center rounded-ui-sm text-dim opacity-0 hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent group-hover:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:right-8 [@media(hover:none)]:top-[5px] [@media(hover:none)]:opacity-100"
           onClick={() => onToggle(task.id)}
         >
           <SidebarGlyph icon="expand" size={14} className={cn('transition-transform duration-200 motion-reduce:transition-none', expanded && 'rotate-90')} />
         </button>
       )}
     >
-      <span className="flex h-[30px] w-full min-w-0 items-center gap-2">
-        <StatusMarker status={status} label={`Session · ${TASK_STATUS[status].label}`}
+      <span className="flex w-full min-w-0 items-center gap-2.5 py-[7px]">
+        <RowAvatar project={project}
           className={cn(totalChildren > 0 && '[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-fold]:focus-visible]:opacity-0')} />
-        <span className={cn('fade-end min-w-0 flex-1 text-[13px] font-medium leading-5 text-fg', totalChildren > 0 && '[@media(hover:none)]:mr-6')}>
-          <SessionTitle task={task} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex h-5 min-w-0 items-center gap-1">
+            <span className="fade-end min-w-0 flex-1 text-[13px] font-medium leading-5 text-fg">
+              <SessionTitle task={task} />
+            </span>
+            {pin > 0 && <span title={`Pinned session ${pin}`} className="shrink-0 text-[12px] tabular-nums text-dim">#{pin}</span>}
+            <RowStatus status={status} label={`Session · ${TASK_STATUS[status].label}`} unseen={unseen} foldable={totalChildren > 0} />
+          </span>
+          <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} now={now}>
+            {!expanded && attention.length > 0 ? (
+              <span
+                data-attention-badge
+                title={attention.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
+                aria-label={`${attention.length} ${attention.length === 1 ? 'task needs' : 'tasks need'} you`}
+                className={CHILD_BADGE}
+              >
+                <StatusGlyph glyph={TASK_STATUS[attention[0].status].glyph} size={12} className={TASK_STATUS[attention[0].status].text} />
+                {attention.length}
+              </span>
+            ) : !expanded && runningChildren > 0 && (
+              <span aria-label={`${runningChildren} running`} title={`${runningChildren} running`} className={CHILD_BADGE}>
+                <StatusGlyph glyph="running" size={12} className={TASK_STATUS.running.text} />
+                {runningChildren}
+              </span>
+            )}
+          </RowMeta>
         </span>
-        {pin > 0 && <span title={`Pinned session ${pin}`} className="shrink-0 text-[12px] tabular-nums text-faint">#{pin}</span>}
-        {!expanded && attention.length > 0 ? (
-          <span
-            data-attention-badge
-            title={attention.map((child) => `${taskName(child.task)}: ${TASK_STATUS[child.status].label}`).join('\n')}
-            aria-label={`${attention.length} ${attention.length === 1 ? 'task needs' : 'tasks need'} you`}
-            className={TRAILING}
-          >
-            <StatusGlyph glyph={TASK_STATUS[attention[0].status].glyph} size={13} className={TASK_STATUS[attention[0].status].text} />
-            {attention.length}
-          </span>
-        ) : !expanded && runningChildren > 0 ? (
-          <span aria-label={`${runningChildren} running`} title={`${runningChildren} running`} className={TRAILING}>
-            <StatusGlyph glyph="running" size={13} className={TASK_STATUS.running.text} />
-            {runningChildren}
-          </span>
-        ) : <RowTime task={task} now={now} active={active} />}
       </span>
-      {asks && <span data-session-line className="-mt-1 truncate pb-1.5 pl-6 text-[12px] leading-4 text-dim">{task.lastMessage}</span>}
+      {asks && <span data-session-line className="-mt-1 truncate pb-2 pl-[34px] text-[12px] leading-4 text-dim">{task.lastMessage}</span>}
     </RowShell>
   )
 })

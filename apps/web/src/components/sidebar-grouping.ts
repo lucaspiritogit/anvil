@@ -184,7 +184,3 @@ export function relativeAge(timestamp: number, now: number): string {
   const hours = Math.floor(minutes / 60)
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
-
-export function taskRelativeTime(task: Task, now: number): string {
-  return relativeAge(taskActivityAt(task), now)
-}
