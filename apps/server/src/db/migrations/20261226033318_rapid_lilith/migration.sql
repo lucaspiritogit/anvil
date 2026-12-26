@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `interacted_at` integer;

@@ -36,6 +36,7 @@ export function TaskContextMenu(): JSX.Element | null {
   const scoped = useStore((state) => state.view.kind === 'board' && state.view.sessionId === menu?.taskId)
   const savedPins = useSessionPins((state) => state.byWorkspace[task?.workspaceId ?? ''])
   const seenAt = useStore((state) => state.taskSeenAt[menu?.taskId ?? ''])
+  const shippedArchiveMinutes = useStore((state) => state.settings?.shippedArchiveMinutes)
   const [custom, setCustom] = useState(false)
   const previousFocus = useRef(document.activeElement)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -140,7 +141,9 @@ export function TaskContextMenu(): JSX.Element | null {
   )
 
   const archived = isTaskSettled(task)
-  const deadline = settlementDeadline(task)
+  const { view } = useStore.getState()
+  const viewing = view.kind === 'task' && view.taskId === task.id
+  const deadline = settlementDeadline(task, shippedArchiveMinutes)
   const session = task.kind === 'session'
   const pins = activePins(savedPins ?? [], tasks)
   const pinned = pins.includes(task.id)
@@ -237,7 +240,7 @@ export function TaskContextMenu(): JSX.Element | null {
         </>}
       </MenuGroup>}
       {(archived || canSettleTask(task)) && <MenuItem icon={archived ? 'archive-restore' : 'archive'} onClick={archive}
-        title={!archived && deadline !== undefined ? `Archives automatically ${new Date(deadline).toLocaleString()}` : undefined}>
+        title={!archived && !viewing && deadline !== undefined ? `Archives automatically ${new Date(deadline).toLocaleString()}` : undefined}>
         {archived ? 'Unarchive' : 'Archive'}
       </MenuItem>}
       <MenuItem icon="trash" danger onClick={() => setConfirming(true)}>Delete</MenuItem>

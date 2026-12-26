@@ -1,5 +1,6 @@
 import type { Project, Task, TaskIssueSnapshot } from '@anvil/protocol/types'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { isTaskShipped } from '@anvil/protocol/task-settlement'
 import { taskActivityAt } from '@anvil/protocol/task-review'
 import { sessionRunAttention } from './session-notifications'
 import { isRunningRun } from './session-runs'
@@ -39,6 +40,7 @@ export interface SidebarTreeSession {
 export interface SidebarTree {
   sessions: SidebarTreeSession[]
   standalone: SidebarTreeTask[]
+  archived: SidebarTreeTask[]
   counts: Record<SidebarFilter, number>
 }
 
@@ -71,13 +73,6 @@ function reviewTime(item: SidebarTreeTask): number | undefined {
   return item.status === 'review' ? taskActivityAt(item.task) : undefined
 }
 
-function sessionReviewTime(group: SidebarTreeSession): number | undefined {
-  const own = group.status === 'review' ? taskActivityAt(group.session) : undefined
-  const child = group.children.length ? reviewTime(group.children[0]) : undefined
-  if (own === undefined) return child
-  return child === undefined ? own : Math.max(own, child)
-}
-
 function compareReviews(first?: number, second?: number): number {
   if (first === undefined) return second === undefined ? 0 : 1
   if (second === undefined) return -1
@@ -87,6 +82,26 @@ function compareReviews(first?: number, second?: number): number {
 function byActivity(first: SidebarTreeTask, second: SidebarTreeTask): number {
   return compareReviews(reviewTime(first), reviewTime(second)) ||
     taskActivityAt(second.task) - taskActivityAt(first.task)
+}
+
+export type SidebarPriority = 'attention' | 'working' | 'other' | 'shipped'
+
+const PRIORITIES: readonly SidebarPriority[] = ['attention', 'working', 'other', 'shipped']
+
+export function sidebarPriority({ task, status }: SidebarTreeTask, now: number): SidebarPriority {
+  if (isTaskShipped(task)) return 'shipped'
+  if (needsAttention(status)) return (task.triage?.snoozedUntil ?? 0) > now ? 'other' : 'attention'
+  return status === 'running' ? 'working' : 'other'
+}
+
+interface SidebarRank { priority: number; activityAt: number }
+
+function compareRanks(first: SidebarRank, second: SidebarRank): number {
+  return first.priority - second.priority || second.activityAt - first.activityAt
+}
+
+function sortByRank<Item>(items: readonly Item[], rank: (item: Item) => SidebarRank): Item[] {
+  return items.map((item) => ({ item, rank: rank(item) })).sort((first, second) => compareRanks(first.rank, second.rank)).map(({ item }) => item)
 }
 
 function byCurrent(first: SidebarTreeTask, second: SidebarTreeTask): number {
@@ -110,6 +125,8 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
   snapshots?: ReadonlyMap<string, TaskIssueSnapshot | null>
 }): SidebarTree {
   const projectById = new Map(projects.map((project) => [project.id, project]))
+  const taskRank = (item: SidebarTreeTask): SidebarRank =>
+    ({ priority: PRIORITIES.indexOf(sidebarPriority(item, now)), activityAt: taskActivityAt(item.task) })
   const live = tasks.filter((task) => task.workspaceId === workspaceId && task.settledAt === undefined)
   const all = new Map(tasks.filter((task) => task.workspaceId === workspaceId).map((task) => [task.id, task]))
   const counts: Record<SidebarFilter, number> = { all: 0, active: 0, 'needs-you': 0, done: 0, snoozed: 0 }
@@ -165,16 +182,24 @@ export function sidebarTree({ workspaceId, projects, tasks, query = '', filter =
   }
 
   const result: SidebarTreeSession[] = []
+  const sessionRanks = new Map<string, SidebarRank>()
   for (const { matches, ...group } of sessions.values()) {
     const visible = narrowing ? group.children.filter((child) => passes(child.task, child.status)) : group.children
     if (!matches && visible.length === 0) continue
-    result.push({ ...group, children: [...visible].sort(byActivity), current: [...group.current].sort(byCurrent), attention: [...group.attention].sort(byActivity) })
+    sessionRanks.set(group.session.id, [{ task: group.session, status: group.status }, ...group.children].map(taskRank).sort(compareRanks)[0])
+    result.push({ ...group, children: sortByRank(visible, taskRank), current: [...group.current].sort(byCurrent), attention: [...group.attention].sort(byActivity) })
   }
 
-  result.sort((first, second) => compareReviews(sessionReviewTime(first), sessionReviewTime(second)) ||
-    taskActivityAt(second.session) - taskActivityAt(first.session))
-  standalone.sort(byActivity)
-  return { sessions: result, standalone, counts }
+  const archived = tasks
+    .filter((task) => task.workspaceId === workspaceId && task.settledAt !== undefined && matchesSidebarSearch(task, projectOf(task), query))
+    .sort((first, second) => second.settledAt! - first.settledAt!)
+    .map((task) => ({ task, project: projectOf(task), status: taskStatusKind(task) }))
+  return {
+    sessions: sortByRank(result, (group) => sessionRanks.get(group.session.id)!),
+    standalone: sortByRank(standalone, taskRank),
+    archived,
+    counts
+  }
 }
 
 export function sessionChildNeedsYou(group: Pick<SidebarTreeSession, 'attention'>): boolean {

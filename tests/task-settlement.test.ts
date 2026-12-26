@@ -62,12 +62,12 @@ test('settles eligible tasks at the review TTL and persists manual settlement', 
     addTask('reviewed')
     const approved: Task = await call('tasks:approve', { taskId: 'reviewed', preview: await call('tasks:merge-preview', 'reviewed') })
     expect(approved.reviewedAt).toBe(now)
-    now += 2 * 24 * 60 * 60 * 1000 - 1
+    now += 15 * 60_000 - 1
     call('tasks:list')
-    expect(store.getTask('reviewed')?.settledAt, 'Approval starts a fresh two-day TTL, not task creation').toBe(undefined)
+    expect(store.getTask('reviewed')?.settledAt, 'Approval starts a fresh 15-minute countdown, not task creation').toBe(undefined)
     now += 1
     call('tasks:list')
-    expect(store.getTask('reviewed')?.settledAt, 'Settles at the two-day boundary').toBe(now)
+    expect(store.getTask('reviewed')?.settledAt, 'Settles at the 15-minute boundary').toBe(now)
     expect(releaseWorktree).toHaveBeenCalledWith(testHome, 'reviewed', 'task')
     expect(store.getTaskExecution('reviewed'), 'Settling retains execution metadata').toBeTruthy()
     expect(store.readEvents('reviewed').length, 'Settling retains output').toBeTruthy()
@@ -124,6 +124,89 @@ test('settles eligible tasks at the review TTL and persists manual settlement', 
     expect(store.getTask('manual')?.reviewedAt).toBe(undefined)
   } finally {
     store.close()
+  }
+})
+
+test('archives shipped tasks on a configurable countdown that interaction restarts', () => {
+  const minute = 60_000
+  const options = { migrationsFolder: join(process.cwd(), 'apps/server/src/db/migrations') }
+  const database = join(testHome, '.anvil-composer/config.json')
+  vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ['Date', 'setInterval', 'clearInterval'] })
+  const store = new Store(database, options)
+  registerTestIpc()
+  const call = (name: string, input?: unknown): any => handlers.get(name)!(rendererEvent, input)
+  const archived = (id: string) => store.getTask(id)?.settledAt !== undefined
+  const add = (id: string, patch: Partial<Task> = {}): Task => store.addTask({
+    workspaceId: 'default', id, projectId: 'countdown', title: id, prompt: id, agentId: 'codex', agentLabel: 'Codex', cwd: testHome,
+    status: 'succeeded', deliveryStatus: 'approved', startedAt: 1, endedAt: Date.now(), reviewedAt: Date.now(),
+    inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0, filesChanged: 1, additions: 1, deletions: 0, ...patch
+  })
+  try {
+    store.addProject({
+      id: 'countdown', name: 'Countdown', path: join(testHome, 'countdown'), createdAt: 0,
+      monthlyTokenLimit: null, monthlyCostLimitUsd: null, finishOnPush: false, shipPushes: false, gitPlatform: 'github'
+    })
+    expect(store.getSettings().shippedArchiveMinutes).toBe(15)
+    add('idle')
+    add('opened')
+    add('read')
+    add('snoozed', { triage: { snoozedUntil: Date.now() + 60 * minute } })
+    add('queued', { promptQueue: [{ id: 'q', message: 'Next', queuedAt: 1 }] })
+    add('unchanged', { deliveryStatus: 'no_changes' })
+    add('local', { checkoutMode: 'local' })
+    add('session', { kind: 'session' })
+    vi.advanceTimersByTime(10 * minute)
+    call('tasks:viewing', { clientId: 'window', taskId: 'opened', open: true })
+    call('tasks:triage', { taskId: 'read', activityAt: store.getTask('read')!.endedAt, read: true })
+    vi.advanceTimersByTime(6 * minute)
+    expect(archived('idle'), 'The timer archives without a client request').toBe(true)
+    expect(['opened', 'read', 'snoozed', 'queued', 'unchanged', 'local', 'session'].filter(archived)).toEqual([])
+
+    for (let elapsed = 0; elapsed < 40; elapsed++) {
+      call('tasks:viewing', { clientId: 'window', taskId: 'opened', open: true })
+      vi.advanceTimersByTime(minute)
+    }
+    expect(archived('read')).toBe(true)
+    expect(archived('opened'), 'An open task stays').toBe(false)
+    vi.setSystemTime(Date.now() + 60 * minute)
+    call('tasks:list')
+    expect(archived('opened'), 'An open task stays after the computer sleeps').toBe(false)
+
+    call('tasks:viewing', { clientId: 'window', taskId: 'opened', open: false })
+    const closedAt = Date.now()
+    vi.advanceTimersByTime(14 * minute)
+    expect(archived('opened'), 'Closing restarts the countdown').toBe(false)
+    const restarted = new Store(database, options)
+    expect(settlementDeadline(restarted.getTask('opened')!), 'The deadline survives a restart').toBe(closedAt + 15 * minute)
+    restarted.close()
+    vi.advanceTimersByTime(2 * minute)
+    expect(archived('opened')).toBe(true)
+
+    call('tasks:unarchive', 'opened')
+    vi.advanceTimersByTime(14 * minute)
+    expect(archived('opened')).toBe(false)
+    vi.advanceTimersByTime(2 * minute)
+    expect(archived('opened')).toBe(true)
+
+    store.setSettings({ shippedArchiveMinutes: 60 })
+    add('hour')
+    vi.advanceTimersByTime(59 * minute)
+    expect(archived('hour')).toBe(false)
+    vi.advanceTimersByTime(2 * minute)
+    expect(archived('hour')).toBe(true)
+    expect(() => store.setSettings({ shippedArchiveMinutes: 0 })).toThrow(/archive delay/)
+
+    add('crashed')
+    call('tasks:viewing', { clientId: 'gone', taskId: 'crashed', open: true })
+    vi.advanceTimersByTime(62 * minute)
+    expect(archived('crashed'), 'A client that disappeared stops holding the task').toBe(true)
+    expect(['queued', 'unchanged', 'local', 'session'].filter(archived)).toEqual([])
+    vi.setSystemTime(Date.now() + TASK_SETTLE_TTL_MS)
+    call('tasks:list')
+    expect(['unchanged', 'local', 'session'].filter(archived)).toEqual(['unchanged', 'local'])
+  } finally {
+    store.close()
+    vi.useRealTimers()
   }
 })
 

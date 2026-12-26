@@ -4,6 +4,7 @@ import { captureCheckpoint, removeCheckpointRef, restoreFiles } from '../tasks/c
 import { activeAssignment, prepareFactory, validateRouting } from '../tasks/factory-run'
 import { resolveTaskFactory } from '../factories'
 import { isSessionTask } from '@anvil/protocol/task-sessions'
+import { isTaskShipped } from '@anvil/protocol/task-settlement'
 import { resolveProjectlessTaskDirectory, resolveWorkspaceExecution } from '../agents/workspace-execution'
 import { promptWithFileReferences, validateTaskFileReferences } from '../task-file-references'
 import { validateTaskImages } from '../task-images'
@@ -19,7 +20,7 @@ import type { TaskContext } from '../tasks/context'
 import type { Project } from '@anvil/protocol/types'
 import type { TaskEvents } from '../tasks/events'
 import type { TaskExecution } from '../tasks/task-execution'
-import { withTaskOperation, cancelTaskOperation, taskOperationKind } from '../tasks/operations'
+import { withTaskOperation, cancelTaskOperation, taskOperationActive, taskOperationKind } from '../tasks/operations'
 import { TaskIssues } from '../tasks/task-issues'
 import { titleFor } from '../tasks/task-title'
 import { validateCrewStart, type CrewEngine } from '../orchestration/engine'
@@ -55,6 +56,8 @@ interface TaskHandlerDependencies extends TaskContext, TaskEvents, TaskExecution
   crews?: Pick<CrewEngine, 'start' | 'cancel' | 'isCrewTask'>
   mediaTokens?: TaskMediaTokens
 }
+
+const VIEWER_MISSED_TICKS = 3
 
 export function registerTaskResultNoticeHandlers(ipc: HandlerRegistry, store: TaskContext['store']): void {
   const requireActiveWorkspace = (workspaceId: string): void => {
@@ -134,8 +137,15 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
   const dropCrewSnapshots = (task: Task, project: Project | undefined): void => {
     if (project && task.crewPattern && usesProjectCheckout(task)) void gitDelivery.dropCheckoutSnapshots(project.path, task.id)
   }
+  const viewers = new Map<string, { taskId: string; missed: number }>()
+  const touchTask = (taskId: string): void => {
+    const task = store.touchShippedTask(taskId)
+    if (task) send('task:updated', task)
+  }
   const settleDueTasks = (): void => {
-    for (const task of store.settleDueTasks()) {
+    const viewed = new Set([...viewers.values()].map((viewer) => viewer.taskId))
+    const keep = (task: Task): boolean => viewed.has(task.id) || taskOperationActive(store, task.id) || Boolean(task.promptQueue?.length)
+    for (const task of store.settleDueTasks(Date.now(), keep)) {
       const project = store.getProjects(task.workspaceId).find((entry) => entry.id === task.projectId)
       dropCrewSnapshots(task, project)
       if (usesManagedWorktree(task) && !project?.worktreeProfile) {
@@ -146,6 +156,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     }
   }
   const settlementTimer = setInterval(() => {
+    for (const [key, viewer] of viewers) if (++viewer.missed > VIEWER_MISSED_TICKS) viewers.delete(key)
     settleDueTasks()
     for (const workspace of store.getOpenedWorkspaces()) {
       const profiles = store.getProjects(workspace.id).filter(project => project.worktreeProfile && project.worktreeProfile.cleanup !== 'manual')
@@ -192,7 +203,7 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
       if (snoozedUntil > Date.now()) triage.snoozedUntil = snoozedUntil
       else delete triage.snoozedUntil
     }
-    const updated = store.updateTask(taskId, { triage })!
+    const updated = store.updateTask(taskId, { triage, ...(read && isTaskShipped(task) ? { interactedAt: Date.now() } : {}) })!
     send('task:updated', updated)
     return updated
   })
@@ -222,6 +233,12 @@ export function registerTaskHandlers(ipc: HandlerRegistry, {
     const task = store.unarchiveTask(taskId)
     send('task:updated', task)
     return task
+  })
+  ipc.handle('tasks:viewing', ({ clientId, taskId, open }): void => {
+    const key = `${clientId}:${taskId}`
+    if (open && store.getTask(taskId)) viewers.set(key, { taskId, missed: 0 })
+    else viewers.delete(key)
+    touchTask(taskId)
   })
   ipc.handle('tasks:delete', async (taskId: string): Promise<void> => {
     const task = store.getTask(taskId)

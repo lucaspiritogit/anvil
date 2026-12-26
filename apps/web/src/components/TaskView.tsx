@@ -163,7 +163,7 @@ function ResizeHandle({ containerRef, width, onResize }: {
   </div>
 }
 
-function ArchivedSession({ taskId }: { taskId: string }): JSX.Element {
+function ArchivedNotice({ taskId, session }: { taskId: string; session: boolean }): JSX.Element {
   const unarchiveTask = useStore((state) => state.unarchiveTask)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -183,7 +183,7 @@ function ArchivedSession({ taskId }: { taskId: string }): JSX.Element {
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-line bg-canvas px-4 py-3 text-sm">
       <span className="flex items-center gap-2 text-dim">
         <Icon icon="archive" size={16} aria-hidden="true" />
-        This session is archived
+        This {session ? 'session' : 'task'} is archived
       </span>
       <button className={btn.ghost} disabled={busy} onClick={() => void unarchive()}>
         {busy ? 'Unarchiving…' : 'Unarchive'}
@@ -438,7 +438,7 @@ export const TaskView = memo(function TaskView({ task, initialPanel = 'output' }
           onRemoveNote={(id) => void removeComment(task.id, id)}
           onSent={() => void loadComments(task.id)}
         />
-      </div> : <ArchivedSession key={task.id} taskId={task.id} />}
+      </div> : <ArchivedNotice key={task.id} taskId={task.id} session={session} />}
       </div>
       </div>
       {showOverview && <SessionOverview task={task} docked onClose={() => hideOverview(true)} />}

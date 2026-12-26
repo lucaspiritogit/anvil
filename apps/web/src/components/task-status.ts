@@ -1,6 +1,7 @@
 import type { Task } from '@anvil/protocol/types'
 import { isTaskFinishedUnseen, isTaskWorking } from '@anvil/protocol/task-review'
 import { isSessionTask, sessionAsksQuestion } from '@anvil/protocol/task-sessions'
+import { isTaskShipped } from '@anvil/protocol/task-settlement'
 import type { StatusGlyphName } from './StatusGlyph'
 
 export type TaskStatusKind = 'running' | 'needs-input' | 'review' | 'done' | 'failed' | 'idle'
@@ -36,10 +37,10 @@ export function taskStatusKind(task: Task, seenAt?: number): TaskStatusKind {
   if (task.settledAt !== undefined) return task.status === 'failed' ? 'failed' : task.status === 'succeeded' ? 'done' : 'idle'
   if (task.status === 'pending' || task.status === 'cancelled') return 'idle'
   if (task.status === 'failed' || task.deliveryStatus === 'failed' || task.deliveryStatus === 'agent_failed') return 'failed'
+  if (isTaskShipped(task)) return 'done'
   if (sessionAsksQuestion(task)) return 'needs-input'
   if (task.deliveryStatus === 'reviewable') return 'review'
   if (isSessionTask(task)) return isTaskFinishedUnseen(task, seenAt) ? 'review' : 'idle'
-  if (task.deliveryStatus === 'approved') return 'done'
   if (task.deliveryStatus === 'unavailable') return 'idle'
   return isTaskFinishedUnseen(task, seenAt) ? 'review' : 'done'
 }

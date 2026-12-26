@@ -12,6 +12,7 @@ import { WorktreeSettings } from './WorktreeSettings'
 import { GitHubSettings } from './GitHubSettings'
 import { Select } from './Select'
 import { asciiBar } from './AsciiMeter'
+import { DEFAULT_SHIPPED_ARCHIVE_MINUTES } from '@anvil/protocol/task-settlement'
 import { OptionCards, SettingRow, SettingsPanel, ToggleRow } from './settings-controls'
 import { acceleratorFromEvent, IS_MAC } from '../keys'
 import { autosave, retryAutosave, useSettingsAutosave } from '../state/settings-autosave'
@@ -568,6 +569,13 @@ function CommandRow({ title, description, placeholder, value, onSave, disabled }
   </SettingRow>
 }
 
+const ARCHIVE_DELAYS = [5, 15, 30, 60, 4 * 60, 24 * 60, 2 * 24 * 60, 7 * 24 * 60]
+
+function archiveDelayLabel(minutes: number): string {
+  const [value, unit] = minutes % 1440 === 0 ? [minutes / 1440, 'day'] : minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute']
+  return `${value} ${unit}${value === 1 ? '' : 's'}${minutes === DEFAULT_SHIPPED_ARCHIVE_MINUTES ? ' (Default)' : ''}`
+}
+
 export function SettingsPage(): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const contentRef = useRef<HTMLElement>(null)
@@ -598,6 +606,7 @@ export function SettingsPage(): JSX.Element {
   const [chatLinkBrowser, setChatLinkBrowser] = useState(settings?.chatLinkBrowser ?? 'anvil')
   const [autoCompactContext, setAutoCompactContext] = useState(settings?.autoCompactContext ?? true)
   const [contextCompactionThreshold, setContextCompactionThreshold] = useState(settings?.contextCompactionThreshold ?? 75)
+  const [shippedArchiveMinutes, setShippedArchiveMinutes] = useState(settings?.shippedArchiveMinutes ?? DEFAULT_SHIPPED_ARCHIVE_MINUTES)
   const [keybindings, setKeybindings] = useState<Keybindings>(
     settings?.keybindings ?? DEFAULT_KEYBINDINGS
   )
@@ -628,6 +637,7 @@ export function SettingsPage(): JSX.Element {
     setChatLinkBrowser(hydrated.chatLinkBrowser ?? 'anvil')
     setAutoCompactContext(hydrated.autoCompactContext ?? true)
     setContextCompactionThreshold(hydrated.contextCompactionThreshold ?? 75)
+    setShippedArchiveMinutes(hydrated.shippedArchiveMinutes ?? DEFAULT_SHIPPED_ARCHIVE_MINUTES)
     setKeybindings(hydrated.keybindings)
   }, [settings, workspaceId])
 
@@ -751,6 +761,19 @@ export function SettingsPage(): JSX.Element {
                 }}>
                   <option value="anvil">Anvil browser</option>
                   <option value="system">System default browser</option>
+                </Select>
+              </SettingRow>
+            </SettingsPanel>}
+            {section === 'general' && <SettingsPanel title="Sidebar">
+              <SettingRow title="Archive shipped tasks after" description="Time without opening or messaging a shipped task before it moves to Archived. A task you have open stays.">
+                <Select aria-label="Archive shipped tasks after" value={shippedArchiveMinutes} onChange={(event) => {
+                  const minutes = Number(event.target.value)
+                  setShippedArchiveMinutes(minutes)
+                  persist({ shippedArchiveMinutes: minutes })
+                }}>
+                  {[...new Set([...ARCHIVE_DELAYS, shippedArchiveMinutes])].sort((first, second) => first - second).map((minutes) => (
+                    <option key={minutes} value={minutes}>{archiveDelayLabel(minutes)}</option>
+                  ))}
                 </Select>
               </SettingRow>
             </SettingsPanel>}

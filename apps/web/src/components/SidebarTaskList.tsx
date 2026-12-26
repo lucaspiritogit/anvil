@@ -4,8 +4,8 @@ import type { JSX } from 'react'
 import type { TaskIssueSnapshot } from '@anvil/protocol/types'
 import { sessionAsksQuestion } from '@anvil/protocol/task-sessions'
 import type { CenterView } from '../state/store'
-import { useRef } from 'react'
-import type { SidebarTree } from './sidebar-grouping'
+import { useRef, useState } from 'react'
+import type { SidebarTree, SidebarTreeTask } from './sidebar-grouping'
 import { SidebarGlyph } from './SidebarGlyph'
 import { useMachineNames } from '../hooks/use-machine-names'
 import { useCheckoutBranches } from '../hooks/use-checkout-branches'
@@ -32,6 +32,50 @@ function SectionLabel({ label, count, onAdd }: { label: string; count: number; o
 
 function Empty({ children }: { children: string }): JSX.Element {
   return <p className="px-2 pb-1 text-[12.5px] leading-6 text-faint">{children}</p>
+}
+
+const ARCHIVED_PAGE = 50
+
+export function SidebarArchivedList({ items, now, view, onNavigate }: {
+  items: SidebarTreeTask[]
+  now: number
+  view: CenterView
+  onNavigate?: () => void
+}): JSX.Element | null {
+  const { machineName } = useMachineNames()
+  const [open, setOpen] = useState(false)
+  const [shown, setShown] = useState(ARCHIVED_PAGE)
+  if (items.length === 0) return null
+  return (
+    <section aria-label="Archived" className="flex max-h-[45%] shrink-0 flex-col border-t border-line px-2 pt-1">
+      <button type="button" aria-expanded={open} aria-controls="sidebar-archived"
+        className="flex h-7 w-full shrink-0 items-center gap-2 rounded-ui-sm px-2 text-left text-[12px] font-medium text-dim hover:bg-selected/50 hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        onClick={() => { setOpen(!open); setShown(ARCHIVED_PAGE) }}>
+        <SidebarGlyph icon="expand" size={14} className={cn('transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} />
+        Archived
+        <span className="font-normal tabular-nums text-faint">{items.length}</span>
+      </button>
+      {open && <div id="sidebar-archived" className="relative isolate min-h-0 overflow-y-auto overscroll-contain pb-1">
+        <ul className="flex flex-col gap-px">
+          {items.slice(0, shown).map((item) => (
+            <li key={item.task.id} data-task-id={item.task.id}>
+              <SidebarTaskRow
+                item={item}
+                machineName={machineName(item.task.machineId)}
+                now={now}
+                active={view.kind === 'task' && view.taskId === item.task.id}
+                standalone
+                onNavigate={onNavigate}
+              />
+            </li>
+          ))}
+        </ul>
+        {items.length > shown && <button type="button"
+          className="h-7 w-full rounded-ui-sm px-2 text-left text-[12px] text-dim hover:bg-selected/50 hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          onClick={() => setShown(shown + ARCHIVED_PAGE)}>Show more</button>}
+      </div>}
+    </section>
+  )
 }
 
 export function SidebarTreeList({ tree, scope, narrowing, onNewSession, collapsed, onToggleSession, snapshots, now, view, onNavigate }: {

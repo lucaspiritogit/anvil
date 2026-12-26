@@ -260,6 +260,7 @@ export function registerSteeringHandlers(ipc: HandlerRegistry, {
     const { taskId, mode = 'steer' } = input
     const task = requireOpenTask(taskId)
     validateRouting(isSessionTask(task), input)
+    store.touchShippedTask(taskId)
     if (input.retryStage && (mode !== 'steer' || !canRetryStage(task) ||
       task.factoryRun?.stage !== input.retryStage.stage ||
       task.endedAt !== input.retryStage.endedAt || taskOperationActive(store, taskId))) {

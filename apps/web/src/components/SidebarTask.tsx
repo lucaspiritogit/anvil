@@ -207,7 +207,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
   return (
     <RowShell
       task={task}
-      noun="task"
+      noun={task.kind === 'session' ? 'session' : 'task'}
       active={active}
       machineName={machineName}
       project={project}
@@ -223,7 +223,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({ item, machineName, 
               <SessionTitle task={task} />
             </span>
             <RowStatus status={marker} text={badge} unseen={unseen}
-              label={`${standalone ? 'Standalone task' : 'Task'} · ${badge ?? TASK_STATUS[marker].label}`} />
+              label={`${task.kind === 'session' ? 'Session' : standalone ? 'Standalone task' : 'Task'} · ${badge ?? TASK_STATUS[marker].label}`} />
           </span>
           <RowMeta task={task} active={active} checkoutBranch={checkoutBranch} now={now} />
         </span>

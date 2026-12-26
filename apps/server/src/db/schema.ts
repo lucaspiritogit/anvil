@@ -139,6 +139,7 @@ export const tasks = sqliteTable(
     triage: text('triage', { mode: 'json' }).$type<NonNullable<import('@anvil/protocol/types').Task['triage']>>(),
     settledAt: integer('settled_at'),
     unarchivedAt: integer('unarchived_at'),
+    interactedAt: integer('interacted_at'),
     exitCode: integer('exit_code'),
     error: text('error'),
     inputTokens: integer('input_tokens').notNull().default(0),

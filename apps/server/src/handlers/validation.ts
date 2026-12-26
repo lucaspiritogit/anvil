@@ -1,6 +1,7 @@
 import type { FactoryEdit, FactoryModel, ModelStrategy } from '@anvil/protocol/factories'
 import { normalizeKeybindings, SHORTCUTS } from '@anvil/protocol/keybindings'
 import { MAX_SESSION_NOTES_LENGTH } from '@anvil/protocol/task-sessions'
+import { MAX_SHIPPED_ARCHIVE_MINUTES } from '@anvil/protocol/task-settlement'
 import { MAX_TASK_EVENT_PAGE_SIZE, MERGE_CONFLICT_MAX_FILE_BYTES, TASK_ATTACHMENT_LIMITS, TASK_IMAGE_LIMITS } from '@anvil/protocol/types'
 import { MIN_FONT_SIZE, MAX_FONT_SIZE, OVERVIEW_COLOR_PATTERN, WALLPAPER_ID_PATTERN } from '@anvil/protocol/appearance'
 import { parseTaskAttachments } from '@anvil/protocol/task-attachments'
@@ -126,6 +127,7 @@ const settingsPatch = object<IpcRequests['settings:set']['patch']>({
   defaultAgentId: optional(id), defaultModel: optional(text(512, false)),
   chatLinkBrowser: optional(oneOf('anvil', 'system')),
   autoCompactContext: optional(boolean), contextCompactionThreshold: optional(number(1, 100, true)),
+  shippedArchiveMinutes: optional(number(1, MAX_SHIPPED_ARCHIVE_MINUTES)),
   caffeineMode: optional(boolean),
   tailscaleHttps: optional(boolean),
   tailscaleHttpsPort: optional(number(1, 65535, true)),
@@ -412,6 +414,7 @@ const contracts: { [C in IpcChannel]: Check<IpcRequests[C]> } = {
     notes: text(MAX_SESSION_NOTES_LENGTH, false)
   }),
   'tasks:unarchive': id,
+  'tasks:viewing': object({ clientId: id, taskId: id, open: boolean }),
   'tasks:rebase-dependencies': id,
   'tasks:check-integration': array(id, 256),
   'tasks:merge-preview': id,

@@ -21,7 +21,7 @@ import { formatTaskReport } from './tasks/task-report'
 import { DEFAULT_WORKSPACE_ID, DEFAULT_TASK_EVENT_PAGE_SIZE, MAX_TASK_EVENT_PAGE_SIZE } from '@anvil/protocol/types'
 import type { AnalyticsBreakdown, AnalyticsDailyPoint, AnalyticsFavorite, AnalyticsRange, TaskEventsRequest, TaskEventsPage, TaskMediaEntry, TaskEventCursor, TaskStatus, WorkspaceAnalytics } from '@anvil/protocol/types'
 import * as schema from './db/schema'
-import { canSettleTask, settlementDeadline } from '@anvil/protocol/task-settlement'
+import { canSettleTask, DEFAULT_SHIPPED_ARCHIVE_MINUTES, isShippedArchiveMinutes, isTaskShipped, settlementDeadline } from '@anvil/protocol/task-settlement'
 import { advanceTaskWorkingTime, isTaskWorking, type TaskWorkingTime } from '@anvil/protocol/task-timing'
 import { hasIssuePlan } from '@anvil/protocol/task-checkout'
 import { isSessionTask, sessionPreview } from '@anvil/protocol/task-sessions'
@@ -36,6 +36,7 @@ const DEFAULT_SETTINGS: Settings = {
   chatLinkBrowser: 'anvil',
   autoCompactContext: true,
   contextCompactionThreshold: 75,
+  shippedArchiveMinutes: DEFAULT_SHIPPED_ARCHIVE_MINUTES,
   fontSize: DEFAULT_FONT_SIZE,
   overviewBackgroundMode: 'color',
   overviewBackgroundColor: DEFAULT_OVERVIEW_COLOR,
@@ -84,6 +85,7 @@ const SETTING_KEYS = [
   'chatLinkBrowser',
   'autoCompactContext',
   'contextCompactionThreshold',
+  'shippedArchiveMinutes',
   'fontSize',
   'defaultAgentId',
   'defaultModel',
@@ -192,6 +194,7 @@ function toTask(row: TaskRow): Task {
     ...(row.triage ? { triage: row.triage } : {}),
     ...(row.settledAt === null ? {} : { settledAt: row.settledAt }),
     ...(row.unarchivedAt === null ? {} : { unarchivedAt: row.unarchivedAt }),
+    ...(row.interactedAt === null ? {} : { interactedAt: row.interactedAt }),
     exitCode: row.exitCode,
     ...(row.error === null ? {} : { error: row.error }),
     inputTokens: row.inputTokens,
@@ -356,6 +359,7 @@ function toTaskRow(task: Task): typeof tasks.$inferInsert {
     triage: task.triage ?? null,
     settledAt: task.settledAt ?? null,
     unarchivedAt: task.unarchivedAt ?? null,
+    interactedAt: task.interactedAt ?? null,
     exitCode: task.exitCode ?? null,
     error: task.error ?? null,
     baseBranch: task.baseBranch ?? null,
@@ -717,6 +721,7 @@ export class Store {
           else if (row.key === 'overviewBackgroundColor') current.overviewBackgroundColor = OVERVIEW_COLOR_PATTERN.test(row.value) ? row.value : DEFAULT_OVERVIEW_COLOR
           else if (row.key === 'overviewWallpaperId') current.overviewWallpaperId = isWallpaperId(row.value) ? row.value : null
           else if (row.key === 'contextCompactionThreshold') current.contextCompactionThreshold = Number(row.value) >= 1 && Number(row.value) <= 100 ? Number(row.value) : 75
+          else if (row.key === 'shippedArchiveMinutes') current.shippedArchiveMinutes = isShippedArchiveMinutes(Number(row.value)) ? Number(row.value) : DEFAULT_SHIPPED_ARCHIVE_MINUTES
           else if (row.key === 'tailscaleHttpsPort') current.tailscaleHttpsPort = isTcpPort(Number(row.value)) ? Number(row.value) : 443
           else if (row.key === 'fontSize') current.fontSize = normalizeFontSize(Number(row.value))
           else if (row.key === 'keybindings') current.keybindings = decodeKeybindings(row.value)
@@ -739,6 +744,7 @@ export class Store {
     if (next.tailscaleHttps !== undefined && typeof next.tailscaleHttps !== 'boolean') throw new Error('Tailscale HTTPS must be a boolean')
     if (next.tailscaleHttpsPort !== undefined && !isTcpPort(next.tailscaleHttpsPort)) throw new Error('Tailscale HTTPS port must be an integer from 1 to 65535')
     if (next.contextCompactionThreshold !== undefined && (!Number.isInteger(next.contextCompactionThreshold) || next.contextCompactionThreshold < 1 || next.contextCompactionThreshold > 100)) throw new Error('Context threshold must be an integer from 1 to 100')
+    if (next.shippedArchiveMinutes !== undefined && !isShippedArchiveMinutes(next.shippedArchiveMinutes)) throw new Error('The archive delay must be a whole number of minutes, up to 30 days')
     if (next.diffThemes !== undefined && (!next.diffThemes || typeof next.diffThemes !== 'object' || !isDiffThemeName(next.diffThemes.dark) || !isDiffThemeName(next.diffThemes.light))) throw new Error('Diff themes must name a dark and a light theme')
     const rows = SETTING_KEYS.filter((key) => next[key] !== undefined).map((key) => ({
       workspaceId,
@@ -1234,11 +1240,17 @@ export class Store {
   }
 
   /** Also called on list/load, so time spent with the app closed counts toward the TTL. */
-  settleDueTasks(now = Date.now()): Task[] {
+  settleDueTasks(now = Date.now(), keep: (task: Task) => boolean = () => false): Task[] {
+    const delays = new Map(this.getOpenedWorkspaces().map(({ id }) => [id, this.getSettings(id).shippedArchiveMinutes]))
     return this.getTasks().flatMap((task) => {
-      const deadline = settlementDeadline(task)
-      return deadline !== undefined && deadline <= now ? [this.settleTask(task.id, deadline)] : []
+      const deadline = settlementDeadline(task, delays.get(task.workspaceId))
+      return deadline !== undefined && deadline <= now && !keep(task) ? [this.settleTask(task.id, deadline)] : []
     })
+  }
+
+  touchShippedTask(id: string, now = Date.now()): Task | undefined {
+    const task = this.getTask(id)
+    return task && isTaskShipped(task) && task.settledAt === undefined ? this.updateTask(id, { interactedAt: now }) : undefined
   }
 
   getTask(id: string): Task | undefined {

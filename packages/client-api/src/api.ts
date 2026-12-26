@@ -513,6 +513,7 @@ export function createAnvilApi(url: string, host: ClientHost) {
       updateBudget: (input: IpcRequests['tasks:updateBudget']): Promise<Task> => invoke('tasks:updateBudget', input),
       updateSessionNotes: (input: IpcRequests['tasks:updateSessionNotes']): Promise<Task> => invoke('tasks:updateSessionNotes', input),
       unarchive: (taskId: string): Promise<Task> => invoke('tasks:unarchive', taskId),
+      viewing: (input: IpcRequests['tasks:viewing']): Promise<void> => invoke('tasks:viewing', input),
       rebaseDependencies: (taskId: string): Promise<Task> => invoke('tasks:rebase-dependencies', taskId),
       checkIntegration: (taskIds: string[]): Promise<string[]> => invoke('tasks:check-integration', taskIds),
       mergePreview: (taskId: string): Promise<TaskMergePreview> => invoke('tasks:merge-preview', taskId),

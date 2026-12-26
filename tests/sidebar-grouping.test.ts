@@ -97,6 +97,34 @@ describe('sidebar tree', () => {
     })
   })
 
+  test('orders tasks and sessions by attention, working, other, then shipped', () => {
+    const now = 1000
+    const items = (parentTaskId?: string) => [
+      makeTask('shipped-asks', { deliveryStatus: 'approved', endedAt: 990, lastMessage: 'Anything else?' }),
+      makeTask('shipped', { deliveryStatus: 'approved', endedAt: 980 }),
+      makeTask('quiet', { endedAt: 970 }),
+      makeTask('snoozed', { deliveryStatus: 'reviewable', endedAt: 960, triage: { snoozedUntil: now + 1 } }),
+      makeTask('running', { status: 'running', startedAt: 900, endedAt: undefined }),
+      makeTask('failed', { status: 'failed', endedAt: 300 }),
+      makeTask('review', { deliveryStatus: 'reviewable', endedAt: 400 }),
+      makeTask('asks', { lastMessage: 'Which one?', endedAt: 200 })
+    ].map((task) => ({ ...task, parentTaskId }))
+    const order = ['review', 'failed', 'asks', 'running', 'quiet', 'snoozed', 'shipped-asks', 'shipped']
+    const at = (tasks: Task[]) => shape(sidebarTree({ workspaceId: 'ws-1', projects: [project], tasks, taskSeenAt: seen(tasks), now }))
+    expect(at(items()).standalone).toEqual(order)
+    expect(at([session('s'), ...items('s')]).sessions).toEqual([['s', order]])
+    expect(at([
+      session('idle', { endedAt: 999 }),
+      session('all-shipped', { endedAt: 998 }),
+      makeTask('done', { parentTaskId: 'all-shipped', deliveryStatus: 'approved' }),
+      session('working', { endedAt: 150 }),
+      makeTask('run', { parentTaskId: 'working', status: 'running', endedAt: undefined }),
+      session('waiting', { endedAt: 120 }),
+      makeTask('gate', { parentTaskId: 'waiting', lastMessage: 'Approve?' }),
+      session('busy', { status: 'running', startedAt: 140, endedAt: undefined })
+    ]).sessions.map(([id]) => id)).toEqual(['waiting', 'busy', 'working', 'idle', 'all-shipped'])
+  })
+
   test('nests child tasks under their session and keeps standalone tasks apart', () => {
     const tasks = [
       session('s1', { startedAt: 500, endedAt: undefined, status: 'running' }),
@@ -125,6 +153,16 @@ describe('sidebar tree', () => {
 
   test('drops archived tasks', () => {
     expect(shape(tree([makeTask('t1', { settledAt: 900 })]))).toEqual({ sessions: [], standalone: [] })
+  })
+
+  test('lists archived tasks and sessions by archive time and searches them', () => {
+    const tasks = [
+      makeTask('old', { settledAt: 300 }), session('chat', { settledAt: 400 }), makeTask('new', { settledAt: 500 }),
+      makeTask('live'), makeTask('elsewhere', { workspaceId: 'ws-2', settledAt: 600 })
+    ]
+    const ids = (query?: string) => tree(tasks, { query, filter: 'active' }).archived.map((item) => item.task.id)
+    expect(ids()).toEqual(['new', 'chat', 'old'])
+    expect(ids('task old')).toEqual(['old'])
   })
 
   test('flags sessions whose children need you', () => {
@@ -172,7 +210,7 @@ describe('sidebar tree', () => {
       makeTask('t-fail', { status: 'failed' }),
       makeTask('t-done')
     ]
-    expect(shape(tree(tasks, { filter: 'active' }))).toEqual({ sessions: [['s1', ['c-run']], ['s2', []]], standalone: [] })
+    expect(shape(tree(tasks, { filter: 'active' }))).toEqual({ sessions: [['s2', []], ['s1', ['c-run']]], standalone: [] })
     expect(shape(tree(tasks, { filter: 'needs-you' }))).toEqual({ sessions: [['s2', []]], standalone: ['t-fail'] })
     expect(shape(tree(tasks, { filter: 'done' }))).toEqual({ sessions: [['s1', ['c-done']]], standalone: ['t-done'] })
     expect(tree(tasks).counts).toEqual({ all: 6, active: 2, 'needs-you': 2, done: 2, snoozed: 0 })

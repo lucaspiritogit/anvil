@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client'
 import type { AnalyticsRange, WorkspaceAnalytics, Workspace, WorkspacePreferences, WorkspaceSnapshot, WorktreeEntry, Project, Task, TaskIssueSnapshot, TaskComment, TaskDiff, TaskEvent, TaskMergeAndPushPreview, TaskMergeConflict, TaskMergeConflictSnapshot, TaskMergePreview, TaskPushPreview, BranchSyncStatus, PullRequestPreview, PullRequestField, Settings, Wallpaper, ProviderModelList, ConnectionsStatus, ConnectionsConfigure, TaskResultNotice, TaskResultNoticeChange } from '@anvil/protocol/types'
 import { DEFAULT_KEYBINDINGS } from '@anvil/protocol/keybindings'
 import { DEFAULT_DIFF_THEMES } from '@anvil/protocol/diff-themes'
-import { canSettleTask } from '@anvil/protocol/task-settlement'
+import { canSettleTask, isTaskShipped } from '@anvil/protocol/task-settlement'
 import type { IpcRequests } from '@anvil/protocol/ipc-requests'
 import type { BoardCard, BoardCardChange } from '@anvil/protocol/board'
 import type { DesktopMachine, DesktopServerConnectionState } from '@anvil/protocol/desktop-requests'
@@ -125,6 +125,9 @@ if (query.has('changesStates')) {
     { ...base, id: 'failed-partial', title: 'Migrate currency rounding', prompt: 'Migrate currency rounding', status: 'failed', deliveryStatus: 'agent_failed', reviewedAt: undefined, error: 'tests failed: rounding.spec.ts', baseCommit: 'base', headCommit: 'head', filesChanged: 2, additions: 3, deletions: 1 },
     { ...base, id: 'paused', title: 'Resume search index', prompt: 'Resume search index', status: 'pending', deliveryStatus: 'agent_failed', reviewedAt: undefined, error: 'Interrupted by app restart', filesChanged: 0, additions: 0 }
   )
+}
+if (query.has('manyArchived')) {
+  tasks = [...tasks, ...Array.from({ length: 60 }, (_, index) => ({ ...base, id: `old-${index}`, title: `Old task ${index}`, prompt: `Old task ${index}`, settledAt: now - (index + 2) * 60000 }))]
 }
 if (query.has('multiArchived')) {
   tasks = [
@@ -1460,6 +1463,10 @@ window.anvil = {
       if (task?.kind !== 'session') throw new Error('Session not found')
       if ((task.sessionNotes ?? '') !== previousNotes) throw new Error('Session memory changed')
       return update({ ...task, sessionNotes: notes.trim() })
+    },
+    viewing: async ({ taskId }) => {
+      const task = tasks.find((item) => item.id === taskId)
+      if (task && isTaskShipped(task) && task.settledAt === undefined) update({ ...task, interactedAt: Date.now() })
     },
     unarchive: async (taskId: string) => {
       const task = tasks.find((item) => item.id === taskId)!

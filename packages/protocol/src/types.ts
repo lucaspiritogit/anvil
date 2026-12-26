@@ -615,6 +615,7 @@ export interface Task {
   triage?: { seenAt?: number; snoozedUntil?: number }
   settledAt?: number
   unarchivedAt?: number
+  interactedAt?: number
   exitCode?: number | null
   error?: string
   inputTokens: number
@@ -829,6 +830,7 @@ export interface Settings {
   chatLinkBrowser?: 'anvil' | 'system'
   autoCompactContext?: boolean
   contextCompactionThreshold?: number
+  shippedArchiveMinutes?: number
   fontSize: number
   overviewBackgroundMode: 'color' | 'image'
   overviewBackgroundColor: string

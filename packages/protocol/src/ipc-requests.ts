@@ -133,6 +133,7 @@ export interface IpcRequests {
   'tasks:updateBudget': { taskId: string; budget: import('./budget').RunBudgetSettings }
   'tasks:updateSessionNotes': { taskId: string; previousNotes: string; notes: string }
   'tasks:unarchive': string
+  'tasks:viewing': { clientId: string; taskId: string; open: boolean }
   'tasks:rebase-dependencies': string
   'tasks:check-integration': string[]
   'tasks:merge-preview': string

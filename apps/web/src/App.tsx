@@ -18,6 +18,7 @@ import { motionReduced, SPRING, SPRING_MS } from './hooks/use-list-motion'
 import { matchesAccelerator, isTerminalShortcut } from './keys'
 import { cn } from './ui'
 import { useStore } from './state/store'
+import { useTaskPresence } from './hooks/use-task-presence'
 import { frameBatched } from './state/frame-batch'
 import { useComposerPreferences } from './state/composer-preferences'
 import { DEFAULT_KEYBINDINGS, SHORTCUTS } from '@anvil/protocol/keybindings'
@@ -56,6 +57,7 @@ export function App(): JSX.Element {
   const fontSize = useStore((s) => s.settings?.fontSize)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const workspaceId = useStore((s) => s.activeWorkspaceId)
+  useTaskPresence()
   useEffect(() => {
     setTerminalOpen(false)
     setTerminalCreated(false)

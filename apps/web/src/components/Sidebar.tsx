@@ -7,7 +7,7 @@ import { cn } from '../ui'
 import { isShipQueueTask } from './ShipQueue'
 import { SPRING, SPRING_MS } from '../hooks/use-list-motion'
 import { useSidebarIssueSnapshots } from '../hooks/use-task-issues'
-import { SidebarTreeList } from './SidebarTaskList'
+import { SidebarArchivedList, SidebarTreeList } from './SidebarTaskList'
 import { WorkspacePicker } from './WorkspacePicker'
 import { SIDEBAR_FILTERS, normalizeSidebarQuery, sidebarTree, type SidebarFilter } from './sidebar-grouping'
 import { AnvilBrand, WindowTitlebar } from './WindowTitlebar'
@@ -226,6 +226,7 @@ export function Sidebar({ mobileNavigation, mobileNavigationOpen,
           view={view}
           onNavigate={mobileNavigation ? onNavigate : undefined}
         />
+        <SidebarArchivedList key={workspaceId} items={tree.archived} now={now} view={view} onNavigate={mobileNavigation ? onNavigate : undefined} />
       </nav>
 
       <div className="shrink-0 px-2 pt-1">
